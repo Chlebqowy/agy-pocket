@@ -291,7 +291,7 @@ class AcpManager {
     return res;
   }
 
-  async createSession({ cwd, title, backend = 'agy' }) {
+  async createSession({ cwd, title, backend = 'agy', mode = 'auto', model = '', effort = 'medium' }) {
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : config.workspaceRoot;
 
     if (backend === 'claude') {
@@ -302,10 +302,20 @@ class AcpManager {
         claudeSessionId: null,
         title: title || path.basename(resolvedCwd) || 'Claude session',
         cwd: resolvedCwd,
-        mode: 'auto',
-        availableModes: [],
-        model: 'claude',
-        availableModels: [],
+        mode: mode || 'auto',
+        effort: effort || 'medium',
+        availableModes: [
+          { id: 'auto', name: 'Auto' },
+          { id: 'accept-edits', name: 'Accept edits' },
+          { id: 'plan', name: 'Plan' },
+        ],
+        model: model || 'sonnet',
+        availableModels: [
+          { id: 'sonnet', name: 'Claude Sonnet' },
+          { id: 'opus', name: 'Claude Opus' },
+          { id: 'haiku', name: 'Claude Haiku' },
+        ],
+        usage: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
         events: [],
@@ -326,10 +336,12 @@ class AcpManager {
       backend: 'agy',
       title: title || path.basename(resolvedCwd) || 'New session',
       cwd: resolvedCwd,
-      mode: res?.modes?.currentModeId || 'auto',
+      mode: res?.modes?.currentModeId || mode || 'auto',
+      effort: effort || 'medium',
       availableModes: res?.modes?.availableModes || [],
-      model: res?.models?.currentModelId || '',
+      model: model || res?.models?.currentModelId || '',
       availableModels: res?.models?.availableModels || [],
+      usage: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       events: [],
@@ -343,6 +355,12 @@ class AcpManager {
     const args = ['-p', text, '--output-format', 'stream-json', '--verbose'];
     if (session.claudeSessionId) {
       args.push('--resume', session.claudeSessionId);
+    }
+    if (session.model) {
+      args.push('--model', session.model);
+    }
+    if (session.effort && session.effort !== 'medium') {
+      args.push('--effort', session.effort);
     }
     if (session.mode === 'plan') {
       args.push('--permission-mode', 'plan');
@@ -418,6 +436,20 @@ class AcpManager {
                   });
                 }
               }
+            } else if (ev.type === 'result') {
+              const u = ev.usage || {};
+              const modelEntries = ev.modelUsage ? Object.values(ev.modelUsage) : [];
+              const firstModel = modelEntries[0] || {};
+              const usage = {
+                inputTokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0),
+                outputTokens: u.output_tokens || 0,
+                cacheReadTokens: u.cache_read_input_tokens || 0,
+                costUsd: typeof ev.total_cost_usd === 'number' ? ev.total_cost_usd : null,
+                contextWindow: firstModel.contextWindow || null,
+                durationMs: ev.duration_ms || null,
+              };
+              session.usage = usage;
+              this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
             }
           } catch {}
         }
@@ -479,22 +511,41 @@ class AcpManager {
     this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
   }
 
-  async setMode(sessionId, modeId) {
+  async setMode(sessionId, modeId, backend = 'agy') {
+    const s = this.sessions.get(sessionId);
+    const effectiveBackend = s?.backend || backend;
+    if (effectiveBackend === 'claude') {
+      if (s) s.mode = modeId;
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return { ok: true };
+    }
     await this.ensureStarted();
     const res = await this.request('session/set_mode', { sessionId, modeId }, 15000);
-    const s = this.sessions.get(sessionId);
     if (s) s.mode = modeId;
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return res;
   }
 
-  async setModel(sessionId, modelId) {
+  async setModel(sessionId, modelId, backend = 'agy') {
+    const s = this.sessions.get(sessionId);
+    const effectiveBackend = s?.backend || backend;
+    if (effectiveBackend === 'claude') {
+      if (s) s.model = modelId;
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return { ok: true };
+    }
     await this.ensureStarted();
     const res = await this.request('session/set_model', { sessionId, modelId }, 15000);
-    const s = this.sessions.get(sessionId);
     if (s) s.model = modelId;
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return res;
+  }
+
+  async setEffort(sessionId, effort) {
+    const s = this.sessions.get(sessionId);
+    if (s) s.effort = effort;
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return { ok: true };
   }
 
   respondPermission(rpcId, optionId, cancelled = false) {
@@ -651,17 +702,26 @@ server.on('upgrade', (req, socket, head) => {
 wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
   const currentAvailable = checkAgyAvailable(config.agyBin);
+  const claudeAvailable = checkAgyAvailable(config.claudeBin);
   const initialAgyError =
     acp.lastAgyError ||
     (!currentAvailable
       ? acp._classifyAgyError(`'${config.agyBin}' was not found on PATH (ENOENT)`)
       : null);
+  const initialClaudeError = !claudeAvailable
+    ? {
+        message: `'${config.claudeBin}' was not found on PATH (ENOENT)`,
+        hint: 'Tap "Install Claude Code" below to run npm install -g @anthropic-ai/claude-code in Termux.',
+      }
+    : null;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     host: os.hostname(),
     platform: process.platform,
     agyAvailable: currentAvailable,
+    claudeAvailable,
     agyError: initialAgyError,
+    claudeError: initialClaudeError,
     acpRunning: Boolean(acp.proc && acp.initialized),
     workspaceRoot: config.workspaceRoot,
     sessions: acp.listSessions(),
@@ -683,7 +743,14 @@ wssAcp.on('connection', (ws) => {
     try {
       switch (msg.type) {
         case 'session:new': {
-          const session = await acp.createSession({ cwd: msg.cwd, title: msg.title, backend: msg.backend || 'agy' });
+          const session = await acp.createSession({
+            cwd: msg.cwd,
+            title: msg.title,
+            backend: msg.backend || 'agy',
+            mode: msg.mode,
+            model: msg.model,
+            effort: msg.effort,
+          });
           reply({ type: 'session:created', session });
           break;
         }
@@ -698,13 +765,18 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'session:set_mode': {
-          await acp.setMode(msg.sessionId, msg.modeId);
+          await acp.setMode(msg.sessionId, msg.modeId, msg.backend || 'agy');
           reply({ type: 'session:mode_updated', modeId: msg.modeId });
           break;
         }
         case 'session:set_model': {
-          await acp.setModel(msg.sessionId, msg.modelId);
+          await acp.setModel(msg.sessionId, msg.modelId, msg.backend || 'agy');
           reply({ type: 'session:model_updated', modelId: msg.modelId });
+          break;
+        }
+        case 'session:set_effort': {
+          await acp.setEffort(msg.sessionId, msg.effort);
+          reply({ type: 'session:effort_updated', effort: msg.effort });
           break;
         }
         case 'permission:respond': {
@@ -742,6 +814,38 @@ wssAcp.on('connection', (ws) => {
             }
             process.exit(0);
           }, 250);
+          break;
+        }
+        case 'setup:install_claude': {
+          const script = path.join(__dirname, 'install-claude.sh');
+          acp.broadcast({ type: 'setup:started', target: 'claude' });
+          const cmd = process.platform === 'win32'
+            ? ['npm', ['install', '-g', '@anthropic-ai/claude-code']]
+            : ['bash', [script]];
+          const proc = spawn(cmd[0], cmd[1], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env },
+            shell: process.platform === 'win32',
+          });
+          const emitChunk = (chunk) => {
+            const text = chunk.toString('utf8');
+            if (text) acp.broadcast({ type: 'setup:log', text });
+          };
+          proc.stdout.on('data', emitChunk);
+          proc.stderr.on('data', emitChunk);
+          proc.on('close', (code) => {
+            const ok = code === 0;
+            const nowAvailable = checkAgyAvailable(config.claudeBin);
+            acp.broadcast({
+              type: 'bridge:claude_error',
+              error: ok && nowAvailable ? null : {
+                message: `Claude Code install exited with code ${code}`,
+                hint: 'Check the log above or run `npm install -g @anthropic-ai/claude-code` in Termux.',
+              },
+            });
+            acp.broadcast({ type: 'setup:done', target: 'claude', ok, exitCode: code, claudeAvailable: nowAvailable });
+          });
+          reply({ type: 'setup:accepted' });
           break;
         }
         case 'setup:install_agy': {

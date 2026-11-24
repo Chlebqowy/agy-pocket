@@ -1,16 +1,27 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { SlashCommand } from '../types';
+import { AgentBackend, SessionUsage, SlashCommand } from '../types';
 import { SendIcon, SlashIcon, StopIcon } from './Icons';
+
+interface ModelOption {
+  id: string;
+  label: string;
+}
 
 interface ComposerProps {
   disabled: boolean;
   disabledReason?: string;
   isStreaming: boolean;
+  backend: AgentBackend;
   mode: string;
+  effort: string;
   model: string;
+  availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
+  usage?: SessionUsage | null;
   onSend: (text: string) => void;
   onStop: () => void;
   onChangeMode: (mode: string) => void;
+  onChangeEffort: (effort: string) => void;
+  onChangeModel: (model: string) => void;
   onSwitchToTui: () => void;
   onNewSession: () => void;
 }
@@ -20,26 +31,65 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/auto', description: 'Switch session to auto mode' },
   { name: '/accept-edits', description: 'Auto-accept file edits' },
   { name: '/compact', description: 'Compact conversation context' },
-  { name: '/model', description: 'Switch model', hint: '/model gemini-4-neon' },
-  { name: '/new', description: 'Start a new agy session' },
-  { name: '/tui', description: 'Open the raw agy TUI tab' },
+  { name: '/model', description: 'Switch model', hint: '/model opus' },
+  { name: '/new', description: 'Start a new session' },
+  { name: '/tui', description: 'Open the raw CLI TUI tab' },
 ];
+
+const DEFAULT_CLAUDE_MODELS: ModelOption[] = [
+  { id: 'opus', label: 'Claude Opus (latest)' },
+  { id: 'sonnet', label: 'Claude Sonnet (latest)' },
+  { id: 'haiku', label: 'Claude Haiku (latest)' },
+];
+
+const DEFAULT_AGY_MODELS: ModelOption[] = [
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  { id: 'gemini-3-pro', label: 'Gemini 3 Pro' },
+  { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
+  { id: 'claude-opus', label: 'Claude Opus' },
+  { id: 'claude-sonnet', label: 'Claude Sonnet' },
+];
+
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'max'] as const;
+
+function formatTokens(n: number): string {
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
 export const Composer: React.FC<ComposerProps> = ({
   disabled,
   disabledReason,
   isStreaming,
+  backend,
   mode,
+  effort,
   model,
+  availableModels,
+  usage,
   onSend,
   onStop,
   onChangeMode,
+  onChangeEffort,
+  onChangeModel,
   onSwitchToTui,
   onNewSession,
 }) => {
   const [text, setText] = useState('');
   const [showSlash, setShowSlash] = useState(false);
+  const [showModels, setShowModels] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const modelOptions: ModelOption[] = useMemo(() => {
+    if (availableModels && availableModels.length > 0) {
+      return availableModels.map((m) => ({
+        id: m.modelId || m.id || m.name || 'default',
+        label: m.name || m.modelId || m.id || 'default',
+      }));
+    }
+    return backend === 'claude' ? DEFAULT_CLAUDE_MODELS : DEFAULT_AGY_MODELS;
+  }, [availableModels, backend]);
 
   const filteredCommands = useMemo(() => {
     if (!showSlash && !text.startsWith('/')) return [];
@@ -82,6 +132,13 @@ export const Composer: React.FC<ComposerProps> = ({
       onChangeMode('accept-edits');
       return;
     }
+    if (trimmed.startsWith('/model ')) {
+      const targetModel = trimmed.slice(7).trim();
+      if (targetModel) onChangeModel(targetModel);
+      setText('');
+      setShowSlash(false);
+      return;
+    }
 
     onSend(trimmed);
     setText('');
@@ -114,12 +171,50 @@ export const Composer: React.FC<ComposerProps> = ({
       handleSubmit();
     } else if (e.key === 'Escape') {
       setShowSlash(false);
+      setShowModels(false);
     }
   };
 
+  const usageSummary = useMemo(() => {
+    if (!usage) return null;
+    const parts: string[] = [];
+    if (usage.inputTokens || usage.outputTokens) {
+      parts.push(`${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out`);
+    }
+    if (usage.contextWindow && usage.inputTokens) {
+      const pct = Math.min(100, Math.round((usage.inputTokens / usage.contextWindow) * 100));
+      parts.push(`ctx ${pct}%`);
+    }
+    if (typeof usage.costUsd === 'number') {
+      parts.push(`$${usage.costUsd.toFixed(3)}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [usage]);
+
   return (
     <div className="composer-wrap">
-      {filteredCommands.length > 0 && (
+      {showModels && (
+        <div className="slash-menu" role="listbox" aria-label="Select model">
+          {modelOptions.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="option"
+              aria-selected={model === m.id}
+              className="slash-item"
+              onClick={() => {
+                onChangeModel(m.id);
+                setShowModels(false);
+              }}
+            >
+              <span className="slash-name">{m.label}</span>
+              <span className="slash-desc">{m.id}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!showModels && filteredCommands.length > 0 && (
         <div className="slash-menu" role="listbox" aria-label="Slash commands">
           {filteredCommands.map((cmd) => (
             <button
@@ -151,24 +246,53 @@ export const Composer: React.FC<ComposerProps> = ({
           >
             Mode: {mode || 'auto'}
           </button>
-          <span className="meta-pill meta-pill-static" title="Active model">
-            {model || 'default model'}
-          </span>
           <button
             type="button"
             className="meta-pill"
-            onClick={() => setShowSlash((s) => !s)}
+            onClick={() => {
+              const idx = EFFORT_LEVELS.indexOf(effort as any);
+              const next = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.length];
+              onChangeEffort(next);
+            }}
+            title="Cycle reasoning effort (low, medium, high, max)"
+          >
+            Effort: {effort || 'medium'}
+          </button>
+          <button
+            type="button"
+            className="meta-pill"
+            onClick={() => {
+              setShowModels((s) => !s);
+              setShowSlash(false);
+            }}
+            aria-expanded={showModels}
+            title="Choose model"
+          >
+            {model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}
+          </button>
+          <button
+            type="button"
+            className="meta-pill"
+            onClick={() => {
+              setShowSlash((s) => !s);
+              setShowModels(false);
+            }}
             aria-expanded={showSlash}
             title="Show slash commands"
           >
             <SlashIcon size={12} />
             <span>Commands</span>
           </button>
+          {usageSummary && (
+            <span className="tabular-meta" title="Session token usage and cost">
+              {usageSummary}
+            </span>
+          )}
         </div>
 
         <div className="composer-input-row">
           <label htmlFor="prompt-input" className="sr-only">
-            Message Antigravity
+            Message agent
           </label>
           <textarea
             ref={inputRef}
@@ -181,7 +305,11 @@ export const Composer: React.FC<ComposerProps> = ({
               if (!e.target.value.startsWith('/')) setShowSlash(false);
             }}
             onKeyDown={handleKeyDown}
-            placeholder={disabled ? disabledReason || 'Connect to send a prompt…' : 'Ask agy anything or type /…'}
+            placeholder={
+              disabled
+                ? disabledReason || 'Connect to send a prompt…'
+                : `Ask ${backend === 'claude' ? 'Claude' : 'agy'} anything or type /…`
+            }
             disabled={disabled && !isStreaming}
           />
           {isStreaming ? (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AgentBackend,
   ChatMessage,
   ConnectionState,
   PermissionRequest,
@@ -30,6 +31,7 @@ interface ChatViewProps {
   errorText?: string;
   agyError?: AgyCliError | null;
   activeTarget: TargetKind;
+  activeBackend?: AgentBackend;
   messages: ChatMessage[];
   steps: StepItem[];
   pendingPermission: PermissionRequest | null;
@@ -163,6 +165,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   errorText,
   agyError,
   activeTarget,
+  activeBackend = 'agy',
   messages,
   steps,
   pendingPermission,
@@ -223,7 +226,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="banner-row">
             <AlertIcon size={16} />
             <div className="banner-copy">
-              <strong>{setupRunning ? 'Setting up glibc + agy in Termux…' : 'agy CLI error'}</strong>
+              <strong>
+                {setupRunning
+                  ? activeBackend === 'claude'
+                    ? 'Installing Claude Code CLI…'
+                    : 'Setting up glibc + agy in Termux…'
+                  : activeBackend === 'claude'
+                    ? 'Claude CLI error'
+                    : 'agy CLI error'}
+              </strong>
               {agyError && <p>{agyError.message}</p>}
               {agyError?.hint && <p>{agyError.hint}</p>}
             </div>
@@ -236,19 +247,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
             agyError?.stderr && <pre className="tool-pre">{agyError.stderr}</pre>
           )}
           <div className="banner-actions">
-            {activeTarget === 'phone' && onRunAgySetup && (
+            {onRunAgySetup && (activeTarget === 'phone' || activeBackend === 'claude') && (
               <button
                 type="button"
                 className="btn-primary btn-sm"
                 disabled={setupRunning}
                 onClick={onRunAgySetup}
               >
-                <span>{setupRunning ? 'Installing…' : 'Install glibc + agy'}</span>
+                <span>
+                  {setupRunning
+                    ? 'Installing…'
+                    : activeBackend === 'claude'
+                      ? 'Install Claude Code'
+                      : 'Install glibc + agy'}
+                </span>
               </button>
             )}
             <button type="button" className="btn-secondary btn-sm" onClick={onNewSession} disabled={setupRunning}>
               <RefreshIcon size={14} />
-              <span>Retry agy</span>
+              <span>Retry</span>
             </button>
             {onDismissAgyError && !setupRunning && (
               <button type="button" className="btn-ghost btn-sm" onClick={onDismissAgyError}>

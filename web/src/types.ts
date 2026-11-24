@@ -18,12 +18,24 @@ export type ConnectionState =
 
 export type ViewTab = 'chat' | 'tui';
 
+export interface SessionUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  costUsd?: number | null;
+  contextWindow?: number | null;
+  durationMs?: number | null;
+}
+
 export interface SessionMeta {
   id: string;
+  backend?: AgentBackend;
   title: string;
   cwd: string;
   mode: string;
+  effort?: string;
   model: string;
+  usage?: SessionUsage | null;
   availableModes?: Array<{ id: string; name?: string; description?: string }>;
   availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
   createdAt: number;

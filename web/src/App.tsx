@@ -20,6 +20,7 @@ import {
   ConnectionState,
   PermissionRequest,
   SessionMeta,
+  SessionUsage,
   StepItem,
   TargetKind,
   ViewTab,
@@ -103,8 +104,16 @@ export const App: React.FC = () => {
   );
   const [errorText, setErrorText] = useState<string | undefined>(demo?.errorText);
   const [agyError, setAgyError] = useState<AgyCliError | null>(null);
+  const [claudeError, setClaudeError] = useState<AgyCliError | null>(null);
   const [setupRunning, setSetupRunning] = useState(false);
   const [setupLogs, setSetupLogs] = useState('');
+  const [modePref, setModePref] = useState<string>('auto');
+  const [effortPref, setEffortPref] = useState<string>('medium');
+  const [modelPrefs, setModelPrefs] = useState<Record<AgentBackend, string>>({
+    agy: 'gemini-4-neon',
+    claude: 'opus',
+  });
+  const [sessionUsage, setSessionUsage] = useState<SessionUsage | null>(null);
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -246,15 +255,28 @@ export const App: React.FC = () => {
           const perms = (msg.pendingPermissions as PermissionRequest[]) || [];
           if (perms.length > 0) setPendingPermission(perms[0]);
           setAgyError((msg.agyError as AgyCliError | null) || null);
+          setClaudeError((msg.claudeError as AgyCliError | null) || null);
           break;
         }
         case 'bridge:agy_error': {
           setAgyError((msg.error as AgyCliError | null) || null);
           break;
         }
+        case 'bridge:claude_error': {
+          setClaudeError((msg.error as AgyCliError | null) || null);
+          break;
+        }
+        case 'session:usage': {
+          setSessionUsage((msg.usage as SessionUsage) || null);
+          break;
+        }
         case 'setup:started': {
           setSetupRunning(true);
-          setSetupLogs('Starting Termux glibc + agy setup…\n');
+          setSetupLogs(
+            msg.target === 'claude'
+              ? 'Installing Claude Code CLI…\n'
+              : 'Starting Termux glibc + agy setup…\n'
+          );
           break;
         }
         case 'setup:log': {
@@ -393,11 +415,15 @@ export const App: React.FC = () => {
       const res = await clientRef.current?.send('session:new', {
         cwd: targets[activeTarget].defaultWorkspace,
         backend: activeBackend,
+        mode: modePref,
+        model: modelPrefs[activeBackend],
+        effort: effortPref,
       });
       if (res?.session) {
         setActiveSessionId(res.session.id);
         setMessages([]);
         setSteps([]);
+        setSessionUsage(null);
         showToast(`Started new ${activeBackend === 'claude' ? 'Claude' : 'agy'} session`);
       }
     } catch (err) {
@@ -446,6 +472,9 @@ export const App: React.FC = () => {
         const created = await clientRef.current?.send('session:new', {
           cwd: targets[activeTarget].defaultWorkspace,
           backend: activeBackend,
+          mode: modePref,
+          model: modelPrefs[activeBackend],
+          effort: effortPref,
         });
         sid = created?.session?.id || '';
         setActiveSessionId(sid);
@@ -474,6 +503,7 @@ export const App: React.FC = () => {
   };
 
   const handleChangeMode = async (modeId: string) => {
+    setModePref(modeId);
     if (!activeSessionId || demo) {
       showToast(`Mode: ${modeId}`);
       return;
@@ -482,10 +512,46 @@ export const App: React.FC = () => {
       await clientRef.current?.send('session:set_mode', {
         sessionId: activeSessionId,
         modeId,
+        backend: activeBackend,
       });
       showToast(`Switched mode to ${modeId}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not switch mode');
+    }
+  };
+
+  const handleChangeEffort = async (effort: string) => {
+    setEffortPref(effort);
+    if (!activeSessionId || demo) {
+      showToast(`Effort: ${effort}`);
+      return;
+    }
+    try {
+      await clientRef.current?.send('session:set_effort', {
+        sessionId: activeSessionId,
+        effort,
+      });
+      showToast(`Effort set to ${effort}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not set effort');
+    }
+  };
+
+  const handleChangeModel = async (modelId: string) => {
+    setModelPrefs((prev) => ({ ...prev, [activeBackend]: modelId }));
+    if (!activeSessionId || demo) {
+      showToast(`Model: ${modelId}`);
+      return;
+    }
+    try {
+      await clientRef.current?.send('session:set_model', {
+        sessionId: activeSessionId,
+        modelId,
+        backend: activeBackend,
+      });
+      showToast(`Model set to ${modelId}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not set model');
     }
   };
 
@@ -592,24 +658,33 @@ export const App: React.FC = () => {
             <ChatView
               connectionState={connectionState}
               errorText={errorText}
-              agyError={activeBackend === 'agy' ? agyError : null}
+              agyError={activeBackend === 'claude' ? claudeError : agyError}
               activeTarget={activeTarget}
+              activeBackend={activeBackend}
               messages={messages}
               steps={steps}
               pendingPermission={pendingPermission}
               isStreaming={isStreaming}
               onRetryConnect={() => clientRef.current?.connect(false)}
               onDismissAgyError={() => {
-                setAgyError(null);
+                if (activeBackend === 'claude') setClaudeError(null);
+                else setAgyError(null);
                 setSetupLogs('');
               }}
               onRunAgySetup={() => {
                 setSetupRunning(true);
-                setSetupLogs('Starting Termux glibc + agy setup…\n');
-                clientRef.current?.send('setup:install_agy').catch((err) => {
-                  setSetupRunning(false);
-                  showToast(err instanceof Error ? err.message : 'Failed to start setup');
-                });
+                const isClaude = activeBackend === 'claude';
+                setSetupLogs(
+                  isClaude
+                    ? 'Installing Claude Code CLI…\n'
+                    : 'Starting Termux glibc + agy setup…\n'
+                );
+                clientRef.current
+                  ?.send(isClaude ? 'setup:install_claude' : 'setup:install_agy')
+                  .catch((err) => {
+                    setSetupRunning(false);
+                    showToast(err instanceof Error ? err.message : 'Failed to start setup');
+                  });
               }}
               setupRunning={setupRunning}
               setupLogs={setupLogs}
@@ -625,11 +700,17 @@ export const App: React.FC = () => {
                   : 'Connect to Phone or PC bridge first'
               }
               isStreaming={isStreaming}
-              mode={activeSession?.mode || 'auto'}
-              model={activeSession?.model || 'gemini-4-neon'}
+              backend={activeBackend}
+              mode={activeSession?.mode || modePref}
+              effort={activeSession?.effort || effortPref}
+              model={activeSession?.model || modelPrefs[activeBackend]}
+              availableModels={activeSession?.availableModels}
+              usage={activeSession?.usage || sessionUsage}
               onSend={handleSendPrompt}
               onStop={handleStop}
               onChangeMode={handleChangeMode}
+              onChangeEffort={handleChangeEffort}
+              onChangeModel={handleChangeModel}
               onSwitchToTui={() => setTab('tui')}
               onNewSession={handleNewSession}
             />
