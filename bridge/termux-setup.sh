@@ -63,8 +63,8 @@ else
 fi
 
 echo ""
-echo "Setup complete! Starting bridge now..."
-"$LAUNCHER"
+echo "Setup complete! Restarting bridge now..."
+"$LAUNCHER" --restart
 sleep 1
 curl -s http://127.0.0.1:8787/health || true
 echo ""
