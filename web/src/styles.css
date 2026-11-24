@@ -426,6 +426,15 @@ button.chip {
 .chat-shell > .banner {
   margin: var(--space-3) var(--space-4) 0;
   flex-shrink: 0;
+  max-height: 55dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.banner .tool-pre {
+  max-height: 220px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .chat-main {

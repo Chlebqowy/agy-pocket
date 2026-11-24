@@ -177,10 +177,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onRespondPermission,
 }) => {
   const endRef = useRef<HTMLDivElement>(null);
+  const setupLogRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
   }, [messages.length, pendingPermission?.rpcId, isStreaming]);
+
+  useEffect(() => {
+    if (setupLogRef.current) {
+      setupLogRef.current.scrollTop = setupLogRef.current.scrollHeight;
+    }
+  }, [setupLogs]);
 
   const showStartupLoading =
     (connectionState === 'starting_termux' || connectionState === 'connecting') &&
@@ -222,7 +229,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
           {setupLogs ? (
-            <pre className="tool-pre">{setupLogs}</pre>
+            <pre ref={setupLogRef} className="tool-pre">
+              {setupLogs}
+            </pre>
           ) : (
             agyError?.stderr && <pre className="tool-pre">{agyError.stderr}</pre>
           )}
