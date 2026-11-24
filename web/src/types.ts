@@ -1,4 +1,5 @@
 export type TargetKind = 'phone' | 'pc';
+export type AgentBackend = 'agy' | 'claude';
 
 export interface BridgeTarget {
   id: TargetKind;

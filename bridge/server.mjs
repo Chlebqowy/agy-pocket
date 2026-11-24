@@ -28,6 +28,7 @@ function parseArgs(argv) {
     port: Number(process.env.AGY_POCKET_PORT || 8787),
     token: process.env.AGY_POCKET_TOKEN || '',
     agyBin: process.env.AGY_BIN || 'agy',
+    claudeBin: process.env.CLAUDE_BIN || 'claude',
     workspaceRoot: process.env.AGY_POCKET_WORKSPACE || os.homedir(),
   };
   for (let i = 2; i < argv.length; i++) {
@@ -71,6 +72,7 @@ class AcpManager {
     this.clients = new Set(); // WebSocket clients
     this.stderrTail = [];
     this.lastAgyError = null;
+    this.claudeProcs = new Map(); // sessionId -> ChildProcess
   }
 
   _classifyAgyError(message, stderrText = '') {
@@ -289,9 +291,31 @@ class AcpManager {
     return res;
   }
 
-  async createSession({ cwd, title }) {
-    await this.ensureStarted();
+  async createSession({ cwd, title, backend = 'agy' }) {
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : config.workspaceRoot;
+
+    if (backend === 'claude') {
+      const sessionId = `claude-${crypto.randomUUID()}`;
+      const session = {
+        id: sessionId,
+        backend: 'claude',
+        claudeSessionId: null,
+        title: title || path.basename(resolvedCwd) || 'Claude session',
+        cwd: resolvedCwd,
+        mode: 'auto',
+        availableModes: [],
+        model: 'claude',
+        availableModels: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        events: [],
+      };
+      this.sessions.set(sessionId, session);
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return session;
+    }
+
+    await this.ensureStarted();
     const res = await this.request('session/new', {
       cwd: resolvedCwd,
       mcpServers: [],
@@ -299,6 +323,7 @@ class AcpManager {
     const sessionId = res?.sessionId || crypto.randomUUID();
     const session = {
       id: sessionId,
+      backend: 'agy',
       title: title || path.basename(resolvedCwd) || 'New session',
       cwd: resolvedCwd,
       mode: res?.modes?.currentModeId || 'auto',
@@ -314,17 +339,126 @@ class AcpManager {
     return session;
   }
 
-  async sendPrompt({ sessionId, text }) {
-    await this.ensureStarted();
+  async _sendClaudePrompt(session, text) {
+    const args = ['-p', text, '--output-format', 'stream-json', '--verbose'];
+    if (session.claudeSessionId) {
+      args.push('--resume', session.claudeSessionId);
+    }
+    if (session.mode === 'plan') {
+      args.push('--permission-mode', 'plan');
+    } else if (session.mode === 'accept-edits') {
+      args.push('--permission-mode', 'acceptEdits');
+    }
+
+    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
+
+    return new Promise((resolve, reject) => {
+      const proc = spawn(config.claudeBin, args, {
+        cwd: session.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env },
+      });
+      this.claudeProcs.set(session.id, proc);
+
+      let buf = '';
+      let stderrText = '';
+
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let idx;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          try {
+            const ev = JSON.parse(line);
+            if (ev.session_id) session.claudeSessionId = ev.session_id;
+
+            if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
+              for (const block of ev.message.content) {
+                if (block.type === 'text' && block.text) {
+                  this.broadcast({
+                    type: 'acp:update',
+                    sessionId: session.id,
+                    update: { sessionUpdate: 'agent_message_chunk', content: { text: block.text } },
+                  });
+                } else if (block.type === 'thinking' && block.thinking) {
+                  this.broadcast({
+                    type: 'acp:update',
+                    sessionId: session.id,
+                    update: { sessionUpdate: 'agent_thought_chunk', content: { text: block.thinking } },
+                  });
+                } else if (block.type === 'tool_use') {
+                  this.broadcast({
+                    type: 'acp:update',
+                    sessionId: session.id,
+                    update: {
+                      sessionUpdate: 'tool_call',
+                      toolCallId: block.id || String(Date.now()),
+                      title: block.name || 'Tool call',
+                      status: 'in_progress',
+                      rawInput: block.input,
+                    },
+                  });
+                }
+              }
+            } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
+              for (const block of ev.message.content) {
+                if (block.type === 'tool_result' && block.tool_use_id) {
+                  this.broadcast({
+                    type: 'acp:update',
+                    sessionId: session.id,
+                    update: {
+                      sessionUpdate: 'tool_call_update',
+                      toolCallId: block.tool_use_id,
+                      status: block.is_error ? 'failed' : 'completed',
+                      rawOutput: block.content,
+                    },
+                  });
+                }
+              }
+            }
+          } catch {}
+        }
+      });
+
+      proc.stderr.setEncoding('utf8');
+      proc.stderr.on('data', (chunk) => {
+        stderrText += chunk;
+      });
+
+      proc.on('error', (err) => {
+        this.claudeProcs.delete(session.id);
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+        reject(new Error(`Failed to run '${config.claudeBin}': ${err.message}. Install with: npm install -g @anthropic-ai/claude-code`));
+      });
+
+      proc.on('close', (code) => {
+        this.claudeProcs.delete(session.id);
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: code === 0 ? 'end_turn' : 'error' });
+        if (code === 0) resolve({ stopReason: 'end_turn' });
+        else reject(new Error(stderrText.trim() || `claude exited with code ${code}`));
+      });
+    });
+  }
+
+  async sendPrompt({ sessionId, text, backend = 'agy' }) {
     let session = this.sessions.get(sessionId);
     if (!session) {
-      session = await this.createSession({ cwd: config.workspaceRoot });
+      session = await this.createSession({ cwd: config.workspaceRoot, backend });
       sessionId = session.id;
     }
-    if (session.title === path.basename(session.cwd) || session.title === 'New session') {
+    if (session.title === path.basename(session.cwd) || session.title === 'New session' || session.title === 'Claude session') {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
     session.updatedAt = Date.now();
+
+    if (session.backend === 'claude') {
+      return this._sendClaudePrompt(session, text);
+    }
+
+    await this.ensureStarted();
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     const res = await this.request('session/prompt', {
       sessionId,
@@ -335,6 +469,12 @@ class AcpManager {
   }
 
   async cancelPrompt(sessionId) {
+    const cproc = this.claudeProcs.get(sessionId);
+    if (cproc) {
+      try { cproc.kill('SIGTERM'); } catch {}
+      this.claudeProcs.delete(sessionId);
+      return;
+    }
     if (!this.proc) return;
     this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
   }
@@ -543,12 +683,12 @@ wssAcp.on('connection', (ws) => {
     try {
       switch (msg.type) {
         case 'session:new': {
-          const session = await acp.createSession({ cwd: msg.cwd, title: msg.title });
+          const session = await acp.createSession({ cwd: msg.cwd, title: msg.title, backend: msg.backend || 'agy' });
           reply({ type: 'session:created', session });
           break;
         }
         case 'session:prompt': {
-          const res = await acp.sendPrompt({ sessionId: msg.sessionId, text: msg.text });
+          const res = await acp.sendPrompt({ sessionId: msg.sessionId, text: msg.text, backend: msg.backend || 'agy' });
           reply({ type: 'session:prompt_result', result: res });
           break;
         }
@@ -660,19 +800,21 @@ wssTui.on('connection', (ws, req) => {
   const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
   const cols = u.searchParams.get('cols') || '80';
   const rows = u.searchParams.get('rows') || '28';
+  const backend = u.searchParams.get('backend') === 'claude' ? 'claude' : 'agy';
+  const tuiBin = backend === 'claude' ? config.claudeBin : config.agyBin;
 
   if (process.platform === 'win32') {
     ws.send(JSON.stringify({
       type: 'tui:output',
       data: Buffer.from(
-        '\r\n\x1b[33m[agy-pocket]\x1b[0m Raw PTY TUI on Windows requires ConPTY (use Termux/Linux for native PTY, or use the Chat tab on Windows).\r\n'
+        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or use the Chat tab on Windows).\r\n`
       ).toString('base64'),
     }));
     return;
   }
 
   const helperPath = path.join(__dirname, 'pty-helper.py');
-  const ptyProc = spawn('python3', [helperPath, config.agyBin], {
+  const ptyProc = spawn('python3', [helperPath, tuiBin], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,

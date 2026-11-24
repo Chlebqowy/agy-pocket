@@ -1,5 +1,5 @@
 import React from 'react';
-import { BridgeTarget, ConnectionState, SessionMeta, TargetKind } from '../types';
+import { AgentBackend, BridgeTarget, ConnectionState, SessionMeta, TargetKind } from '../types';
 import {
   CloseIcon,
   FolderIcon,
@@ -15,12 +15,14 @@ interface DrawerProps {
   onClose: () => void;
   targets: Record<TargetKind, BridgeTarget>;
   activeTarget: TargetKind;
+  activeBackend: AgentBackend;
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
   themeMode: 'dark' | 'light';
   onToggleTheme: (mode: 'dark' | 'light') => void;
   onSelectTarget: (t: TargetKind) => void;
+  onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onOpenSettings: () => void;
@@ -39,12 +41,14 @@ export const Drawer: React.FC<DrawerProps> = ({
   onClose,
   targets,
   activeTarget,
+  activeBackend,
   connectionState,
   sessions,
   activeSessionId,
   themeMode,
   onToggleTheme,
   onSelectTarget,
+  onSelectBackend,
   onSelectSession,
   onNewSession,
   onOpenSettings,
@@ -55,7 +59,7 @@ export const Drawer: React.FC<DrawerProps> = ({
       {open && <div className="drawer-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside className={`drawer ${open ? 'drawer-open' : ''}`} aria-label="Sessions and targets">
         <div className="drawer-head">
-          <span className="brand-title">agy pocket</span>
+          <span className="brand-title">Orbit</span>
           <button
             type="button"
             className="btn-ghost btn-icon drawer-close"
@@ -92,6 +96,28 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
           <div className="target-url" title={targets[activeTarget].url}>
             {targets[activeTarget].url}
+          </div>
+
+          <div className="section-label">Agent CLI</div>
+          <div className="segmented" role="radiogroup" aria-label="Agent CLI">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeBackend === 'agy'}
+              className={`seg-btn ${activeBackend === 'agy' ? 'seg-active' : ''}`}
+              onClick={() => onSelectBackend('agy')}
+            >
+              Antigravity
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeBackend === 'claude'}
+              className={`seg-btn ${activeBackend === 'claude' ? 'seg-active' : ''}`}
+              onClick={() => onSelectBackend('claude')}
+            >
+              Claude
+            </button>
           </div>
         </div>
 

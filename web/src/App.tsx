@@ -14,6 +14,7 @@ import {
 import { SettingsSheet } from './components/SettingsSheet';
 import { TuiView } from './components/TuiView';
 import {
+  AgentBackend,
   BridgeTarget,
   ChatMessage,
   ConnectionState,
@@ -27,6 +28,7 @@ import {
 const STORAGE_TARGETS = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
 const STORAGE_THEME = 'agy-pocket.theme.v1';
+const STORAGE_BACKEND = 'agy-pocket.backend.v1';
 
 const DEFAULT_TARGETS: Record<TargetKind, BridgeTarget> = {
   phone: {
@@ -89,6 +91,13 @@ export const App: React.FC = () => {
   const [activeTarget, setActiveTarget] = useState<TargetKind>(
     demo?.activeTarget ?? loadActiveTarget()
   );
+  const [activeBackend, setActiveBackend] = useState<AgentBackend>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_BACKEND);
+      if (saved === 'claude' || saved === 'agy') return saved;
+    } catch {}
+    return 'agy';
+  });
   const [connectionState, setConnectionState] = useState<ConnectionState>(
     demo?.connectionState ?? 'disconnected'
   );
@@ -316,17 +325,27 @@ export const App: React.FC = () => {
     };
   }, [activeTarget, targets, demo, handleBridgeEvent]);
 
-  // Attach/detach TUI PTY when tab switches
+  // Attach/detach TUI PTY when tab or agent backend switches
   useEffect(() => {
     if (demo) return;
     if (tab === 'tui' && connectionState === 'connected') {
+      setTuiLines([]);
       clientRef.current?.connectTui(
-        activeSession?.cwd || targets[activeTarget].defaultWorkspace
+        activeSession?.cwd || targets[activeTarget].defaultWorkspace,
+        activeBackend
       );
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, activeTarget, targets, demo]);
+  }, [tab, connectionState, activeSession?.cwd, activeTarget, activeBackend, targets, demo]);
+
+  const handleSelectBackend = (next: AgentBackend) => {
+    setActiveBackend(next);
+    try {
+      localStorage.setItem(STORAGE_BACKEND, next);
+    } catch {}
+    showToast(`Switched agent to ${next === 'claude' ? 'Claude Code' : 'Antigravity'}`);
+  };
 
   const handleSelectTarget = (next: TargetKind) => {
     setActiveTarget(next);
@@ -373,12 +392,13 @@ export const App: React.FC = () => {
     try {
       const res = await clientRef.current?.send('session:new', {
         cwd: targets[activeTarget].defaultWorkspace,
+        backend: activeBackend,
       });
       if (res?.session) {
         setActiveSessionId(res.session.id);
         setMessages([]);
         setSteps([]);
-        showToast('Started new agy session');
+        showToast(`Started new ${activeBackend === 'claude' ? 'Claude' : 'agy'} session`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create session');
@@ -425,11 +445,16 @@ export const App: React.FC = () => {
       if (!sid) {
         const created = await clientRef.current?.send('session:new', {
           cwd: targets[activeTarget].defaultWorkspace,
+          backend: activeBackend,
         });
         sid = created?.session?.id || '';
         setActiveSessionId(sid);
       }
-      await clientRef.current?.send('session:prompt', { sessionId: sid, text });
+      await clientRef.current?.send('session:prompt', {
+        sessionId: sid,
+        text,
+        backend: activeBackend,
+      });
     } catch (err) {
       setIsStreaming(false);
       const errMsg = err instanceof Error ? err.message : 'Prompt failed';
@@ -498,12 +523,14 @@ export const App: React.FC = () => {
         onClose={() => setDrawerOpen(false)}
         targets={targets}
         activeTarget={activeTarget}
+        activeBackend={activeBackend}
         connectionState={connectionState}
         sessions={sessions}
         activeSessionId={activeSessionId}
         themeMode={themeMode}
         onToggleTheme={setThemeMode}
         onSelectTarget={handleSelectTarget}
+        onSelectBackend={handleSelectBackend}
         onSelectSession={setActiveSessionId}
         onNewSession={handleNewSession}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -565,7 +592,7 @@ export const App: React.FC = () => {
             <ChatView
               connectionState={connectionState}
               errorText={errorText}
-              agyError={agyError}
+              agyError={activeBackend === 'agy' ? agyError : null}
               activeTarget={activeTarget}
               messages={messages}
               steps={steps}
@@ -612,11 +639,13 @@ export const App: React.FC = () => {
             lines={tuiLines}
             connected={connectionState === 'connected'}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
-            onReconnect={() =>
+            onReconnect={() => {
+              setTuiLines([]);
               clientRef.current?.connectTui(
-                activeSession?.cwd || targets[activeTarget].defaultWorkspace
-              )
-            }
+                activeSession?.cwd || targets[activeTarget].defaultWorkspace,
+                activeBackend
+              );
+            }}
           />
         )}
       </div>

@@ -106,11 +106,15 @@ export class BridgeClient {
     });
   }
 
-  connectTui(cwd?: string, cols = 64, rows = 26) {
+  connectTui(cwd?: string, backend: 'agy' | 'claude' = 'agy', cols = 64, rows = 26) {
     this.disconnectTui();
     const base = this.target.url.replace(/\/+$/, '');
     const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-    const params = new URLSearchParams({ cols: String(cols), rows: String(rows) });
+    const params = new URLSearchParams({
+      cols: String(cols),
+      rows: String(rows),
+      backend,
+    });
     if (cwd) params.set('cwd', cwd);
     if (this.target.token) params.set('token', this.target.token);
 

@@ -1,16 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Outer tilted orbital ring (back sweep) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-28">
+        <path
+            android:pathData="M24,54 A30,13 0 1,1 84,54 A30,13 0 1,1 24,54 Z"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:fillColor="#00000000">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:startX="24"
+                    android:startY="46"
+                    android:endX="84"
+                    android:endY="62"
+                    android:type="linear">
+                    <item android:offset="0" android:color="#36BDD8" />
+                    <item android:offset="0.5" android:color="#2887ED" />
+                    <item android:offset="1" android:color="#5E5BF5" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Core dark disc behind chevron for crisp depth -->
     <path
-        android:fillColor="#1F2023"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#232632"
+        android:strokeColor="#3A4258"
+        android:strokeWidth="1.2"
+        android:pathData="M54,54m-18,0a18,18 0,1 1,36 0a18,18 0,1 1,-36 0" />
+
+    <!-- Sleek terminal chevron > -->
     <path
-        android:fillColor="#2887ED"
-        android:pathData="M34,36 L58,54 L34,72 L40,78 L70,54 L40,30 Z" />
+        android:pathData="M46,45.5 L56.5,54 L46,62.5"
+        android:strokeColor="#E2E9FF"
+        android:strokeWidth="3.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Prompt cursor bar _ -->
+    <path
+        android:pathData="M58,61.5 L64.5,61.5"
+        android:strokeColor="#36BDD8"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Glowing orbiting satellite dot -->
     <path
         android:fillColor="#E2E9FF"
-        android:pathData="M58,68 H76 V74 H58 Z" />
+        android:pathData="M78.5,39.5m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0" />
 </vector>
