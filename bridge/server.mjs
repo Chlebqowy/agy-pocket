@@ -583,8 +583,12 @@ wssAcp.on('connection', (ws) => {
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
           setTimeout(() => {
             try { acp.proc?.kill('SIGTERM'); } catch {}
+            server.close(() => {});
+            const bashBin = process.env.PREFIX
+              ? path.join(process.env.PREFIX, 'bin', 'bash')
+              : 'bash';
             if (process.platform !== 'win32' && fs.existsSync(startScript)) {
-              const child = spawn('bash', [startScript, '--restart'], {
+              const child = spawn(bashBin, [startScript, '--restart'], {
                 detached: true,
                 stdio: 'ignore',
               });

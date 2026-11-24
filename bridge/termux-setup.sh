@@ -3,9 +3,11 @@ set -euo pipefail
 
 echo "=== agy-pocket Termux Setup ==="
 
-# 1. Install runtime dependencies (no C++ compiler required!)
-pkg update -y
-pkg install -y nodejs python git curl
+# 1. Install runtime dependencies only if missing
+if ! command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  pkg update -y || true
+  pkg install -y nodejs python git curl
+fi
 
 # 2. Enable allow-external-apps so the agy-pocket Android APK can auto-start the bridge
 mkdir -p "$HOME/.termux"
@@ -34,9 +36,12 @@ export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
 
-if [ "${1:-}" = "--restart" ] && [ -f "$PIDFILE" ]; then
-  kill "$(cat "$PIDFILE")" 2>/dev/null || true
-  sleep 0.5
+if [ "${1:-}" = "--restart" ]; then
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+  fi
+  pkill -f "node server.mjs" 2>/dev/null || true
+  sleep 1
 elif [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
   exit 0
 fi
