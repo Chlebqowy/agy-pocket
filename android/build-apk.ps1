@@ -1,0 +1,83 @@
+<#
+.SYNOPSIS
+  Builds web/dist, copies it into Android assets, ensures Android SDK + Gradle exist (user-scope),
+  and compiles app-debug.apk. Pass -Install to push via adb to a connected phone.
+#>
+param(
+  [switch]$Install
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$RootDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$WebDir = Join-Path $RootDir "web"
+$AndroidDir = Join-Path $RootDir "android"
+$AssetsWeb = Join-Path $AndroidDir "app\src\main\assets\web"
+
+$env:Path = "C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default;$env:Path"
+
+Write-Host "=== 1. Building web UI ===" -ForegroundColor Cyan
+Push-Location $WebDir
+npm run build
+Pop-Location
+
+Remove-Item -Recurse -Force $AssetsWeb -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $AssetsWeb | Out-Null
+Copy-Item -Recurse -Force (Join-Path $WebDir "dist\*") $AssetsWeb
+
+# 2. Ensure Android SDK (user-scope)
+$SdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
+$env:ANDROID_HOME = $SdkRoot
+$env:ANDROID_SDK_ROOT = $SdkRoot
+$SdkManager = Join-Path $SdkRoot "cmdline-tools\latest\bin\sdkmanager.bat"
+
+if (-not (Test-Path $SdkManager)) {
+  Write-Host "=== 2. Installing Android cmdline-tools (user-scope) ===" -ForegroundColor Cyan
+  $zipPath = Join-Path $env:TEMP "android-cmdline-tools.zip"
+  $extractDir = Join-Path $env:TEMP "android-cmdline-extract"
+  curl.exe -fsSL "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip" -o $zipPath
+  Remove-Item -Recurse -Force $extractDir -ErrorAction SilentlyContinue
+  Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+  New-Item -ItemType Directory -Force -Path (Join-Path $SdkRoot "cmdline-tools") | Out-Null
+  Move-Item -Force (Join-Path $extractDir "cmdline-tools") (Join-Path $SdkRoot "cmdline-tools\latest")
+  Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force $extractDir -ErrorAction SilentlyContinue
+}
+
+if (-not (Test-Path (Join-Path $SdkRoot "platforms\android-35"))) {
+  Write-Host "=== 3. Installing Android platform 35 & build-tools 35.0.0 ===" -ForegroundColor Cyan
+  ("y`n" * 10) | & $SdkManager "--sdk_root=$SdkRoot" "platforms;android-35" "build-tools;35.0.0"
+}
+
+# 3. Ensure Gradle 8.11.1 (user-scope)
+$GradleHome = Join-Path $env:LOCALAPPDATA "gradle-8.11.1"
+$GradleBin = Join-Path $GradleHome "bin\gradle.bat"
+if (-not (Test-Path $GradleBin)) {
+  Write-Host "=== 4. Downloading Gradle 8.11.1 (user-scope) ===" -ForegroundColor Cyan
+  $gZip = Join-Path $env:TEMP "gradle-8.11.1-bin.zip"
+  curl.exe -fsSL "https://services.gradle.org/distributions/gradle-8.11.1-bin.zip" -o $gZip
+  Expand-Archive -Path $gZip -DestinationPath $env:LOCALAPPDATA -Force
+  Remove-Item $gZip -Force -ErrorAction SilentlyContinue
+}
+
+# Write local.properties for Gradle
+$escapedSdk = $SdkRoot.Replace("\", "\\")
+Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$escapedSdk"
+
+Write-Host "=== 5. Building debug APK ===" -ForegroundColor Cyan
+Push-Location $AndroidDir
+& $GradleBin assembleDebug --no-daemon
+Pop-Location
+
+$ApkPath = Join-Path $AndroidDir "app\build\outputs\apk\debug\app-debug.apk"
+if (-not (Test-Path $ApkPath)) {
+  throw "APK build did not produce $ApkPath"
+}
+
+Write-Host ""
+Write-Host "APK built successfully: $ApkPath" -ForegroundColor Green
+
+if ($Install) {
+  Write-Host "Installing APK via adb..." -ForegroundColor Cyan
+  adb install -r $ApkPath
+}

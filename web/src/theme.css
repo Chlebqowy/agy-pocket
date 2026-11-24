@@ -1,0 +1,96 @@
+/* agy-pocket design tokens
+   Palette maps onto chezmoi --c-* variables (theme.css) with compiled-in blue theme fallbacks.
+   Spacing scale: 4, 8, 12, 16, 24, 32, 48 px.
+   Radii: 6px (controls) and 10px (cards/panels). */
+
+:root {
+  /* Color roles */
+  --bg: var(--c-bg, #1f2023);
+  --surface: #26282d;
+  --surface-raised: #2f3239;
+  --surface-hover: #363a42;
+  --border: rgba(153, 158, 171, 0.22);
+  --border-strong: var(--c-gray, #515561);
+
+  --text: var(--c-fg, #e2e9ff);
+  --text-secondary: #b7c0d8;
+  --text-muted: var(--c-light-gray, #999eab);
+
+  --accent: var(--c-primary2, #2887ed);
+  --accent-fill: #1e6fd9;
+  --accent-fill-hover: #2880f0;
+  --on-accent: #ffffff;
+  --selection: var(--c-primbg, #24236a);
+
+  --info: var(--c-secondary, #36bdd8);
+  --success: var(--c-light-green, #4cb86a);
+  --warning: var(--c-light-yellow, #be9a2a);
+  --danger: var(--c-light-red, #ed7665);
+
+  --info-tint: rgba(54, 189, 216, 0.14);
+  --success-tint: rgba(76, 184, 106, 0.14);
+  --warning-tint: rgba(190, 154, 42, 0.16);
+  --danger-tint: rgba(237, 118, 101, 0.15);
+  --accent-tint: rgba(40, 135, 237, 0.16);
+
+  /* Spacing scale (only these values) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radii (2 only) */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+
+  /* Control heights */
+  --control-h: 44px;
+  --control-h-compact: 36px;
+
+  /* Typography */
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+
+  /* Motion */
+  --ease: 160ms ease-out;
+}
+
+/* Comfortable paper-slate light mode (no pure #ffffff glare) */
+:root[data-theme="light"] {
+  --bg: #e7ebf2;
+  --surface: #eff2f7;
+  --surface-raised: #dfe5ef;
+  --surface-hover: #d4dce9;
+  --border: rgba(34, 46, 70, 0.16);
+  --border-strong: rgba(34, 46, 70, 0.30);
+
+  --text: #1a2130;
+  --text-secondary: #3b465c;
+  --text-muted: #556178;
+
+  --accent: #1d64c8;
+  --accent-fill: #1b5ec0;
+  --accent-fill-hover: #1752a8;
+  --on-accent: #f4f7fc;
+  --selection: #cddcf5;
+
+  --info: #0f7690;
+  --success: #1f743e;
+  --warning: #8a6206;
+  --danger: #bd382b;
+
+  --info-tint: rgba(15, 118, 144, 0.12);
+  --success-tint: rgba(31, 116, 62, 0.12);
+  --warning-tint: rgba(138, 98, 6, 0.13);
+  --danger-tint: rgba(189, 56, 43, 0.12);
+  --accent-tint: rgba(29, 100, 200, 0.13);
+}
+

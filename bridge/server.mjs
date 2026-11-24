@@ -1,0 +1,725 @@
+#!/usr/bin/env node
+/**
+ * agy-pocket bridge server
+ *
+ * Runs identically in Termux (Android) and on PC (Windows / Linux / macOS).
+ * - Manages `agy acp` (Agent Client Protocol JSON-RPC 2.0 over stdio) sessions.
+ * - Bridges structured ACP events + permission requests over WebSocket to the mobile GUI.
+ * - Spawns an optional Raw TUI PTY (`agy`) over WebSocket for full terminal fallback.
+ * - Serves the built web UI from ../web/dist for direct browser/PWA access.
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIST = path.resolve(__dirname, '../web/dist');
+
+// CLI / env configuration
+function parseArgs(argv) {
+  const args = {
+    host: process.env.AGY_POCKET_HOST || '127.0.0.1',
+    port: Number(process.env.AGY_POCKET_PORT || 8787),
+    token: process.env.AGY_POCKET_TOKEN || '',
+    agyBin: process.env.AGY_BIN || 'agy',
+    workspaceRoot: process.env.AGY_POCKET_WORKSPACE || os.homedir(),
+  };
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--host' && argv[i + 1]) args.host = argv[++i];
+    else if (a === '--port' && argv[i + 1]) args.port = Number(argv[++i]);
+    else if (a === '--token' && argv[i + 1]) args.token = argv[++i];
+    else if (a === '--agy' && argv[i + 1]) args.agyBin = argv[++i];
+    else if (a === '--workspace' && argv[i + 1]) args.workspaceRoot = argv[++i];
+    else if (a === '--lan') args.host = '0.0.0.0';
+  }
+  return args;
+}
+
+const config = parseArgs(process.argv);
+
+function checkAgyAvailable(bin) {
+  try {
+    const res = spawnSync(bin, ['--help'], { timeout: 3000, stdio: 'pipe' });
+    return !res.error;
+  } catch {
+    return false;
+  }
+}
+
+const agyAvailable = checkAgyAvailable(config.agyBin);
+
+// Persistent ACP client manager
+class AcpManager {
+  constructor(agyBin) {
+    this.agyBin = agyBin;
+    this.proc = null;
+    this.buffer = '';
+    this.nextId = 1;
+    this.pending = new Map(); // id -> { resolve, reject, timer }
+    this.pendingPermissions = new Map(); // rpcId -> { sessionId, params, createdAt }
+    this.sessions = new Map(); // sessionId -> { id, title, cwd, mode, model, createdAt, updatedAt, events[] }
+    this.initialized = false;
+    this.agentInfo = null;
+    this.agentCapabilities = null;
+    this.clients = new Set(); // WebSocket clients
+    this.stderrTail = [];
+    this.lastAgyError = null;
+  }
+
+  _classifyAgyError(message, stderrText = '') {
+    const combined = `${message}\n${stderrText}`.toLowerCase();
+    let hint = 'Check ~/.agy-pocket/bridge.log in Termux or run `agy acp --help` manually to inspect.';
+    if (combined.includes('enoent') || combined.includes('not found')) {
+      hint = 'The `agy` binary was not found on PATH. Install it in Termux and restart ~/.agy-pocket/start-bridge.sh.';
+    } else if (combined.includes('ld-linux') || combined.includes('glibc')) {
+      hint = 'Missing Termux glibc loader. Install glibc via Termux pacman (`gpkg` repo) and re-run the agy installer.';
+    } else if (combined.includes('login') || combined.includes('unauth') || combined.includes('credential')) {
+      hint = 'Antigravity is not authenticated. Run `agy acp --login` inside Termux, then retry.';
+    }
+    return {
+      message,
+      stderr: stderrText.trim().slice(-600),
+      hint,
+      timestamp: Date.now(),
+    };
+  }
+
+  broadcast(payload) {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.clients) {
+      if (ws.readyState === 1) ws.send(raw);
+    }
+  }
+
+  async ensureStarted() {
+    if (this.proc && !this.proc.killed && this.initialized) return;
+    if (this.proc && !this.proc.killed) {
+      await this.initialize();
+      return;
+    }
+
+    this.initialized = false;
+    this.stderrTail = [];
+    const proc = spawn(this.agyBin, ['acp', '--stdio'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
+    this.proc = proc;
+
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => this._onStdout(chunk));
+
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (chunk) => {
+      const line = chunk.trim();
+      if (line) {
+        this.stderrTail.push(line);
+        if (this.stderrTail.length > 15) this.stderrTail.shift();
+        this.broadcast({ type: 'bridge:log', level: 'stderr', text: line });
+      }
+    });
+
+    proc.on('error', (err) => {
+      const agyErr = this._classifyAgyError(
+        `Failed to start '${this.agyBin} acp': ${err.message}`,
+        this.stderrTail.join('\n')
+      );
+      this.lastAgyError = agyErr;
+      this.broadcast({ type: 'bridge:agy_error', error: agyErr });
+      this.broadcast({
+        type: 'bridge:error',
+        message: agyErr.message,
+      });
+      this._rejectAll(err);
+      this.proc = null;
+      this.initialized = false;
+    });
+
+    proc.on('exit', (code, signal) => {
+      if (code !== 0) {
+        const agyErr = this._classifyAgyError(
+          `'${this.agyBin} acp' exited unexpectedly (code ${code ?? signal})`,
+          this.stderrTail.join('\n')
+        );
+        this.lastAgyError = agyErr;
+        this.broadcast({ type: 'bridge:agy_error', error: agyErr });
+      }
+      this.broadcast({
+        type: 'bridge:status',
+        acpRunning: false,
+        exitCode: code,
+        signal,
+      });
+      this._rejectAll(new Error(`agy acp exited (${code ?? signal})`));
+      this.proc = null;
+      this.initialized = false;
+    });
+
+    await this.initialize();
+    this.lastAgyError = null;
+    this.broadcast({ type: 'bridge:agy_error', error: null });
+    this.broadcast({
+      type: 'bridge:status',
+      acpRunning: true,
+      agentInfo: this.agentInfo,
+      capabilities: this.agentCapabilities,
+    });
+  }
+
+  _rejectAll(err) {
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(err);
+    }
+    this.pending.clear();
+  }
+
+  _onStdout(chunk) {
+    this.buffer += chunk;
+    let idx;
+    while ((idx = this.buffer.indexOf('\n')) !== -1) {
+      const line = this.buffer.slice(0, idx).trim();
+      this.buffer = this.buffer.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        this._handleRpcMessage(msg);
+      } catch {
+        this.broadcast({ type: 'bridge:log', level: 'stdout', text: line });
+      }
+    }
+  }
+
+  _handleRpcMessage(msg) {
+    // Response to our request
+    if (msg.id !== undefined && !msg.method) {
+      const entry = this.pending.get(msg.id);
+      if (entry) {
+        clearTimeout(entry.timer);
+        this.pending.delete(msg.id);
+        if (msg.error) entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else entry.resolve(msg.result);
+      }
+      return;
+    }
+
+    // Server-initiated request (e.g. session/request_permission)
+    if (msg.id !== undefined && msg.method) {
+      if (msg.method === 'session/request_permission') {
+        const perm = {
+          rpcId: msg.id,
+          sessionId: msg.params?.sessionId || '',
+          toolCall: msg.params?.toolCall || {},
+          options: msg.params?.options || [],
+          createdAt: Date.now(),
+        };
+        this.pendingPermissions.set(String(msg.id), perm);
+        this.broadcast({ type: 'acp:permission_request', permission: perm });
+        return;
+      }
+      // Unsupported client capability request -> polite JSON-RPC error
+      this._sendRaw({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: { code: -32601, message: `Method not implemented by agy-pocket bridge: ${msg.method}` },
+      });
+      return;
+    }
+
+    // Notification (e.g. session/update)
+    if (msg.method === 'session/update') {
+      const sessionId = msg.params?.sessionId;
+      const update = msg.params?.update || msg.params;
+      if (sessionId && this.sessions.has(sessionId)) {
+        const s = this.sessions.get(sessionId);
+        s.updatedAt = Date.now();
+        s.events.push({ ts: Date.now(), update });
+        if (s.events.length > 1500) s.events.shift();
+      }
+      this.broadcast({ type: 'acp:update', sessionId, update });
+    } else if (msg.method) {
+      this.broadcast({ type: 'acp:notification', method: msg.method, params: msg.params });
+    }
+  }
+
+  _sendRaw(obj) {
+    if (!this.proc || !this.proc.stdin.writable) {
+      throw new Error('agy acp process is not running');
+    }
+    this.proc.stdin.write(JSON.stringify(obj) + '\n');
+  }
+
+  request(method, params = {}, timeoutMs = 120000) {
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`ACP request '${method}' timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this._sendRaw({ jsonrpc: '2.0', id, method, params });
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  async initialize() {
+    const res = await this.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+      },
+      clientInfo: { name: 'agy-pocket', version: '0.1.0' },
+    }, 15000);
+    this.initialized = true;
+    this.agentInfo = res?.agentInfo || { name: 'Antigravity', version: '2.0' };
+    this.agentCapabilities = res?.agentCapabilities || {};
+    return res;
+  }
+
+  async createSession({ cwd, title }) {
+    await this.ensureStarted();
+    const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : config.workspaceRoot;
+    const res = await this.request('session/new', {
+      cwd: resolvedCwd,
+      mcpServers: [],
+    }, 30000);
+    const sessionId = res?.sessionId || crypto.randomUUID();
+    const session = {
+      id: sessionId,
+      title: title || path.basename(resolvedCwd) || 'New session',
+      cwd: resolvedCwd,
+      mode: res?.modes?.currentModeId || 'auto',
+      availableModes: res?.modes?.availableModes || [],
+      model: res?.models?.currentModelId || '',
+      availableModels: res?.models?.availableModels || [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      events: [],
+    };
+    this.sessions.set(sessionId, session);
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return session;
+  }
+
+  async sendPrompt({ sessionId, text }) {
+    await this.ensureStarted();
+    let session = this.sessions.get(sessionId);
+    if (!session) {
+      session = await this.createSession({ cwd: config.workspaceRoot });
+      sessionId = session.id;
+    }
+    if (session.title === path.basename(session.cwd) || session.title === 'New session') {
+      session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
+    }
+    session.updatedAt = Date.now();
+    this.broadcast({ type: 'acp:prompt_started', sessionId, text });
+    const res = await this.request('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text }],
+    }, 600000);
+    this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
+    return res;
+  }
+
+  async cancelPrompt(sessionId) {
+    if (!this.proc) return;
+    this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
+  }
+
+  async setMode(sessionId, modeId) {
+    await this.ensureStarted();
+    const res = await this.request('session/set_mode', { sessionId, modeId }, 15000);
+    const s = this.sessions.get(sessionId);
+    if (s) s.mode = modeId;
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return res;
+  }
+
+  async setModel(sessionId, modelId) {
+    await this.ensureStarted();
+    const res = await this.request('session/set_model', { sessionId, modelId }, 15000);
+    const s = this.sessions.get(sessionId);
+    if (s) s.model = modelId;
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return res;
+  }
+
+  respondPermission(rpcId, optionId, cancelled = false) {
+    const key = String(rpcId);
+    const perm = this.pendingPermissions.get(key);
+    if (!perm) return false;
+    this.pendingPermissions.delete(key);
+    const outcome = cancelled
+      ? { outcome: 'cancelled' }
+      : { outcome: 'selected', optionId };
+    this._sendRaw({
+      jsonrpc: '2.0',
+      id: perm.rpcId,
+      result: { outcome },
+    });
+    this.broadcast({ type: 'acp:permission_resolved', rpcId: perm.rpcId, outcome });
+    return true;
+  }
+
+  listSessions() {
+    return Array.from(this.sessions.values())
+      .map(({ events, ...meta }) => ({ ...meta, eventCount: events.length }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+}
+
+const acp = new AcpManager(config.agyBin);
+
+// Auth helper
+function isAuthorized(req) {
+  if (!config.token) return true;
+  const auth = req.headers.authorization || '';
+  if (auth === `Bearer ${config.token}`) return true;
+  try {
+    const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (u.searchParams.get('token') === config.token) return true;
+  } catch {}
+  return false;
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
+};
+
+const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (u.pathname === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      name: 'agy-pocket-bridge',
+      version: '0.1.0',
+      host: os.hostname(),
+      platform: process.platform,
+      arch: process.arch,
+      agyBin: config.agyBin,
+      agyAvailable,
+      acpRunning: Boolean(acp.proc && acp.initialized),
+      workspaceRoot: config.workspaceRoot,
+      authRequired: Boolean(config.token),
+      sessionCount: acp.sessions.size,
+    }));
+    return;
+  }
+
+  if (u.pathname.startsWith('/api/')) {
+    if (!isAuthorized(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized: invalid or missing bridge token' }));
+      return;
+    }
+
+    if (u.pathname === '/api/sessions') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ sessions: acp.listSessions() }));
+      return;
+    }
+
+    if (u.pathname === '/api/workspaces') {
+      const root = u.searchParams.get('root') || config.workspaceRoot;
+      let dirs = [];
+      try {
+        dirs = fs.readdirSync(root, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+          .slice(0, 60)
+          .map((d) => ({ name: d.name, path: path.join(root, d.name) }));
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ root, dirs }));
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+    return;
+  }
+
+  // Static web UI from ../web/dist
+  if (fs.existsSync(WEB_DIST)) {
+    let rel = u.pathname === '/' ? '/index.html' : u.pathname;
+    const safePath = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+    let full = path.join(WEB_DIST, safePath);
+    if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      full = path.join(WEB_DIST, 'index.html');
+    }
+    const ext = path.extname(full);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    fs.createReadStream(full).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('agy-pocket bridge is running. Build web/ first or open the Android app.');
+});
+
+// WebSocket servers: /ws (ACP structured) and /ws/tui (Raw TUI PTY)
+const wssAcp = new WebSocketServer({ noServer: true });
+const wssTui = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (req, socket, head) => {
+  if (!isAuthorized(req)) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (u.pathname === '/ws') {
+    wssAcp.handleUpgrade(req, socket, head, (ws) => wssAcp.emit('connection', ws, req));
+  } else if (u.pathname === '/ws/tui') {
+    wssTui.handleUpgrade(req, socket, head, (ws) => wssTui.emit('connection', ws, req));
+  } else {
+    socket.destroy();
+  }
+});
+
+wssAcp.on('connection', (ws) => {
+  acp.clients.add(ws);
+  const currentAvailable = checkAgyAvailable(config.agyBin);
+  const initialAgyError =
+    acp.lastAgyError ||
+    (!currentAvailable
+      ? acp._classifyAgyError(`'${config.agyBin}' was not found on PATH (ENOENT)`)
+      : null);
+  ws.send(JSON.stringify({
+    type: 'bridge:hello',
+    host: os.hostname(),
+    platform: process.platform,
+    agyAvailable: currentAvailable,
+    agyError: initialAgyError,
+    acpRunning: Boolean(acp.proc && acp.initialized),
+    workspaceRoot: config.workspaceRoot,
+    sessions: acp.listSessions(),
+    pendingPermissions: Array.from(acp.pendingPermissions.values()),
+  }));
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString('utf8'));
+    } catch {
+      return;
+    }
+    const reqId = msg.reqId;
+    const reply = (payload) => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ reqId, ...payload }));
+    };
+
+    try {
+      switch (msg.type) {
+        case 'session:new': {
+          const session = await acp.createSession({ cwd: msg.cwd, title: msg.title });
+          reply({ type: 'session:created', session });
+          break;
+        }
+        case 'session:prompt': {
+          const res = await acp.sendPrompt({ sessionId: msg.sessionId, text: msg.text });
+          reply({ type: 'session:prompt_result', result: res });
+          break;
+        }
+        case 'session:cancel': {
+          await acp.cancelPrompt(msg.sessionId);
+          reply({ type: 'session:cancelled', sessionId: msg.sessionId });
+          break;
+        }
+        case 'session:set_mode': {
+          await acp.setMode(msg.sessionId, msg.modeId);
+          reply({ type: 'session:mode_updated', modeId: msg.modeId });
+          break;
+        }
+        case 'session:set_model': {
+          await acp.setModel(msg.sessionId, msg.modelId);
+          reply({ type: 'session:model_updated', modelId: msg.modelId });
+          break;
+        }
+        case 'permission:respond': {
+          const ok = acp.respondPermission(msg.rpcId, msg.optionId, Boolean(msg.cancelled));
+          reply({ type: 'permission:ack', ok });
+          break;
+        }
+        case 'session:history': {
+          const s = acp.sessions.get(msg.sessionId);
+          reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [] });
+          break;
+        }
+        case 'bridge:restart': {
+          reply({ type: 'bridge:restarting' });
+          acp.broadcast({ type: 'bridge:restarting' });
+          const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+          setTimeout(() => {
+            try { acp.proc?.kill('SIGTERM'); } catch {}
+            if (process.platform !== 'win32' && fs.existsSync(startScript)) {
+              const child = spawn('bash', [startScript, '--restart'], {
+                detached: true,
+                stdio: 'ignore',
+              });
+              child.unref();
+            } else {
+              const child = spawn(process.execPath, process.argv.slice(1), {
+                detached: true,
+                stdio: 'ignore',
+              });
+              child.unref();
+            }
+            process.exit(0);
+          }, 250);
+          break;
+        }
+        case 'setup:install_agy': {
+          if (process.platform === 'win32') {
+            reply({ type: 'bridge:error', message: 'Automated Termux glibc + agy setup is only for Android Termux.' });
+            break;
+          }
+          const script = path.join(__dirname, 'install-agy.sh');
+          if (!fs.existsSync(script)) {
+            reply({ type: 'bridge:error', message: 'install-agy.sh not found in bridge directory.' });
+            break;
+          }
+          acp.broadcast({ type: 'setup:started' });
+          const proc = spawn('bash', [script], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env },
+          });
+          const emitChunk = (chunk) => {
+            const text = chunk.toString('utf8');
+            if (text) acp.broadcast({ type: 'setup:log', text });
+          };
+          proc.stdout.on('data', emitChunk);
+          proc.stderr.on('data', emitChunk);
+          proc.on('close', (code) => {
+            const ok = code === 0;
+            const nowAvailable = checkAgyAvailable(config.agyBin);
+            if (ok && nowAvailable) {
+              acp.lastAgyError = null;
+              acp.broadcast({ type: 'bridge:agy_error', error: null });
+            } else {
+              const errObj = acp._classifyAgyError(`agy setup exited with code ${code}`);
+              acp.lastAgyError = errObj;
+              acp.broadcast({ type: 'bridge:agy_error', error: errObj });
+            }
+            acp.broadcast({ type: 'setup:done', ok, exitCode: code, agyAvailable: nowAvailable });
+          });
+          reply({ type: 'setup:accepted' });
+          break;
+        }
+        default:
+          reply({ type: 'bridge:error', message: `Unknown message type: ${msg.type}` });
+      }
+    } catch (err) {
+      reply({ type: 'bridge:error', message: err?.message || String(err) });
+    }
+  });
+
+  ws.on('close', () => {
+    acp.clients.delete(ws);
+  });
+});
+
+// Raw TUI PTY WebSocket
+wssTui.on('connection', (ws, req) => {
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
+  const cols = u.searchParams.get('cols') || '80';
+  const rows = u.searchParams.get('rows') || '28';
+
+  if (process.platform === 'win32') {
+    ws.send(JSON.stringify({
+      type: 'tui:output',
+      data: Buffer.from(
+        '\r\n\x1b[33m[agy-pocket]\x1b[0m Raw PTY TUI on Windows requires ConPTY (use Termux/Linux for native PTY, or use the Chat tab on Windows).\r\n'
+      ).toString('base64'),
+    }));
+    return;
+  }
+
+  const helperPath = path.join(__dirname, 'pty-helper.py');
+  const ptyProc = spawn('python3', [helperPath, config.agyBin], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      AGY_POCKET_CWD: cwd,
+      AGY_POCKET_COLS: String(cols),
+      AGY_POCKET_ROWS: String(rows),
+    },
+  });
+
+  let buf = '';
+  ptyProc.stdout.setEncoding('utf8');
+  ptyProc.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: `tui:${parsed.type}`, ...parsed }));
+        }
+      } catch {}
+    }
+  });
+
+  ptyProc.stderr.setEncoding('utf8');
+  ptyProc.stderr.on('data', (chunk) => {
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'tui:output', data: Buffer.from(chunk).toString('base64') }));
+    }
+  });
+
+  ws.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(raw.toString('utf8'));
+      if (ptyProc.stdin.writable) {
+        ptyProc.stdin.write(JSON.stringify(msg) + '\n');
+      }
+    } catch {}
+  });
+
+  ws.on('close', () => {
+    try { ptyProc.kill('SIGTERM'); } catch {}
+  });
+});
+
+server.listen(config.port, config.host, () => {
+  console.log(`[agy-pocket] bridge listening on http://${config.host}:${config.port}`);
+  console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
+  console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
+  if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);
+});

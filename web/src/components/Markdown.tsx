@@ -1,0 +1,146 @@
+import React, { useState } from 'react';
+import { CheckIcon, CopyIcon } from './Icons';
+
+interface MarkdownProps {
+  text: string;
+}
+
+function copyText(value: string) {
+  if (window.AndroidBridge?.copyToClipboard) {
+    window.AndroidBridge.copyToClipboard(value);
+    return;
+  }
+  navigator.clipboard?.writeText(value).catch(() => {});
+}
+
+const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = () => {
+    copyText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+  return (
+    <div className="md-code-block">
+      <div className="md-code-header">
+        <span className="md-code-lang">{lang || 'text'}</span>
+        <button type="button" className="btn-ghost btn-xs" onClick={handleCopy}>
+          {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre className="md-pre">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+};
+
+function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > last) {
+      nodes.push(line.slice(last, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`')) {
+      nodes.push(
+        <code key={`${keyPrefix}-c-${idx++}`} className="md-inline-code">
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('**')) {
+      nodes.push(<strong key={`${keyPrefix}-b-${idx++}`}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('*')) {
+      nodes.push(<em key={`${keyPrefix}-i-${idx++}`}>{token.slice(1, -1)}</em>);
+    } else if (match[2] && match[3]) {
+      nodes.push(
+        <a
+          key={`${keyPrefix}-a-${idx++}`}
+          href={match[3]}
+          target="_blank"
+          rel="noreferrer"
+          className="md-link"
+        >
+          {match[2]}
+        </a>
+      );
+    }
+    last = match.index + token.length;
+  }
+  if (last < line.length) {
+    nodes.push(line.slice(last));
+  }
+  return nodes;
+}
+
+export const Markdown: React.FC<MarkdownProps> = ({ text }) => {
+  const blocks: React.ReactNode[] = [];
+  const parts = text.split(/(```[\s\S]*?```)/g);
+
+  parts.forEach((part, pIdx) => {
+    if (part.startsWith('```') && part.endsWith('```')) {
+      const inner = part.slice(3, -3);
+      const nl = inner.indexOf('\n');
+      const lang = nl === -1 ? '' : inner.slice(0, nl).trim();
+      const code = nl === -1 ? inner : inner.slice(nl + 1).replace(/\n$/, '');
+      blocks.push(<CodeBlock key={`cb-${pIdx}`} lang={lang} code={code} />);
+      return;
+    }
+
+    const lines = part.split('\n');
+    let listItems: string[] = [];
+    const flushList = (key: string) => {
+      if (listItems.length === 0) return;
+      blocks.push(
+        <ul key={key} className="md-list">
+          {listItems.map((item, i) => (
+            <li key={i}>{renderInline(item, `${key}-${i}`)}</li>
+          ))}
+        </ul>
+      );
+      listItems = [];
+    };
+
+    lines.forEach((line, lIdx) => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        flushList(`ul-${pIdx}-${lIdx}`);
+        return;
+      }
+      if (/^[-*]\s+/.test(trimmed)) {
+        listItems.push(trimmed.replace(/^[-*]\s+/, ''));
+        return;
+      }
+      flushList(`ul-${pIdx}-${lIdx}`);
+
+      if (trimmed.startsWith('### ')) {
+        blocks.push(
+          <h4 key={`h4-${pIdx}-${lIdx}`} className="md-h4">
+            {renderInline(trimmed.slice(4), `h4-${pIdx}-${lIdx}`)}
+          </h4>
+        );
+      } else if (trimmed.startsWith('## ')) {
+        blocks.push(
+          <h3 key={`h3-${pIdx}-${lIdx}`} className="md-h3">
+            {renderInline(trimmed.slice(3), `h3-${pIdx}-${lIdx}`)}
+          </h3>
+        );
+      } else {
+        blocks.push(
+          <p key={`p-${pIdx}-${lIdx}`} className="md-p">
+            {renderInline(line, `p-${pIdx}-${lIdx}`)}
+          </p>
+        );
+      }
+    });
+    flushList(`ul-end-${pIdx}`);
+  });
+
+  return <div className="md-root">{blocks}</div>;
+};

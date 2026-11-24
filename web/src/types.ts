@@ -1,0 +1,94 @@
+export type TargetKind = 'phone' | 'pc';
+
+export interface BridgeTarget {
+  id: TargetKind;
+  label: string;
+  url: string;
+  token: string;
+  defaultWorkspace: string;
+}
+
+export type ConnectionState =
+  | 'disconnected'
+  | 'starting_termux'
+  | 'connecting'
+  | 'connected'
+  | 'error';
+
+export type ViewTab = 'chat' | 'tui';
+
+export interface SessionMeta {
+  id: string;
+  title: string;
+  cwd: string;
+  mode: string;
+  model: string;
+  availableModes?: Array<{ id: string; name?: string; description?: string }>;
+  availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StepItem {
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+}
+
+export interface ToolCallItem {
+  id: string;
+  title: string;
+  kind?: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  input?: string;
+  output?: string;
+  expanded?: boolean;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind?: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' | string;
+}
+
+export interface PermissionRequest {
+  rpcId: number | string;
+  sessionId: string;
+  toolCall: {
+    toolCallId?: string;
+    title?: string;
+    kind?: string;
+    rawInput?: unknown;
+  };
+  options: PermissionOption[];
+  createdAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  thinking?: string;
+  toolCalls?: ToolCallItem[];
+  timestamp: number;
+  streaming?: boolean;
+  error?: string;
+}
+
+export interface SlashCommand {
+  name: string;
+  description: string;
+  hint?: string;
+}
+
+declare global {
+  interface Window {
+    AndroidBridge?: {
+      startTermuxBridge: () => boolean;
+      restartTermuxBridge?: () => boolean;
+      openTermux: () => boolean;
+      copyToClipboard: (text: string) => void;
+      getPlatformInfo: () => string;
+    };
+  }
+}
