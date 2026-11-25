@@ -27,6 +27,14 @@ export interface SessionUsage {
   durationMs?: number | null;
 }
 
+export interface WindowUsageLimits {
+  pct5h: number;
+  pct7d: number;
+  tokens5h?: number;
+  tokens7d?: number;
+  exact?: boolean;
+}
+
 export interface SessionMeta {
   id: string;
   backend?: AgentBackend;

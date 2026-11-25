@@ -26,6 +26,7 @@ import {
   SyncConfig,
   TargetKind,
   ViewTab,
+  WindowUsageLimits,
 } from './types';
 
 const STORAGE_TARGETS = 'agy-pocket.targets.v1';
@@ -141,6 +142,12 @@ export const App: React.FC = () => {
     agy: null,
     claude: null,
   });
+  const [limitsByBackend, setLimitsByBackend] = useState<
+    Record<AgentBackend, WindowUsageLimits | null>
+  >({
+    agy: null,
+    claude: null,
+  });
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
@@ -172,9 +179,19 @@ export const App: React.FC = () => {
     window.setTimeout(() => setToast((cur) => (cur === text ? '' : cur)), 4000);
   }, []);
 
-  const applyAcpUpdate = useCallback((update: any) => {
+  const applyAcpUpdate = useCallback((update: any, backendHint?: AgentBackend) => {
     if (!update || typeof update !== 'object') return;
     const kind = update.sessionUpdate || update.type;
+
+    if (kind === 'user_message') {
+      const text = update.content?.text ?? update.text ?? '';
+      if (!text) return;
+      setMessages((prev) => [
+        ...prev.map((m, i) => (i === prev.length - 1 ? { ...m, streaming: false } : m)),
+        { id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: 'user', text, timestamp: Date.now() },
+      ]);
+      return;
+    }
 
     if (kind === 'agent_message_chunk') {
       const chunk = update.content?.text ?? update.text ?? '';
@@ -186,7 +203,14 @@ export const App: React.FC = () => {
         }
         return [
           ...prev,
-          { id: `a-${Date.now()}`, role: 'assistant', text: chunk, timestamp: Date.now(), streaming: true },
+          {
+            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            backend: backendHint,
+            text: chunk,
+            timestamp: Date.now(),
+            streaming: true,
+          },
         ];
       });
       return;
@@ -206,8 +230,9 @@ export const App: React.FC = () => {
         return [
           ...prev,
           {
-            id: `a-${Date.now()}`,
+            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             role: 'assistant',
+            backend: backendHint,
             text: '',
             thinking: chunk,
             timestamp: Date.now(),
@@ -277,17 +302,58 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const loadSessionHistory = useCallback(
+    async (sessionId: string, backendHint?: AgentBackend) => {
+      if (!sessionId || demo) return;
+      try {
+        const res = await clientRef.current?.send('session:history', { sessionId });
+        const events = Array.isArray(res?.events) ? res.events : [];
+        if (events.length === 0) return;
+        setMessages([]);
+        setSteps([]);
+        for (const ev of events) {
+          if (ev?.update) applyAcpUpdate(ev.update, backendHint);
+        }
+        setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
+      } catch {}
+    },
+    [applyAcpUpdate, demo]
+  );
+
   const handleBridgeEvent = useCallback(
     (msg: Record<string, unknown>) => {
       switch (msg.type) {
         case 'bridge:hello': {
           const list = (msg.sessions as SessionMeta[]) || [];
           setSessions(list);
-          if (list.length > 0) setActiveSessionId((cur) => cur || list[0].id);
+          if (list.length > 0) {
+            setActiveSessionId((cur) => {
+              const targetId = cur || list[0].id;
+              const match = list.find((s) => s.id === targetId);
+              // Replay session history when connecting into an existing session with no local messages yet
+              setMessages((prev) => {
+                if (prev.length === 0 && targetId) {
+                  void loadSessionHistory(targetId, match?.backend);
+                }
+                return prev;
+              });
+              return targetId;
+            });
+          }
           const perms = (msg.pendingPermissions as PermissionRequest[]) || [];
           if (perms.length > 0) setPendingPermission(perms[0]);
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
+          const limits = msg.usageLimits as
+            | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
+            | null
+            | undefined;
+          if (limits) {
+            setLimitsByBackend({
+              agy: limits.agy ?? null,
+              claude: limits.claude ?? null,
+            });
+          }
           break;
         }
         case 'bridge:agy_error': {
@@ -302,6 +368,19 @@ export const App: React.FC = () => {
           const sid = String(msg.sessionId || '');
           const b: AgentBackend = sid.startsWith('claude-') ? 'claude' : 'agy';
           setUsageByBackend((prev) => ({ ...prev, [b]: (msg.usage as SessionUsage) || null }));
+          break;
+        }
+        case 'usage:limits': {
+          const limits = msg.limits as
+            | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
+            | null
+            | undefined;
+          if (limits) {
+            setLimitsByBackend({
+              agy: limits.agy ?? null,
+              claude: limits.claude ?? null,
+            });
+          }
           break;
         }
         case 'setup:started': {
@@ -319,15 +398,59 @@ export const App: React.FC = () => {
         }
         case 'setup:done': {
           setSetupRunning(false);
-          showToast(msg.ok ? 'agy setup finished' : `agy setup failed (code ${msg.exitCode})`);
+          showToast(msg.ok ? 'Setup finished' : `Setup failed (code ${msg.exitCode})`);
           break;
         }
         case 'sessions:list': {
           setSessions((msg.sessions as SessionMeta[]) || []);
           break;
         }
+        case 'acp:prompt_started': {
+          const text = String(msg.text || '').trim();
+          const sid = String(msg.sessionId || '');
+          const backendHint: AgentBackend | undefined = sid.startsWith('claude-') ? 'claude' : undefined;
+          setIsStreaming(true);
+          if (text) {
+            setMessages((prev) => {
+              // Avoid duplicating a prompt just sent from this mobile client
+              const recentUser = [...prev]
+                .reverse()
+                .find((m) => m.role === 'user');
+              if (
+                recentUser &&
+                recentUser.text.trim() === text &&
+                Date.now() - recentUser.timestamp < 10_000
+              ) {
+                return prev;
+              }
+              const finalized = prev.map((m, i) =>
+                i === prev.length - 1 && m.streaming ? { ...m, streaming: false } : m
+              );
+              return [
+                ...finalized,
+                {
+                  id: `u-remote-${Date.now()}`,
+                  role: 'user',
+                  text,
+                  timestamp: Date.now(),
+                },
+                {
+                  id: `a-remote-${Date.now() + 1}`,
+                  role: 'assistant',
+                  backend: backendHint,
+                  text: '',
+                  timestamp: Date.now(),
+                  streaming: true,
+                },
+              ];
+            });
+          }
+          break;
+        }
         case 'acp:update': {
-          applyAcpUpdate(msg.update);
+          const sid = String(msg.sessionId || '');
+          const backendHint: AgentBackend | undefined = sid.startsWith('claude-') ? 'claude' : undefined;
+          applyAcpUpdate(msg.update, backendHint);
           break;
         }
         case 'acp:prompt_finished': {
@@ -352,7 +475,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [applyAcpUpdate, showToast]
+    [applyAcpUpdate, loadSessionHistory, showToast]
   );
 
   // Connect whenever target changes (skip in demo hash mode)
@@ -888,7 +1011,16 @@ export const App: React.FC = () => {
         onToggleTheme={setThemeMode}
         onSelectTarget={handleSelectTarget}
         onSelectBackend={handleSelectBackend}
-        onSelectSession={setActiveSessionId}
+        onSelectSession={(id) => {
+          setActiveSessionId(id);
+          const match = sessions.find((s) => s.id === id);
+          if (match?.backend && match.backend !== activeBackend) {
+            setActiveBackend(match.backend);
+          }
+          setMessages([]);
+          setSteps([]);
+          void loadSessionHistory(id, match?.backend);
+        }}
         onNewSession={handleNewSession}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartTermux={handleStartTermux}
@@ -1018,6 +1150,10 @@ export const App: React.FC = () => {
                   ? activeSession.usage || usageByBackend[activeBackend]
                   : usageByBackend[activeBackend]
               }
+              usageLimits={limitsByBackend[activeBackend]}
+              onRefreshUsage={() => {
+                clientRef.current?.send('usage:refresh').catch(() => {});
+              }}
               prefill={prefill}
               onSend={handleSendPrompt}
               onRunCommand={handleExecuteCommand}

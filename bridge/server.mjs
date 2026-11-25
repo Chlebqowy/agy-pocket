@@ -124,6 +124,248 @@ function mapClaudePermissionMode(mode) {
   return 'default';
 }
 
+// ---------------------------------------------------------------------------
+// Rolling 5h / 7d usage scanner (ported from Orbit Deck agytui/src/usage.rs)
+// ---------------------------------------------------------------------------
+const AGY_CAP_5H = 25_000_000;
+const AGY_CAP_7D = 200_000_000;
+const CLAUDE_CAP_5H = 19_200_000;
+const CLAUDE_CAP_7D = 150_000_000;
+
+let claudeOauthUsageCache = null; // { fetchedAt, pct5h, pct7d }
+
+function readClaudeOauthToken() {
+  try {
+    const p = path.join(os.homedir(), '.claude', '.credentials.json');
+    if (!fs.existsSync(p)) return null;
+    const v = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const tok = String(v?.claudeAiOauth?.accessToken || '').trim();
+    return tok || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseClaudeOauthUsage(body) {
+  try {
+    const v = typeof body === 'string' ? JSON.parse(body) : body;
+    const clamp01 = (n) => Math.max(0, Math.min(1, n));
+    let p5 =
+      typeof v?.five_hour?.utilization === 'number'
+        ? clamp01(v.five_hour.utilization / 100)
+        : null;
+    let p7 =
+      typeof v?.seven_day?.utilization === 'number'
+        ? clamp01(v.seven_day.utilization / 100)
+        : null;
+
+    if ((p5 === null || p7 === null) && Array.isArray(v?.limits)) {
+      for (const item of v.limits) {
+        const kind = String(item?.kind || '');
+        if (typeof item?.percent === 'number') {
+          const norm = clamp01(item.percent / 100);
+          if (kind === 'session' && p5 === null) p5 = norm;
+          else if ((kind === 'weekly_all' || kind === 'weekly') && p7 === null) p7 = norm;
+        }
+      }
+    }
+
+    if (p5 === null && p7 === null) return null;
+    return { pct5h: p5 ?? 0, pct7d: p7 ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchClaudeOauthUsage(force = false) {
+  const now = Date.now();
+  if (!force && claudeOauthUsageCache && now - claudeOauthUsageCache.fetchedAt < 60_000) {
+    return { pct5h: claudeOauthUsageCache.pct5h, pct7d: claudeOauthUsageCache.pct7d };
+  }
+  const token = readClaudeOauthToken();
+  if (!token) return null;
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const resp = await fetch('https://api.anthropic.com/api/oauth/usage', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'User-Agent': 'claude-code/2.1.0',
+      },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const text = await resp.text();
+      const parsed = parseClaudeOauthUsage(text);
+      if (parsed) {
+        claudeOauthUsageCache = { fetchedAt: Date.now(), ...parsed };
+        return parsed;
+      }
+    }
+  } catch {}
+
+  if (claudeOauthUsageCache && now - claudeOauthUsageCache.fetchedAt < 600_000) {
+    return { pct5h: claudeOauthUsageCache.pct5h, pct7d: claudeOauthUsageCache.pct7d };
+  }
+  return null;
+}
+
+function collectRecentJsonl(dir, out, maxAgeMs) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const entry of entries) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectRecentJsonl(p, out, maxAgeMs);
+    } else if (entry.name.endsWith('.jsonl')) {
+      try {
+        const st = fs.statSync(p);
+        if (now - st.mtimeMs <= maxAgeMs) out.push(p);
+      } catch {}
+    }
+  }
+}
+
+function scanClaudeTranscripts(cutoff5h, cutoff7d) {
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  if (!fs.existsSync(root)) return { tokens5h: 0, tokens7d: 0 };
+  const files = [];
+  collectRecentJsonl(root, files, 7 * 86400 * 1000);
+  const seenIds = new Set();
+  let sum5h = 0;
+  let sum7d = 0;
+
+  for (const file of files) {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const line of raw.split('\n')) {
+      if (!line.includes('"usage"')) continue;
+      let v;
+      try {
+        v = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const ts = v?.timestamp ? Date.parse(v.timestamp) : NaN;
+      if (!Number.isFinite(ts) || ts < cutoff7d) continue;
+      const mid = v?.message?.id;
+      if (typeof mid === 'string') {
+        if (seenIds.has(mid)) continue;
+        seenIds.add(mid);
+      }
+      const u = v?.message?.usage;
+      if (!u || typeof u !== 'object') continue;
+      const inp = Number(u.input_tokens || 0);
+      const out = Number(u.output_tokens || 0);
+      const cacheCreate = Number(u.cache_creation_input_tokens || 0);
+      const cacheRead = Math.floor(Number(u.cache_read_input_tokens || 0) / 10);
+      const weighted = inp + out + cacheCreate + cacheRead;
+      sum7d += weighted;
+      if (ts >= cutoff5h) sum5h += weighted;
+    }
+  }
+  return { tokens5h: sum5h, tokens7d: sum7d };
+}
+
+function findNumberDeep(obj, key) {
+  if (!obj || typeof obj !== 'object') return 0;
+  if (typeof obj[key] === 'number') return obj[key];
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      const n = findNumberDeep(val, key);
+      if (n > 0) return n;
+    }
+  }
+  return 0;
+}
+
+function scanAgyTranscripts(cutoff5h, cutoff7d) {
+  const root = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return { tokens5h: 0, tokens7d: 0 };
+  }
+  const now = Date.now();
+  const maxAgeMs = 7 * 86400 * 1000;
+  let sum5h = 0;
+  let sum7d = 0;
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const p = path.join(root, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      const st = fs.statSync(p);
+      if (!st.isFile() || now - st.mtimeMs > maxAgeMs) continue;
+      const raw = fs.readFileSync(p, 'utf8');
+      for (const line of raw.split('\n')) {
+        if (!line.includes('PLANNER_RESPONSE') && !line.includes('output_tokens')) continue;
+        let v;
+        try {
+          v = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const tsStr = v?.created_at || v?.timestamp;
+        const ts = tsStr ? Date.parse(tsStr) : NaN;
+        if (!Number.isFinite(ts) || ts < cutoff7d) continue;
+        const inp = findNumberDeep(v, 'input_tokens');
+        const out = findNumberDeep(v, 'output_tokens');
+        const cacheRead = Math.floor(findNumberDeep(v, 'cache_read_tokens') / 10);
+        const weighted = inp + out + cacheRead;
+        sum7d += weighted;
+        if (ts >= cutoff5h) sum5h += weighted;
+      }
+    } catch {}
+  }
+  return { tokens5h: sum5h, tokens7d: sum7d };
+}
+
+let lastLimitsSnapshot = null;
+async function scanUsageLimits(force = false) {
+  const now = Date.now();
+  const cutoff5h = now - 5 * 3600 * 1000;
+  const cutoff7d = now - 7 * 86400 * 1000;
+  const clamp01 = (n) => Math.max(0, Math.min(1, n));
+
+  const agyTok = scanAgyTranscripts(cutoff5h, cutoff7d);
+  const claudeExact = await fetchClaudeOauthUsage(force);
+  const claudeTok = claudeExact ? { tokens5h: 0, tokens7d: 0 } : scanClaudeTranscripts(cutoff5h, cutoff7d);
+
+  const snapshot = {
+    agy: {
+      pct5h: clamp01(agyTok.tokens5h / AGY_CAP_5H),
+      pct7d: clamp01(agyTok.tokens7d / AGY_CAP_7D),
+      tokens5h: agyTok.tokens5h,
+      tokens7d: agyTok.tokens7d,
+      exact: false,
+    },
+    claude: {
+      pct5h: claudeExact ? claudeExact.pct5h : clamp01(claudeTok.tokens5h / CLAUDE_CAP_5H),
+      pct7d: claudeExact ? claudeExact.pct7d : clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
+      tokens5h: claudeTok.tokens5h,
+      tokens7d: claudeTok.tokens7d,
+      exact: Boolean(claudeExact),
+    },
+    updatedAt: now,
+  };
+  lastLimitsSnapshot = snapshot;
+  return snapshot;
+}
+
 // Run a shell command or agy CLI subcommand and capture stdout/stderr
 function runCapturedCommand({ kind = 'shell', command = '', args = [], cwd = config.workspaceRoot, timeoutMs = 60000 }) {
   return new Promise((resolve) => {
@@ -975,6 +1217,9 @@ class AcpManager {
           session.usage = usage;
           this._saveSessionsNow();
           this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+          scanUsageLimits(true)
+            .then((limits) => this.broadcast({ type: 'usage:limits', limits }))
+            .catch(() => {});
 
           const isErr = Boolean(ev.is_error);
           this.broadcast({
@@ -1123,6 +1368,9 @@ class AcpManager {
     }, 600000);
     this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
+    scanUsageLimits(false)
+      .then((limits) => this.broadcast({ type: 'usage:limits', limits }))
+      .catch(() => {});
     return res;
   }
 
@@ -1407,7 +1655,13 @@ wssAcp.on('connection', (ws) => {
     workspaceRoot: config.workspaceRoot,
     sessions: acp.listSessions(),
     pendingPermissions: Array.from(acp.pendingPermissions.values()),
+    usageLimits: lastLimitsSnapshot,
   }));
+  scanUsageLimits(false)
+    .then((limits) => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'usage:limits', limits }));
+    })
+    .catch(() => {});
 
   ws.on('message', async (raw) => {
     let msg;
@@ -1468,6 +1722,12 @@ wssAcp.on('connection', (ws) => {
         case 'session:history': {
           const s = acp.sessions.get(msg.sessionId);
           reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [] });
+          break;
+        }
+        case 'usage:refresh': {
+          const limits = await scanUsageLimits(true);
+          acp.broadcast({ type: 'usage:limits', limits });
+          reply({ type: 'usage:limits', limits });
           break;
         }
         case 'bridge:restart': {
@@ -1722,4 +1982,12 @@ server.listen(config.port, config.host, () => {
   console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
   console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
   if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);
+  scanUsageLimits(false).catch(() => {});
+  setInterval(() => {
+    if (acp.clients.size > 0) {
+      scanUsageLimits(false)
+        .then((limits) => acp.broadcast({ type: 'usage:limits', limits }))
+        .catch(() => {});
+    }
+  }, 60_000).unref();
 });

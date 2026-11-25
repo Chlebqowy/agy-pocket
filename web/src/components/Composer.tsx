@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AgentBackend, SessionUsage, SlashCommand } from '../types';
+import { AgentBackend, SessionUsage, SlashCommand, WindowUsageLimits } from '../types';
 import { BoltIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
 
 interface ModelOption {
@@ -17,6 +17,8 @@ interface ComposerProps {
   model: string;
   availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
   usage?: SessionUsage | null;
+  usageLimits?: WindowUsageLimits | null;
+  onRefreshUsage?: () => void;
   prefill?: { text: string; nonce: number } | null;
   onSend: (text: string) => void;
   onRunCommand: (cmd: string) => void;
@@ -97,6 +99,8 @@ export const Composer: React.FC<ComposerProps> = ({
   model,
   availableModels,
   usage,
+  usageLimits,
+  onRefreshUsage,
   prefill,
   onSend,
   onRunCommand,
@@ -177,20 +181,25 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const usageSummary = useMemo(() => {
-    if (!usage) return null;
     const parts: string[] = [];
-    if (usage.inputTokens || usage.outputTokens) {
-      parts.push(`${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out`);
+    if (usageLimits) {
+      const p5 = Math.round((usageLimits.pct5h || 0) * 100);
+      const p7 = Math.round((usageLimits.pct7d || 0) * 100);
+      parts.push(`5h ${p5}% · 7d ${p7}%`);
     }
-    if (usage.contextWindow && usage.inputTokens) {
+    if (usage?.contextWindow && usage.inputTokens) {
       const pct = Math.min(100, Math.round((usage.inputTokens / usage.contextWindow) * 100));
       parts.push(`ctx ${pct}%`);
-    }
-    if (typeof usage.costUsd === 'number') {
-      parts.push(`$${usage.costUsd.toFixed(3)}`);
+    } else if (!usageLimits && usage) {
+      if (usage.inputTokens || usage.outputTokens) {
+        parts.push(`${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out`);
+      }
+      if (typeof usage.costUsd === 'number') {
+        parts.push(`$${usage.costUsd.toFixed(3)}`);
+      }
     }
     return parts.length > 0 ? parts.join(' · ') : null;
-  }, [usage]);
+  }, [usage, usageLimits]);
 
   return (
     <div className="composer-wrap">
@@ -295,9 +304,18 @@ export const Composer: React.FC<ComposerProps> = ({
             <SlashIcon size={13} />
           </button>
           {usageSummary && (
-            <span className="tabular-meta usage-meta" title="Session token usage and cost">
-              {usageSummary}
-            </span>
+            <button
+              type="button"
+              className="meta-pill usage-meta"
+              onClick={() => onRefreshUsage?.()}
+              title={
+                usageLimits?.exact
+                  ? 'Live OAuth 5h / 7d usage (tap to refresh)'
+                  : 'Rolling 5h / 7d usage estimate (tap to refresh)'
+              }
+            >
+              <span className="tabular-meta">{usageSummary}</span>
+            </button>
           )}
         </div>
 
