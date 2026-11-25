@@ -2258,13 +2258,24 @@ function checkAuthStatus() {
       return false;
     }
   };
+  let claudeAuthed = Boolean(process.env.ANTHROPIC_API_KEY) || hasFile('.claude', '.credentials.json');
+  if (!claudeAuthed) {
+    try {
+      const r = spawnSync(config.claudeBin, ['auth', 'status'], {
+        timeout: 4000,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+      });
+      if (r.status === 0 && r.stdout) {
+        const parsed = JSON.parse(r.stdout);
+        claudeAuthed = Boolean(parsed?.loggedIn);
+      }
+    } catch {}
+  }
   return {
     agy: Boolean(process.env.GEMINI_API_KEY) || hasFile('.gemini', 'antigravity-cli'),
-    claude:
-      Boolean(process.env.ANTHROPIC_API_KEY) ||
-      hasFile('.claude', '.credentials.json') ||
-      hasFile('.claude.json') ||
-      hasFile('.claude', 'settings.json'),
+    claude: claudeAuthed,
     codex: Boolean(process.env.OPENAI_API_KEY) || hasFile('.codex', 'auth.json'),
     local: true,
   };
@@ -2881,28 +2892,22 @@ wssAcp.on('connection', (ws) => {
           const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
           const prev = activeAuthProcs.get(b);
           if (prev) {
-            try { prev.kill('SIGTERM'); } catch {}
+            try { prev.kill(); } catch {}
             activeAuthProcs.delete(b);
           }
           const cmdSpec =
             b === 'claude'
-              ? [config.claudeBin, ['setup-token']]
+              ? [config.claudeBin, ['auth', 'login']]
               : b === 'codex'
                 ? [config.codexBin, ['login']]
                 : [config.agyBin, ['acp', '--login']];
 
           acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
-          const proc = spawn(cmdSpec[0], cmdSpec[1], {
-            cwd: config.workspaceRoot,
-            stdio: ['pipe', 'pipe', 'pipe'],
-            env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
-            shell: process.platform === 'win32',
-          });
-          activeAuthProcs.set(b, proc);
           const seenUrls = new Set();
-          const handleChunk = (chunk) => {
-            const rawText = chunk.toString('utf8');
-            const clean = rawText.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+          const emitCleanText = (rawText) => {
+            const clean = rawText
+              .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+              .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
             if (clean) acp.broadcast({ type: 'auth:log', backend: b, text: clean });
             const matches = clean.match(/https?:\/\/[^\s"'<>)\]]+/g) || [];
             for (const u of matches) {
@@ -2913,25 +2918,101 @@ wssAcp.on('connection', (ws) => {
               }
             }
           };
-          proc.stdout.on('data', handleChunk);
-          proc.stderr.on('data', handleChunk);
-          proc.on('error', (err) => {
-            activeAuthProcs.delete(b);
-            acp.broadcast({ type: 'auth:log', backend: b, text: `\nFailed to start auth: ${err.message}\n` });
-            acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus: checkAuthStatus() });
-          });
-          proc.on('close', (code) => {
-            activeAuthProcs.delete(b);
-            acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
-          });
+
+          const helperPath = path.join(__dirname, 'pty-helper.py');
+          const usePty = process.platform !== 'win32' && fs.existsSync(helperPath);
+
+          if (usePty) {
+            const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
+              cwd: config.workspaceRoot,
+              stdio: ['pipe', 'pipe', 'pipe'],
+              env: {
+                ...process.env,
+                DISABLE_AUTOUPDATER: '1',
+                BROWSER: 'echo',
+                AGY_POCKET_CWD: config.workspaceRoot,
+                AGY_POCKET_COLS: '400',
+                AGY_POCKET_ROWS: '28',
+              },
+            });
+            activeAuthProcs.set(b, {
+              kill: () => { try { proc.kill('SIGTERM'); } catch {} },
+              sendInput: (txt) => {
+                if (proc.stdin && proc.stdin.writable) {
+                  proc.stdin.write(JSON.stringify({ type: 'input', data: `${txt}\r` }) + '\n');
+                  return true;
+                }
+                return false;
+              },
+            });
+            let buf = '';
+            let finished = false;
+            const finish = (code) => {
+              if (finished) return;
+              finished = true;
+              activeAuthProcs.delete(b);
+              acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
+            };
+            proc.stdout.setEncoding('utf8');
+            proc.stdout.on('data', (chunk) => {
+              buf += chunk;
+              let idx;
+              while ((idx = buf.indexOf('\n')) !== -1) {
+                const line = buf.slice(0, idx).trim();
+                buf = buf.slice(idx + 1);
+                if (!line) continue;
+                try {
+                  const parsed = JSON.parse(line);
+                  if (parsed.type === 'output' && parsed.data) {
+                    emitCleanText(Buffer.from(parsed.data, 'base64').toString('utf8'));
+                  } else if (parsed.type === 'exit') {
+                    finish(Number(parsed.code ?? 0));
+                  }
+                } catch {}
+              }
+            });
+            proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
+            proc.on('error', (err) => {
+              emitCleanText(`\nFailed to start auth PTY: ${err.message}\n`);
+              finish(1);
+            });
+            proc.on('close', (code) => finish(Number(code ?? 0)));
+          } else {
+            const proc = spawn(cmdSpec[0], cmdSpec[1], {
+              cwd: config.workspaceRoot,
+              stdio: ['pipe', 'pipe', 'pipe'],
+              env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
+              shell: process.platform === 'win32',
+            });
+            activeAuthProcs.set(b, {
+              kill: () => { try { proc.kill('SIGTERM'); } catch {} },
+              sendInput: (txt) => {
+                if (proc.stdin && proc.stdin.writable) {
+                  proc.stdin.write(`${txt}\n`);
+                  return true;
+                }
+                return false;
+              },
+            });
+            proc.stdout.on('data', (c) => emitCleanText(c.toString('utf8')));
+            proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
+            proc.on('error', (err) => {
+              activeAuthProcs.delete(b);
+              emitCleanText(`\nFailed to start auth: ${err.message}\n`);
+              acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus: checkAuthStatus() });
+            });
+            proc.on('close', (code) => {
+              activeAuthProcs.delete(b);
+              acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
+            });
+          }
           reply({ type: 'auth:accepted', backend: b });
           break;
         }
         case 'auth:input': {
           const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
-          const proc = activeAuthProcs.get(b);
-          if (proc && proc.stdin && proc.stdin.writable) {
-            proc.stdin.write(String(msg.text ?? '') + '\n');
+          const entry = activeAuthProcs.get(b);
+          if (entry && entry.sendInput(String(msg.text ?? ''))) {
             reply({ type: 'auth:input_ack', ok: true });
           } else {
             reply({ type: 'bridge:error', message: `No active ${b} auth session awaiting input` });
@@ -2940,9 +3021,9 @@ wssAcp.on('connection', (ws) => {
         }
         case 'auth:cancel': {
           const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
-          const proc = activeAuthProcs.get(b);
-          if (proc) {
-            try { proc.kill('SIGTERM'); } catch {}
+          const entry = activeAuthProcs.get(b);
+          if (entry) {
+            try { entry.kill(); } catch {}
             activeAuthProcs.delete(b);
           }
           reply({ type: 'auth:cancelled', backend: b });

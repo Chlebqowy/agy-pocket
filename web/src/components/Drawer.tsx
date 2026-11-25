@@ -312,82 +312,96 @@ export const Drawer: React.FC<DrawerProps> = ({
             </ul>
           )}
 
-          {(cloudEnabled || cloudConversations.length > 0) && (
-            <div className="drawer-cloud">
-              <div className="section-row">
-                <span className="section-label">
-                  <GlobeIcon size={12} /> Cloud ({cloudConversations.length})
-                </span>
-                <span className="cloud-actions-inline">
-                  {onSaveCloudConversation && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-xs"
-                      disabled={connectionState !== 'connected' || cloudBusy}
-                      onClick={() => onSaveCloudConversation()}
-                      title="Save current conversation to global cloud"
-                    >
-                      Save
-                    </button>
-                  )}
-                  {onSyncCloud && (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-xs"
-                      disabled={connectionState !== 'connected' || cloudBusy}
-                      onClick={() => onSyncCloud()}
-                      title="Sync cloud conversations"
-                    >
-                      <RefreshIcon size={11} />
-                      <span>{cloudBusy ? '…' : 'Sync'}</span>
-                    </button>
-                  )}
-                </span>
-              </div>
-              {cloudConversations.length === 0 ? (
-                <p className="drawer-empty">No cloud conversations synced yet.</p>
-              ) : (
-                <ul className="session-list" role="listbox" aria-label="Cloud conversations">
-                  {cloudConversations.slice(0, 15).map((c) => (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        className="session-row"
-                        onClick={() => {
-                          onOpenCloudConversation?.(c.id);
-                          onClose();
-                        }}
-                      >
-                        <span
-                          className="session-avatar"
-                          style={{ '--hue': sessionHue(c.id) } as React.CSSProperties}
-                          aria-hidden="true"
-                        >
-                          {sessionInitials(c.title)}
-                        </span>
-                        <span className="session-text">
-                          <span className="session-title" title={c.title}>
-                            {c.title}
-                          </span>
-                          <span className="session-path">
-                            <span>
-                              {c.sourceHost || 'cloud'} · {c.messageCount} msgs
-                            </span>
-                          </span>
-                        </span>
-                        <span className="session-side">
-                          <span className={`session-agent tag-${c.backend}`}>
-                            {AGENTS[c.backend]?.short || c.backend}
-                          </span>
-                          <span className="tabular-meta">{relativeTime(c.updatedAt)}</span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+          <div className="drawer-cloud">
+            <div className="section-row">
+              <span className="section-label">
+                <GlobeIcon size={12} /> Cloud ({cloudConversations.length})
+              </span>
+              <span className="cloud-actions-inline">
+                {onSaveCloudConversation && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    disabled={connectionState !== 'connected' || cloudBusy}
+                    onClick={() => onSaveCloudConversation()}
+                    title="Save current conversation to global cloud"
+                  >
+                    Save
+                  </button>
+                )}
+                {cloudEnabled && onSyncCloud ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={connectionState !== 'connected' || cloudBusy}
+                    onClick={() => onSyncCloud()}
+                    title="Sync cloud conversations"
+                  >
+                    <RefreshIcon size={11} />
+                    <span>{cloudBusy ? '…' : 'Sync'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => {
+                      onOpenSettings();
+                      onClose();
+                    }}
+                    title="Configure private Git repo for global cloud sync"
+                  >
+                    Set up
+                  </button>
+                )}
+              </span>
             </div>
-          )}
+            {cloudConversations.length === 0 ? (
+              <p className="drawer-empty">
+                {cloudEnabled
+                  ? 'Tap Save to upload this chat, or Sync to pull.'
+                  : 'Tap Set up to link a private Git repo, or Save locally.'}
+              </p>
+            ) : (
+              <ul className="session-list" role="listbox" aria-label="Cloud conversations">
+                {cloudConversations.slice(0, 15).map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className="session-row"
+                      onClick={() => {
+                        onOpenCloudConversation?.(c.id);
+                        onClose();
+                      }}
+                    >
+                      <span
+                        className="session-avatar"
+                        style={{ '--hue': sessionHue(c.id) } as React.CSSProperties}
+                        aria-hidden="true"
+                      >
+                        {sessionInitials(c.title)}
+                      </span>
+                      <span className="session-text">
+                        <span className="session-title" title={c.title}>
+                          {c.title}
+                        </span>
+                        <span className="session-path">
+                          <span>
+                            {c.sourceHost || 'cloud'} · {c.messageCount} msgs
+                          </span>
+                        </span>
+                      </span>
+                      <span className="session-side">
+                        <span className={`session-agent tag-${c.backend}`}>
+                          {AGENTS[c.backend]?.short || c.backend}
+                        </span>
+                        <span className="tabular-meta">{relativeTime(c.updatedAt)}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
         <div className="drawer-foot">
