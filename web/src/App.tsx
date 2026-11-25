@@ -130,6 +130,16 @@ export const App: React.FC = () => {
   const [errorText, setErrorText] = useState<string | undefined>(demo?.errorText);
   const [agyError, setAgyError] = useState<AgyCliError | null>(null);
   const [claudeError, setClaudeError] = useState<AgyCliError | null>(null);
+  const [agentAvailable, setAgentAvailable] = useState<Record<AgentBackend, boolean>>({
+    agy: true,
+    claude: true,
+  });
+  const [modelsByBackend, setModelsByBackend] = useState<
+    Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>
+  >({
+    agy: [],
+    claude: [],
+  });
   const [setupRunning, setSetupRunning] = useState(false);
   const [setupLogs, setSetupLogs] = useState('');
   const [modePref, setModePref] = useState<string>('auto');
@@ -344,6 +354,19 @@ export const App: React.FC = () => {
           if (perms.length > 0) setPendingPermission(perms[0]);
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
+          setAgentAvailable({
+            agy: msg.agyAvailable !== false,
+            claude: msg.claudeAvailable !== false,
+          });
+          const byBackend = msg.availableModelsByBackend as
+            | { agy?: Array<{ modelId?: string; id?: string; name?: string }>; claude?: Array<{ modelId?: string; id?: string; name?: string }> }
+            | undefined;
+          if (byBackend) {
+            setModelsByBackend({
+              agy: Array.isArray(byBackend.agy) ? byBackend.agy : [],
+              claude: Array.isArray(byBackend.claude) ? byBackend.claude : [],
+            });
+          }
           const limits = msg.usageLimits as
             | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
             | null
@@ -357,11 +380,23 @@ export const App: React.FC = () => {
           break;
         }
         case 'bridge:agy_error': {
-          setAgyError((msg.error as AgyCliError | null) || null);
+          const err = (msg.error as AgyCliError | null) || null;
+          setAgyError(err);
+          setAgentAvailable((prev) => ({ ...prev, agy: !err }));
           break;
         }
         case 'bridge:claude_error': {
-          setClaudeError((msg.error as AgyCliError | null) || null);
+          const err = (msg.error as AgyCliError | null) || null;
+          setClaudeError(err);
+          setAgentAvailable((prev) => ({ ...prev, claude: !err }));
+          break;
+        }
+        case 'models:list': {
+          const b: AgentBackend = msg.backend === 'claude' ? 'claude' : 'agy';
+          const list = Array.isArray(msg.models)
+            ? (msg.models as Array<{ modelId?: string; id?: string; name?: string }>)
+            : [];
+          setModelsByBackend((prev) => ({ ...prev, [b]: list }));
           break;
         }
         case 'session:usage': {
@@ -398,6 +433,11 @@ export const App: React.FC = () => {
         }
         case 'setup:done': {
           setSetupRunning(false);
+          if (msg.target === 'claude' && typeof msg.claudeAvailable === 'boolean') {
+            setAgentAvailable((prev) => ({ ...prev, claude: Boolean(msg.claudeAvailable) }));
+          } else if (typeof msg.agyAvailable === 'boolean') {
+            setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
+          }
           showToast(msg.ok ? 'Setup finished' : `Setup failed (code ${msg.exitCode})`);
           break;
         }
@@ -1004,6 +1044,7 @@ export const App: React.FC = () => {
         targets={targets}
         activeTarget={activeTarget}
         activeBackend={activeBackend}
+        agentAvailable={agentAvailable}
         connectionState={connectionState}
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -1058,10 +1099,17 @@ export const App: React.FC = () => {
                 type="button"
                 className="chip chip-agent"
                 onClick={() => handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude')}
-                title={`Agent: ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} (tap to switch)`}
+                title={`Agent: ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}${
+                  connectionState === 'connected' && !agentAvailable[activeBackend] ? ' (Unavailable)' : ''
+                } (tap to switch)`}
               >
                 <span className="agent-dot" aria-hidden="true" />
-                <span>{activeBackend === 'claude' ? 'Claude' : 'agy'}</span>
+                <span>
+                  {activeBackend === 'claude' ? 'Claude' : 'agy'}
+                  {connectionState === 'connected' && !agentAvailable[activeBackend]
+                    ? ' · Unavailable'
+                    : ''}
+                </span>
               </button>
             </div>
           </div>
@@ -1141,10 +1189,22 @@ export const App: React.FC = () => {
               }
               isStreaming={isStreaming}
               backend={activeBackend}
+              agentUnavailable={connectionState === 'connected' && !agentAvailable[activeBackend]}
               mode={activeSession?.mode || modePref}
               effort={activeSession?.effort || effortPref}
-              model={activeSession?.model || modelPrefs[activeBackend]}
-              availableModels={activeSession?.availableModels}
+              model={
+                activeSession && (activeSession.backend || 'agy') === activeBackend && activeSession.model
+                  ? activeSession.model
+                  : modelPrefs[activeBackend]
+              }
+              availableModels={
+                activeSession &&
+                (activeSession.backend || 'agy') === activeBackend &&
+                activeSession.availableModels &&
+                activeSession.availableModels.length > 0
+                  ? activeSession.availableModels
+                  : modelsByBackend[activeBackend]
+              }
               usage={
                 activeSession && (activeSession.backend || 'agy') === activeBackend
                   ? activeSession.usage || usageByBackend[activeBackend]

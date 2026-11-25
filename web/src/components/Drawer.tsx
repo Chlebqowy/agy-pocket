@@ -22,6 +22,7 @@ interface DrawerProps {
   targets: Record<TargetKind, BridgeTarget>;
   activeTarget: TargetKind;
   activeBackend: AgentBackend;
+  agentAvailable?: Record<AgentBackend, boolean>;
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
@@ -71,6 +72,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   targets,
   activeTarget,
   activeBackend,
+  agentAvailable,
   connectionState,
   sessions,
   activeSessionId,
@@ -136,10 +138,18 @@ export const Drawer: React.FC<DrawerProps> = ({
                 aria-checked={activeBackend === 'agy'}
                 className={`agent-pick tile-agy ${activeBackend === 'agy' ? 'agent-pick-active' : ''}`}
                 onClick={() => onSelectBackend('agy')}
-                title="Antigravity"
+                title={
+                  connectionState === 'connected' && agentAvailable && !agentAvailable.agy
+                    ? 'Antigravity (Unavailable — set up agy first)'
+                    : 'Antigravity'
+                }
               >
                 <OrbitIcon size={14} />
-                <span>agy</span>
+                <span>
+                  {connectionState === 'connected' && agentAvailable && !agentAvailable.agy
+                    ? 'agy · Unavailable'
+                    : 'agy'}
+                </span>
               </button>
               <button
                 type="button"
@@ -147,10 +157,18 @@ export const Drawer: React.FC<DrawerProps> = ({
                 aria-checked={activeBackend === 'claude'}
                 className={`agent-pick tile-claude ${activeBackend === 'claude' ? 'agent-pick-active' : ''}`}
                 onClick={() => onSelectBackend('claude')}
-                title="Claude Code"
+                title={
+                  connectionState === 'connected' && agentAvailable && !agentAvailable.claude
+                    ? 'Claude Code (Unavailable — install Claude Code first)'
+                    : 'Claude Code'
+                }
               >
                 <SparkIcon size={14} />
-                <span>Claude</span>
+                <span>
+                  {connectionState === 'connected' && agentAvailable && !agentAvailable.claude
+                    ? 'Claude · Unavailable'
+                    : 'Claude'}
+                </span>
               </button>
             </div>
           </div>

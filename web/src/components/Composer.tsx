@@ -12,6 +12,7 @@ interface ComposerProps {
   disabledReason?: string;
   isStreaming: boolean;
   backend: AgentBackend;
+  agentUnavailable?: boolean;
   mode: string;
   effort: string;
   model: string;
@@ -94,6 +95,7 @@ export const Composer: React.FC<ComposerProps> = ({
   disabledReason,
   isStreaming,
   backend,
+  agentUnavailable = false,
   mode,
   effort,
   model,
@@ -122,6 +124,7 @@ export const Composer: React.FC<ComposerProps> = ({
   }, [prefill]);
 
   const modelOptions: ModelOption[] = useMemo(() => {
+    if (agentUnavailable) return [];
     if (availableModels && availableModels.length > 0) {
       return availableModels.map((m) => ({
         id: m.modelId || m.id || m.name || 'default',
@@ -129,7 +132,7 @@ export const Composer: React.FC<ComposerProps> = ({
       }));
     }
     return backend === 'claude' ? DEFAULT_CLAUDE_MODELS : DEFAULT_AGY_MODELS;
-  }, [availableModels, backend]);
+  }, [availableModels, backend, agentUnavailable]);
 
   const filteredCommands = useMemo(() => {
     if (!showSlash && !text.startsWith('/')) return [];
@@ -203,7 +206,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
   return (
     <div className="composer-wrap">
-      {showModels && (
+      {showModels && modelOptions.length > 0 && (
         <div className="slash-menu" role="listbox" aria-label="Select model">
           {modelOptions.map((m) => (
             <button
@@ -280,15 +283,25 @@ export const Composer: React.FC<ComposerProps> = ({
           <button
             type="button"
             className="meta-pill pill-model"
+            disabled={agentUnavailable}
             onClick={() => {
+              if (agentUnavailable) return;
               setShowModels((s) => !s);
               setShowSlash(false);
             }}
             aria-expanded={showModels}
-            title="Choose model"
+            title={
+              agentUnavailable
+                ? `Set up ${backend === 'claude' ? 'Claude Code' : 'Antigravity'} first to load models`
+                : 'Choose model'
+            }
           >
             <BoltIcon size={11} />
-            <span>{model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}</span>
+            <span>
+              {agentUnavailable
+                ? 'Unavailable'
+                : model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}
+            </span>
           </button>
           <button
             type="button"

@@ -93,6 +93,58 @@ function buildClaudeError(statusObj) {
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
 
+const CLAUDE_DEFAULT_MODELS = [
+  { id: 'opus', name: 'Claude Opus (latest)' },
+  { id: 'sonnet', name: 'Claude Sonnet (latest)' },
+  { id: 'haiku', name: 'Claude Haiku (latest)' },
+];
+
+let cachedAgyModels = [];
+let cachedAgyModelsAt = 0;
+
+function fetchAgyModels(force = false) {
+  return new Promise((resolve) => {
+    if (!force && cachedAgyModels.length > 0 && Date.now() - cachedAgyModelsAt < 300_000) {
+      resolve(cachedAgyModels);
+      return;
+    }
+    const proc = spawn(config.agyBin, ['models'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
+    let out = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const models = [];
+      for (const line of out.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes('\t')) continue;
+        const [id, ...rest] = trimmed.split('\t');
+        const label = rest.join(' ').trim();
+        if (id && label && !id.includes(' ')) {
+          models.push({ id: id.trim(), name: label });
+        }
+      }
+      if (models.length > 0) {
+        cachedAgyModels = models;
+        cachedAgyModelsAt = Date.now();
+      }
+      resolve(cachedAgyModels);
+    };
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      finish();
+    }, 8000);
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (c) => { out += c; });
+    proc.on('error', () => finish());
+    proc.on('close', () => finish());
+  });
+}
+
 let cachedClaudePermFlag = null;
 function detectClaudePermArgs() {
   if (cachedClaudePermFlag !== null) return cachedClaudePermFlag;
@@ -1656,7 +1708,20 @@ wssAcp.on('connection', (ws) => {
     sessions: acp.listSessions(),
     pendingPermissions: Array.from(acp.pendingPermissions.values()),
     usageLimits: lastLimitsSnapshot,
+    availableModelsByBackend: {
+      agy: currentAvailable ? cachedAgyModels : [],
+      claude: claudeAvailable ? CLAUDE_DEFAULT_MODELS : [],
+    },
   }));
+  if (currentAvailable) {
+    fetchAgyModels(false)
+      .then((models) => {
+        if (models.length > 0 && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'models:list', backend: 'agy', models }));
+        }
+      })
+      .catch(() => {});
+  }
   scanUsageLimits(false)
     .then((limits) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'usage:limits', limits }));
@@ -1859,6 +1924,13 @@ wssAcp.on('connection', (ws) => {
             if (ok && nowAvailable) {
               acp.lastAgyError = null;
               acp.broadcast({ type: 'bridge:agy_error', error: null });
+              fetchAgyModels(true)
+                .then((models) => {
+                  if (models.length > 0) {
+                    acp.broadcast({ type: 'models:list', backend: 'agy', models });
+                  }
+                })
+                .catch(() => {});
             } else {
               const errObj = acp._classifyAgyError(`agy setup exited with code ${code}`);
               acp.lastAgyError = errObj;
