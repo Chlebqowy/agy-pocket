@@ -18,7 +18,6 @@ if ! apt-get update -y 2>&1; then
     dpkg -i "$KEYRING_DEB" || true
     rm -f "$KEYRING_DEB"
   fi
-  # Ensure primary sources.list points to the official Termux main repo if still broken
   if ! apt-get update -y 2>&1; then
     echo "Switching Termux main mirror to https://packages.termux.dev/apt/termux-main..."
     echo "deb https://packages.termux.dev/apt/termux-main stable main" > "$PREFIX/etc/apt/sources.list"
@@ -26,8 +25,8 @@ if ! apt-get update -y 2>&1; then
   fi
 fi
 
-echo "[2/4] Ensuring base dependencies (ca-certificates, resolv-conf, curl)..."
-apt-get install $APT_OPTS ca-certificates resolv-conf curl || true
+echo "[2/4] Ensuring base dependencies (ca-certificates, resolv-conf, curl, tar, gzip)..."
+apt-get install $APT_OPTS ca-certificates resolv-conf curl tar gzip || true
 
 echo "[3/4] Checking Termux glibc loader..."
 if [ ! -e "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ]; then
@@ -39,7 +38,6 @@ if [ ! -e "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ]; then
     rm -f "$GLIBC_REPO_DEB"
   fi
 
-  # Make sure glibc.list points to the official signed termux-glibc repo
   if [ -f "$PREFIX/etc/apt/sources.list.d/glibc.list" ]; then
     sed -i 's|https\?://[^ ]*/apt/termux-glibc|https://packages.termux.dev/apt/termux-glibc|g' "$PREFIX/etc/apt/sources.list.d/glibc.list" || true
   else
@@ -53,16 +51,32 @@ else
   echo "Found existing Termux glibc loader."
 fi
 
-echo "[4/4] Installing Antigravity CLI (agy) for Termux..."
-curl -fsSL https://raw.githubusercontent.com/wallentx/antigravity-cli-termux/dev/install.sh \
-  | AGY_INSTALL_SKIP_LAUNCH=1 TERMUX_VERSION="$TERMUX_VERSION" PREFIX="$PREFIX" bash
+echo "[4/4] Downloading & installing Antigravity CLI (wallentx/antigravity-cli-termux)..."
+URL="${AGY_INSTALL_URL:-https://github.com/wallentx/antigravity-cli-termux/releases/latest/download/antigravity-termux-standalone.tar.gz}"
+ARCHIVE="$TMP_DIR/antigravity-termux-standalone.tar.gz"
+EXTRACT_DIR="$TMP_DIR/.agy-extract"
 
+rm -rf "$EXTRACT_DIR" "$ARCHIVE"
+mkdir -p "$EXTRACT_DIR" "$PREFIX/bin"
+
+echo "Downloading archive (~93 MB)..."
+curl -fL --retry 3 --retry-delay 2 -sS "$URL" -o "$ARCHIVE"
+echo "Downloaded $(wc -c < "$ARCHIVE") bytes."
+
+echo "Extracting binaries..."
+tar --no-same-owner --no-same-permissions -xzvf "$ARCHIVE" -C "$EXTRACT_DIR" agy agy.va39
+
+install -m 0755 "$EXTRACT_DIR/agy" "$PREFIX/bin/agy"
+install -m 0755 "$EXTRACT_DIR/agy.va39" "$PREFIX/bin/agy.va39"
+rm -rf "$EXTRACT_DIR" "$ARCHIVE"
+
+echo "Verifying agy..."
 export PATH="$PREFIX/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 if command -v agy >/dev/null 2>&1; then
   echo "Done! Installed agy at: $(command -v agy)"
   agy --version || true
   echo "Next: open the TUI tab (with CLI: agy) or Termux and run 'agy acp --login' to sign in."
 else
-  echo "Installer finished, but 'agy' was not found on PATH yet. Check ~/.bashrc or ~/.local/bin."
+  echo "Installer finished, but 'agy' was not found on PATH."
   exit 1
 fi
