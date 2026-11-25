@@ -393,6 +393,8 @@ class AcpManager {
     this.pending = new Map(); // id -> { resolve, reject, timer }
     this.pendingPermissions = new Map(); // rpcId -> { sessionId, params, createdAt }
     this.sessions = new Map(); // sessionId -> { id, title, cwd, mode, model, createdAt, updatedAt, events[] }
+    this.sessionsFile = path.join(os.homedir(), '.agy-pocket', 'sessions.json');
+    this._saveTimer = null;
     this.initialized = false;
     this.agentInfo = null;
     this.agentCapabilities = null;
@@ -400,6 +402,71 @@ class AcpManager {
     this.stderrTail = [];
     this.lastAgyError = null;
     this.claudeProcs = new Map(); // sessionId -> ChildProcess
+    this._loadSessions();
+  }
+
+  _loadSessions() {
+    try {
+      if (!fs.existsSync(this.sessionsFile)) return;
+      const raw = fs.readFileSync(this.sessionsFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed?.sessions) ? parsed.sessions : Array.isArray(parsed) ? parsed : [];
+      for (const s of list) {
+        if (!s || !s.id) continue;
+        this.sessions.set(s.id, {
+          id: String(s.id),
+          backend: s.backend === 'claude' ? 'claude' : 'agy',
+          claudeSessionId: s.claudeSessionId || null,
+          title: s.title || 'Session',
+          cwd: s.cwd || config.workspaceRoot,
+          mode: s.mode || 'auto',
+          effort: s.effort || 'medium',
+          availableModes: Array.isArray(s.availableModes) ? s.availableModes : [],
+          model: s.model || '',
+          availableModels: Array.isArray(s.availableModels) ? s.availableModels : [],
+          usage: s.usage || null,
+          createdAt: Number(s.createdAt) || Date.now(),
+          updatedAt: Number(s.updatedAt) || Date.now(),
+          events: Array.isArray(s.events) ? s.events.slice(-200) : [],
+          _needsAgyLoad: s.backend !== 'claude',
+        });
+      }
+      if (this.sessions.size > 0) {
+        console.log(`[agy-pocket] restored ${this.sessions.size} saved session(s) from ${this.sessionsFile}`);
+      }
+    } catch (err) {
+      console.error(`[agy-pocket] failed to load saved sessions: ${err?.message || err}`);
+    }
+  }
+
+  _saveSessionsNow() {
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    try {
+      fs.mkdirSync(path.dirname(this.sessionsFile), { recursive: true });
+      const ordered = Array.from(this.sessions.values())
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        .slice(0, 100)
+        .map(({ _needsAgyLoad, ...s }) => ({
+          ...s,
+          events: Array.isArray(s.events) ? s.events.slice(-200) : [],
+        }));
+      const tmp = `${this.sessionsFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, savedAt: Date.now(), sessions: ordered }, null, 2), 'utf8');
+      fs.renameSync(tmp, this.sessionsFile);
+    } catch (err) {
+      console.error(`[agy-pocket] failed to save sessions: ${err?.message || err}`);
+    }
+  }
+
+  _scheduleSaveSessions() {
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this._saveSessionsNow();
+    }, 300);
   }
 
   _classifyAgyError(message, stderrText = '') {
@@ -571,6 +638,7 @@ class AcpManager {
         s.updatedAt = Date.now();
         s.events.push({ ts: Date.now(), update });
         if (s.events.length > 1500) s.events.shift();
+        this._scheduleSaveSessions();
       }
       this.broadcast({ type: 'acp:update', sessionId, update });
     } else if (msg.method) {
@@ -648,6 +716,7 @@ class AcpManager {
         events: [],
       };
       this.sessions.set(sessionId, session);
+      this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return session;
     }
@@ -674,6 +743,7 @@ class AcpManager {
       events: [],
     };
     this.sessions.set(sessionId, session);
+    this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return session;
   }
@@ -718,48 +788,43 @@ class AcpManager {
           if (!line) continue;
           try {
             const ev = JSON.parse(line);
-            if (ev.session_id) session.claudeSessionId = ev.session_id;
+            if (ev.session_id && session.claudeSessionId !== ev.session_id) {
+              session.claudeSessionId = ev.session_id;
+              this._saveSessionsNow();
+            }
+
+            const pushClaudeUpdate = (update) => {
+              session.updatedAt = Date.now();
+              session.events.push({ ts: Date.now(), update });
+              if (session.events.length > 1500) session.events.shift();
+              this._scheduleSaveSessions();
+              this.broadcast({ type: 'acp:update', sessionId: session.id, update });
+            };
 
             if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
               for (const block of ev.message.content) {
                 if (block.type === 'text' && block.text) {
-                  this.broadcast({
-                    type: 'acp:update',
-                    sessionId: session.id,
-                    update: { sessionUpdate: 'agent_message_chunk', content: { text: block.text } },
-                  });
+                  pushClaudeUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: block.text } });
                 } else if (block.type === 'thinking' && block.thinking) {
-                  this.broadcast({
-                    type: 'acp:update',
-                    sessionId: session.id,
-                    update: { sessionUpdate: 'agent_thought_chunk', content: { text: block.thinking } },
-                  });
+                  pushClaudeUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: block.thinking } });
                 } else if (block.type === 'tool_use') {
-                  this.broadcast({
-                    type: 'acp:update',
-                    sessionId: session.id,
-                    update: {
-                      sessionUpdate: 'tool_call',
-                      toolCallId: block.id || String(Date.now()),
-                      title: block.name || 'Tool call',
-                      status: 'in_progress',
-                      rawInput: block.input,
-                    },
+                  pushClaudeUpdate({
+                    sessionUpdate: 'tool_call',
+                    toolCallId: block.id || String(Date.now()),
+                    title: block.name || 'Tool call',
+                    status: 'in_progress',
+                    rawInput: block.input,
                   });
                 }
               }
             } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
               for (const block of ev.message.content) {
                 if (block.type === 'tool_result' && block.tool_use_id) {
-                  this.broadcast({
-                    type: 'acp:update',
-                    sessionId: session.id,
-                    update: {
-                      sessionUpdate: 'tool_call_update',
-                      toolCallId: block.tool_use_id,
-                      status: block.is_error ? 'failed' : 'completed',
-                      rawOutput: block.content,
-                    },
+                  pushClaudeUpdate({
+                    sessionUpdate: 'tool_call_update',
+                    toolCallId: block.tool_use_id,
+                    status: block.is_error ? 'failed' : 'completed',
+                    rawOutput: block.content,
                   });
                 }
               }
@@ -776,6 +841,7 @@ class AcpManager {
                 durationMs: ev.duration_ms || null,
               };
               session.usage = usage;
+              this._saveSessionsNow();
               this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
             }
           } catch {}
@@ -828,17 +894,39 @@ class AcpManager {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
     session.updatedAt = Date.now();
+    session.events.push({ ts: Date.now(), update: { sessionUpdate: 'user_message', content: { text } } });
+    if (session.events.length > 1500) session.events.shift();
+    this._saveSessionsNow();
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
 
     if (session.backend === 'claude') {
       return this._sendClaudePrompt(session, text);
     }
 
     await this.ensureStarted();
+    if (session._needsAgyLoad) {
+      try {
+        await this.request('session/load', { sessionId, cwd: session.cwd, mcpServers: [] }, 30000);
+      } catch {
+        // Fallback: start a fresh ACP session under the existing metadata if agy doesn't recognize the old ID
+        const fresh = await this.request('session/new', { cwd: session.cwd, mcpServers: [] }, 30000);
+        if (fresh?.sessionId && fresh.sessionId !== sessionId) {
+          this.sessions.delete(sessionId);
+          session.id = fresh.sessionId;
+          sessionId = fresh.sessionId;
+          this.sessions.set(sessionId, session);
+          this._saveSessionsNow();
+          this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+        }
+      }
+      session._needsAgyLoad = false;
+    }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     const res = await this.request('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text }],
     }, 600000);
+    this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
     return res;
   }
@@ -859,12 +947,14 @@ class AcpManager {
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude') {
       if (s) s.mode = modeId;
+      this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
     await this.ensureStarted();
     const res = await this.request('session/set_mode', { sessionId, modeId }, 15000);
     if (s) s.mode = modeId;
+    this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return res;
   }
@@ -874,12 +964,14 @@ class AcpManager {
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude') {
       if (s) s.model = modelId;
+      this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
     await this.ensureStarted();
     const res = await this.request('session/set_model', { sessionId, modelId }, 15000);
     if (s) s.model = modelId;
+    this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return res;
   }
@@ -887,6 +979,7 @@ class AcpManager {
   async setEffort(sessionId, effort) {
     const s = this.sessions.get(sessionId);
     if (s) s.effort = effort;
+    this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return { ok: true };
   }
@@ -910,7 +1003,7 @@ class AcpManager {
 
   listSessions() {
     return Array.from(this.sessions.values())
-      .map(({ events, ...meta }) => ({ ...meta, eventCount: events.length }))
+      .map(({ events, _needsAgyLoad, ...meta }) => ({ ...meta, eventCount: events.length }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 }
