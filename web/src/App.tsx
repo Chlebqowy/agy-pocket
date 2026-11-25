@@ -315,7 +315,7 @@ export const App: React.FC = () => {
     document.documentElement.dataset.agent = activeBackend;
   }, [activeBackend]);
 
-  // Phone <-> PC / Phone <-> Phone / PC <-> PC linked mode hue shift + long transition sweep
+  // Phone <-> PC / Phone <-> Phone / PC <-> PC linked mode hue shift (smooth CSS hue transition)
   const linkMode = useMemo<'local' | 'pc' | 'peer-phone' | 'peer-pc'>(() => {
     const isLocalhost = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(
       currentTarget.url.trim()
@@ -326,21 +326,9 @@ export const App: React.FC = () => {
     return currentTarget.id === 'pc' ? 'pc' : 'peer-pc';
   }, [activeTargetKind, currentTarget.id, currentTarget.url]);
 
-  const prevLinkModeRef = useRef(linkMode);
-  const [linkSweepKey, setLinkSweepKey] = useState(0);
-
   useEffect(() => {
     document.documentElement.dataset.target = activeTargetKind;
     document.documentElement.dataset.link = linkMode;
-    if (prevLinkModeRef.current !== linkMode) {
-      prevLinkModeRef.current = linkMode;
-      setLinkSweepKey((k) => k + 1);
-      document.documentElement.dataset.linkTransition = 'true';
-      const timer = window.setTimeout(() => {
-        document.documentElement.dataset.linkTransition = 'false';
-      }, 2300);
-      return () => window.clearTimeout(timer);
-    }
   }, [activeTargetKind, linkMode]);
 
   const [sessions, setSessions] = useState<SessionMeta[]>(demo?.sessions ?? []);
@@ -1491,7 +1479,6 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <div className="backdrop" aria-hidden="true" />
-      {linkSweepKey > 0 && <div key={linkSweepKey} className="link-sweep" aria-hidden="true" />}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
