@@ -1789,60 +1789,9 @@ button.chip:hover {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: rgba(4, 5, 14, 0.88);
+  border-radius: var(--radius-sm);
+  background: rgba(4, 5, 14, 0.82);
   overflow: hidden;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--agent-2) 12%, transparent);
-}
-
-.tui-window-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(150, 165, 255, 0.14);
-}
-
-.tui-dots {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.tui-dots i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #ef6b5f;
-}
-.tui-dots i:nth-child(2) { background: #f0b54a; }
-.tui-dots i:nth-child(3) { background: #5ad08a; }
-
-.tui-window-title {
-  flex: 1;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: #9099c0;
-  text-align: center;
-}
-
-.tui-live {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  color: #ef7b6b;
-  background: rgba(239, 123, 107, 0.14);
-}
-
-.tui-live.is-live {
-  color: #5ad08a;
-  background: rgba(90, 208, 138, 0.14);
-}
-
-.tui-live.is-live::before {
-  content: '● ';
 }
 
 .tui-screen {
@@ -2438,4 +2387,132 @@ button.chip:hover {
 .file-micro-btn:hover {
   background: var(--surface-hover);
   color: var(--text);
+}
+
+/* ---------- Gradient fills: two close hues instead of solid tints ----------
+   Every tinted surface goes colour -> a neighbouring colour (theme.css --tone-*-2,
+   --agent-1/2), never colour -> grey. Placed last so it overrides the flat fills above. */
+
+.suggest-card { --tone-2: var(--tone-other-2); }
+.tui-key { --tone-2: var(--tone-other-2); }
+.pill-mode { --tone-2: var(--tone-exec-2); }
+.tone-read { --tone-2: var(--tone-read-2); }
+.tone-edit { --tone-2: var(--tone-edit-2); }
+.tone-exec { --tone-2: var(--tone-exec-2); }
+.tone-search { --tone-2: var(--tone-search-2); }
+.tone-web { --tone-2: var(--tone-web-2); }
+.tone-other { --tone-2: var(--tone-other-2); }
+.mode-accept-edits { --tone-2: var(--tone-edit-2); }
+.mode-plan { --tone-2: var(--tone-search-2); }
+.key-ctrl { --tone-2: var(--tone-search-2); }
+.key-nav { --tone-2: var(--tone-web-2); }
+.key-cmd { --tone-2: var(--tone-read-2); }
+.key-restart { --tone-2: var(--tone-edit-2); }
+
+/* Panels: glass tinted by the backdrop's two end hues */
+.composer,
+.slash-menu,
+.tui-input-bar,
+.drawer {
+  background: var(--glass-strong-grad);
+}
+.steps-card {
+  background: var(--glass-grad);
+}
+.modal-sheet {
+  background:
+    radial-gradient(100% 220px at 100% 0%, color-mix(in srgb, var(--agent-2) 16%, transparent), transparent 70%),
+    var(--glass-strong-grad);
+}
+.drawer::before {
+  background: radial-gradient(
+    90% 100% at 0% 0%,
+    color-mix(in srgb, var(--agent-1) 26%, transparent),
+    color-mix(in srgb, var(--agent-2) 12%, transparent) 55%,
+    transparent 80%
+  );
+}
+.orbit-planet {
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), transparent 38%),
+    var(--agent-ramp);
+}
+
+/* Category-tinted things */
+.suggest-card {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone) 22%, transparent), color-mix(in srgb, var(--tone-2) 16%, transparent)), var(--glass-grad);
+}
+.tool-item {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 14%, transparent), color-mix(in srgb, var(--tone-2) 8%, transparent)), var(--glass-grad);
+}
+.tool-icon {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tone) 24%, transparent), color-mix(in srgb, var(--tone-2) 24%, transparent));
+}
+.pill-mode {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone) 14%, transparent), color-mix(in srgb, var(--tone-2) 12%, transparent));
+}
+.pill-mode:hover {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone) 22%, transparent), color-mix(in srgb, var(--tone-2) 18%, transparent));
+}
+.tui-key {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tone) 16%, transparent), color-mix(in srgb, var(--tone-2) 12%, transparent)), var(--glass-grad);
+}
+.tui-key:hover:not(:disabled) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tone) 26%, transparent), color-mix(in srgb, var(--tone-2) 20%, transparent)), var(--glass-grad);
+}
+.thinking-toggle {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone-search) 14%, transparent), color-mix(in srgb, var(--tone-search-2) 12%, transparent));
+}
+.thinking-toggle:hover {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone-search) 22%, transparent), color-mix(in srgb, var(--tone-search-2) 18%, transparent));
+}
+.md-inline-code {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone-search) 14%, transparent), color-mix(in srgb, var(--tone-web) 12%, transparent));
+}
+
+/* Status + semantic */
+.chip-completed { background: linear-gradient(120deg, color-mix(in srgb, var(--success) 16%, transparent), color-mix(in srgb, var(--tone-exec-2) 14%, transparent)); }
+.chip-in_progress,
+.chip-pending { background: linear-gradient(120deg, color-mix(in srgb, var(--info) 16%, transparent), color-mix(in srgb, var(--tone-read-2) 14%, transparent)); }
+.chip-failed { background: linear-gradient(120deg, color-mix(in srgb, var(--danger) 16%, transparent), color-mix(in srgb, var(--tone-edit-2) 12%, transparent)); }
+.btn-success { background: linear-gradient(120deg, color-mix(in srgb, var(--success) 16%, transparent), color-mix(in srgb, var(--tone-exec-2) 14%, transparent)); }
+.btn-success:hover:not(:disabled) { background: linear-gradient(120deg, color-mix(in srgb, var(--success) 26%, transparent), color-mix(in srgb, var(--tone-exec-2) 22%, transparent)); }
+.btn-danger { background: linear-gradient(120deg, color-mix(in srgb, var(--danger) 16%, transparent), color-mix(in srgb, var(--tone-edit-2) 12%, transparent)); }
+.btn-danger:hover:not(:disabled) { background: linear-gradient(120deg, color-mix(in srgb, var(--danger) 26%, transparent), color-mix(in srgb, var(--tone-edit-2) 20%, transparent)); }
+.banner-icon { background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 20%, transparent), color-mix(in srgb, var(--tone-edit-2) 16%, transparent)); }
+.permission-icon { background: linear-gradient(135deg, color-mix(in srgb, var(--warning) 22%, transparent), color-mix(in srgb, var(--tone-edit-2) 16%, transparent)); }
+.banner-error {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--danger) 22%, transparent), color-mix(in srgb, var(--tone-search-2) 12%, transparent)), var(--glass-grad);
+}
+
+/* Agent-tinted things */
+.chip-agent,
+.session-selected,
+.step-now,
+.session-agent,
+.step-completed .step-badge {
+  background: var(--agent-soft-grad);
+}
+.steps-progress {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--agent-1) 14%, transparent), color-mix(in srgb, var(--agent-2) 14%, transparent));
+}
+
+/* Neutral controls get a faint agent-tinted sweep instead of flat grey */
+.meta-pill:not(.pill-mode):not(.pill-model),
+.btn-secondary,
+.segmented,
+.agent-switch {
+  background: linear-gradient(
+    120deg,
+    var(--surface-raised),
+    color-mix(in srgb, var(--agent-2) 10%, var(--surface))
+  );
+}
+.meta-pill:not(.pill-mode):not(.pill-model):hover,
+.btn-secondary:hover:not(:disabled) {
+  background: linear-gradient(
+    120deg,
+    var(--surface-hover),
+    color-mix(in srgb, var(--agent-2) 16%, var(--surface-raised))
+  );
 }

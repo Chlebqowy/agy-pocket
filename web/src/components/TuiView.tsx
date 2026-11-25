@@ -117,17 +117,6 @@ export const TuiView: React.FC<TuiViewProps> = ({
       </div>
 
       <div className="tui-window">
-        <div className="tui-window-bar" aria-hidden="true">
-          <span className="tui-dots">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span className="tui-window-title">
-            {editingFile ? `editor · ${editingFile.split(/[\\/]/).pop()}` : `${backend === 'claude' ? 'claude' : 'agy'} · pty`}
-          </span>
-          <span className={`tui-live ${connected ? 'is-live' : ''}`}>{connected ? 'Live' : 'Offline'}</span>
-        </div>
         <pre ref={outRef} className="tui-screen" aria-live="off">
           {lines.length > 0
             ? stripAnsi(lines.join('\n'))

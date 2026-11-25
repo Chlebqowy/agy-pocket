@@ -14,6 +14,16 @@
   /* Glass takes on the hue of the backdrop mesh (see --bg-1 below) */
   --glass: color-mix(in srgb, var(--bg-1) 70%, transparent);
   --glass-strong: color-mix(in srgb, var(--bg-1) 90%, rgba(8, 8, 20, 0.9));
+  --glass-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--bg-1) 78%, transparent),
+    color-mix(in srgb, var(--bg-3) 78%, transparent)
+  );
+  --glass-strong-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--bg-1) 94%, black),
+    color-mix(in srgb, var(--bg-3) 94%, black)
+  );
   --glow-1: 44%;
   --glow-2: 34%;
   --glow-3: 24%;
@@ -46,6 +56,13 @@
   --tone-search: #b08cff;
   --tone-web: #6aa5ff;
   --tone-other: #9aa6d8;
+  /* Close-hue partners: tinted surfaces go tone -> partner, never tone -> grey */
+  --tone-read-2: #5a9dff;
+  --tone-edit-2: #f08a5a;
+  --tone-exec-2: #3cc7b8;
+  --tone-search-2: #e27ad8;
+  --tone-web-2: #8f7dff;
+  --tone-other-2: #b59ad8;
 
   /* "You" bubble: fixed indigo -> violet so the user never looks like an agent */
   --user-grad: linear-gradient(135deg, #3b36d9 0%, #5a3fd0 55%, #7d3fbf 100%);
@@ -150,8 +167,15 @@
 .tag-claude,
 .tag-codex,
 .tag-local {
-  --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
-  --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2) 55%, var(--fill-3));
+  /* Two close stops (agent-1 -> agent-2); the wide 3-stop ramp is only for the planet */
+  --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2));
+  --agent-ramp: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
+  --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2));
+  --agent-soft-grad: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--agent-1) 18%, transparent),
+    color-mix(in srgb, var(--agent-2) 18%, transparent)
+  );
   --agent-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
   --agent-line: color-mix(in srgb, var(--agent-2) 45%, transparent);
   --accent: var(--agent-2);
@@ -171,6 +195,16 @@
   --border: rgba(40, 50, 110, 0.13);
   --border-strong: rgba(40, 50, 110, 0.26);
   --scrim: rgba(30, 34, 70, 0.4);
+  --glass-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, white 72%, var(--bg-1)),
+    color-mix(in srgb, white 72%, var(--bg-3))
+  );
+  --glass-strong-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, white 86%, var(--bg-1)),
+    color-mix(in srgb, white 86%, var(--bg-3))
+  );
   --glow-1: 30%;
   --glow-2: 22%;
   --glow-3: 16%;
@@ -194,6 +228,12 @@
   --tone-search: #6d43d6;
   --tone-web: #2160c8;
   --tone-other: #4f5a8a;
+  --tone-read-2: #2f63c8;
+  --tone-edit-2: #b0472e;
+  --tone-exec-2: #0f7f78;
+  --tone-search-2: #a03aa0;
+  --tone-web-2: #5a46c8;
+  --tone-other-2: #6a4f8a;
 
   --shadow-card: 0 8px 24px rgba(40, 50, 110, 0.1);
 }
@@ -282,6 +322,8 @@
   --bg-3: color-mix(in srgb, var(--c-bg, #1f2023) 80%, var(--c-primbg, #24236a));
   --glass: rgba(38, 40, 45, 0.86);
   --glass-strong: #26282d;
+  --glass-grad: linear-gradient(rgba(38, 40, 45, 0.86), rgba(38, 40, 45, 0.86));
+  --glass-strong-grad: linear-gradient(#26282d, #26282d);
   --surface: rgba(153, 158, 171, 0.07);
   --surface-raised: rgba(153, 158, 171, 0.13);
   --surface-hover: rgba(153, 158, 171, 0.2);
@@ -307,6 +349,12 @@
   --tone-search: var(--c-light-purple, #d179ca);
   --tone-web: var(--c-light-blue, #7a97fb);
   --tone-other: var(--c-light-gray, #999eab);
+  --tone-read-2: var(--c-secondary, #36bdd8);
+  --tone-edit-2: var(--c-light-red, #ed7665);
+  --tone-exec-2: var(--c-light-cyan, #06b1ce);
+  --tone-search-2: var(--c-light-blue, #7a97fb);
+  --tone-web-2: var(--c-primary2, #2887ed);
+  --tone-other-2: var(--c-gray, #515561);
 
   --user-grad: linear-gradient(135deg, var(--c-primary1, #2b28ed), var(--c-dark-blue, #3e55c8));
 }
