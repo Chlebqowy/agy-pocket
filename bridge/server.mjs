@@ -808,6 +808,10 @@ class AcpManager {
               error: buildClaudeError({ available: false, errorMessage: errText, stderr: stderrText }),
             });
           }
+          if (/\/login|invalid api key|not logged in|authenticat|oauth/i.test(errText)) {
+            reject(new Error(`${errText}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
+            return;
+          }
           reject(new Error(errText));
         }
       });

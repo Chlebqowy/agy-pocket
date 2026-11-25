@@ -408,7 +408,7 @@ export const App: React.FC = () => {
     try {
       localStorage.setItem(STORAGE_TARGETS, JSON.stringify(next));
     } catch {}
-    showToast('Saved connection settings');
+    showToast('Saved settings');
   };
 
   const handleSaveSyncConfig = (next: SyncConfig) => {
@@ -610,6 +610,17 @@ export const App: React.FC = () => {
         else showToast('Usage: /effort low|medium|high|max');
         return;
       }
+      case '/login': {
+        // Claude Code / agy can't log in from non-interactive (-p / acp) mode: use the real TUI.
+        setTab('tui');
+        if (activeBackend === 'claude') {
+          showToast('Opening Claude Code TUI to sign in…');
+          window.setTimeout(() => clientRef.current?.sendTuiInput('/login\r'), 4500);
+        } else {
+          showToast('Opening Antigravity TUI — follow its sign-in prompt');
+        }
+        return;
+      }
       case '/sync': {
         if (!syncConfig.enabled) {
           showToast('Enable Setup Sync in Settings first');
@@ -672,7 +683,7 @@ export const App: React.FC = () => {
         setMessages([]);
         setSteps([]);
         setUsageByBackend((prev) => ({ ...prev, [activeBackend]: null }));
-        showToast(`Started new ${activeBackend === 'claude' ? 'Claude' : 'agy'} session`);
+        showToast(`Started new ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} session`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create session');
@@ -705,6 +716,7 @@ export const App: React.FC = () => {
     const placeholder: ChatMessage = {
       id: `a-${Date.now() + 1}`,
       role: 'assistant',
+      backend: activeBackend,
       text: '',
       timestamp: Date.now(),
       streaming: true,
@@ -870,7 +882,7 @@ export const App: React.FC = () => {
               type="button"
               className={`chip ${statusChip.cls}`}
               onClick={() => setSettingsOpen(true)}
-              title="Open connection settings"
+              title="Open settings"
             >
               {activeTarget === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
               <span>{statusChip.label}</span>

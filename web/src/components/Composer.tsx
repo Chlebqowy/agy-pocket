@@ -45,6 +45,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/mode', description: 'Switch mode (auto, accept-edits, plan)', hint: '/mode plan' },
   { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },
   { name: '/sync', description: 'Sync .claude & .gemini git setup (pull|push|status)', hint: '/sync pull' },
+  { name: '/login', description: 'Sign in to the active agent (opens TUI)' },
   { name: '/tui', description: 'Open the raw CLI TUI tab' },
   { name: '/reconnect', description: 'Restart / reconnect bridge' },
   // Agent slash commands (forwarded to active backend)

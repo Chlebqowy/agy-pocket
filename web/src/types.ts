@@ -80,6 +80,7 @@ export interface PermissionRequest {
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
+  backend?: AgentBackend;
   text: string;
   thinking?: string;
   toolCalls?: ToolCallItem[];

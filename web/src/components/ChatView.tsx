@@ -204,7 +204,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <AlertIcon size={16} />
             <div className="banner-copy">
               <strong>Connection lost</strong>
-              <p>{errorText || 'Could not reach the agy-pocket bridge.'}</p>
+              <p>{errorText || 'Could not reach the Orbit bridge.'}</p>
             </div>
           </div>
           <div className="banner-actions">
@@ -285,18 +285,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="spinner" aria-hidden="true" />
           <h2 className="state-title">
             {connectionState === 'starting_termux'
-              ? 'Starting Termux agy bridge…'
+              ? `Starting Termux bridge…`
               : `Connecting to ${activeTarget === 'phone' ? 'Phone' : 'PC'} bridge…`}
           </h2>
           <p className="state-body">
             {connectionState === 'starting_termux'
               ? 'Launching ~/.agy-pocket/start-bridge.sh in Termux.'
-              : 'Waiting for WebSocket handshake with agy acp.'}
+              : 'Waiting for WebSocket handshake with the Orbit bridge.'}
           </p>
         </div>
       ) : messages.length === 0 ? (
         <div className="state-center">
-          <h2 className="state-title">Ready to run agy</h2>
+          <h2 className="state-title">
+            Ready to run {activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}
+          </h2>
           <p className="state-body">
             Send a prompt below to start working in your{' '}
             {activeTarget === 'phone' ? 'local Termux' : 'remote PC'} workspace, or type{' '}
@@ -313,7 +315,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <article key={msg.id} className={`msg msg-${msg.role}`}>
               <div className="msg-meta">
                 <span className="msg-author">
-                  {msg.role === 'user' ? 'You' : msg.role === 'assistant' ? 'Antigravity' : 'System'}
+                  {msg.role === 'user'
+                    ? 'You'
+                    : msg.role === 'assistant'
+                      ? (msg.backend || activeBackend) === 'claude'
+                        ? 'Claude'
+                        : 'Antigravity'
+                      : 'System'}
                 </span>
                 <time className="tabular-meta">
                   {new Date(msg.timestamp).toLocaleTimeString([], {

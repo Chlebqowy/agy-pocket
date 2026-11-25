@@ -89,12 +89,12 @@ export const TuiView: React.FC<TuiViewProps> = ({
       <pre ref={outRef} className="tui-screen" aria-live="off">
         {lines.length > 0
           ? stripAnsi(lines.join('\n'))
-          : 'Waiting for agy TUI output…\n(On Android, this attaches directly to your Termux PTY.)'}
+          : `Waiting for ${backend === 'claude' ? 'Claude Code' : 'Antigravity'} TUI output…\n(On Android, this attaches directly to your Termux PTY.)`}
       </pre>
 
       <form className="tui-input-bar" onSubmit={submit}>
         <label htmlFor="tui-input" className="sr-only">
-          Send input to agy TUI
+          Send input to {backend === 'claude' ? 'Claude Code' : 'Antigravity'} TUI
         </label>
         <input
           id="tui-input"

@@ -137,7 +137,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               title={
                 connectionState !== 'connected'
                   ? 'Connect to a bridge first'
-                  : 'Create a new agy session'
+                  : `Create a new ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} session`
               }
             >
               <PlusIcon size={13} />
@@ -146,7 +146,7 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
 
           {sessions.length === 0 ? (
-            <p className="drawer-empty">No sessions yet. Create one to launch agy acp.</p>
+            <p className="drawer-empty">No sessions yet. Create one to start chatting.</p>
           ) : (
             <ul className="session-list" role="listbox" aria-label="Sessions">
               {sessions.map((s) => {
@@ -223,7 +223,7 @@ export const Drawer: React.FC<DrawerProps> = ({
             }}
           >
             <SettingsIcon size={15} />
-            <span>Connection settings</span>
+            <span>Settings</span>
           </button>
         </div>
       </aside>
