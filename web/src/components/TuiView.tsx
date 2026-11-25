@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AgentBackend } from '../types';
 import { SendIcon } from './Icons';
 
 interface TuiViewProps {
   lines: string[];
   connected: boolean;
+  backend: AgentBackend;
+  onSelectBackend: (b: AgentBackend) => void;
   onSendInput: (data: string) => void;
   onReconnect: () => void;
 }
@@ -16,7 +19,7 @@ const TOUCH_KEYS: Array<{ label: string; seq: string; title: string }> = [
   { label: '↑', seq: '\x1b[A', title: 'Previous line or history' },
   { label: '↓', seq: '\x1b[B', title: 'Next line or history' },
   { label: '/model', seq: '/model\r', title: 'Switch model' },
-  { label: '/diff', seq: '/diff\r', title: 'Open diff view' },
+  { label: '/usage', seq: '/usage\r', title: 'Show usage limits' },
 ];
 
 function stripAnsi(raw: string): string {
@@ -31,6 +34,8 @@ function stripAnsi(raw: string): string {
 export const TuiView: React.FC<TuiViewProps> = ({
   lines,
   connected,
+  backend,
+  onSelectBackend,
   onSendInput,
   onReconnect,
 }) => {
@@ -54,8 +59,16 @@ export const TuiView: React.FC<TuiViewProps> = ({
   };
 
   return (
-    <main className="tui-main" aria-label="Raw agy TUI">
+    <main className="tui-main" aria-label="Raw CLI TUI">
       <div className="tui-toolbar" role="toolbar" aria-label="Terminal shortcut keys">
+        <button
+          type="button"
+          className="tui-key"
+          title="Switch between agy and claude TUI"
+          onClick={() => onSelectBackend(backend === 'claude' ? 'agy' : 'claude')}
+        >
+          CLI: {backend}
+        </button>
         {TOUCH_KEYS.map((k) => (
           <button
             key={k.label}

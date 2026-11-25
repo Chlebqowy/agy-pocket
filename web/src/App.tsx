@@ -113,7 +113,10 @@ export const App: React.FC = () => {
     agy: 'gemini-4-neon',
     claude: 'opus',
   });
-  const [sessionUsage, setSessionUsage] = useState<SessionUsage | null>(null);
+  const [usageByBackend, setUsageByBackend] = useState<Record<AgentBackend, SessionUsage | null>>({
+    agy: null,
+    claude: null,
+  });
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -267,7 +270,9 @@ export const App: React.FC = () => {
           break;
         }
         case 'session:usage': {
-          setSessionUsage((msg.usage as SessionUsage) || null);
+          const sid = String(msg.sessionId || '');
+          const b: AgentBackend = sid.startsWith('claude-') ? 'claude' : 'agy';
+          setUsageByBackend((prev) => ({ ...prev, [b]: (msg.usage as SessionUsage) || null }));
           break;
         }
         case 'setup:started': {
@@ -423,7 +428,7 @@ export const App: React.FC = () => {
         setActiveSessionId(res.session.id);
         setMessages([]);
         setSteps([]);
-        setSessionUsage(null);
+        setUsageByBackend((prev) => ({ ...prev, [activeBackend]: null }));
         showToast(`Started new ${activeBackend === 'claude' ? 'Claude' : 'agy'} session`);
       }
     } catch (err) {
@@ -705,7 +710,11 @@ export const App: React.FC = () => {
               effort={activeSession?.effort || effortPref}
               model={activeSession?.model || modelPrefs[activeBackend]}
               availableModels={activeSession?.availableModels}
-              usage={activeSession?.usage || sessionUsage}
+              usage={
+                activeSession && (activeSession.backend || 'agy') === activeBackend
+                  ? activeSession.usage || usageByBackend[activeBackend]
+                  : usageByBackend[activeBackend]
+              }
               onSend={handleSendPrompt}
               onStop={handleStop}
               onChangeMode={handleChangeMode}
@@ -719,6 +728,8 @@ export const App: React.FC = () => {
           <TuiView
             lines={tuiLines}
             connected={connectionState === 'connected'}
+            backend={activeBackend}
+            onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
             onReconnect={() => {
               setTuiLines([]);
