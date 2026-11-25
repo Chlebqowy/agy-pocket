@@ -93,6 +93,37 @@ function buildClaudeError(statusObj) {
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
 
+let cachedClaudePermFlag = null;
+function detectClaudePermArgs() {
+  if (cachedClaudePermFlag !== null) return cachedClaudePermFlag;
+  try {
+    const res = spawnSync(config.claudeBin, ['--help'], {
+      timeout: 5000,
+      stdio: 'pipe',
+      encoding: 'utf8',
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+    });
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+    if (out.includes('--permission-prompts')) {
+      cachedClaudePermFlag = ['--permission-prompts', 'host'];
+    } else if (out.includes('--permission-prompt-tool')) {
+      cachedClaudePermFlag = ['--permission-prompt-tool', 'stdio'];
+    } else {
+      cachedClaudePermFlag = [];
+    }
+  } catch {
+    cachedClaudePermFlag = [];
+  }
+  return cachedClaudePermFlag;
+}
+
+function mapClaudePermissionMode(mode) {
+  if (mode === 'plan') return 'plan';
+  if (mode === 'accept-edits' || mode === 'acceptEdits') return 'acceptEdits';
+  if (mode === 'auto') return 'auto';
+  return 'default';
+}
+
 // Run a shell command or agy CLI subcommand and capture stdout/stderr
 function runCapturedCommand({ kind = 'shell', command = '', args = [], cwd = config.workspaceRoot, timeoutMs = 60000 }) {
   return new Promise((resolve) => {
@@ -401,8 +432,15 @@ class AcpManager {
     this.clients = new Set(); // WebSocket clients
     this.stderrTail = [];
     this.lastAgyError = null;
-    this.claudeProcs = new Map(); // sessionId -> ChildProcess
+    this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this._loadSessions();
+  }
+
+  shutdownAllClaude() {
+    for (const [, client] of this.claudeClients) {
+      try { client.proc?.kill('SIGTERM'); } catch {}
+    }
+    this.claudeClients.clear();
   }
 
   _loadSessions() {
@@ -748,8 +786,27 @@ class AcpManager {
     return session;
   }
 
-  async _sendClaudePrompt(session, text) {
-    const args = ['-p', text, '--output-format', 'stream-json', '--verbose'];
+  _sendClaudeJson(client, obj) {
+    if (!client?.proc || !client.proc.stdin?.writable) {
+      throw new Error('Claude Code stdin is closed');
+    }
+    client.proc.stdin.write(JSON.stringify(obj) + '\n');
+  }
+
+  _ensureClaudeClient(session) {
+    const existing = this.claudeClients.get(session.id);
+    if (existing && existing.alive && existing.proc && !existing.proc.killed && existing.proc.stdin?.writable) {
+      return existing;
+    }
+
+    const args = [
+      '-p',
+      '--verbose',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--include-partial-messages',
+      ...detectClaudePermArgs(),
+    ];
     if (session.claudeSessionId) {
       args.push('--resume', session.claudeSessionId);
     }
@@ -759,115 +816,227 @@ class AcpManager {
     if (session.effort && session.effort !== 'medium') {
       args.push('--effort', session.effort);
     }
-    if (session.mode === 'plan') {
-      args.push('--permission-mode', 'plan');
-    } else if (session.mode === 'accept-edits') {
-      args.push('--permission-mode', 'acceptEdits');
+    const permMode = mapClaudePermissionMode(session.mode);
+    if (permMode && permMode !== 'default') {
+      args.push('--permission-mode', permMode);
     }
 
-    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
+    const proc = spawn(config.claudeBin, args, {
+      cwd: session.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+    });
 
-    return new Promise((resolve, reject) => {
-      const proc = spawn(config.claudeBin, args, {
-        cwd: session.cwd,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
-      });
-      this.claudeProcs.set(session.id, proc);
+    const client = {
+      sessionId: session.id,
+      proc,
+      buf: '',
+      stderrTail: [],
+      sawStreamDeltas: false,
+      nextReqId: 1,
+      pendingTurn: null,
+      alive: true,
+    };
+    this.claudeClients.set(session.id, client);
 
-      let buf = '';
-      let stderrText = '';
+    const pushClaudeUpdate = (update) => {
+      session.updatedAt = Date.now();
+      session.events.push({ ts: Date.now(), update });
+      if (session.events.length > 1500) session.events.shift();
+      this._scheduleSaveSessions();
+      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
+    };
 
-      proc.stdout.setEncoding('utf8');
-      proc.stdout.on('data', (chunk) => {
-        buf += chunk;
-        let idx;
-        while ((idx = buf.indexOf('\n')) !== -1) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          if (!line) continue;
-          try {
-            const ev = JSON.parse(line);
-            if (ev.session_id && session.claudeSessionId !== ev.session_id) {
-              session.claudeSessionId = ev.session_id;
-              this._saveSessionsNow();
-            }
-
-            const pushClaudeUpdate = (update) => {
-              session.updatedAt = Date.now();
-              session.events.push({ ts: Date.now(), update });
-              if (session.events.length > 1500) session.events.shift();
-              this._scheduleSaveSessions();
-              this.broadcast({ type: 'acp:update', sessionId: session.id, update });
-            };
-
-            if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
-              for (const block of ev.message.content) {
-                if (block.type === 'text' && block.text) {
-                  pushClaudeUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: block.text } });
-                } else if (block.type === 'thinking' && block.thinking) {
-                  pushClaudeUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: block.thinking } });
-                } else if (block.type === 'tool_use') {
-                  pushClaudeUpdate({
-                    sessionUpdate: 'tool_call',
-                    toolCallId: block.id || String(Date.now()),
-                    title: block.name || 'Tool call',
-                    status: 'in_progress',
-                    rawInput: block.input,
-                  });
-                }
-              }
-            } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
-              for (const block of ev.message.content) {
-                if (block.type === 'tool_result' && block.tool_use_id) {
-                  pushClaudeUpdate({
-                    sessionUpdate: 'tool_call_update',
-                    toolCallId: block.tool_use_id,
-                    status: block.is_error ? 'failed' : 'completed',
-                    rawOutput: block.content,
-                  });
-                }
-              }
-            } else if (ev.type === 'result') {
-              const u = ev.usage || {};
-              const modelEntries = ev.modelUsage ? Object.values(ev.modelUsage) : [];
-              const firstModel = modelEntries[0] || {};
-              const usage = {
-                inputTokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0),
-                outputTokens: u.output_tokens || 0,
-                cacheReadTokens: u.cache_read_input_tokens || 0,
-                costUsd: typeof ev.total_cost_usd === 'number' ? ev.total_cost_usd : null,
-                contextWindow: firstModel.contextWindow || null,
-                durationMs: ev.duration_ms || null,
-              };
-              session.usage = usage;
-              this._saveSessionsNow();
-              this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
-            }
-          } catch {}
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => {
+      client.buf += chunk;
+      let idx;
+      while ((idx = client.buf.indexOf('\n')) !== -1) {
+        const line = client.buf.slice(0, idx).trim();
+        client.buf = client.buf.slice(idx + 1);
+        if (!line) continue;
+        let ev;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          continue;
         }
-      });
 
-      proc.stderr.setEncoding('utf8');
-      proc.stderr.on('data', (chunk) => {
-        stderrText += chunk;
-      });
+        if (ev.session_id && session.claudeSessionId !== ev.session_id) {
+          session.claudeSessionId = ev.session_id;
+          this._saveSessionsNow();
+        }
 
-      proc.on('error', (err) => {
-        this.claudeProcs.delete(session.id);
-        const claudeErr = buildClaudeError({ available: false, errorMessage: err.message, stderr: stderrText });
-        this.broadcast({ type: 'bridge:claude_error', error: claudeErr });
-        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
-        reject(new Error(`Failed to run '${config.claudeBin}': ${err.message}`));
-      });
+        if (ev.type === 'system' && ev.subtype === 'init') {
+          if (ev.model) session.model = ev.model;
+          if (ev.permissionMode) session.mode = ev.permissionMode;
+          this._saveSessionsNow();
+          continue;
+        }
 
-      proc.on('close', (code) => {
-        this.claudeProcs.delete(session.id);
+        if (ev.type === 'stream_event') {
+          const inner = ev.event;
+          if (inner?.type === 'content_block_delta' && inner.delta) {
+            if (inner.delta.type === 'text_delta' && inner.delta.text) {
+              client.sawStreamDeltas = true;
+              pushClaudeUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: inner.delta.text } });
+            } else if (inner.delta.type === 'thinking_delta' && inner.delta.thinking) {
+              client.sawStreamDeltas = true;
+              pushClaudeUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: inner.delta.thinking } });
+            }
+          }
+          continue;
+        }
+
+        if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
+          const streamed = client.sawStreamDeltas;
+          client.sawStreamDeltas = false;
+          for (const block of ev.message.content) {
+            if (block.type === 'text' && block.text && !streamed) {
+              pushClaudeUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: block.text } });
+            } else if (block.type === 'thinking' && block.thinking && !streamed) {
+              pushClaudeUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: block.thinking } });
+            } else if (block.type === 'tool_use') {
+              if (block.name === 'TodoWrite' && Array.isArray(block.input?.todos)) {
+                pushClaudeUpdate({
+                  sessionUpdate: 'plan',
+                  entries: block.input.todos.map((t) => ({
+                    content: t.content || t.title || 'Step',
+                    status: t.status || 'pending',
+                  })),
+                });
+              }
+              pushClaudeUpdate({
+                sessionUpdate: 'tool_call',
+                toolCallId: block.id || String(Date.now()),
+                title: block.name || 'Tool call',
+                status: 'in_progress',
+                rawInput: block.input,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
+          for (const block of ev.message.content) {
+            if (block.type === 'tool_result' && block.tool_use_id) {
+              pushClaudeUpdate({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: block.tool_use_id,
+                status: block.is_error ? 'failed' : 'completed',
+                rawOutput: block.content,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (ev.type === 'control_request' && ev.request?.subtype === 'can_use_tool') {
+          const reqId = ev.request_id || `claude_req_${Date.now()}`;
+          const toolName = ev.request.tool_name || 'Tool';
+          const inputVal = ev.request.input || {};
+          const summary = inputVal.command || inputVal.file_path || inputVal.path || toolName;
+          const perm = {
+            rpcId: reqId,
+            sessionId: session.id,
+            backend: 'claude',
+            rawInputObj: inputVal,
+            toolCall: {
+              toolCallId: toolName,
+              title: `${toolName}: ${summary}`,
+              rawInput: inputVal,
+            },
+            options: [
+              { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+              { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
+              { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+            ],
+            createdAt: Date.now(),
+          };
+          this.pendingPermissions.set(String(reqId), perm);
+          this.broadcast({ type: 'acp:permission_request', permission: perm });
+          continue;
+        }
+
+        if (ev.type === 'result') {
+          client.sawStreamDeltas = false;
+          const u = ev.usage || {};
+          const modelEntries = ev.modelUsage ? Object.values(ev.modelUsage) : [];
+          const firstModel = modelEntries[0] || {};
+          const usage = {
+            inputTokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0),
+            outputTokens: u.output_tokens || 0,
+            cacheReadTokens: u.cache_read_input_tokens || 0,
+            costUsd: typeof ev.total_cost_usd === 'number' ? ev.total_cost_usd : null,
+            contextWindow: firstModel.contextWindow || null,
+            durationMs: ev.duration_ms || null,
+          };
+          session.usage = usage;
+          this._saveSessionsNow();
+          this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+
+          const isErr = Boolean(ev.is_error);
+          this.broadcast({
+            type: 'acp:prompt_finished',
+            sessionId: session.id,
+            stopReason: isErr ? 'error' : 'end_turn',
+          });
+          if (client.pendingTurn) {
+            const turn = client.pendingTurn;
+            client.pendingTurn = null;
+            if (isErr) {
+              const errMsg = String(ev.result || client.stderrTail.join('\n') || 'Claude turn failed');
+              if (/\/login|invalid api key|not logged in|authenticat|oauth/i.test(errMsg)) {
+                turn.reject(new Error(`${errMsg}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
+              } else {
+                turn.reject(new Error(errMsg));
+              }
+            } else {
+              turn.resolve({ stopReason: 'end_turn' });
+            }
+          }
+        }
+      }
+    });
+
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (chunk) => {
+      const line = chunk.trim();
+      if (line) {
+        client.stderrTail.push(line);
+        if (client.stderrTail.length > 20) client.stderrTail.shift();
+      }
+    });
+
+    proc.on('error', (err) => {
+      client.alive = false;
+      this.claudeClients.delete(session.id);
+      const stderrText = client.stderrTail.join('\n');
+      const claudeErr = buildClaudeError({ available: false, errorMessage: err.message, stderr: stderrText });
+      this.broadcast({ type: 'bridge:claude_error', error: claudeErr });
+      this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+      if (client.pendingTurn) {
+        const turn = client.pendingTurn;
+        client.pendingTurn = null;
+        turn.reject(new Error(`Failed to run '${config.claudeBin}': ${err.message}`));
+      }
+    });
+
+    proc.on('close', (code) => {
+      client.alive = false;
+      if (this.claudeClients.get(session.id) === client) {
+        this.claudeClients.delete(session.id);
+      }
+      const stderrText = client.stderrTail.join('\n').trim();
+      if (client.pendingTurn) {
+        const turn = client.pendingTurn;
+        client.pendingTurn = null;
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: code === 0 ? 'end_turn' : 'error' });
         if (code === 0) {
-          resolve({ stopReason: 'end_turn' });
+          turn.resolve({ stopReason: 'end_turn' });
         } else {
-          const errText = stderrText.trim() || `claude exited with code ${code}`;
+          const errText = stderrText || `claude exited with code ${code}`;
           if (/native binary|enoent|not found/i.test(errText)) {
             this.broadcast({
               type: 'bridge:claude_error',
@@ -875,12 +1044,38 @@ class AcpManager {
             });
           }
           if (/\/login|invalid api key|not logged in|authenticat|oauth/i.test(errText)) {
-            reject(new Error(`${errText}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
-            return;
+            turn.reject(new Error(`${errText}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
+          } else {
+            turn.reject(new Error(errText));
           }
-          reject(new Error(errText));
         }
-      });
+      }
+    });
+
+    return client;
+  }
+
+  async _sendClaudePrompt(session, text) {
+    const client = this._ensureClaudeClient(session);
+    client.sawStreamDeltas = false;
+    client.stderrTail = [];
+    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
+
+    return new Promise((resolve, reject) => {
+      client.pendingTurn = { resolve, reject };
+      try {
+        this._sendClaudeJson(client, {
+          type: 'user',
+          message: {
+            role: 'user',
+            content: text,
+          },
+        });
+      } catch (err) {
+        client.pendingTurn = null;
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+        reject(err);
+      }
     });
   }
 
@@ -932,10 +1127,19 @@ class AcpManager {
   }
 
   async cancelPrompt(sessionId) {
-    const cproc = this.claudeProcs.get(sessionId);
-    if (cproc) {
-      try { cproc.kill('SIGTERM'); } catch {}
-      this.claudeProcs.delete(sessionId);
+    const client = this.claudeClients.get(sessionId);
+    if (client && client.alive) {
+      try {
+        const id = client.nextReqId++;
+        this._sendClaudeJson(client, {
+          type: 'control_request',
+          request_id: `req_${id}`,
+          request: { subtype: 'interrupt' },
+        });
+      } catch {
+        try { client.proc?.kill('SIGTERM'); } catch {}
+        this.claudeClients.delete(sessionId);
+      }
       return;
     }
     if (!this.proc) return;
@@ -947,6 +1151,17 @@ class AcpManager {
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude') {
       if (s) s.mode = modeId;
+      const client = this.claudeClients.get(sessionId);
+      if (client && client.alive) {
+        try {
+          const id = client.nextReqId++;
+          this._sendClaudeJson(client, {
+            type: 'control_request',
+            request_id: `req_${id}`,
+            request: { subtype: 'set_permission_mode', mode: mapClaudePermissionMode(modeId) },
+          });
+        } catch {}
+      }
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
@@ -964,6 +1179,17 @@ class AcpManager {
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude') {
       if (s) s.model = modelId;
+      const client = this.claudeClients.get(sessionId);
+      if (client && client.alive) {
+        try {
+          const id = client.nextReqId++;
+          this._sendClaudeJson(client, {
+            type: 'control_request',
+            request_id: `req_${id}`,
+            request: { subtype: 'set_model', model: modelId },
+          });
+        } catch {}
+      }
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
@@ -989,6 +1215,28 @@ class AcpManager {
     const perm = this.pendingPermissions.get(key);
     if (!perm) return false;
     this.pendingPermissions.delete(key);
+
+    if (perm.backend === 'claude') {
+      const client = this.claudeClients.get(perm.sessionId);
+      const allow = !cancelled && (optionId === 'allow_once' || optionId === 'allow_always');
+      if (client && client.alive) {
+        try {
+          this._sendClaudeJson(client, {
+            type: 'control_response',
+            response: {
+              subtype: 'success',
+              request_id: String(perm.rpcId),
+              response: allow
+                ? { behavior: 'allow', updatedInput: perm.rawInputObj || {} }
+                : { behavior: 'deny', message: 'Denied by user in Orbit' },
+            },
+          });
+        } catch {}
+      }
+      this.broadcast({ type: 'acp:permission_resolved', rpcId: perm.rpcId, outcome: allow ? 'allowed' : 'denied' });
+      return true;
+    }
+
     const outcome = cancelled
       ? { outcome: 'cancelled' }
       : { outcome: 'selected', optionId };
@@ -1228,6 +1476,7 @@ wssAcp.on('connection', (ws) => {
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
           setTimeout(() => {
             try { acp.proc?.kill('SIGTERM'); } catch {}
+            acp.shutdownAllClaude();
             server.close(() => {});
             const bashBin = process.env.PREFIX
               ? path.join(process.env.PREFIX, 'bin', 'bash')
@@ -1245,6 +1494,48 @@ wssAcp.on('connection', (ws) => {
               });
               child.unref();
             }
+            process.exit(0);
+          }, 250);
+          break;
+        }
+        case 'bridge:run_setup': {
+          if (process.platform === 'win32') {
+            reply({ type: 'bridge:error', message: 'termux-setup.sh is only for Android Termux.' });
+            break;
+          }
+          const candidates = [
+            '/sdcard/agy-pocket-bridge/termux-setup.sh',
+            path.join(__dirname, 'termux-setup.sh'),
+          ];
+          const setupScript = candidates.find((p) => fs.existsSync(p));
+          if (!setupScript) {
+            reply({
+              type: 'bridge:error',
+              message: 'termux-setup.sh not found in /sdcard/agy-pocket-bridge/ or ~/.agy-pocket/bridge/. Run it once in Termux first.',
+            });
+            break;
+          }
+          reply({ type: 'bridge:setup_started', script: setupScript });
+          acp.broadcast({ type: 'bridge:restarting', reason: 'termux-setup' });
+          setTimeout(() => {
+            try { acp.proc?.kill('SIGTERM'); } catch {}
+            acp.shutdownAllClaude();
+            server.close(() => {});
+            const bashBin = process.env.PREFIX
+              ? path.join(process.env.PREFIX, 'bin', 'bash')
+              : 'bash';
+            const setupLog = path.join(os.homedir(), '.agy-pocket', 'setup.log');
+            let outFd = 'ignore';
+            try {
+              fs.mkdirSync(path.dirname(setupLog), { recursive: true });
+              outFd = fs.openSync(setupLog, 'w');
+            } catch {}
+            const child = spawn(bashBin, [setupScript], {
+              detached: true,
+              stdio: ['ignore', outFd, outFd],
+              env: { ...process.env },
+            });
+            child.unref();
             process.exit(0);
           }, 250);
           break;
