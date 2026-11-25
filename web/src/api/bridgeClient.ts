@@ -33,12 +33,18 @@ export class BridgeClient {
     return `${wsBase}${path}${qs}`;
   }
 
-  async connect(autoStartTermux = true): Promise<void> {
+  async connect(autoStartTermux = true, silent = false): Promise<void> {
     this.intentionalClose = false;
     this.clearReconnect();
     this.closeSocketOnly();
 
-    if (this.target.kind === 'phone' && this.target.id === 'phone' && autoStartTermux && window.AndroidBridge?.startTermuxBridge) {
+    if (
+      !silent &&
+      this.target.kind === 'phone' &&
+      this.target.id === 'phone' &&
+      autoStartTermux &&
+      window.AndroidBridge?.startTermuxBridge
+    ) {
       this.onState('starting_termux');
       try {
         window.AndroidBridge.startTermuxBridge();
@@ -46,12 +52,16 @@ export class BridgeClient {
       await new Promise((r) => setTimeout(r, 900));
     }
 
-    this.onState('connecting');
+    if (!silent) {
+      this.onState('connecting');
+    }
     try {
       const ws = new WebSocket(this.toWsUrl('/ws'));
       this.ws = ws;
+      let opened = false;
 
       ws.onopen = () => {
+        opened = true;
         this.onState('connected');
       };
 
@@ -74,17 +84,22 @@ export class BridgeClient {
 
       ws.onclose = (ev) => {
         if (this.intentionalClose) return;
-        const reason =
-          ev.code === 1006
-            ? `Could not reach bridge at ${this.target.url}. Check that ${
-                (this.target.kind ?? this.target.id) === 'phone' ? 'Termux bridge' : 'PC bridge (start-pc.ps1)'
-              } is running.`
-            : ev.reason || `Disconnected (code ${ev.code})`;
-        this.onState('error', reason);
+        if (!silent || opened) {
+          const reason =
+            ev.code === 1006
+              ? `Could not reach bridge at ${this.target.url}. Check that ${
+                  (this.target.kind ?? this.target.id) === 'phone' ? 'Termux bridge' : 'PC bridge (start-pc.ps1)'
+                } is running.`
+              : ev.reason || `Disconnected (code ${ev.code})`;
+          this.onState('error', reason);
+        }
         this.scheduleReconnect();
       };
     } catch (err) {
-      this.onState('error', err instanceof Error ? err.message : String(err));
+      if (!silent) {
+        this.onState('error', err instanceof Error ? err.message : String(err));
+      }
+      this.scheduleReconnect();
     }
   }
 
@@ -169,7 +184,7 @@ export class BridgeClient {
   private scheduleReconnect() {
     this.clearReconnect();
     this.reconnectTimer = window.setTimeout(() => {
-      if (!this.intentionalClose) this.connect(false);
+      if (!this.intentionalClose) this.connect(false, true);
     }, 4500);
   }
 
