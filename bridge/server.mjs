@@ -45,13 +45,50 @@ function parseArgs(argv) {
 
 const config = parseArgs(process.argv);
 
-function checkAgyAvailable(bin) {
+function checkCliStatus(bin, args = ['--help']) {
   try {
-    const res = spawnSync(bin, ['--help'], { timeout: 3000, stdio: 'pipe' });
-    return !res.error;
-  } catch {
-    return false;
+    const res = spawnSync(bin, args, {
+      timeout: 5000,
+      stdio: 'pipe',
+      encoding: 'utf8',
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+    });
+    const stderr = String(res.stderr || '').trim();
+    const stdout = String(res.stdout || '').trim();
+    if (res.error) {
+      return { available: false, status: null, stderr, stdout, errorMessage: res.error.message };
+    }
+    if (res.status !== 0) {
+      return {
+        available: false,
+        status: res.status,
+        stderr,
+        stdout,
+        errorMessage: stderr || stdout || `'${bin}' exited with code ${res.status}`,
+      };
+    }
+    return { available: true, status: 0, stderr, stdout, errorMessage: '' };
+  } catch (err) {
+    return { available: false, status: null, stderr: '', stdout: '', errorMessage: err?.message || String(err) };
   }
+}
+
+function checkAgyAvailable(bin) {
+  return checkCliStatus(bin, ['--help']).available;
+}
+
+function buildClaudeError(statusObj) {
+  if (!statusObj || statusObj.available) return null;
+  const combined = `${statusObj.errorMessage || ''}\n${statusObj.stderr || ''}`.toLowerCase();
+  let hint = 'Tap "Install Claude Code" below to install the Termux-compatible Claude Code CLI.';
+  if (combined.includes('native binary')) {
+    hint = 'Latest @anthropic-ai/claude-code requires a Linux native binary unsupported on Termux. Tap "Install Claude Code" to install the compatible pure-JS version (2.1.112).';
+  }
+  return {
+    message: statusObj.errorMessage || `'${config.claudeBin}' is not available`,
+    stderr: (statusObj.stderr || '').slice(-600),
+    hint,
+  };
 }
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
@@ -374,7 +411,7 @@ class AcpManager {
       const proc = spawn(config.claudeBin, args, {
         cwd: session.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env },
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
       });
       this.claudeProcs.set(session.id, proc);
 
@@ -462,15 +499,27 @@ class AcpManager {
 
       proc.on('error', (err) => {
         this.claudeProcs.delete(session.id);
+        const claudeErr = buildClaudeError({ available: false, errorMessage: err.message, stderr: stderrText });
+        this.broadcast({ type: 'bridge:claude_error', error: claudeErr });
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
-        reject(new Error(`Failed to run '${config.claudeBin}': ${err.message}. Install with: npm install -g @anthropic-ai/claude-code`));
+        reject(new Error(`Failed to run '${config.claudeBin}': ${err.message}`));
       });
 
       proc.on('close', (code) => {
         this.claudeProcs.delete(session.id);
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: code === 0 ? 'end_turn' : 'error' });
-        if (code === 0) resolve({ stopReason: 'end_turn' });
-        else reject(new Error(stderrText.trim() || `claude exited with code ${code}`));
+        if (code === 0) {
+          resolve({ stopReason: 'end_turn' });
+        } else {
+          const errText = stderrText.trim() || `claude exited with code ${code}`;
+          if (/native binary|enoent|not found/i.test(errText)) {
+            this.broadcast({
+              type: 'bridge:claude_error',
+              error: buildClaudeError({ available: false, errorMessage: errText, stderr: stderrText }),
+            });
+          }
+          reject(new Error(errText));
+        }
       });
     });
   }
@@ -701,19 +750,16 @@ server.on('upgrade', (req, socket, head) => {
 
 wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
-  const currentAvailable = checkAgyAvailable(config.agyBin);
-  const claudeAvailable = checkAgyAvailable(config.claudeBin);
+  const agyStatus = checkCliStatus(config.agyBin, ['--help']);
+  const claudeStatus = checkCliStatus(config.claudeBin, ['--version']);
+  const currentAvailable = agyStatus.available;
+  const claudeAvailable = claudeStatus.available;
   const initialAgyError =
     acp.lastAgyError ||
     (!currentAvailable
-      ? acp._classifyAgyError(`'${config.agyBin}' was not found on PATH (ENOENT)`)
+      ? acp._classifyAgyError(agyStatus.errorMessage || `'${config.agyBin}' was not found on PATH (ENOENT)`, agyStatus.stderr)
       : null);
-  const initialClaudeError = !claudeAvailable
-    ? {
-        message: `'${config.claudeBin}' was not found on PATH (ENOENT)`,
-        hint: 'Tap "Install Claude Code" below to run npm install -g @anthropic-ai/claude-code in Termux.',
-      }
-    : null;
+  const initialClaudeError = buildClaudeError(claudeStatus);
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     host: os.hostname(),
@@ -835,15 +881,15 @@ wssAcp.on('connection', (ws) => {
           proc.stderr.on('data', emitChunk);
           proc.on('close', (code) => {
             const ok = code === 0;
-            const nowAvailable = checkAgyAvailable(config.claudeBin);
+            const claudeStatus = checkCliStatus(config.claudeBin, ['--version']);
+            const nowAvailable = claudeStatus.available;
             acp.broadcast({
               type: 'bridge:claude_error',
-              error: ok && nowAvailable ? null : {
-                message: `Claude Code install exited with code ${code}`,
-                hint: 'Check the log above or run `npm install -g @anthropic-ai/claude-code` in Termux.',
-              },
+              error: ok && nowAvailable ? null : buildClaudeError(
+                !nowAvailable ? claudeStatus : { available: false, errorMessage: `Claude Code install exited with code ${code}`, stderr: '' }
+              ),
             });
-            acp.broadcast({ type: 'setup:done', target: 'claude', ok, exitCode: code, claudeAvailable: nowAvailable });
+            acp.broadcast({ type: 'setup:done', target: 'claude', ok: ok && nowAvailable, exitCode: code, claudeAvailable: nowAvailable });
           });
           reply({ type: 'setup:accepted' });
           break;
@@ -922,6 +968,7 @@ wssTui.on('connection', (ws, req) => {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      DISABLE_AUTOUPDATER: '1',
       AGY_POCKET_CWD: cwd,
       AGY_POCKET_COLS: String(cols),
       AGY_POCKET_ROWS: String(rows),
