@@ -657,7 +657,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               checked={cloudDraft.enabled}
               onChange={(e) => setCloudDraft((c) => ({ ...c, enabled: e.target.checked }))}
             />
-            <span>Sync conversations across Orbit mobile &amp; Orbit Deck PC (private Git repo)</span>
+            <span>Sync conversations across your Orbit devices &amp; upcoming Orbit Deck PC (private Git repo)</span>
           </label>
 
           {cloudDraft.enabled && (

@@ -1,16 +1,18 @@
 # Orbit
 
-A mobile-first Android & Web client + lightweight bridge for **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **PC-only Local LLMs** (`Ollama` / `coder`). Pairs seamlessly with **Orbit Deck** (`agytui`) on desktop.
+A mobile-first Android & Web client + lightweight bridge for **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **PC-only Local LLMs** (`Ollama` / `coder`). Also pairs with **Orbit Deck** (companion desktop TUI — *not publicly released yet*).
 
 ## Highlights
 
 - **Multi-agent workspace**: Switch between Antigravity, Claude Code, OpenAI Codex, and (when connected to a PC bridge) your Local LLM (`Ollama` / `coder`) with distinct visual themes and real-time streaming.
 - **Any-to-any connections**:
   - **Phone ↔ Local Termux** (`127.0.0.1:8787`)
-  - **Phone ↔ PC** over LAN or Tailscale (`start-pc.ps1` / `node server.mjs --lan`)
-  - **Phone ↔ Phone** (`~/.agy-pocket/start-bridge.sh --lan` + multi-peer settings)
-  - **PC ↔ PC** (add multiple PC peers in Settings, or use `/connect <url> [token]` in Orbit Deck)
-- **Global Cloud Conversations**: Optionally sync conversations across your phone and PCs via your own private Git repository (`~/.orbit-cloud/conversations/*.json`).
+  - **Phone ↔ PC** over LAN or Tailscale using the included PC bridge (`bridge/start-pc.ps1` / `node server.mjs --lan`) or the companion **Orbit Deck** desktop TUI *(not publicly released yet)*
+  - **Phone ↔ Phone** (`~/.agy-pocket/start-bridge.sh --lan` or one-tap **Enable LAN hosting** in Settings)
+  - **PC ↔ PC** (add multiple PC bridge peers in Settings, or via Orbit Deck once released)
+- **Claude Remote Control (`claude rc`)**: Start/stop official `claude remote-control` sessions on your PC bridge right from Orbit Settings or `/rc`.
+- **In-app Auth**: Sign in to agent CLIs (`agy`, `claude`, `codex`) and pair devices with `orbit://pair?...` links directly inside Settings.
+- **Global Cloud Conversations**: Optionally sync conversations across your devices via your own private Git repository (`~/.orbit-cloud/conversations/*.json`).
 - **Interactive files & Terminal Editor**: Tap files produced or edited by agents to see `+N/-M` diff summaries, open them in your default Android/desktop app, or edit them in your Termux default editor (`$VISUAL` / `$EDITOR` / `micro` / `nano`) with a matching bottom composer input (toggleable via `Kbd` for direct keystrokes).
 - **Rich Themes**: Orbit (Dark), Light, **Aurora Light** (vibrant colored light theme), **Slate** (neutral dark gray), and a **Custom** theme editable right in Settings. (Chezmoi palette integration is opt-in via host config.)
 
