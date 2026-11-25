@@ -417,9 +417,9 @@
 :root[data-theme='slate'] {
   --bg: #1f2023;
   --bg-deep: #18191c;
-  --bg-1: #1f2023;
-  --bg-2: #222429;
-  --bg-3: #26282e;
+  --bg-1: #1c2026;
+  --bg-2: #20242c;
+  --bg-3: #242832;
   --glass: rgba(38, 40, 45, 0.88);
   --glass-strong: #26282d;
   --glass-grad: linear-gradient(rgba(38, 40, 45, 0.88), rgba(38, 40, 45, 0.88));
@@ -430,9 +430,9 @@
   --code-bg: #17181b;
   --border: rgba(145, 153, 170, 0.2);
   --border-strong: rgba(145, 153, 170, 0.36);
-  --glow-1: 12%;
-  --glow-2: 8%;
-  --glow-3: 6%;
+  --glow-1: 16%;
+  --glow-2: 11%;
+  --glow-3: 8%;
 
   --text: #e6ebf5;
   --text-secondary: #bcc3d4;
@@ -440,12 +440,20 @@
   --user-grad: linear-gradient(135deg, #3246b8, #4b3fb5);
 }
 
-:root[data-theme='slate'][data-agent='claude'],
-:root[data-theme='slate'][data-agent='local'],
+:root[data-theme='slate'][data-agent='claude'] {
+  --bg-1: #261f22;
+  --bg-2: #292125;
+  --bg-3: #27222b;
+}
+:root[data-theme='slate'][data-agent='local'] {
+  --bg-1: #1c2423;
+  --bg-2: #1f2726;
+  --bg-3: #20262b;
+}
 :root[data-theme='slate'][data-agent='codex'] {
-  --bg-1: #1f2023;
-  --bg-2: #222429;
-  --bg-3: #26282e;
+  --bg-1: #231e28;
+  --bg-2: #28202b;
+  --bg-3: #26202a;
 }
 
 /* ---- Custom: user-customisable theme (available to all users via Settings) ---- */
@@ -454,7 +462,7 @@
   --bg: var(--custom-bg, #1c1f26);
   --bg-deep: color-mix(in srgb, var(--custom-bg, #1c1f26) 86%, black);
   --bg-1: var(--custom-bg, #1c1f26);
-  --bg-2: color-mix(in srgb, var(--custom-bg, #1c1f26) 88%, var(--custom-accent, #38bdf8));
+  --bg-2: color-mix(in srgb, var(--custom-bg, #1c1f26) 86%, var(--agent-2));
   --bg-3: color-mix(in srgb, var(--custom-bg, #1c1f26) 82%, var(--custom-surface, #262b36));
   --glass: color-mix(in srgb, var(--custom-surface, #262b36) 86%, transparent);
   --glass-strong: var(--custom-surface, #262b36);
@@ -466,30 +474,23 @@
   --code-bg: color-mix(in srgb, var(--custom-bg, #1c1f26) 80%, black);
   --border: color-mix(in srgb, var(--custom-text, #e8eefc) 16%, transparent);
   --border-strong: color-mix(in srgb, var(--custom-text, #e8eefc) 30%, transparent);
-  --glow-1: 18%;
-  --glow-2: 12%;
+  --glow-1: 20%;
+  --glow-2: 14%;
   --glow-3: 10%;
   --text: var(--custom-text, #e8eefc);
   --text-secondary: color-mix(in srgb, var(--custom-text, #e8eefc) 78%, var(--custom-bg, #1c1f26));
   --text-muted: color-mix(in srgb, var(--custom-text, #e8eefc) 58%, var(--custom-bg, #1c1f26));
+  --user-grad: linear-gradient(135deg, var(--custom-accent, #38bdf8), color-mix(in srgb, var(--custom-accent, #38bdf8) 55%, #4f46e5));
+}
+
+:root[data-theme='custom'][data-agent='agy'] {
   --agent-1: var(--custom-accent, #38bdf8);
-  --agent-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 78%, #6366f1);
-  --agent-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 55%, #a855f7);
+  --agent-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 76%, #6366f1);
+  --agent-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 52%, #a855f7);
   --agent-ink: var(--custom-accent, #38bdf8);
-  --fill-1: color-mix(in srgb, var(--custom-accent, #38bdf8) 70%, black);
-  --fill-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 58%, #312e81);
-  --fill-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 50%, #581c87);
-  --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2));
-  --agent-ramp: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
-  --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2));
-  --agent-soft-grad: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--agent-1) 18%, transparent),
-    color-mix(in srgb, var(--agent-2) 18%, transparent)
-  );
-  --agent-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
-  --agent-line: color-mix(in srgb, var(--agent-2) 45%, transparent);
-  --accent: var(--agent-2);
+  --fill-1: color-mix(in srgb, var(--custom-accent, #38bdf8) 68%, black);
+  --fill-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 56%, #312e81);
+  --fill-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 48%, #581c87);
 }
 
 /* ---- Chezmoi: config-gated machine palette (only enabled via config) --- */

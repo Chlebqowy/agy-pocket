@@ -132,6 +132,32 @@ export interface CloudConversationMeta {
   messageCount: number;
 }
 
+export interface AuthStatus {
+  agy: boolean;
+  claude: boolean;
+  codex: boolean;
+  local: boolean;
+}
+
+export interface PairingInfo {
+  host: string;
+  port: number;
+  isLan: boolean;
+  ips: string[];
+  token: string;
+  kind: TargetKind;
+  label: string;
+  primaryUrl: string;
+  pairingUri: string;
+}
+
+export interface ClaudeRcStatus {
+  available: boolean;
+  running: boolean;
+  url: string;
+  log: string;
+}
+
 declare global {
   interface Window {
     AndroidBridge?: {

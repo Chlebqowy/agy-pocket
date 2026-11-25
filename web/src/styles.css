@@ -2877,11 +2877,7 @@ button.chip:hover {
   transition: filter 2400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.topbar::before,
 .topbar::after,
-.composer::before,
-.composer::after,
-.drawer::before,
 .drawer::after,
 .orbit-scene,
 .avatar {
@@ -2891,16 +2887,8 @@ button.chip:hover {
 
 :root[data-link='pc'] .backdrop,
 :root[data-link='peer-pc'] .backdrop,
-:root[data-link='pc'] .topbar::before,
-:root[data-link='peer-pc'] .topbar::before,
 :root[data-link='pc'] .topbar::after,
 :root[data-link='peer-pc'] .topbar::after,
-:root[data-link='pc'] .composer::before,
-:root[data-link='peer-pc'] .composer::before,
-:root[data-link='pc'] .composer::after,
-:root[data-link='peer-pc'] .composer::after,
-:root[data-link='pc'] .drawer::before,
-:root[data-link='peer-pc'] .drawer::before,
 :root[data-link='pc'] .drawer::after,
 :root[data-link='peer-pc'] .drawer::after,
 :root[data-link='pc'] .orbit-scene,
@@ -2911,15 +2899,20 @@ button.chip:hover {
 }
 
 :root[data-link='peer-phone'] .backdrop,
-:root[data-link='peer-phone'] .topbar::before,
 :root[data-link='peer-phone'] .topbar::after,
-:root[data-link='peer-phone'] .composer::before,
-:root[data-link='peer-phone'] .composer::after,
-:root[data-link='peer-phone'] .drawer::before,
 :root[data-link='peer-phone'] .drawer::after,
 :root[data-link='peer-phone'] .orbit-scene,
 :root[data-link='peer-phone'] .avatar {
   filter: hue-rotate(-34deg) saturate(1.18);
+}
+
+/* Local LLM agent is never hue-shifted even when connected to PC */
+:root[data-agent='local'] .backdrop,
+:root[data-agent='local'] .topbar::after,
+:root[data-agent='local'] .drawer::after,
+:root[data-agent='local'] .orbit-scene,
+:root[data-agent='local'] .avatar {
+  filter: hue-rotate(0deg) saturate(1);
 }
 
 /* Light-colored theme & TUI composer & multi-peer / custom theme controls */
@@ -3021,4 +3014,55 @@ button.chip:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+}
+.auth-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.auth-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.auth-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.auth-row-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.auth-row-status {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.auth-row-status.is-authed {
+  color: var(--success);
+}
+.auth-inline-form {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.auth-inline-form .text-input {
+  flex: 1;
+  min-width: 0;
+}
+.pairing-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
 }

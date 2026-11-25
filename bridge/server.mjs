@@ -2249,6 +2249,76 @@ function loadCloudConversation(id) {
   }
 }
 
+function checkAuthStatus() {
+  const home = os.homedir();
+  const hasFile = (...segs) => {
+    try {
+      return fs.existsSync(path.join(home, ...segs));
+    } catch {
+      return false;
+    }
+  };
+  return {
+    agy: Boolean(process.env.GEMINI_API_KEY) || hasFile('.gemini', 'antigravity-cli'),
+    claude:
+      Boolean(process.env.ANTHROPIC_API_KEY) ||
+      hasFile('.claude', '.credentials.json') ||
+      hasFile('.claude.json') ||
+      hasFile('.claude', 'settings.json'),
+    codex: Boolean(process.env.OPENAI_API_KEY) || hasFile('.codex', 'auth.json'),
+    local: true,
+  };
+}
+
+function getLocalLanIps() {
+  const out = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const a of addrs || []) {
+        if (a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')) {
+          out.push(a.address);
+        }
+      }
+    }
+  } catch {}
+  return out;
+}
+
+const activeAuthProcs = new Map();
+let activeClaudeRc = { proc: null, running: false, url: '', log: '' };
+
+function getClaudeRcStatus() {
+  return {
+    available: !isTermuxEnv,
+    running: activeClaudeRc.running,
+    url: activeClaudeRc.url,
+    log: activeClaudeRc.log,
+  };
+}
+
+function getPairingInfo() {
+  const ips = getLocalLanIps();
+  const isLan = config.host === '0.0.0.0' || config.host === '::';
+  const primaryHost = isLan && ips.length > 0 ? ips[0] : config.host === '0.0.0.0' ? '127.0.0.1' : config.host;
+  const primaryUrl = `http://${primaryHost}:${config.port}`;
+  const kind = isTermuxEnv ? 'phone' : 'pc';
+  const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
+  const qs = new URLSearchParams({ url: primaryUrl, kind, label });
+  if (config.token) qs.set('token', config.token);
+  return {
+    host: config.host,
+    port: config.port,
+    isLan,
+    ips,
+    token: config.token,
+    kind,
+    label,
+    primaryUrl,
+    pairingUri: `orbit://pair?${qs.toString()}`,
+  };
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -2410,6 +2480,9 @@ wssAcp.on('connection', (ws) => {
     host: os.hostname(),
     platform: process.platform,
     chezmoiAvailable: hasChezmoiTheme(),
+    authStatus: checkAuthStatus(),
+    pairing: getPairingInfo(),
+    claudeRc: getClaudeRcStatus(),
     agyAvailable: currentAvailable,
     claudeAvailable,
     codexAvailable,
@@ -2798,6 +2871,211 @@ wssAcp.on('connection', (ws) => {
           } else {
             reply({ type: 'cloud:loaded', ok: true, conversation: conv });
           }
+          break;
+        }
+        case 'auth:status': {
+          reply({ type: 'auth:status', authStatus: checkAuthStatus() });
+          break;
+        }
+        case 'auth:start': {
+          const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
+          const prev = activeAuthProcs.get(b);
+          if (prev) {
+            try { prev.kill('SIGTERM'); } catch {}
+            activeAuthProcs.delete(b);
+          }
+          const cmdSpec =
+            b === 'claude'
+              ? [config.claudeBin, ['setup-token']]
+              : b === 'codex'
+                ? [config.codexBin, ['login']]
+                : [config.agyBin, ['acp', '--login']];
+
+          acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
+          const proc = spawn(cmdSpec[0], cmdSpec[1], {
+            cwd: config.workspaceRoot,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
+            shell: process.platform === 'win32',
+          });
+          activeAuthProcs.set(b, proc);
+          const seenUrls = new Set();
+          const handleChunk = (chunk) => {
+            const rawText = chunk.toString('utf8');
+            const clean = rawText.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+            if (clean) acp.broadcast({ type: 'auth:log', backend: b, text: clean });
+            const matches = clean.match(/https?:\/\/[^\s"'<>)\]]+/g) || [];
+            for (const u of matches) {
+              const trimmedUrl = u.replace(/[.,;:]+$/, '');
+              if (!seenUrls.has(trimmedUrl)) {
+                seenUrls.add(trimmedUrl);
+                acp.broadcast({ type: 'auth:url', backend: b, url: trimmedUrl });
+              }
+            }
+          };
+          proc.stdout.on('data', handleChunk);
+          proc.stderr.on('data', handleChunk);
+          proc.on('error', (err) => {
+            activeAuthProcs.delete(b);
+            acp.broadcast({ type: 'auth:log', backend: b, text: `\nFailed to start auth: ${err.message}\n` });
+            acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus: checkAuthStatus() });
+          });
+          proc.on('close', (code) => {
+            activeAuthProcs.delete(b);
+            acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
+          });
+          reply({ type: 'auth:accepted', backend: b });
+          break;
+        }
+        case 'auth:input': {
+          const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
+          const proc = activeAuthProcs.get(b);
+          if (proc && proc.stdin && proc.stdin.writable) {
+            proc.stdin.write(String(msg.text ?? '') + '\n');
+            reply({ type: 'auth:input_ack', ok: true });
+          } else {
+            reply({ type: 'bridge:error', message: `No active ${b} auth session awaiting input` });
+          }
+          break;
+        }
+        case 'auth:cancel': {
+          const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
+          const proc = activeAuthProcs.get(b);
+          if (proc) {
+            try { proc.kill('SIGTERM'); } catch {}
+            activeAuthProcs.delete(b);
+          }
+          reply({ type: 'auth:cancelled', backend: b });
+          break;
+        }
+        case 'claude:rc_status': {
+          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          break;
+        }
+        case 'claude:rc_stop': {
+          if (activeClaudeRc.proc) {
+            try { activeClaudeRc.proc.kill('SIGTERM'); } catch {}
+          }
+          activeClaudeRc = { proc: null, running: false, url: '', log: activeClaudeRc.log };
+          const rc = getClaudeRcStatus();
+          acp.broadcast({ type: 'claude:rc_status', rc });
+          reply({ type: 'claude:rc_status', rc });
+          break;
+        }
+        case 'claude:rc_start': {
+          if (isTermuxEnv) {
+            reply({ type: 'bridge:error', message: 'Claude Remote Control (`claude rc`) is only available on PC.' });
+            break;
+          }
+          if (activeClaudeRc.proc) {
+            try { activeClaudeRc.proc.kill('SIGTERM'); } catch {}
+          }
+          const cwd = msg.cwd || config.workspaceRoot;
+          activeClaudeRc = { proc: null, running: true, url: '', log: 'Starting `claude remote-control`…\n' };
+          acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          const proc = spawn(config.claudeBin, ['remote-control'], {
+            cwd,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+            shell: process.platform === 'win32',
+          });
+          activeClaudeRc.proc = proc;
+          const onRcChunk = (chunk) => {
+            const clean = chunk.toString('utf8').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+            if (!clean) return;
+            activeClaudeRc.log = (activeClaudeRc.log + clean).slice(-5000);
+            const urlMatch = clean.match(/https?:\/\/[^\s"'<>)\]]+/);
+            if (urlMatch && !activeClaudeRc.url) {
+              activeClaudeRc.url = urlMatch[0].replace(/[.,;:]+$/, '');
+            }
+            acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          };
+          proc.stdout.on('data', onRcChunk);
+          proc.stderr.on('data', onRcChunk);
+          proc.on('error', (err) => {
+            activeClaudeRc.running = false;
+            activeClaudeRc.proc = null;
+            activeClaudeRc.log += `\nFailed to launch claude remote-control: ${err.message}\n`;
+            acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          });
+          proc.on('close', (code) => {
+            if (activeClaudeRc.proc === proc) {
+              activeClaudeRc.running = false;
+              activeClaudeRc.proc = null;
+              activeClaudeRc.log += `\n[claude remote-control exited with code ${code}]\n`;
+              acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+            }
+          });
+          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          break;
+        }
+        case 'bridge:pairing_info': {
+          reply({ type: 'bridge:pairing_info', pairing: getPairingInfo() });
+          break;
+        }
+        case 'bridge:enable_lan': {
+          const tokenFile = path.join(os.homedir(), '.agy-pocket', 'lan.token');
+          let tok = config.token;
+          if (!tok) {
+            try {
+              if (fs.existsSync(tokenFile)) tok = fs.readFileSync(tokenFile, 'utf8').trim();
+            } catch {}
+          }
+          if (!tok) {
+            tok = crypto.randomBytes(12).toString('hex');
+            try {
+              fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+              fs.writeFileSync(tokenFile, tok, { mode: 0o600 });
+            } catch {}
+          }
+          const ips = getLocalLanIps();
+          const hostIp = ips[0] || '127.0.0.1';
+          const url = `http://${hostIp}:${config.port}`;
+          const kind = isTermuxEnv ? 'phone' : 'pc';
+          const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
+          const qs = new URLSearchParams({ url, token: tok, kind, label });
+          reply({
+            type: 'bridge:lan_enabling',
+            pairing: {
+              host: '0.0.0.0',
+              port: config.port,
+              isLan: true,
+              ips,
+              token: tok,
+              kind,
+              label,
+              primaryUrl: url,
+              pairingUri: `orbit://pair?${qs.toString()}`,
+            },
+          });
+          const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+          setTimeout(() => {
+            try { acp.proc?.kill('SIGTERM'); } catch {}
+            acp.shutdownAllClaude();
+            server.close(() => {});
+            const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+            if (process.platform !== 'win32' && fs.existsSync(startScript)) {
+              const child = spawn(bashBin, [startScript, '--lan', '--port', String(config.port), '--token', tok], {
+                detached: true,
+                stdio: 'ignore',
+              });
+              child.unref();
+            } else {
+              const nextArgs = [
+                process.argv[1],
+                '--lan',
+                '--port',
+                String(config.port),
+                '--token',
+                tok,
+                '--workspace',
+                config.workspaceRoot,
+              ];
+              const child = spawn(process.execPath, nextArgs, { detached: true, stdio: 'ignore' });
+              child.unref();
+            }
+            process.exit(0);
+          }, 300);
           break;
         }
         default:

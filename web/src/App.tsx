@@ -17,11 +17,14 @@ import { SettingsSheet } from './components/SettingsSheet';
 import { TuiView } from './components/TuiView';
 import {
   AgentBackend,
+  AuthStatus,
   BridgeTarget,
   ChatMessage,
+  ClaudeRcStatus,
   CloudConfig,
   CloudConversationMeta,
   ConnectionState,
+  PairingInfo,
   PermissionRequest,
   SessionMeta,
   SessionUsage,
@@ -284,6 +287,18 @@ export const App: React.FC = () => {
   });
   const [setupRunning, setSetupRunning] = useState(false);
   const [setupLogs, setSetupLogs] = useState('');
+  const [authStatus, setAuthStatus] = useState<AuthStatus>({
+    agy: false,
+    claude: false,
+    codex: false,
+    local: true,
+  });
+  const [authRunning, setAuthRunning] = useState(false);
+  const [authBackend, setAuthBackend] = useState<AgentBackend | null>(null);
+  const [authUrl, setAuthUrl] = useState('');
+  const [authLogs, setAuthLogs] = useState('');
+  const [pairingInfo, setPairingInfo] = useState<PairingInfo | null>(null);
+  const [claudeRc, setClaudeRc] = useState<ClaudeRcStatus | null>(null);
   const [modePref, setModePref] = useState<string>('auto');
   const [effortPref, setEffortPref] = useState<string>('medium');
   const [modelPrefs, setModelPrefs] = useState<Record<AgentBackend, string>>({
@@ -543,6 +558,15 @@ export const App: React.FC = () => {
           const perms = (msg.pendingPermissions as PermissionRequest[]) || [];
           if (perms.length > 0) setPendingPermission(perms[0]);
           setChezmoiEnabled(Boolean(msg.chezmoiAvailable));
+          if (msg.authStatus && typeof msg.authStatus === 'object') {
+            setAuthStatus((prev) => ({ ...prev, ...(msg.authStatus as Partial<AuthStatus>) }));
+          }
+          if (msg.pairing && typeof msg.pairing === 'object') {
+            setPairingInfo(msg.pairing as PairingInfo);
+          }
+          if (msg.claudeRc && typeof msg.claudeRc === 'object') {
+            setClaudeRc(msg.claudeRc as ClaudeRcStatus);
+          }
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
           setCodexError((msg.codexError as AgyCliError | null) || null);
@@ -663,6 +687,40 @@ export const App: React.FC = () => {
             setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
           }
           showToast(msg.ok ? 'Setup finished' : `Setup failed (code ${msg.exitCode})`);
+          break;
+        }
+        case 'auth:started': {
+          const b = isAgentBackend(String(msg.backend || '')) ? (msg.backend as AgentBackend) : 'agy';
+          setAuthRunning(true);
+          setAuthBackend(b);
+          setAuthUrl('');
+          setAuthLogs(`Running ${msg.command || 'auth'}…\n`);
+          break;
+        }
+        case 'auth:log': {
+          setAuthLogs((prev) => (prev + String(msg.text || '')).slice(-6000));
+          break;
+        }
+        case 'auth:url': {
+          const u = String(msg.url || '');
+          if (u) {
+            setAuthUrl(u);
+            showToast('Sign-in link ready — tap Open sign-in page');
+          }
+          break;
+        }
+        case 'auth:done': {
+          setAuthRunning(false);
+          if (msg.authStatus && typeof msg.authStatus === 'object') {
+            setAuthStatus((prev) => ({ ...prev, ...(msg.authStatus as Partial<AuthStatus>) }));
+          }
+          showToast(msg.ok ? 'Sign-in complete' : 'Sign-in finished (check log or try TUI)');
+          break;
+        }
+        case 'claude:rc_status': {
+          if (msg.rc && typeof msg.rc === 'object') {
+            setClaudeRc(msg.rc as ClaudeRcStatus);
+          }
           break;
         }
         case 'sessions:list': {
@@ -1175,16 +1233,27 @@ export const App: React.FC = () => {
         else showToast('Usage: /effort low|medium|high|max');
         return;
       }
-      case '/login': {
-        setTab('tui');
-        if (activeBackend === 'claude') {
-          showToast('Opening Claude Code TUI to sign in…');
-          window.setTimeout(() => clientRef.current?.sendTuiInput('/login\r'), 4500);
-        } else if (activeBackend === 'codex') {
-          showToast('Opening Codex TUI — sign in with `codex login`');
-        } else {
-          showToast('Opening Antigravity TUI — follow its sign-in prompt');
+      case '/rc': {
+        if (activeTargetKind !== 'pc') {
+          showToast('Claude Remote Control (`claude rc`) is only available on PC');
+          return;
         }
+        const sub = (rest[0] || 'start').toLowerCase();
+        if (sub === 'stop') {
+          handleStopClaudeRc();
+        } else {
+          handleStartClaudeRc();
+          setSettingsOpen(true);
+        }
+        return;
+      }
+      case '/login': {
+        if (activeBackend === 'local') {
+          showToast('Local LLM needs no login');
+          return;
+        }
+        setSettingsOpen(true);
+        handleStartAuth(activeBackend);
         return;
       }
       case '/sync': {
@@ -1205,6 +1274,102 @@ export const App: React.FC = () => {
       }
       default:
         await handleSendPrompt(trimmed);
+    }
+  };
+
+  const handleStartAuth = (backend: 'agy' | 'claude' | 'codex') => {
+    if (demo) {
+      showToast(`Sign in (${backend}) (demo)`);
+      return;
+    }
+    setAuthRunning(true);
+    setAuthBackend(backend);
+    setAuthUrl('');
+    setAuthLogs(`Starting ${backend} sign-in…\n`);
+    clientRef.current?.send('auth:start', { backend }).catch((err) => {
+      setAuthRunning(false);
+      showToast(err instanceof Error ? err.message : 'Could not start sign-in');
+    });
+  };
+
+  const handleOpenAuthTui = (backend: 'agy' | 'claude' | 'codex') => {
+    setActiveBackend(backend);
+    setEditingFile(null);
+    setTab('tui');
+    if (backend === 'claude') {
+      showToast('Opening Claude Code TUI to sign in…');
+      window.setTimeout(() => clientRef.current?.sendTuiInput('/login\r'), 3500);
+    } else if (backend === 'codex') {
+      showToast('Opening Codex TUI to sign in…');
+    } else {
+      showToast('Opening Antigravity TUI — follow its sign-in prompt');
+    }
+  };
+
+  const handleSendAuthInput = (backend: 'agy' | 'claude' | 'codex', text: string) => {
+    clientRef.current?.send('auth:input', { backend, text }).catch(() => {});
+  };
+
+  const handleCancelAuth = (backend: 'agy' | 'claude' | 'codex') => {
+    setAuthRunning(false);
+    clientRef.current?.send('auth:cancel', { backend }).catch(() => {});
+  };
+
+  const handleEnableLan = () => {
+    if (demo) return;
+    clientRef.current
+      ?.send('bridge:enable_lan')
+      .then((res) => {
+        if (res?.pairing) {
+          setPairingInfo(res.pairing as PairingInfo);
+          const tok = String(res.pairing.token || '');
+          if (tok) {
+            setTargets((prev) => {
+              const next = prev.map((t) => (t.id === currentTarget.id ? { ...t, token: tok } : t));
+              try {
+                localStorage.setItem(STORAGE_TARGETS_V2, JSON.stringify(next));
+              } catch {}
+              return next;
+            });
+          }
+          showToast('LAN hosting enabled — restarting bridge with token…');
+        }
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Failed to enable LAN hosting');
+      });
+  };
+
+  const handleStartClaudeRc = () => {
+    if (demo) return;
+    clientRef.current
+      ?.send('claude:rc_start', { cwd: activeSession?.cwd || currentTarget.defaultWorkspace || undefined })
+      .then((res) => {
+        if (res?.rc) setClaudeRc(res.rc as ClaudeRcStatus);
+        showToast('Starting Claude Remote Control on PC…');
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Could not start claude rc');
+      });
+  };
+
+  const handleStopClaudeRc = () => {
+    if (demo) return;
+    clientRef.current
+      ?.send('claude:rc_stop')
+      .then((res) => {
+        if (res?.rc) setClaudeRc(res.rc as ClaudeRcStatus);
+        showToast('Stopped Claude Remote Control');
+      })
+      .catch(() => {});
+  };
+
+  const handleCopyText = (text: string, label: string) => {
+    if (window.AndroidBridge?.copyToClipboard) {
+      window.AndroidBridge.copyToClipboard(text);
+      showToast(`Copied ${label}`);
+    } else if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast(`Copied ${label}`)).catch(() => {});
     }
   };
 
@@ -1497,6 +1662,7 @@ export const App: React.FC = () => {
         chezmoiEnabled={chezmoiEnabled}
         onCycleTheme={() => setThemeMode((m) => nextTheme(m, chezmoiEnabled))}
         onSelectTarget={handleSelectTarget}
+        onOpenPhoneLink={() => setSettingsOpen(true)}
         onSelectBackend={handleSelectBackend}
         onSelectSession={(id) => {
           setActiveSessionId(id);
@@ -1724,6 +1890,13 @@ export const App: React.FC = () => {
         chezmoiEnabled={chezmoiEnabled}
         customPalette={customPalette}
         connected={connectionState === 'connected'}
+        authStatus={authStatus}
+        authRunning={authRunning}
+        authBackend={authBackend}
+        authUrl={authUrl}
+        authLogs={authLogs}
+        pairingInfo={pairingInfo}
+        claudeRc={claudeRc}
         syncBusy={syncBusy}
         syncLog={syncLog}
         cloudBusy={cloudBusy}
@@ -1733,6 +1906,14 @@ export const App: React.FC = () => {
         onSaveCloudConfig={handleSaveCloudConfig}
         onSelectTheme={setThemeMode}
         onSaveCustomPalette={handleSaveCustomPalette}
+        onStartAuth={handleStartAuth}
+        onOpenAuthTui={handleOpenAuthTui}
+        onSendAuthInput={handleSendAuthInput}
+        onCancelAuth={handleCancelAuth}
+        onEnableLan={handleEnableLan}
+        onStartClaudeRc={handleStartClaudeRc}
+        onStopClaudeRc={handleStopClaudeRc}
+        onCopyText={handleCopyText}
         onRunSync={(action, cfg) => handleRunSync(action, cfg, false)}
         onRunCloudSync={(action, cfg) => handleRunCloudSync(action, cfg, false)}
       />

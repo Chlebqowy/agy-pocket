@@ -43,6 +43,7 @@ interface DrawerProps {
   chezmoiEnabled: boolean;
   onCycleTheme: () => void;
   onSelectTarget: (targetId: string) => void;
+  onOpenPhoneLink?: () => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
@@ -109,6 +110,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   themeMode,
   onCycleTheme,
   onSelectTarget,
+  onOpenPhoneLink,
   onSelectBackend,
   onSelectSession,
   onNewSession,
@@ -161,6 +163,20 @@ export const Drawer: React.FC<DrawerProps> = ({
                   </button>
                 );
               })}
+              {onOpenPhoneLink && (
+                <button
+                  type="button"
+                  className="seg-btn"
+                  onClick={() => {
+                    onOpenPhoneLink();
+                    onClose();
+                  }}
+                  title="Link Phone ↔ Phone (pair another phone)"
+                >
+                  <PhoneIcon size={13} />
+                  <span>Link</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="peer-pills" role="radiogroup" aria-label="Bridge peers">
