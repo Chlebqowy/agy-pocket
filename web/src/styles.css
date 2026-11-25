@@ -2516,3 +2516,153 @@ button.chip:hover {
     color-mix(in srgb, var(--agent-2) 16%, var(--surface-raised))
   );
 }
+
+/* ---------- Aurora edge: top bar, drawer, composer, settings ----------
+   Idle: a still gradient edge in the agent's close hues plus a soft inner sheen.
+   Busy (<html data-busy="true">, set while the agent streams): the edge flows and
+   the sheen drifts. prefers-reduced-motion turns the motion off (global rule). */
+
+:root {
+  --edge-grad: linear-gradient(
+    90deg,
+    var(--agent-1),
+    var(--agent-2) 25%,
+    var(--agent-3) 50%,
+    var(--agent-2) 75%,
+    var(--agent-1)
+  );
+  --edge-grad-v: linear-gradient(
+    180deg,
+    var(--agent-1),
+    var(--agent-2) 25%,
+    var(--agent-3) 50%,
+    var(--agent-2) 75%,
+    var(--agent-1)
+  );
+  --sheen:
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 16%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 14%, transparent), transparent 70%);
+}
+
+[data-theme='chezmoi'] {
+  --sheen:
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 8%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 7%, transparent), transparent 70%);
+}
+
+/* Top bar: thicker flowing hairline + sheen */
+.topbar {
+  isolation: isolate;
+}
+.topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--sheen);
+  background-size: 160% 100%;
+  background-position: 0% 50%;
+}
+.topbar::after {
+  height: 2px;
+  opacity: 0.9;
+  background: var(--edge-grad);
+  background-size: 200% 100%;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--agent-2) 45%, transparent);
+}
+
+/* Composer: gradient ring + sheen */
+.composer {
+  position: relative;
+  isolation: isolate;
+  border-color: transparent;
+}
+.composer::before,
+.modal-sheet::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: var(--edge-grad);
+  background-size: 200% 100%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.75;
+}
+.composer::after,
+.modal-sheet::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--sheen);
+  background-size: 160% 100%;
+  background-position: 0% 50%;
+}
+.composer:focus-within::before {
+  opacity: 1;
+}
+
+/* Settings sheet sits above its own pseudo layers */
+.modal-sheet {
+  isolation: isolate;
+}
+
+/* Drawer: flowing vertical edge on the right + the existing top glow */
+.drawer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 2px;
+  pointer-events: none;
+  background: var(--edge-grad-v);
+  background-size: 100% 200%;
+  opacity: 0.8;
+}
+.drawer::before {
+  background-size: 140% 140%;
+  background-position: 0% 0%;
+}
+
+/* ---- Busy: everything flows ---- */
+[data-busy='true'] .topbar::after,
+[data-busy='true'] .composer::before,
+[data-busy='true'] .modal-sheet::before {
+  animation: edge-flow 2.4s linear infinite;
+}
+[data-busy='true'] .drawer::after {
+  animation: edge-flow-v 2.4s linear infinite;
+}
+[data-busy='true'] .topbar::before,
+[data-busy='true'] .composer::after,
+[data-busy='true'] .modal-sheet::after,
+[data-busy='true'] .drawer::before {
+  animation: sheen-drift 5s ease-in-out infinite alternate;
+}
+[data-busy='true'] .composer::before {
+  opacity: 1;
+}
+[data-busy='true'] .composer {
+  box-shadow: 0 -4px 30px rgba(0, 0, 0, 0.25), 0 0 26px color-mix(in srgb, var(--agent-2) 28%, transparent);
+}
+
+@keyframes edge-flow {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+@keyframes edge-flow-v {
+  from { background-position: 50% 0%; }
+  to { background-position: 50% 200%; }
+}
+@keyframes sheen-drift {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}

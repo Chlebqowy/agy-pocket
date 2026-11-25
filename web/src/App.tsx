@@ -182,6 +182,12 @@ export const App: React.FC = () => {
     demo?.pendingPermission ?? null
   );
   const [isStreaming, setIsStreaming] = useState<boolean>(demo?.isStreaming ?? false);
+
+  // Drives the "aurora edge" effect on top bar, drawer, composer and settings:
+  // still while idle, flowing while the agent is working.
+  useEffect(() => {
+    document.documentElement.dataset.busy = isStreaming ? 'true' : 'false';
+  }, [isStreaming]);
   const [tuiLines, setTuiLines] = useState<string[]>(demo?.tuiLines ?? []);
   const [editingFile, setEditingFile] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
