@@ -26,6 +26,7 @@ import {
   WrenchIcon,
 } from './Icons';
 import { Markdown } from './Markdown';
+import { AGENTS, AgentIcon } from '../agents';
 
 export interface AgyCliError {
   message: string;
@@ -467,10 +468,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <div className="state-center state-hero">
           <OrbitScene />
           <h2 className="state-title state-title-hero">
-            <span className="agent-text">
-              {activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}
-            </span>
+            <span className="agent-text">{AGENTS[activeBackend].name}</span>
           </h2>
+          {!AGENTS[activeBackend].implemented ? (
+            <p className="preview-note">
+              <span className="chip chip-pending">Preview</span>
+              <span>Not connected yet</span>
+            </p>
+          ) : (
           <div className="suggest-grid">
             {SUGGESTIONS.map((sg) => {
               const Icon = TOOL_ICON[sg.tone];
@@ -489,6 +494,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               );
             })}
           </div>
+          )}
         </div>
       ) : (
         <div className="message-list">
@@ -513,16 +519,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <article key={msg.id} className={`msg msg-${msg.role} agent-${who}`}>
                 <div className="msg-meta">
                   <span className="avatar" aria-hidden="true">
-                    {msg.role === 'system' ? (
-                      <WrenchIcon size={14} />
-                    ) : who === 'claude' ? (
-                      <SparkIcon size={15} />
-                    ) : (
-                      <OrbitIcon size={15} />
-                    )}
+                    {msg.role === 'system' ? <WrenchIcon size={14} /> : <AgentIcon agent={who} size={15} />}
                   </span>
                   <span className="msg-author">
-                    {msg.role === 'assistant' ? (who === 'claude' ? 'Claude' : 'Antigravity') : 'System'}
+                    {msg.role === 'assistant' ? AGENTS[who].author : 'System'}
                   </span>
                   <time className="tabular-meta">{time}</time>
                 </div>
@@ -579,8 +579,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </div>
                     );
                   })()}
-                  {msg.streaming && !msg.text && (
-                    <div className="streaming-hint">
+                  {msg.streaming && !msg.text && msg.phase === 'launching' && (
+                    <div className="streaming-hint launch-hint" role="status">
+                      <span className="launch-ring" aria-hidden="true" />
+                      <span>Launching model…</span>
+                    </div>
+                  )}
+                  {msg.streaming && !msg.text && msg.phase !== 'launching' && (
+                    <div className="streaming-hint" role="status">
                       <span className="typing-dots" aria-hidden="true">
                         <i />
                         <i />

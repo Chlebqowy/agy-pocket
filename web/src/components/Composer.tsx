@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBackend, SessionUsage, SlashCommand, WindowUsageLimits } from '../types';
 import { BoltIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
+import { AGENTS, agentMode, defaultModel } from '../agents';
 
 interface ModelOption {
   id: string;
   label: string;
+  /** Secondary text in the picker (id, or mode · runtime for local models) */
+  desc?: string;
 }
 
 interface ComposerProps {
@@ -68,21 +71,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/pickup', description: 'Pick up a handoff from another session' },
 ];
 
-const DEFAULT_CLAUDE_MODELS: ModelOption[] = [
-  { id: 'opus', label: 'Claude Opus (latest)' },
-  { id: 'sonnet', label: 'Claude Sonnet (latest)' },
-  { id: 'haiku', label: 'Claude Haiku (latest)' },
-];
 
-const DEFAULT_AGY_MODELS: ModelOption[] = [
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-  { id: 'gemini-3-pro', label: 'Gemini 3 Pro' },
-  { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
-  { id: 'claude-opus', label: 'Claude Opus' },
-  { id: 'claude-sonnet', label: 'Claude Sonnet' },
-];
-
-const EFFORT_LEVELS = ['low', 'medium', 'high', 'max'] as const;
 
 function formatTokens(n: number): string {
   if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
@@ -123,6 +112,10 @@ export const Composer: React.FC<ComposerProps> = ({
     inputRef.current?.focus();
   }, [prefill]);
 
+  const agent = AGENTS[backend];
+  const currentMode = agentMode(agent, mode);
+  const efforts = agent.efforts;
+
   const modelOptions: ModelOption[] = useMemo(() => {
     if (agentUnavailable) return [];
     if (availableModels && availableModels.length > 0) {
@@ -131,7 +124,11 @@ export const Composer: React.FC<ComposerProps> = ({
         label: m.name || m.modelId || m.id || 'default',
       }));
     }
-    return backend === 'claude' ? DEFAULT_CLAUDE_MODELS : DEFAULT_AGY_MODELS;
+    return AGENTS[backend].models.map((m) => ({
+      id: m.id,
+      label: m.label,
+      desc: m.mode ? `${m.mode}${m.via ? ` · ${m.via}` : ''}` : m.id,
+    }));
   }, [availableModels, backend, agentUnavailable]);
 
   const filteredCommands = useMemo(() => {
@@ -221,7 +218,7 @@ export const Composer: React.FC<ComposerProps> = ({
               }}
             >
               <span className="slash-name">{m.label}</span>
-              <span className="slash-desc">{m.id}</span>
+              <span className="slash-desc">{m.desc || m.id}</span>
             </button>
           ))}
         </div>
@@ -249,37 +246,41 @@ export const Composer: React.FC<ComposerProps> = ({
         <div className="composer-meta-row">
           <button
             type="button"
-            className={`meta-pill pill-mode mode-${mode || 'auto'}`}
+            className={`meta-pill pill-mode mode-tone-${currentMode.tone}`}
             onClick={() => {
-              const order = ['auto', 'accept-edits', 'plan'];
-              const next = order[(order.indexOf(mode) + 1) % order.length];
+              const list = agent.modes;
+              const next = list[(list.indexOf(currentMode) + 1) % list.length].id;
               onChangeMode(next);
+              // Local LLM: code and chat use different model families
+              const cur = agent.models.find((m) => m.id === model);
+              if (cur?.mode && cur.mode !== next) onChangeModel(defaultModel(agent, next));
             }}
-            title="Mode: auto → accept-edits → plan"
+            title={`Mode: ${agent.modes.map((m) => m.id).join(' → ')}`}
           >
             <span className="pill-dot" aria-hidden="true" />
-            <span>{mode || 'auto'}</span>
+            <span>{currentMode.id}</span>
           </button>
-          <button
-            type="button"
-            className="meta-pill pill-effort"
-            onClick={() => {
-              const idx = EFFORT_LEVELS.indexOf(effort as any);
-              const next = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.length];
-              onChangeEffort(next);
-            }}
-            title="Effort: low → medium → high → max"
-          >
-            <span className="effort-bars" aria-hidden="true">
-              {EFFORT_LEVELS.map((lvl, i) => (
-                <i
-                  key={lvl}
-                  className={i <= Math.max(0, EFFORT_LEVELS.indexOf((effort || 'medium') as any)) ? 'on' : ''}
-                />
-              ))}
-            </span>
-            <span>{effort || 'medium'}</span>
-          </button>
+          {efforts && (
+            <button
+              type="button"
+              className="meta-pill pill-effort"
+              onClick={() => {
+                const idx = efforts.indexOf(effort);
+                onChangeEffort(efforts[(idx + 1) % efforts.length]);
+              }}
+              title={`Effort: ${efforts.join(' → ')}`}
+            >
+              <span className="effort-bars" aria-hidden="true">
+                {efforts.map((lvl, i) => (
+                  <i
+                    key={lvl}
+                    className={i <= Math.max(0, efforts.indexOf(effort || 'medium')) ? 'on' : ''}
+                  />
+                ))}
+              </span>
+              <span>{efforts.includes(effort) ? effort : 'medium'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="meta-pill pill-model"
@@ -292,7 +293,7 @@ export const Composer: React.FC<ComposerProps> = ({
             aria-expanded={showModels}
             title={
               agentUnavailable
-                ? `Set up ${backend === 'claude' ? 'Claude Code' : 'Antigravity'} first to load models`
+                ? `Set up ${agent.name} first to load models`
                 : 'Choose model'
             }
           >
@@ -300,7 +301,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <span>
               {agentUnavailable
                 ? 'Unavailable'
-                : model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}
+                : model || defaultModel(agent, currentMode.id)}
             </span>
           </button>
           <button
@@ -350,7 +351,7 @@ export const Composer: React.FC<ComposerProps> = ({
             placeholder={
               disabled
                 ? disabledReason || 'Connect to send a prompt…'
-                : `Message ${backend === 'claude' ? 'Claude' : 'agy'}`
+                : `Message ${agent.short}`
             }
             disabled={disabled && !isStreaming}
           />

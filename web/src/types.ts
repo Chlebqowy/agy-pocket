@@ -1,5 +1,5 @@
 export type TargetKind = 'phone' | 'pc';
-export type AgentBackend = 'agy' | 'claude';
+export type AgentBackend = 'agy' | 'claude' | 'codex' | 'local';
 
 export interface BridgeTarget {
   id: TargetKind;
@@ -94,6 +94,8 @@ export interface ChatMessage {
   toolCalls?: ToolCallItem[];
   timestamp: number;
   streaming?: boolean;
+  /** Local models load first: 'launching' until the model is up, then 'thinking' */
+  phase?: 'launching' | 'thinking';
   error?: string;
 }
 

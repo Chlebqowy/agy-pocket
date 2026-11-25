@@ -31,6 +31,7 @@ Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 - **Keep `applicationId = "com.agypocket.app"`** after renaming app label to **Orbit** so `adb install -r` upgrades in place without losing `localStorage` settings.
 - **Per-agent usage isolation**: `usageByBackend` tracks token/context/cost usage separately for `agy` and `claude` so only the active agent's usage is shown.
 
+- **Agent registry (`web/src/agents.tsx`)**: one entry per agent (name, labels, icon, modes, efforts, models, `implemented`, `pcOnly`, `hasLaunchPhase`). Codex and Local LLM are UI-only previews (`implemented: false`): selectable, but nothing is sent to the bridge. Local LLM is PC-only and has `code` (localcoder) and `chat` (Ollama) modes with separate model families; local replies can show a `phase: 'launching'` state before thinking.
 - **Per-agent colour identity**: `<html data-agent="agy|claude">` swaps the `--agent-*` ramp (agy = cyan→indigo, Claude = amber→orchid) so the whole UI shows which agent is active. Elements that must show a *specific* agent (drawer tiles, session tags, past messages) use `tile-*`/`agent-*`/`tag-*` classes that re-declare the ramp; derived vars (`--agent-grad`, `--fill-grad`, `--agent-soft`) must be re-declared in the same selector list or they resolve to the root agent's colours. Filled buttons use the darker `--fill-*` ramp for white-text contrast.
 
 ## Known gotchas

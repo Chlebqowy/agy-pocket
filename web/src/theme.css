@@ -79,7 +79,8 @@
 
   --radius-sm: 8px;
   --radius-md: 14px;
-  --radius-pill: 999px;
+  /* rem, not 999px: wrapped text (long errors, toasts) would spill past fully round ends */
+  --radius-pill: 1rem;
 
   --control-h: 44px;
   --control-h-compact: 36px;

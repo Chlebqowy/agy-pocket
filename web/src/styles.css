@@ -2666,3 +2666,196 @@ button.chip:hover {
   from { background-position: 0% 50%; }
   to { background-position: 100% 50%; }
 }
+
+/* ---------- Agent picker: one row per two agents, grows with the registry ---------- */
+.target-switch {
+  display: flex;
+  width: 100%;
+}
+.target-switch .seg-btn {
+  flex: 1;
+}
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: var(--space-1);
+}
+.agent-grid .agent-pick {
+  min-width: 0;
+  min-height: var(--control-h-compact);
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--agent-1) 10%, transparent),
+    color-mix(in srgb, var(--agent-2) 6%, transparent)
+  );
+}
+.agent-grid .agent-pick-active {
+  border-color: transparent;
+  background: var(--fill-grad);
+}
+.agent-pick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-pick-tag {
+  margin-left: auto;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.agent-pick-active .agent-pick-tag {
+  color: var(--on-fill);
+  opacity: 0.8;
+}
+
+/* Preview agents: shown instead of the starter chips */
+.preview-note {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Launching (local models load before they think) ---------- */
+.launch-hint {
+  color: var(--agent-ink);
+}
+.launch-ring {
+  position: relative;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  border: 2px solid var(--agent-1);
+}
+.launch-ring::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 2px solid var(--agent-2);
+  animation: launch-pulse 1.4s ease-out infinite;
+}
+@keyframes launch-pulse {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(2.2); opacity: 0; }
+}
+
+/* While launching, the aurora edges pulse instead of flowing */
+[data-phase='launching'] .topbar::after,
+[data-phase='launching'] .composer::before,
+[data-phase='launching'] .modal-sheet::before,
+[data-phase='launching'] .drawer::after {
+  animation: edge-breathe 1.4s ease-in-out infinite;
+}
+@keyframes edge-breathe {
+  0%, 100% { opacity: 0.35; filter: saturate(0.8); }
+  50% { opacity: 1; filter: saturate(1.4) brightness(1.15); }
+}
+
+/* ---------- Aurora v2: visible structure at rest ----------
+   Idle = still, but not plain: grain texture + three soft diagonal ribbons in the
+   agent's hues + a glint on the ring. Busy = ribbons drift and edges flow. */
+
+:root {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.09 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  --ribbon-a: 22%;
+  --ribbon-b: 18%;
+  --ribbon-c: 15%;
+  --sheen:
+    var(--grain),
+    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
+    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
+    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 14%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 12%, transparent), transparent 70%);
+  --sheen-size: 140px 140px, 220% 100%, 220% 100%, 220% 100%, 160% 100%, 160% 100%;
+  --sheen-pos: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%;
+}
+
+:root[data-theme='light'] {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.1 0 0 0 0 0.1 0 0 0 0 0.25 0 0 0 0.07 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  --ribbon-a: 20%;
+  --ribbon-b: 16%;
+  --ribbon-c: 14%;
+}
+
+:root[data-theme='chezmoi'] {
+  --ribbon-a: 9%;
+  --ribbon-b: 7%;
+  --ribbon-c: 6%;
+  --sheen:
+    var(--grain),
+    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
+    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
+    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
+}
+
+.topbar::before,
+.composer::after,
+.modal-sheet::after {
+  background: var(--sheen);
+  background-size: var(--sheen-size);
+  background-position: var(--sheen-pos);
+}
+
+/* Drawer: same ribbons over its top glow */
+.drawer::before {
+  height: 100%;
+  background:
+    var(--sheen),
+    radial-gradient(90% 40% at 0% 0%, color-mix(in srgb, var(--agent-1) 24%, transparent), transparent 80%);
+  background-size: var(--sheen-size), 100% 100%;
+  background-position: var(--sheen-pos), 0 0;
+}
+
+/* Ring glint: a bright spot riding on the composer / settings edge */
+.composer::before,
+.modal-sheet::before {
+  background:
+    radial-gradient(18% 70% at 18% 0%, rgba(255, 255, 255, 0.95), transparent 70%),
+    radial-gradient(14% 60% at 86% 100%, color-mix(in srgb, var(--agent-1) 90%, white), transparent 70%),
+    var(--edge-grad);
+  background-size: 100% 100%, 100% 100%, 200% 100%;
+}
+
+[data-busy='true'] .topbar::before,
+[data-busy='true'] .composer::after,
+[data-busy='true'] .modal-sheet::after,
+[data-busy='true'] .drawer::before {
+  animation: ribbon-drift 7s ease-in-out infinite alternate;
+}
+[data-busy='true'] .composer::before,
+[data-busy='true'] .modal-sheet::before {
+  animation: ring-flow 2.4s linear infinite;
+}
+
+@keyframes ribbon-drift {
+  from { background-position: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0 0; }
+  to { background-position: 0 0, 100% 50%, 70% 50%, 100% 50%, 100% 50%, 100% 50%, 0 0; }
+}
+@keyframes ring-flow {
+  from { background-position: 18% 0, 86% 100%, 0% 50%; }
+  to { background-position: 82% 0, 14% 100%, 200% 50%; }
+}
+
+/* Launching keeps its pulse (declared after busy so it wins) */
+[data-phase='launching'] .composer::before,
+[data-phase='launching'] .modal-sheet::before {
+  animation: edge-breathe 1.4s ease-in-out infinite;
+}
+
+/* Mode pill tone comes from the agent registry (agents.tsx AgentMode.tone) */
+.mode-tone-exec { --tone: var(--tone-exec); --tone-2: var(--tone-exec-2); }
+.mode-tone-edit { --tone: var(--tone-edit); --tone-2: var(--tone-edit-2); }
+.mode-tone-search { --tone: var(--tone-search); --tone-2: var(--tone-search-2); }
+.mode-tone-read { --tone: var(--tone-read); --tone-2: var(--tone-read-2); }

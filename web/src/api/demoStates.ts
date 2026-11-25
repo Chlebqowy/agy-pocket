@@ -104,10 +104,14 @@ export function getDemoSnapshotFromHash(): DemoSnapshot | null {
   const match = hash.match(/state=([a-z_]+)/i);
   if (!match) return null;
   const snap = buildSnapshot(match[1].toLowerCase());
-  const agent = hash.match(/agent=(agy|claude)/i)?.[1];
+  const agent = hash.match(/agent=(agy|claude|codex|local)/i)?.[1];
   if (agent) snap.backend = agent.toLowerCase() as AgentBackend;
   const open = hash.match(/open=(drawer|settings)/i)?.[1];
   if (open) snap.open = open.toLowerCase() as 'drawer' | 'settings';
+  const target = hash.match(/target=(phone|pc)/i)?.[1];
+  if (target) snap.activeTarget = target.toLowerCase() as TargetKind;
+  // Local LLM only runs on the PC
+  if (snap.backend === 'local') snap.activeTarget = 'pc';
   return snap;
 }
 
@@ -212,6 +216,38 @@ function buildSnapshot(state: string): DemoSnapshot {
         '',
         '› _',
       ],
+    };
+  }
+
+  if (state === 'launching') {
+    return {
+      connectionState: 'connected',
+      activeTarget: 'pc',
+      tab: 'chat',
+      backend: 'local',
+      sessions: sampleSessions,
+      activeSessionId: sampleSessions[0].id,
+      messages: [
+        {
+          id: 'l1',
+          role: 'user',
+          text: 'Write a function that dedupes the telemetry rows by (session, ts).',
+          timestamp: now - 1000 * 4,
+        },
+        {
+          id: 'l2',
+          role: 'assistant',
+          backend: 'local',
+          text: '',
+          timestamp: now - 1000 * 3,
+          streaming: true,
+          phase: 'launching',
+        },
+      ],
+      steps: [],
+      pendingPermission: null,
+      isStreaming: true,
+      tuiLines: [],
     };
   }
 

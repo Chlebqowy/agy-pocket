@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeClient } from './api/bridgeClient';
 import { getDemoSnapshotFromHash } from './api/demoStates';
+import { AGENTS, agentsFor, isAgentBackend, nextAgent } from './agents';
 import { AgyCliError, ChatView } from './components/ChatView';
 import { Composer } from './components/Composer';
 import { Drawer } from './components/Drawer';
@@ -127,7 +128,7 @@ export const App: React.FC = () => {
     if (demo?.backend) return demo.backend;
     try {
       const saved = localStorage.getItem(STORAGE_BACKEND);
-      if (saved === 'claude' || saved === 'agy') return saved;
+      if (isAgentBackend(saved)) return saved;
     } catch {}
     return 'agy';
   });
@@ -140,12 +141,16 @@ export const App: React.FC = () => {
   const [agentAvailable, setAgentAvailable] = useState<Record<AgentBackend, boolean>>({
     agy: true,
     claude: true,
+    codex: true,
+    local: true,
   });
   const [modelsByBackend, setModelsByBackend] = useState<
     Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>
   >({
     agy: [],
     claude: [],
+    codex: [],
+    local: [],
   });
   const [setupRunning, setSetupRunning] = useState(false);
   const [setupLogs, setSetupLogs] = useState('');
@@ -154,16 +159,22 @@ export const App: React.FC = () => {
   const [modelPrefs, setModelPrefs] = useState<Record<AgentBackend, string>>({
     agy: 'gemini-4-neon',
     claude: 'opus',
+    codex: 'default',
+    local: 'qwen2.5-coder-14b',
   });
   const [usageByBackend, setUsageByBackend] = useState<Record<AgentBackend, SessionUsage | null>>({
     agy: null,
     claude: null,
+    codex: null,
+    local: null,
   });
   const [limitsByBackend, setLimitsByBackend] = useState<
     Record<AgentBackend, WindowUsageLimits | null>
   >({
     agy: null,
     claude: null,
+    codex: null,
+    local: null,
   });
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
@@ -182,12 +193,20 @@ export const App: React.FC = () => {
     demo?.pendingPermission ?? null
   );
   const [isStreaming, setIsStreaming] = useState<boolean>(demo?.isStreaming ?? false);
+  const agent = AGENTS[activeBackend];
+  /** agy/claude have a raw TUI; other agents fall back to agy there until supported */
+  const tuiBackend: 'agy' | 'claude' = activeBackend === 'claude' ? 'claude' : 'agy';
 
   // Drives the "aurora edge" effect on top bar, drawer, composer and settings:
   // still while idle, flowing while the agent is working.
   useEffect(() => {
     document.documentElement.dataset.busy = isStreaming ? 'true' : 'false';
   }, [isStreaming]);
+
+  const launching = messages.some((m) => m.streaming && m.phase === 'launching');
+  useEffect(() => {
+    document.documentElement.dataset.phase = launching ? 'launching' : '';
+  }, [launching]);
   const [tuiLines, setTuiLines] = useState<string[]>(demo?.tuiLines ?? []);
   const [editingFile, setEditingFile] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
@@ -368,28 +387,31 @@ export const App: React.FC = () => {
           if (perms.length > 0) setPendingPermission(perms[0]);
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
-          setAgentAvailable({
+          setAgentAvailable((prev) => ({
+            ...prev,
             agy: msg.agyAvailable !== false,
             claude: msg.claudeAvailable !== false,
-          });
+          }));
           const byBackend = msg.availableModelsByBackend as
             | { agy?: Array<{ modelId?: string; id?: string; name?: string }>; claude?: Array<{ modelId?: string; id?: string; name?: string }> }
             | undefined;
           if (byBackend) {
-            setModelsByBackend({
+            setModelsByBackend((prev) => ({
+              ...prev,
               agy: Array.isArray(byBackend.agy) ? byBackend.agy : [],
               claude: Array.isArray(byBackend.claude) ? byBackend.claude : [],
-            });
+            }));
           }
           const limits = msg.usageLimits as
             | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
             | null
             | undefined;
           if (limits) {
-            setLimitsByBackend({
+            setLimitsByBackend((prev) => ({
+              ...prev,
               agy: limits.agy ?? null,
               claude: limits.claude ?? null,
-            });
+            }));
           }
           break;
         }
@@ -425,10 +447,11 @@ export const App: React.FC = () => {
             | null
             | undefined;
           if (limits) {
-            setLimitsByBackend({
+            setLimitsByBackend((prev) => ({
+              ...prev,
               agy: limits.agy ?? null,
               claude: limits.claude ?? null,
-            });
+            }));
           }
           break;
         }
@@ -565,7 +588,7 @@ export const App: React.FC = () => {
       setTuiLines([]);
       clientRef.current?.connectTui(
         activeSession?.cwd || targets[activeTarget].defaultWorkspace,
-        activeBackend,
+        tuiBackend,
         64,
         26,
         editingFile ? { cmd: 'editor', file: editingFile } : undefined
@@ -580,11 +603,16 @@ export const App: React.FC = () => {
     try {
       localStorage.setItem(STORAGE_BACKEND, next);
     } catch {}
-    showToast(`Switched agent to ${next === 'claude' ? 'Claude Code' : 'Antigravity'}`);
+    showToast(
+      AGENTS[next].implemented
+        ? `Switched agent to ${AGENTS[next].name}`
+        : `${AGENTS[next].name}: preview only, not connected yet`
+    );
   };
 
   const handleSelectTarget = (next: TargetKind) => {
     setActiveTarget(next);
+    if (!agentsFor(next).some((a) => a.id === activeBackend)) handleSelectBackend('agy');
     try {
       localStorage.setItem(STORAGE_ACTIVE, next);
     } catch {}
@@ -768,10 +796,10 @@ export const App: React.FC = () => {
         return;
       case '/backend': {
         const b = (rest[0] || '').toLowerCase();
-        if (b === 'claude' || b === 'agy') {
+        if (isAgentBackend(b) && agentsFor(activeTarget).some((a) => a.id === b)) {
           handleSelectBackend(b);
         } else {
-          handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude');
+          handleSelectBackend(nextAgent(activeBackend, activeTarget));
         }
         return;
       }
@@ -877,6 +905,10 @@ export const App: React.FC = () => {
   };
 
   const handleNewSession = async () => {
+    if (!agent.implemented) {
+      showToast(`${agent.name} isn't connected yet`);
+      return;
+    }
     if (demo) {
       showToast('Created new session');
       return;
@@ -894,7 +926,7 @@ export const App: React.FC = () => {
         setMessages([]);
         setSteps([]);
         setUsageByBackend((prev) => ({ ...prev, [activeBackend]: null }));
-        showToast(`Started new ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} session`);
+        showToast(`Started new ${agent.name} session`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create session');
@@ -902,6 +934,10 @@ export const App: React.FC = () => {
   };
 
   const handleSendPrompt = async (text: string) => {
+    if (!agent.implemented) {
+      showToast(`${agent.name} isn't connected yet`);
+      return;
+    }
     if (text.startsWith('/model ')) {
       const modelId = text.slice(7).trim();
       if (modelId && activeSessionId && !demo) {
@@ -1003,7 +1039,7 @@ export const App: React.FC = () => {
 
   const handleChangeMode = async (modeId: string) => {
     setModePref(modeId);
-    if (!activeSessionId || demo) {
+    if (!activeSessionId || demo || !agent.implemented) {
       showToast(`Mode: ${modeId}`);
       return;
     }
@@ -1021,7 +1057,7 @@ export const App: React.FC = () => {
 
   const handleChangeEffort = async (effort: string) => {
     setEffortPref(effort);
-    if (!activeSessionId || demo) {
+    if (!activeSessionId || demo || !agent.implemented) {
       showToast(`Effort: ${effort}`);
       return;
     }
@@ -1038,7 +1074,7 @@ export const App: React.FC = () => {
 
   const handleChangeModel = async (modelId: string) => {
     setModelPrefs((prev) => ({ ...prev, [activeBackend]: modelId }));
-    if (!activeSessionId || demo) {
+    if (!activeSessionId || demo || !agent.implemented) {
       showToast(`Model: ${modelId}`);
       return;
     }
@@ -1151,13 +1187,13 @@ export const App: React.FC = () => {
                     ? 'chip-agent-unavailable'
                     : ''
                 }`}
-                onClick={() => handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude')}
-                title={`Agent: ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}${
+                onClick={() => handleSelectBackend(nextAgent(activeBackend, activeTarget))}
+                title={`Agent: ${agent.name}${
                   connectionState === 'connected' && !agentAvailable[activeBackend] ? ' (Unavailable)' : ''
                 } (tap to switch)`}
               >
                 <span className="agent-dot" aria-hidden="true" />
-                <span>{activeBackend === 'claude' ? 'Claude' : 'agy'}</span>
+                <span>{agent.short}</span>
               </button>
             </div>
           </div>
@@ -1230,11 +1266,13 @@ export const App: React.FC = () => {
               onOpenFile={handleOpenFile}
             />
             <Composer
-              disabled={connectionState !== 'connected'}
+              disabled={connectionState !== 'connected' || !agent.implemented}
               disabledReason={
-                connectionState === 'starting_termux'
-                  ? 'Starting Termux bridge…'
-                  : 'Connect to Phone or PC bridge first'
+                !agent.implemented
+                  ? `${agent.name} isn't connected yet`
+                  : connectionState === 'starting_termux'
+                    ? 'Starting Termux bridge…'
+                    : 'Connect to Phone or PC bridge first'
               }
               isStreaming={isStreaming}
               backend={activeBackend}
@@ -1285,7 +1323,7 @@ export const App: React.FC = () => {
               setTuiLines([]);
               clientRef.current?.connectTui(
                 activeSession?.cwd || targets[activeTarget].defaultWorkspace,
-                activeBackend,
+                tuiBackend,
                 64,
                 26,
                 editingFile ? { cmd: 'editor', file: editingFile } : undefined

@@ -16,6 +16,7 @@ import {
   SunIcon,
   TerminalIcon,
 } from './Icons';
+import { AGENTS, AgentIcon, agentsFor } from '../agents';
 
 interface DrawerProps {
   open: boolean;
@@ -111,80 +112,65 @@ export const Drawer: React.FC<DrawerProps> = ({
         </div>
 
         <div className="drawer-section drawer-switches">
-          <div className="switch-row">
-            <div className="segmented" role="radiogroup" aria-label="Bridge target">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={activeTarget === 'phone'}
-                className={`seg-btn ${activeTarget === 'phone' ? 'seg-active' : ''}`}
-                onClick={() => onSelectTarget('phone')}
-              >
-                <PhoneIcon size={14} />
-                <span>Phone</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={activeTarget === 'pc'}
-                className={`seg-btn ${activeTarget === 'pc' ? 'seg-active' : ''}`}
-                onClick={() => onSelectTarget('pc')}
-              >
-                <LaptopIcon size={14} />
-                <span>PC</span>
-              </button>
-            </div>
-            <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={activeBackend === 'agy'}
-                className={`agent-pick tile-agy ${activeBackend === 'agy' ? 'agent-pick-active' : ''} ${
-                  connectionState === 'connected' && agentAvailable && !agentAvailable.agy
-                    ? 'agent-pick-unavailable'
-                    : ''
-                }`}
-                onClick={() => onSelectBackend('agy')}
-                title={
-                  connectionState === 'connected' && agentAvailable && !agentAvailable.agy
-                    ? 'Antigravity (Unavailable — set up agy first)'
-                    : 'Antigravity'
-                }
-              >
-                <OrbitIcon size={14} />
-                <span>agy</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={activeBackend === 'claude'}
-                className={`agent-pick tile-claude ${activeBackend === 'claude' ? 'agent-pick-active' : ''} ${
-                  connectionState === 'connected' && agentAvailable && !agentAvailable.claude
-                    ? 'agent-pick-unavailable'
-                    : ''
-                }`}
-                onClick={() => onSelectBackend('claude')}
-                title={
-                  connectionState === 'connected' && agentAvailable && !agentAvailable.claude
-                    ? 'Claude Code (Unavailable — install Claude Code first)'
-                    : 'Claude Code'
-                }
-              >
-                <SparkIcon size={14} />
-                <span>Claude</span>
-              </button>
-            </div>
+          <div className="segmented target-switch" role="radiogroup" aria-label="Bridge target">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeTarget === 'phone'}
+              className={`seg-btn ${activeTarget === 'phone' ? 'seg-active' : ''}`}
+              onClick={() => onSelectTarget('phone')}
+            >
+              <PhoneIcon size={14} />
+              <span>Phone</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeTarget === 'pc'}
+              className={`seg-btn ${activeTarget === 'pc' ? 'seg-active' : ''}`}
+              onClick={() => onSelectTarget('pc')}
+            >
+              <LaptopIcon size={14} />
+              <span>PC</span>
+            </button>
+          </div>
+          <div className="agent-grid" role="radiogroup" aria-label="Agent">
+            {agentsFor(activeTarget).map((a) => {
+              const unavailable =
+                a.implemented && connectionState === 'connected' && !!agentAvailable && !agentAvailable[a.id];
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={activeBackend === a.id}
+                  className={`agent-pick tile-${a.id} ${activeBackend === a.id ? 'agent-pick-active' : ''} ${
+                    unavailable ? 'agent-pick-unavailable' : ''
+                  }`}
+                  onClick={() => onSelectBackend(a.id)}
+                  title={
+                    unavailable
+                      ? `${a.name} (unavailable: set it up first)`
+                      : a.implemented
+                        ? a.name
+                        : `${a.name} (preview, not connected yet)`
+                  }
+                >
+                  <AgentIcon agent={a.id} size={14} />
+                  <span className="agent-pick-name">{a.short}</span>
+                  {!a.implemented && <span className="agent-pick-tag">soon</span>}
+                </button>
+              );
+            })}
           </div>
           {connectionState === 'connected' &&
             agentAvailable &&
-            (!agentAvailable.agy || !agentAvailable.claude) && (
+            agentsFor(activeTarget).some((a) => a.implemented && !agentAvailable[a.id]) && (
               <div className="agent-unavailable-note">
                 Unavailable:{' '}
-                {[
-                  !agentAvailable.agy ? 'Antigravity' : '',
-                  !agentAvailable.claude ? 'Claude' : '',
-                ]
-                  .filter(Boolean)
+                {agentsFor(activeTarget)
+                  .filter((a) => a.implemented && !agentAvailable[a.id])
+                  .map((a) => a.short)
                   .join(', ')}
               </div>
             )}
@@ -253,7 +239,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                         </span>
                       </span>
                       <span className="session-side">
-                        <span className={`session-agent tag-${sb}`}>{sb === 'claude' ? 'Claude' : 'agy'}</span>
+                        <span className={`session-agent tag-${sb}`}>{AGENTS[sb].short}</span>
                         <span className="tabular-meta">{relativeTime(s.updatedAt)}</span>
                       </span>
                     </button>
