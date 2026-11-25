@@ -584,7 +584,131 @@ function runGit(args, cwd) {
   });
 }
 
-function syncSetupRepo({ action, repoUrl, branch = 'main', syncGemini = true, message = '' }) {
+const GEMINI_ALLOWLIST_GITIGNORE = `# Allow-list for Gemini / Antigravity setup branch (forked from Claude main).
+# Never tracked: antigravity-cli/brain transcripts, installation_id, logs, sandbox, handoffs, caches.
+/*
+!/.gitignore
+!/sync-from-claude.ps1
+!/installed-tools.md
+!/projects-index.md
+!/guides/
+!/config/
+/config/*
+!/config/plugins/
+/config/plugins/*
+!/config/plugins/claude-setup/
+`;
+
+function runGeminiTransform(geminiDir) {
+  const ps1 = path.join(geminiDir, 'sync-from-claude.ps1');
+  if (fs.existsSync(ps1)) {
+    const exe = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+    const args =
+      process.platform === 'win32'
+        ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1]
+        : ['-NoProfile', '-NonInteractive', '-File', ps1];
+    const r = spawnSync(exe, args, { timeout: 30000, stdio: 'pipe', encoding: 'utf8' });
+    if (!r.error && r.status === 0) return { via: exe, ok: true };
+  }
+  const m = mirrorClaudeToGemini();
+  return { via: 'js-mirror', ok: true, copied: m.copied };
+}
+
+function syncGeminiBranch({ repoUrl = '', claudeBranch = 'main', geminiBranch = 'gemini' }) {
+  const home = os.homedir();
+  const geminiDir = path.join(home, '.gemini');
+  const claudeDir = path.join(home, '.claude');
+  fs.mkdirSync(geminiDir, { recursive: true });
+
+  const cBranch = String(claudeBranch || 'main').trim() || 'main';
+  const gBranch = String(geminiBranch || 'gemini').trim() || 'gemini';
+  let remote = String(repoUrl || '').trim();
+  if (!remote && fs.existsSync(path.join(claudeDir, '.git'))) {
+    remote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
+  }
+  if (!remote && fs.existsSync(path.join(geminiDir, '.git'))) {
+    remote = (runGit(['remote', 'get-url', 'origin'], geminiDir).stdout || '').trim();
+  }
+
+  const logs = [];
+  if (!fs.existsSync(path.join(geminiDir, '.git'))) {
+    if (!remote) return { ok: true, skipped: true, log: 'No setup repo URL configured for ~/.gemini.' };
+    runGit(['init', '-b', gBranch], geminiDir);
+    runGit(['remote', 'add', 'origin', remote], geminiDir);
+    runGit(['fetch', 'origin'], geminiDir);
+    const hasGem = runGit(['rev-parse', '--verify', `origin/${gBranch}`], geminiDir).status === 0;
+    const hasCl = runGit(['rev-parse', '--verify', `origin/${cBranch}`], geminiDir).status === 0;
+    if (hasGem) {
+      runGit(['reset', '--soft', `origin/${gBranch}`], geminiDir);
+      runGit(['reset'], geminiDir);
+    } else if (hasCl) {
+      runGit(['reset', '--soft', `origin/${cBranch}`], geminiDir);
+      runGit(['reset'], geminiDir);
+    }
+    const giPath = path.join(geminiDir, '.gitignore');
+    if (!fs.existsSync(giPath)) {
+      fs.writeFileSync(giPath, GEMINI_ALLOWLIST_GITIGNORE, 'utf8');
+    }
+    logs.push(`Bootstrapped ~/.gemini on branch ${gBranch}`);
+  } else if (remote) {
+    const cur = (runGit(['remote', 'get-url', 'origin'], geminiDir).stdout || '').trim();
+    if (!cur) runGit(['remote', 'add', 'origin', remote], geminiDir);
+    else if (cur !== remote) runGit(['remote', 'set-url', 'origin', remote], geminiDir);
+  }
+
+  // 1. Run Claude -> Gemini transform
+  runGeminiTransform(geminiDir);
+
+  // 2. Fetch origin (both Claude main and Gemini branch)
+  runGit(['fetch', 'origin'], geminiDir);
+
+  // 3. Pull any Gemini-branch edits from other machines
+  runGit(['pull', '--rebase', '--autostash', 'origin', gBranch], geminiDir);
+
+  // 4. Auto-update forked gemini branch from Claude's main branch (-X ours keeps Gemini .gitignore/edits)
+  const behind = runGit(['rev-list', '--count', `HEAD..origin/${cBranch}`], geminiDir);
+  let merged = false;
+  if (behind.status === 0 && Number((behind.stdout || '').trim()) > 0) {
+    const m = runGit(
+      ['merge', '--no-edit', '-X', 'ours', '-m', `Auto-update ${gBranch} from Claude ${cBranch}`, `origin/${cBranch}`],
+      geminiDir
+    );
+    if (m.status === 0) {
+      merged = true;
+      runGeminiTransform(geminiDir);
+    } else {
+      runGit(['merge', '--abort'], geminiDir);
+    }
+  }
+
+  // 5. Commit & push Gemini allow-listed files
+  runGit(['add', '-A'], geminiDir);
+  const diff = runGit(['diff', '--cached', '--quiet'], geminiDir);
+  let committed = false;
+  if (diff.status !== 0) {
+    const cm = runGit(['commit', '-m', `Auto-sync Gemini setup (${os.hostname()})`], geminiDir);
+    if (cm.status !== 0) {
+      return { ok: false, log: `Gemini commit failed: ${(cm.stderr || cm.stdout || '').trim()}` };
+    }
+    committed = true;
+  }
+  const ps = runGit(['push', '-u', 'origin', `HEAD:${gBranch}`], geminiDir);
+  if (ps.status !== 0) {
+    return { ok: false, log: `Gemini push failed: ${(ps.stderr || ps.stdout || '').trim()}` };
+  }
+  logs.push(
+    merged && committed
+      ? `merged ${cBranch} + pushed to origin/${gBranch}`
+      : merged
+        ? `merged ${cBranch} into origin/${gBranch}`
+        : committed
+          ? `pushed new changes to origin/${gBranch}`
+          : `up to date with origin/${gBranch}`
+  );
+  return { ok: true, log: logs.join(' · ') };
+}
+
+function syncSetupRepo({ action, repoUrl, branch = 'main', geminiBranch = 'gemini', syncGemini = true, message = '' }) {
   const home = os.homedir();
   const claudeDir = path.join(home, '.claude');
   const logs = [];
@@ -681,8 +805,8 @@ function syncSetupRepo({ action, repoUrl, branch = 'main', syncGemini = true, me
     }
 
     if (syncGemini) {
-      const mirrored = mirrorClaudeToGemini();
-      log(`Mirrored ${mirrored.copied} file(s) from ~/.claude -> ~/.gemini/config/plugins/claude-setup.`);
+      const gemRes = syncGeminiBranch({ repoUrl: cleanRepo, claudeBranch: cleanBranch, geminiBranch });
+      log(`[gemini] ${gemRes.log}`);
     }
     log('Pull & sync complete.');
     return { ok: true, log: logs.join('\n') };
@@ -716,6 +840,10 @@ function syncSetupRepo({ action, repoUrl, branch = 'main', syncGemini = true, me
       return { ok: false, log: `${logs.join('\n')}\n${(ps.stderr || ps.stdout || 'git push failed').trim()}` };
     }
     if ((ps.stderr || '').trim()) log(ps.stderr.trim());
+    if (syncGemini) {
+      const gemRes = syncGeminiBranch({ repoUrl: cleanRepo, claudeBranch: cleanBranch, geminiBranch });
+      log(`[gemini] ${gemRes.log}`);
+    }
     log('Push complete.');
     return { ok: true, log: logs.join('\n') };
   }
@@ -842,6 +970,9 @@ class AcpManager {
   }
 
   broadcast(payload) {
+    if (payload?.type === 'acp:prompt_finished' && payload.sessionId) {
+      try { autoSaveSessionToCloud(payload.sessionId); } catch {}
+    }
     const raw = JSON.stringify(payload);
     for (const ws of this.clients) {
       if (ws.readyState === 1) ws.send(raw);
@@ -2053,6 +2184,145 @@ function readOrbitConfig() {
   return {};
 }
 
+function writeOrbitConfig(patch) {
+  try {
+    const p = getOrbitConfigPath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    const cur = readOrbitConfig();
+    const next = { ...cur, ...patch };
+    fs.writeFileSync(p, JSON.stringify(next, null, 2) + '\n', 'utf8');
+    return next;
+  } catch {
+    return readOrbitConfig();
+  }
+}
+
+function getEffectiveSyncDefaults() {
+  const cfg = readOrbitConfig();
+  const home = os.homedir();
+  let cloudRepoUrl = String(cfg.cloudRepoUrl || '').trim();
+  if (!cloudRepoUrl && fs.existsSync(path.join(home, '.orbit-cloud', '.git'))) {
+    cloudRepoUrl = (runGit(['remote', 'get-url', 'origin'], path.join(home, '.orbit-cloud')).stdout || '').trim();
+  }
+  let setupRepoUrl = String(cfg.setupRepoUrl || '').trim();
+  if (!setupRepoUrl && fs.existsSync(path.join(home, '.claude', '.git'))) {
+    setupRepoUrl = (runGit(['remote', 'get-url', 'origin'], path.join(home, '.claude')).stdout || '').trim();
+  }
+  return {
+    autoSyncCloud: cfg.autoSyncCloud === true || (cfg.autoSyncCloud === undefined && Boolean(cloudRepoUrl)),
+    autoSyncAgentSetup: cfg.autoSyncAgentSetup === true || (cfg.autoSyncAgentSetup === undefined && Boolean(setupRepoUrl)),
+    cloudRepoUrl,
+    cloudBranch: String(cfg.cloudBranch || 'main').trim() || 'main',
+    setupRepoUrl,
+    claudeBranch: String(cfg.claudeBranch || 'main').trim() || 'main',
+    geminiBranch: String(cfg.geminiBranch || 'gemini').trim() || 'gemini',
+  };
+}
+
+let syncInFlight = false;
+let turnAutoSyncTimer = null;
+
+function syncAllConfigured(overrides = {}) {
+  if (syncInFlight) {
+    return { ok: true, summary: 'Sync already in progress', details: '', conversations: listCloudConversations() };
+  }
+  syncInFlight = true;
+  try {
+    const d = { ...getEffectiveSyncDefaults(), ...overrides };
+    const parts = [];
+    const details = [];
+    let allOk = true;
+
+    // 1. Orbit Cloud conversations (~/.orbit-cloud -> main)
+    if (d.autoSyncCloud && d.cloudRepoUrl) {
+      const r = syncCloudConversations({ action: 'sync', repoUrl: d.cloudRepoUrl, branch: d.cloudBranch });
+      parts.push(r.ok ? 'cloud ✓' : 'cloud ×');
+      if (!r.ok) allOk = false;
+      details.push(`[cloud] ${(r.log || '').split('\n')[0] || 'ok'}`);
+    }
+
+    // 2. Claude (~/.claude -> main) + Gemini (~/.gemini -> gemini forked from main)
+    if (d.autoSyncAgentSetup && d.setupRepoUrl) {
+      const claudeDir = path.join(os.homedir(), '.claude');
+      if (fs.existsSync(path.join(claudeDir, '.git'))) {
+        runGit(['pull', '--rebase', '--autostash', 'origin', d.claudeBranch], claudeDir);
+        runGit(['add', '-A'], claudeDir);
+        const diff = runGit(['diff', '--cached', '--quiet'], claudeDir);
+        let committed = false;
+        if (diff.status !== 0) {
+          const cm = runGit(['commit', '-m', `Auto-sync Claude setup (${os.hostname()})`], claudeDir);
+          if (cm.status === 0) committed = true;
+        }
+        const ps = runGit(['push', 'origin', d.claudeBranch], claudeDir);
+        const cOk = ps.status === 0;
+        parts.push(cOk ? 'claude ✓' : 'claude ×');
+        if (!cOk) allOk = false;
+        details.push(`[claude] ${cOk ? (committed ? `pushed to origin/${d.claudeBranch}` : `up to date with origin/${d.claudeBranch}`) : (ps.stderr || ps.stdout || 'push failed').split('\n')[0]}`);
+      }
+      const g = syncGeminiBranch({
+        repoUrl: d.setupRepoUrl,
+        claudeBranch: d.claudeBranch,
+        geminiBranch: d.geminiBranch,
+      });
+      if (!g.skipped) {
+        parts.push(g.ok ? 'gemini ✓' : 'gemini ×');
+        if (!g.ok) allOk = false;
+        details.push(`[gemini] ${g.log}`);
+      }
+    }
+
+    const summary = parts.length > 0 ? `Synced: ${parts.join(' · ')}` : '';
+    return { ok: allOk, summary, details: details.join('\n'), conversations: listCloudConversations() };
+  } finally {
+    syncInFlight = false;
+  }
+}
+
+function autoSaveSessionToCloud(sessionId) {
+  const d = getEffectiveSyncDefaults();
+  if (!d.autoSyncCloud || !d.cloudRepoUrl) return;
+  const s = acp.sessions.get(sessionId);
+  if (!s || !Array.isArray(s.events) || s.events.length === 0) return;
+  // Convert recorded ACP events to clean CloudMessage[] schema matching Orbit Deck
+  const messages = [];
+  for (const ev of s.events) {
+    const u = ev?.update;
+    if (!u) continue;
+    const kind = u.sessionUpdate || u.type;
+    if (kind === 'user_message') {
+      const txt = u.content?.text ?? u.text ?? '';
+      if (txt) messages.push({ role: 'user', text: txt, timestamp: ev.ts || Date.now() });
+    } else if (kind === 'agent_message_chunk') {
+      const chunk = u.content?.text ?? u.text ?? '';
+      if (!chunk) continue;
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'assistant') last.text += chunk;
+      else messages.push({ role: 'assistant', backend: s.backend || 'agy', text: chunk, timestamp: ev.ts || Date.now() });
+    } else if (kind === 'agent_thought_chunk') {
+      const chunk = u.content?.text ?? u.text ?? '';
+      if (!chunk) continue;
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'assistant') last.thinking = (last.thinking || '') + chunk;
+      else messages.push({ role: 'assistant', backend: s.backend || 'agy', text: '', thinking: chunk, timestamp: ev.ts || Date.now() });
+    }
+  }
+  if (messages.length === 0) return;
+  saveCloudConversation({
+    id: s.id,
+    title: s.title,
+    backend: s.backend || 'agy',
+    cwd: s.cwd || config.workspaceRoot,
+    messages,
+    autoPush: false,
+  });
+  if (turnAutoSyncTimer) clearTimeout(turnAutoSyncTimer);
+  turnAutoSyncTimer = setTimeout(() => {
+    turnAutoSyncTimer = null;
+    const rep = syncAllConfigured();
+    if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+  }, 25_000);
+}
+
 function getChezmoiThemePath() {
   return path.join(os.homedir(), '.config', 'agy-pocket', 'theme.css');
 }
@@ -2494,6 +2764,7 @@ wssAcp.on('connection', (ws) => {
     authStatus: checkAuthStatus(),
     pairing: getPairingInfo(),
     claudeRc: getClaudeRcStatus(),
+    syncDefaults: getEffectiveSyncDefaults(),
     agyAvailable: currentAvailable,
     claudeAvailable,
     codexAvailable,
@@ -2840,10 +3111,30 @@ wssAcp.on('connection', (ws) => {
             action,
             repoUrl: msg.repoUrl,
             branch: msg.branch,
+            geminiBranch: msg.geminiBranch || 'gemini',
             syncGemini: msg.syncGemini !== false,
             message: msg.message,
           });
           reply({ type: 'sync:result', action, ...res });
+          break;
+        }
+        case 'sync:configure': {
+          const saved = writeOrbitConfig({
+            ...(typeof msg.autoSyncCloud === 'boolean' ? { autoSyncCloud: msg.autoSyncCloud } : {}),
+            ...(typeof msg.autoSyncAgentSetup === 'boolean' ? { autoSyncAgentSetup: msg.autoSyncAgentSetup } : {}),
+            ...(typeof msg.cloudRepoUrl === 'string' ? { cloudRepoUrl: msg.cloudRepoUrl.trim() } : {}),
+            ...(typeof msg.cloudBranch === 'string' ? { cloudBranch: msg.cloudBranch.trim() || 'main' } : {}),
+            ...(typeof msg.setupRepoUrl === 'string' ? { setupRepoUrl: msg.setupRepoUrl.trim() } : {}),
+            ...(typeof msg.claudeBranch === 'string' ? { claudeBranch: msg.claudeBranch.trim() || 'main' } : {}),
+            ...(typeof msg.geminiBranch === 'string' ? { geminiBranch: msg.geminiBranch.trim() || 'gemini' } : {}),
+          });
+          reply({ type: 'sync:configured', ok: true, syncDefaults: getEffectiveSyncDefaults(), config: saved });
+          break;
+        }
+        case 'sync:all': {
+          const rep = syncAllConfigured();
+          if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+          reply({ type: 'sync:all_result', ...rep });
           break;
         }
         case 'cloud:status':
@@ -3275,4 +3566,17 @@ server.listen(config.port, config.host, () => {
         .catch(() => {});
     }
   }, 60_000).unref();
+
+  // Automatic background Git sync (startup ~2.5s + every 5 minutes, matching Orbit Deck)
+  setTimeout(() => {
+    const rep = syncAllConfigured();
+    if (rep.summary) {
+      console.log(`[agy-pocket] startup sync: ${rep.summary}`);
+      acp.broadcast({ type: 'sync:auto_report', ...rep });
+    }
+  }, 2500).unref();
+  setInterval(() => {
+    const rep = syncAllConfigured();
+    if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+  }, 5 * 60_000).unref();
 });

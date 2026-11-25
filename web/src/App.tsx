@@ -48,7 +48,9 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
   repoUrl: '',
   branch: 'main',
+  geminiBranch: 'gemini',
   syncGemini: true,
+  autoSync: false,
 };
 
 const DEFAULT_CLOUD_CONFIG: CloudConfig = {
@@ -567,6 +569,35 @@ export const App: React.FC = () => {
           if (msg.claudeRc && typeof msg.claudeRc === 'object') {
             setClaudeRc(msg.claudeRc as ClaudeRcStatus);
           }
+          if (msg.syncDefaults && typeof msg.syncDefaults === 'object') {
+            const sd = msg.syncDefaults as Record<string, any>;
+            if (sd.cloudRepoUrl) {
+              setCloudConfig((prev) =>
+                prev.repoUrl
+                  ? prev
+                  : {
+                      enabled: true,
+                      repoUrl: String(sd.cloudRepoUrl),
+                      branch: String(sd.cloudBranch || 'main'),
+                      autoSync: Boolean(sd.autoSyncCloud),
+                    }
+              );
+            }
+            if (sd.setupRepoUrl) {
+              setSyncConfig((prev) =>
+                prev.repoUrl
+                  ? prev
+                  : {
+                      enabled: true,
+                      repoUrl: String(sd.setupRepoUrl),
+                      branch: String(sd.claudeBranch || 'main'),
+                      geminiBranch: String(sd.geminiBranch || 'gemini'),
+                      syncGemini: true,
+                      autoSync: Boolean(sd.autoSyncAgentSetup),
+                    }
+              );
+            }
+          }
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
           setCodexError((msg.codexError as AgyCliError | null) || null);
@@ -721,6 +752,13 @@ export const App: React.FC = () => {
           if (msg.rc && typeof msg.rc === 'object') {
             setClaudeRc(msg.rc as ClaudeRcStatus);
           }
+          break;
+        }
+        case 'sync:auto_report': {
+          if (Array.isArray(msg.conversations)) {
+            setCloudConversations(msg.conversations as CloudConversationMeta[]);
+          }
+          if (msg.summary) showToast(String(msg.summary));
           break;
         }
         case 'sessions:list': {
@@ -898,6 +936,14 @@ export const App: React.FC = () => {
     try {
       localStorage.setItem(STORAGE_SYNC, JSON.stringify(next));
     } catch {}
+    clientRef.current
+      ?.send('sync:configure', {
+        autoSyncAgentSetup: Boolean(next.enabled && next.autoSync),
+        setupRepoUrl: next.repoUrl,
+        claudeBranch: next.branch || 'main',
+        geminiBranch: next.geminiBranch || 'gemini',
+      })
+      .catch(() => {});
   };
 
   const handleSaveCloudConfig = (next: CloudConfig) => {
@@ -905,6 +951,13 @@ export const App: React.FC = () => {
     try {
       localStorage.setItem(STORAGE_CLOUD, JSON.stringify(next));
     } catch {}
+    clientRef.current
+      ?.send('sync:configure', {
+        autoSyncCloud: Boolean(next.enabled && next.autoSync),
+        cloudRepoUrl: next.repoUrl,
+        cloudBranch: next.branch || 'main',
+      })
+      .catch(() => {});
   };
 
   const handleSaveCustomPalette = (next: CustomPalette) => {
@@ -929,6 +982,7 @@ export const App: React.FC = () => {
       const res = await clientRef.current?.send(`sync:${action}`, {
         repoUrl: cfg.repoUrl,
         branch: cfg.branch || 'main',
+        geminiBranch: cfg.geminiBranch || 'gemini',
         syncGemini: cfg.syncGemini,
       });
       const out = String(res?.log || (res?.ok ? 'Done.' : 'Sync failed.'));

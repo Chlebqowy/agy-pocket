@@ -214,6 +214,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       ...syncDraft,
       repoUrl: syncDraft.repoUrl.trim(),
       branch: syncDraft.branch.trim() || 'main',
+      geminiBranch: (syncDraft.geminiBranch || 'gemini').trim() || 'gemini',
     });
     onSaveCloudConfig({
       ...cloudDraft,
@@ -678,7 +679,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
               <div className="field">
                 <label htmlFor="cloud-branch" className="field-label">
-                  Branch
+                  Branch (default: main)
                 </label>
                 <input
                   id="cloud-branch"
@@ -689,6 +690,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   placeholder="main"
                 />
               </div>
+
+              <label className="checkbox-row checkbox-sub">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cloudDraft.autoSync)}
+                  onChange={(e) => setCloudDraft((c) => ({ ...c, autoSync: e.target.checked }))}
+                />
+                <span>Auto-save &amp; sync in background (on startup, after turns, every 5m)</span>
+              </label>
 
               <div className="sync-actions">
                 <button
@@ -751,18 +761,33 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 />
               </div>
 
-              <div className="field">
-                <label htmlFor="sync-branch" className="field-label">
-                  Branch
-                </label>
-                <input
-                  id="sync-branch"
-                  type="text"
-                  className="text-input mono-input"
-                  value={syncDraft.branch}
-                  onChange={(e) => setSyncDraft((s) => ({ ...s, branch: e.target.value }))}
-                  placeholder="main"
-                />
+              <div className="custom-color-grid">
+                <div className="field">
+                  <label htmlFor="sync-branch" className="field-label">
+                    .claude branch
+                  </label>
+                  <input
+                    id="sync-branch"
+                    type="text"
+                    className="text-input mono-input"
+                    value={syncDraft.branch}
+                    onChange={(e) => setSyncDraft((s) => ({ ...s, branch: e.target.value }))}
+                    placeholder="main"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="sync-gemini-branch" className="field-label">
+                    .gemini branch (forked)
+                  </label>
+                  <input
+                    id="sync-gemini-branch"
+                    type="text"
+                    className="text-input mono-input"
+                    value={syncDraft.geminiBranch || 'gemini'}
+                    onChange={(e) => setSyncDraft((s) => ({ ...s, geminiBranch: e.target.value }))}
+                    placeholder="gemini"
+                  />
+                </div>
               </div>
 
               <label className="checkbox-row checkbox-sub">
@@ -771,7 +796,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   checked={syncDraft.syncGemini}
                   onChange={(e) => setSyncDraft((s) => ({ ...s, syncGemini: e.target.checked }))}
                 />
-                <span>Also mirror ~/.claude into ~/.gemini</span>
+                <span>Sync ~/.gemini on its forked branch &amp; mirror ~/.claude → ~/.gemini</span>
+              </label>
+
+              <label className="checkbox-row checkbox-sub">
+                <input
+                  type="checkbox"
+                  checked={Boolean(syncDraft.autoSync)}
+                  onChange={(e) => setSyncDraft((s) => ({ ...s, autoSync: e.target.checked }))}
+                />
+                <span>Auto-sync .claude &amp; .gemini in background (startup + every 5m)</span>
               </label>
 
               <div className="sync-actions">

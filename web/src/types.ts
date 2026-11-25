@@ -111,7 +111,9 @@ export interface SyncConfig {
   enabled: boolean;
   repoUrl: string;
   branch: string;
+  geminiBranch?: string;
   syncGemini: boolean;
+  autoSync?: boolean;
 }
 
 export interface CloudConfig {

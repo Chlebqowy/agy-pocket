@@ -2861,7 +2861,8 @@ button.chip:hover {
 .mode-tone-read { --tone: var(--tone-read); --tone-2: var(--tone-read-2); }
 
 /* ---------- Linked modes (consistent across Phone<->PC, PC<->PC, Phone<->Phone):
-   pure, long 2.4s smooth hue-shift animation (no sliding overlay) ---------- */
+   pure, smooth 4s hue-shift applied to the entire .app-shell (backdrop, sidebar,
+   topbar, composer, buttons — everything shifts together in lockstep). ---------- */
 .backdrop {
   position: fixed;
   inset: 0;
@@ -2873,45 +2874,24 @@ button.chip:hover {
     radial-gradient(60% 40% at 0% 30%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
     radial-gradient(55% 35% at 100% 70%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
     linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 52%, var(--bg-3) 100%);
+}
+
+.app-shell {
   filter: hue-rotate(0deg) saturate(1);
   transition: filter 4000ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.topbar::after,
-.drawer::after,
-.orbit-scene,
-.avatar {
-  filter: hue-rotate(0deg) saturate(1);
-  transition: filter 4000ms cubic-bezier(0.22, 1, 0.36, 1);
+:root[data-link='pc'] .app-shell,
+:root[data-link='peer-pc'] .app-shell {
+  filter: hue-rotate(36deg) saturate(1.14);
 }
 
-:root[data-link='pc'] .backdrop,
-:root[data-link='peer-pc'] .backdrop,
-:root[data-link='pc'] .topbar::after,
-:root[data-link='peer-pc'] .topbar::after,
-:root[data-link='pc'] .drawer::after,
-:root[data-link='peer-pc'] .drawer::after,
-:root[data-link='pc'] .orbit-scene,
-:root[data-link='peer-pc'] .orbit-scene,
-:root[data-link='pc'] .avatar,
-:root[data-link='peer-pc'] .avatar {
-  filter: hue-rotate(36deg) saturate(1.18);
-}
-
-:root[data-link='peer-phone'] .backdrop,
-:root[data-link='peer-phone'] .topbar::after,
-:root[data-link='peer-phone'] .drawer::after,
-:root[data-link='peer-phone'] .orbit-scene,
-:root[data-link='peer-phone'] .avatar {
-  filter: hue-rotate(-34deg) saturate(1.18);
+:root[data-link='peer-phone'] .app-shell {
+  filter: hue-rotate(-34deg) saturate(1.14);
 }
 
 /* Local LLM agent is never hue-shifted even when connected to PC */
-:root[data-agent='local'] .backdrop,
-:root[data-agent='local'] .topbar::after,
-:root[data-agent='local'] .drawer::after,
-:root[data-agent='local'] .orbit-scene,
-:root[data-agent='local'] .avatar {
+:root[data-agent='local'] .app-shell {
   filter: hue-rotate(0deg) saturate(1);
 }
 
@@ -2946,13 +2926,7 @@ button.chip:hover {
     radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
     radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
 }
-:root[data-theme='slate'][data-link='pc'] .backdrop,
-:root[data-theme='slate'][data-link='peer-pc'] .backdrop {
-  filter: hue-rotate(36deg) saturate(1.18);
-}
-:root[data-theme='slate'][data-link='peer-phone'] .backdrop {
-  filter: hue-rotate(-34deg) saturate(1.18);
-}
+/* Slate inherits .app-shell linked-mode hue shift cleanly */
 .tui-composer-wrap {
   padding: 0;
   padding-bottom: env(safe-area-inset-bottom);
@@ -3065,4 +3039,141 @@ button.chip:hover {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
+}
+
+/* ---------- Non-pane floating UIs (Settings, Commands/Model menu, Effort/Mode pills,
+   Permission card, Toast): crystalline prism sheen + spring pop-in ---------- */
+.modal-sheet {
+  box-shadow:
+    0 -14px 48px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 36px color-mix(in srgb, var(--agent-2) 18%, transparent);
+  animation: prism-sheet-in 320ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.slash-menu {
+  overflow-x: hidden;
+  box-shadow:
+    0 16px 46px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 28px color-mix(in srgb, var(--agent-1) 20%, transparent);
+  animation: prism-pop 240ms cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+.slash-menu::before {
+  content: '';
+  position: sticky;
+  display: block;
+  top: 0;
+  height: 2px;
+  margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) var(--space-1);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--agent-1) 25%,
+    rgba(255, 255, 255, 0.85) 50%,
+    var(--agent-3) 75%,
+    transparent
+  );
+  background-size: 220% 100%;
+  animation: prism-scan 4.5s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.slash-item {
+  position: relative;
+  transition: transform 140ms ease, background var(--ease), padding-left 140ms ease;
+}
+
+.slash-item:hover,
+.slash-item[aria-selected='true'] {
+  padding-left: calc(var(--space-3) + 6px);
+  box-shadow: inset 3px 0 0 var(--agent-1);
+}
+
+.meta-pill {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.meta-pill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.22) 48%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.meta-pill:hover::after,
+.meta-pill:active::after {
+  transform: translateX(120%);
+}
+
+.meta-pill:active {
+  transform: scale(0.95);
+}
+
+.effort-bars i.on {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--tone-edit) 75%, transparent);
+}
+
+.permission-card {
+  box-shadow:
+    0 10px 34px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 32px color-mix(in srgb, var(--warning) 26%, transparent);
+  animation: prism-pop 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.toast {
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  animation: prism-toast 260ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+@keyframes prism-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prism-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prism-toast {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes prism-scan {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
 }
