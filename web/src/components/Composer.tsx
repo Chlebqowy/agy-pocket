@@ -18,22 +18,48 @@ interface ComposerProps {
   availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
   usage?: SessionUsage | null;
   onSend: (text: string) => void;
+  onRunCommand: (cmd: string) => void;
   onStop: () => void;
   onChangeMode: (mode: string) => void;
   onChangeEffort: (effort: string) => void;
   onChangeModel: (model: string) => void;
-  onSwitchToTui: () => void;
-  onNewSession: () => void;
 }
 
 const SLASH_COMMANDS: SlashCommand[] = [
-  { name: '/plan', description: 'Switch session to plan mode' },
-  { name: '/auto', description: 'Switch session to auto mode' },
-  { name: '/accept-edits', description: 'Auto-accept file edits' },
-  { name: '/compact', description: 'Compact conversation context' },
-  { name: '/model', description: 'Switch model', hint: '/model opus' },
+  // Shell & CLI runners (from Orbit Deck)
+  { name: '/run', description: 'Run a shell command in workspace (or !cmd)', hint: '/run ls -la' },
+  { name: '/sh', description: 'Alias for /run — execute shell command', hint: '/sh git status' },
+  { name: '/agy', description: 'Switch to agy or run agy CLI subcommand', hint: '/agy mcp list' },
+  { name: '/models', description: 'Run `agy models`' },
+  { name: '/agents', description: 'Run `agy agents`' },
+  { name: '/mcp', description: 'Run `agy mcp list`' },
+  { name: '/plugins', description: 'Run `agy plugins list`' },
+  // App & session commands (from Orbit Deck)
   { name: '/new', description: 'Start a new session' },
+  { name: '/clear', description: 'Clear chat stream' },
+  { name: '/halt', description: 'Stop active agent turn' },
+  { name: '/theme', description: 'Toggle dark / light theme' },
+  { name: '/backend', description: 'Switch agent (agy or claude)', hint: '/backend claude' },
+  { name: '/claude', description: 'Switch to Claude Code (optional prompt)', hint: '/claude ' },
+  { name: '/model', description: 'Switch model', hint: '/model opus' },
+  { name: '/mode', description: 'Switch mode (auto, accept-edits, plan)', hint: '/mode plan' },
+  { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },
+  { name: '/sync', description: 'Sync .claude & .gemini git setup (pull|push|status)', hint: '/sync pull' },
   { name: '/tui', description: 'Open the raw CLI TUI tab' },
+  { name: '/reconnect', description: 'Restart / reconnect bridge' },
+  // Agent slash commands (forwarded to active backend)
+  { name: '/plan', description: 'Step-by-step planning before execution' },
+  { name: '/goal', description: 'Thorough long-running goal mode' },
+  { name: '/compact', description: 'Compact conversation context' },
+  { name: '/boost', description: 'Deep thinking & rigorous verification' },
+  { name: '/grill-me', description: 'Interactive interview on a plan' },
+  { name: '/teamwork', description: 'Multi-agent team workflow' },
+  { name: '/swarm', description: 'Shared-board agent swarm' },
+  { name: '/browser', description: 'Web browsing & interaction' },
+  { name: '/schedule', description: 'One-shot timer or recurring cron' },
+  { name: '/learn', description: 'Persist learned behavior' },
+  { name: '/handoff', description: 'Write a handoff for another session' },
+  { name: '/pickup', description: 'Pick up a handoff from another session' },
 ];
 
 const DEFAULT_CLAUDE_MODELS: ModelOption[] = [
@@ -69,12 +95,11 @@ export const Composer: React.FC<ComposerProps> = ({
   availableModels,
   usage,
   onSend,
+  onRunCommand,
   onStop,
   onChangeMode,
   onChangeEffort,
   onChangeModel,
-  onSwitchToTui,
-  onNewSession,
 }) => {
   const [text, setText] = useState('');
   const [showSlash, setShowSlash] = useState(false);
@@ -93,8 +118,12 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const filteredCommands = useMemo(() => {
     if (!showSlash && !text.startsWith('/')) return [];
-    const q = text.startsWith('/') ? text.toLowerCase().trim() : '/';
-    return SLASH_COMMANDS.filter((c) => c.name.startsWith(q) || q === '/');
+    const raw = text.startsWith('/') ? text.toLowerCase().trim() : '/';
+    if (raw === '/') return SLASH_COMMANDS;
+    const token = raw.split(/\s+/)[0];
+    return SLASH_COMMANDS.filter(
+      (c) => c.name.startsWith(token) || c.description.toLowerCase().includes(token.slice(1))
+    );
   }, [showSlash, text]);
 
   const handleSubmit = (e?: React.FormEvent) => {
@@ -102,39 +131,8 @@ export const Composer: React.FC<ComposerProps> = ({
     const trimmed = text.trim();
     if (!trimmed || disabled) return;
 
-    if (trimmed === '/tui') {
-      setText('');
-      setShowSlash(false);
-      onSwitchToTui();
-      return;
-    }
-    if (trimmed === '/new') {
-      setText('');
-      setShowSlash(false);
-      onNewSession();
-      return;
-    }
-    if (trimmed === '/plan') {
-      setText('');
-      setShowSlash(false);
-      onChangeMode('plan');
-      return;
-    }
-    if (trimmed === '/auto') {
-      setText('');
-      setShowSlash(false);
-      onChangeMode('auto');
-      return;
-    }
-    if (trimmed === '/accept-edits') {
-      setText('');
-      setShowSlash(false);
-      onChangeMode('accept-edits');
-      return;
-    }
-    if (trimmed.startsWith('/model ')) {
-      const targetModel = trimmed.slice(7).trim();
-      if (targetModel) onChangeModel(targetModel);
+    if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
+      onRunCommand(trimmed);
       setText('');
       setShowSlash(false);
       return;
@@ -151,17 +149,9 @@ export const Composer: React.FC<ComposerProps> = ({
       setShowSlash(false);
       inputRef.current?.focus();
     } else {
-      setText(cmd.name);
       setShowSlash(false);
-      setTimeout(() => {
-        if (cmd.name === '/tui') onSwitchToTui();
-        else if (cmd.name === '/new') onNewSession();
-        else if (cmd.name === '/plan') onChangeMode('plan');
-        else if (cmd.name === '/auto') onChangeMode('auto');
-        else if (cmd.name === '/accept-edits') onChangeMode('accept-edits');
-        else onSend(cmd.name);
-        setText('');
-      }, 0);
+      setText('');
+      onRunCommand(cmd.name);
     }
   };
 

@@ -22,6 +22,7 @@ import {
   SessionMeta,
   SessionUsage,
   StepItem,
+  SyncConfig,
   TargetKind,
   ViewTab,
 } from './types';
@@ -30,6 +31,24 @@ const STORAGE_TARGETS = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
 const STORAGE_THEME = 'agy-pocket.theme.v1';
 const STORAGE_BACKEND = 'agy-pocket.backend.v1';
+const STORAGE_SYNC = 'agy-pocket.sync.v1';
+
+const DEFAULT_SYNC_CONFIG: SyncConfig = {
+  enabled: false,
+  repoUrl: 'https://github.com/Chlebqowy/claude-setup.git',
+  branch: 'main',
+  syncGemini: true,
+};
+
+function loadSyncConfig(): SyncConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_SYNC);
+    if (raw) {
+      return { ...DEFAULT_SYNC_CONFIG, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return DEFAULT_SYNC_CONFIG;
+}
 
 const DEFAULT_TARGETS: Record<TargetKind, BridgeTarget> = {
   phone: {
@@ -74,6 +93,9 @@ export const App: React.FC = () => {
   const demo = useMemo(() => getDemoSnapshotFromHash(), []);
 
   const [targets, setTargets] = useState<Record<TargetKind, BridgeTarget>>(loadTargets);
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(loadSyncConfig);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncLog, setSyncLog] = useState('');
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
     if (window.location.hash.includes('theme=light')) return 'light';
     try {
@@ -387,6 +409,227 @@ export const App: React.FC = () => {
       localStorage.setItem(STORAGE_TARGETS, JSON.stringify(next));
     } catch {}
     showToast('Saved connection settings');
+  };
+
+  const handleSaveSyncConfig = (next: SyncConfig) => {
+    setSyncConfig(next);
+    try {
+      localStorage.setItem(STORAGE_SYNC, JSON.stringify(next));
+    } catch {}
+  };
+
+  const handleRunSync = async (
+    action: 'pull' | 'push' | 'status',
+    cfg: SyncConfig = syncConfig,
+    echoToChat = false
+  ) => {
+    if (demo) {
+      showToast(`Sync ${action} (demo)`);
+      return;
+    }
+    setSyncBusy(true);
+    setSyncLog(`Running git ${action} (${cfg.branch || 'main'})…`);
+    try {
+      const res = await clientRef.current?.send(`sync:${action}`, {
+        repoUrl: cfg.repoUrl,
+        branch: cfg.branch || 'main',
+        syncGemini: cfg.syncGemini,
+      });
+      const out = String(res?.log || (res?.ok ? 'Done.' : 'Sync failed.'));
+      setSyncLog(out);
+      showToast(res?.ok ? `Setup sync (${action}) complete` : `Setup sync (${action}) failed`);
+      if (echoToChat) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: `\`\`\`text\n${out}\n\`\`\``,
+            timestamp: Date.now(),
+            error: res?.ok ? undefined : `sync ${action} failed`,
+          },
+        ]);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed';
+      setSyncLog(msg);
+      showToast(msg);
+      if (echoToChat) {
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: '', timestamp: Date.now(), error: msg },
+        ]);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const runBridgeCommand = async (
+    label: string,
+    payload: { kind: 'shell' | 'agy'; command?: string; args?: string[] }
+  ) => {
+    const cwd = activeSession?.cwd || targets[activeTarget].defaultWorkspace;
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: label,
+      timestamp: Date.now(),
+    };
+    const pendingId = `a-${Date.now() + 1}`;
+    setMessages((prev) => [
+      ...prev,
+      userMsg,
+      { id: pendingId, role: 'assistant', text: 'Running…', timestamp: Date.now(), streaming: true },
+    ]);
+    if (demo) return;
+    try {
+      const res = await clientRef.current?.send('cmd:exec', { ...payload, cwd });
+      const r = res?.result || {};
+      const out = [r.stdout, r.stderr].filter((s) => s && String(s).trim()).join('\n').trim();
+      const body = out
+        ? `\`\`\`text\n${out}\n\`\`\`\n\n*Exit ${r.exitCode ?? 0} · ${r.durationMs ?? 0}ms*`
+        : `*Completed with exit ${r.exitCode ?? 0} (no output) · ${r.durationMs ?? 0}ms*`;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === pendingId
+            ? { ...m, text: body, streaming: false, error: r.exitCode ? `Exit code ${r.exitCode}` : undefined }
+            : m
+        )
+      );
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Command failed';
+      setMessages((prev) =>
+        prev.map((m) => (m.id === pendingId ? { ...m, text: '', streaming: false, error: errMsg } : m))
+      );
+    }
+  };
+
+  const handleExecuteCommand = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+
+    // Direct shell execution: !cmd
+    if (trimmed.startsWith('!')) {
+      const shellCmd = trimmed.slice(1).trim();
+      if (!shellCmd) return;
+      await runBridgeCommand(`!${shellCmd}`, { kind: 'shell', command: shellCmd });
+      return;
+    }
+
+    const parts = trimmed.split(/\s+/);
+    const head = parts[0].toLowerCase();
+    const rest = parts.slice(1);
+    const restText = trimmed.slice(parts[0].length).trim();
+
+    switch (head) {
+      case '/run':
+      case '/sh': {
+        if (!restText) {
+          showToast('Usage: /run <command> or !<command>');
+          return;
+        }
+        await runBridgeCommand(trimmed, { kind: 'shell', command: restText });
+        return;
+      }
+      case '/agy': {
+        if (rest.length === 0) {
+          if (activeBackend !== 'agy') handleSelectBackend('agy');
+          else await runBridgeCommand('/agy help', { kind: 'agy', args: ['help'] });
+        } else {
+          await runBridgeCommand(trimmed, { kind: 'agy', args: rest });
+        }
+        return;
+      }
+      case '/models':
+        await runBridgeCommand('/models', { kind: 'agy', args: ['models'] });
+        return;
+      case '/agents':
+        await runBridgeCommand('/agents', { kind: 'agy', args: ['agents'] });
+        return;
+      case '/mcp':
+        await runBridgeCommand(trimmed, { kind: 'agy', args: ['mcp', ...(rest.length ? rest : ['list'])] });
+        return;
+      case '/plugins':
+        await runBridgeCommand(trimmed, { kind: 'agy', args: ['plugins', ...(rest.length ? rest : ['list'])] });
+        return;
+      case '/new':
+        await handleNewSession();
+        return;
+      case '/clear':
+        setMessages([]);
+        setSteps([]);
+        showToast('Cleared stream');
+        return;
+      case '/halt':
+      case '/stop':
+        handleStop();
+        showToast('Stopped active turn');
+        return;
+      case '/theme':
+        setThemeMode((m) => (m === 'dark' ? 'light' : 'dark'));
+        return;
+      case '/tui':
+        setTab('tui');
+        return;
+      case '/reconnect':
+        handleStartTermux();
+        return;
+      case '/backend': {
+        const b = (rest[0] || '').toLowerCase();
+        if (b === 'claude' || b === 'agy') {
+          handleSelectBackend(b);
+        } else {
+          handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude');
+        }
+        return;
+      }
+      case '/claude': {
+        if (activeBackend !== 'claude') handleSelectBackend('claude');
+        if (restText) await handleSendPrompt(restText);
+        return;
+      }
+      case '/model': {
+        if (restText) await handleChangeModel(restText);
+        else showToast('Usage: /model <id> (or tap the model pill)');
+        return;
+      }
+      case '/mode': {
+        if (rest[0]) await handleChangeMode(rest[0]);
+        else showToast('Usage: /mode auto|accept-edits|plan');
+        return;
+      }
+      case '/auto':
+        await handleChangeMode('auto');
+        return;
+      case '/accept-edits':
+        await handleChangeMode('accept-edits');
+        return;
+      case '/effort': {
+        if (rest[0]) await handleChangeEffort(rest[0]);
+        else showToast('Usage: /effort low|medium|high|max');
+        return;
+      }
+      case '/sync': {
+        if (!syncConfig.enabled) {
+          showToast('Enable Setup Sync in Settings first');
+          setSettingsOpen(true);
+          return;
+        }
+        const sub = (rest[0] || 'pull').toLowerCase();
+        const action: 'pull' | 'push' | 'status' =
+          sub === 'push' ? 'push' : sub === 'status' ? 'status' : 'pull';
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: 'user', text: `/sync ${action}`, timestamp: Date.now() },
+        ]);
+        await handleRunSync(action, syncConfig, true);
+        return;
+      }
+      default:
+        // Forward agent slash commands (/plan, /goal, /compact, /boost, /grill-me, /handoff, /pickup, etc.)
+        await handleSendPrompt(trimmed);
+    }
   };
 
   const handleStartTermux = () => {
@@ -716,12 +959,11 @@ export const App: React.FC = () => {
                   : usageByBackend[activeBackend]
               }
               onSend={handleSendPrompt}
+              onRunCommand={handleExecuteCommand}
               onStop={handleStop}
               onChangeMode={handleChangeMode}
               onChangeEffort={handleChangeEffort}
               onChangeModel={handleChangeModel}
-              onSwitchToTui={() => setTab('tui')}
-              onNewSession={handleNewSession}
             />
           </>
         ) : (
@@ -747,7 +989,13 @@ export const App: React.FC = () => {
         onClose={() => setSettingsOpen(false)}
         targets={targets}
         activeTarget={activeTarget}
+        syncConfig={syncConfig}
+        connected={connectionState === 'connected'}
+        syncBusy={syncBusy}
+        syncLog={syncLog}
         onSaveTargets={handleSaveTargets}
+        onSaveSyncConfig={handleSaveSyncConfig}
+        onRunSync={(action, cfg) => handleRunSync(action, cfg, false)}
       />
 
       {toast && (

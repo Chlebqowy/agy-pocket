@@ -93,6 +93,296 @@ function buildClaudeError(statusObj) {
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
 
+// Run a shell command or agy CLI subcommand and capture stdout/stderr
+function runCapturedCommand({ kind = 'shell', command = '', args = [], cwd = config.workspaceRoot, timeoutMs = 60000 }) {
+  return new Promise((resolve) => {
+    const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : config.workspaceRoot;
+    const startedAt = Date.now();
+    let bin;
+    let spawnArgs;
+    if (kind === 'agy') {
+      bin = config.agyBin;
+      spawnArgs = Array.isArray(args) ? args.map(String) : [];
+    } else {
+      if (process.platform === 'win32') {
+        bin = 'powershell.exe';
+        spawnArgs = ['-NoProfile', '-Command', String(command || '')];
+      } else {
+        bin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+        spawnArgs = ['-lc', String(command || '')];
+      }
+    }
+
+    const proc = spawn(bin, spawnArgs, {
+      cwd: resolvedCwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let finished = false;
+    const finish = (exitCode, timedOut = false) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolve({
+        stdout: stdout.slice(-32000),
+        stderr: stderr.slice(-16000),
+        exitCode,
+        timedOut,
+        durationMs: Date.now() - startedAt,
+        cwd: resolvedCwd,
+      });
+    };
+
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      stderr += `\n[Timed out after ${Math.round(timeoutMs / 1000)}s]`;
+      finish(124, true);
+    }, timeoutMs);
+
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (c) => { stdout += c; });
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (c) => { stderr += c; });
+    proc.on('error', (err) => {
+      stderr += err.message;
+      finish(1);
+    });
+    proc.on('close', (code) => finish(code ?? 0));
+  });
+}
+
+// Cross-platform mirror of ~/.claude setup into ~/.gemini/config/plugins/claude-setup
+function mirrorClaudeToGemini() {
+  const home = os.homedir();
+  const claudeDir = path.join(home, '.claude');
+  const geminiDir = path.join(home, '.gemini');
+  const pluginDir = path.join(geminiDir, 'config', 'plugins', 'claude-setup');
+  if (!fs.existsSync(claudeDir)) return { copied: 0, skipped: '~/.claude does not exist' };
+
+  const homeFwd = home.replace(/\\/g, '/');
+  const pluginRelFwd = '.gemini/config/plugins/claude-setup';
+  const rewrite = (text) =>
+    text
+      .replaceAll(`${home}\\.claude\\skills\\`, `${home}\\.gemini\\config\\plugins\\claude-setup\\skills\\`)
+      .replaceAll(`${homeFwd}/.claude/skills/`, `${homeFwd}/${pluginRelFwd}/skills/`)
+      .replaceAll('~/.claude/skills/', `~/${pluginRelFwd}/skills/`)
+      .replaceAll(`${home}\\.claude\\agents\\`, `${home}\\.gemini\\config\\plugins\\claude-setup\\agents\\`)
+      .replaceAll(`${homeFwd}/.claude/agents/`, `${homeFwd}/${pluginRelFwd}/agents/`)
+      .replaceAll('~/.claude/agents/', `~/${pluginRelFwd}/agents/`)
+      .replaceAll(`${home}\\.claude\\hooks\\`, `${home}\\.gemini\\config\\plugins\\claude-setup\\hooks\\`)
+      .replaceAll(`${homeFwd}/.claude/hooks/`, `${homeFwd}/${pluginRelFwd}/hooks/`)
+      .replaceAll('~/.claude/hooks/', `~/${pluginRelFwd}/hooks/`)
+      .replaceAll(`${home}\\.claude`, `${home}\\.gemini`)
+      .replaceAll(`${homeFwd}/.claude`, `${homeFwd}/.gemini`)
+      .replaceAll('~/.claude', '~/.gemini');
+
+  const isTextFile = (p) => /\.(md|txt|json|toml|yaml|yml|sh|ps1|py|js|mjs|ts)$/i.test(p);
+  let copied = 0;
+
+  const copyFileRewritten = (src, dst) => {
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    if (isTextFile(src)) {
+      const content = fs.readFileSync(src, 'utf8');
+      fs.writeFileSync(dst, rewrite(content), 'utf8');
+    } else {
+      fs.copyFileSync(src, dst);
+    }
+    copied++;
+  };
+
+  const copyTree = (srcDir, dstDir, skipNames = new Set()) => {
+    if (!fs.existsSync(srcDir)) return;
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (skipNames.has(entry.name)) continue;
+      const src = path.join(srcDir, entry.name);
+      const dst = path.join(dstDir, entry.name);
+      if (entry.isDirectory()) copyTree(src, dst);
+      else if (entry.isFile()) copyFileRewritten(src, dst);
+    }
+  };
+
+  fs.mkdirSync(pluginDir, { recursive: true });
+  const claudeMd = path.join(claudeDir, 'CLAUDE.md');
+  if (fs.existsSync(claudeMd)) {
+    const header = '<!-- Auto-synced from ~/.claude/CLAUDE.md by Orbit bridge -->\n\n';
+    const content = header + rewrite(fs.readFileSync(claudeMd, 'utf8'));
+    const rulesDir = path.join(pluginDir, 'rules');
+    fs.mkdirSync(rulesDir, { recursive: true });
+    fs.writeFileSync(path.join(rulesDir, 'AGENTS.md'), content, 'utf8');
+    copied++;
+  }
+  const installedTools = path.join(claudeDir, 'installed-tools.md');
+  if (fs.existsSync(installedTools)) {
+    copyFileRewritten(installedTools, path.join(geminiDir, 'installed-tools.md'));
+  }
+  copyTree(path.join(claudeDir, 'guides'), path.join(geminiDir, 'guides'));
+  copyTree(path.join(claudeDir, 'agents'), path.join(pluginDir, 'agents'));
+  copyTree(path.join(claudeDir, 'skills'), path.join(pluginDir, 'skills'), new Set(['synced']));
+  copyTree(path.join(claudeDir, 'hooks'), path.join(pluginDir, 'hooks'));
+
+  fs.writeFileSync(
+    path.join(pluginDir, 'plugin.json'),
+    JSON.stringify({
+      name: 'claude-setup',
+      version: '1.0.0',
+      description: 'Synced from ~/.claude by Orbit bridge',
+    }, null, 2),
+    'utf8'
+  );
+  return { copied };
+}
+
+function runGit(args, cwd) {
+  return spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    timeout: 60000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+}
+
+function syncSetupRepo({ action, repoUrl, branch = 'main', syncGemini = true, message = '' }) {
+  const home = os.homedir();
+  const claudeDir = path.join(home, '.claude');
+  const logs = [];
+  const log = (line) => logs.push(line);
+
+  const cleanRepo = String(repoUrl || '').trim();
+  const cleanBranch = String(branch || 'main').trim() || 'main';
+  fs.mkdirSync(claudeDir, { recursive: true });
+
+  const hasGit = fs.existsSync(path.join(claudeDir, '.git'));
+
+  if (action === 'status') {
+    if (!hasGit) {
+      return {
+        ok: true,
+        initialized: false,
+        remote: '',
+        branch: '',
+        dirty: false,
+        log: '~/.claude is not yet linked to a git repository. Click "Pull & Apply" to link and sync.',
+      };
+    }
+    const rem = runGit(['remote', 'get-url', 'origin'], claudeDir);
+    const br = runGit(['branch', '--show-current'], claudeDir);
+    const st = runGit(['status', '--short'], claudeDir);
+    const remote = (rem.stdout || '').trim();
+    const curBranch = (br.stdout || '').trim();
+    const statusOut = (st.stdout || '').trim();
+    log(`Repo:   ${remote || '(no origin)'}`);
+    log(`Branch: ${curBranch || '(detached)'}`);
+    log(statusOut ? `Changes:\n${statusOut}` : 'Working tree clean.');
+    return {
+      ok: true,
+      initialized: true,
+      remote,
+      branch: curBranch,
+      dirty: Boolean(statusOut),
+      log: logs.join('\n'),
+    };
+  }
+
+  if (!cleanRepo) {
+    return { ok: false, log: 'Set a Git repository URL in Settings -> Setup Sync first.' };
+  }
+
+  if (action === 'pull') {
+    if (!hasGit) {
+      const tmpClone = path.join(os.tmpdir(), `orbit-setup-sync-${Date.now()}`);
+      log(`Cloning ${cleanRepo} (branch: ${cleanBranch})...`);
+      const cl = runGit(['clone', '--branch', cleanBranch, '--single-branch', cleanRepo, tmpClone], home);
+      if (cl.status !== 0) {
+        try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
+        return { ok: false, log: `${logs.join('\n')}\n${(cl.stderr || cl.stdout || 'git clone failed').trim()}` };
+      }
+      // Copy .git and tracked files into ~/.claude without wiping credentials/history/sessions
+      const copyRecursive = (src, dst) => {
+        fs.mkdirSync(dst, { recursive: true });
+        for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+          const s = path.join(src, entry.name);
+          const d = path.join(dst, entry.name);
+          if (entry.isDirectory()) copyRecursive(s, d);
+          else fs.copyFileSync(s, d);
+        }
+      };
+      copyRecursive(tmpClone, claudeDir);
+      try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
+      log('Linked ~/.claude to repository and applied files.');
+    } else {
+      const curRemote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
+      if (curRemote !== cleanRepo) {
+        log(`Updating origin remote -> ${cleanRepo}`);
+        if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], claudeDir);
+        else runGit(['remote', 'add', 'origin', cleanRepo], claudeDir);
+      }
+      log(`Fetching origin/${cleanBranch}...`);
+      const ft = runGit(['fetch', 'origin', cleanBranch], claudeDir);
+      if (ft.status !== 0) {
+        return { ok: false, log: `${logs.join('\n')}\n${(ft.stderr || ft.stdout || 'git fetch failed').trim()}` };
+      }
+      const curBranch = (runGit(['branch', '--show-current'], claudeDir).stdout || '').trim();
+      if (curBranch !== cleanBranch) {
+        log(`Switching branch -> ${cleanBranch}`);
+        const co = runGit(['checkout', '-B', cleanBranch, `origin/${cleanBranch}`], claudeDir);
+        if (co.status !== 0) {
+          return { ok: false, log: `${logs.join('\n')}\n${(co.stderr || co.stdout || 'git checkout failed').trim()}` };
+        }
+      } else {
+        const pl = runGit(['pull', '--ff-only', 'origin', cleanBranch], claudeDir);
+        if (pl.status !== 0) {
+          return { ok: false, log: `${logs.join('\n')}\n${(pl.stderr || pl.stdout || 'git pull failed').trim()}` };
+        }
+        if ((pl.stdout || '').trim()) log(pl.stdout.trim());
+      }
+    }
+
+    if (syncGemini) {
+      const mirrored = mirrorClaudeToGemini();
+      log(`Mirrored ${mirrored.copied} file(s) from ~/.claude -> ~/.gemini/config/plugins/claude-setup.`);
+    }
+    log('Pull & sync complete.');
+    return { ok: true, log: logs.join('\n') };
+  }
+
+  if (action === 'push') {
+    if (!hasGit) {
+      return { ok: false, log: '~/.claude is not a git repo yet. Run "Pull & Apply" first to link it.' };
+    }
+    const curRemote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
+    if (curRemote !== cleanRepo) {
+      log(`Updating origin remote -> ${cleanRepo}`);
+      if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], claudeDir);
+      else runGit(['remote', 'add', 'origin', cleanRepo], claudeDir);
+    }
+    runGit(['add', '-A'], claudeDir);
+    const diff = runGit(['diff', '--cached', '--quiet'], claudeDir);
+    if (diff.status === 0) {
+      log('No staged changes to commit.');
+    } else {
+      const msg = String(message || 'Sync Claude & Gemini setup from Orbit').trim();
+      const cm = runGit(['commit', '-m', msg], claudeDir);
+      if (cm.status !== 0) {
+        return { ok: false, log: `${logs.join('\n')}\n${(cm.stderr || cm.stdout || 'git commit failed').trim()}` };
+      }
+      log((cm.stdout || 'Committed changes.').trim());
+    }
+    log(`Pushing to origin/${cleanBranch}...`);
+    const ps = runGit(['push', '-u', 'origin', `HEAD:${cleanBranch}`], claudeDir);
+    if (ps.status !== 0) {
+      return { ok: false, log: `${logs.join('\n')}\n${(ps.stderr || ps.stdout || 'git push failed').trim()}` };
+    }
+    if ((ps.stderr || '').trim()) log(ps.stderr.trim());
+    log('Push complete.');
+    return { ok: true, log: logs.join('\n') };
+  }
+
+  return { ok: false, log: `Unknown sync action: ${action}` };
+}
+
 // Persistent ACP client manager
 class AcpManager {
   constructor(agyBin) {
@@ -929,6 +1219,31 @@ wssAcp.on('connection', (ws) => {
             acp.broadcast({ type: 'setup:done', ok, exitCode: code, agyAvailable: nowAvailable });
           });
           reply({ type: 'setup:accepted' });
+          break;
+        }
+        case 'cmd:exec': {
+          const result = await runCapturedCommand({
+            kind: msg.kind === 'agy' ? 'agy' : 'shell',
+            command: msg.command || '',
+            args: Array.isArray(msg.args) ? msg.args : [],
+            cwd: msg.cwd || config.workspaceRoot,
+            timeoutMs: Number(msg.timeoutMs) || 60000,
+          });
+          reply({ type: 'cmd:result', result });
+          break;
+        }
+        case 'sync:status':
+        case 'sync:pull':
+        case 'sync:push': {
+          const action = msg.type.split(':')[1];
+          const res = syncSetupRepo({
+            action,
+            repoUrl: msg.repoUrl,
+            branch: msg.branch,
+            syncGemini: msg.syncGemini !== false,
+            message: msg.message,
+          });
+          reply({ type: 'sync:result', action, ...res });
           break;
         }
         default:

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BridgeTarget, TargetKind } from '../types';
+import React, { useEffect, useState } from 'react';
+import { BridgeTarget, SyncConfig, TargetKind } from '../types';
 import { CloseIcon } from './Icons';
 
 interface SettingsSheetProps {
@@ -7,7 +7,13 @@ interface SettingsSheetProps {
   onClose: () => void;
   targets: Record<TargetKind, BridgeTarget>;
   activeTarget: TargetKind;
+  syncConfig: SyncConfig;
+  connected: boolean;
+  syncBusy: boolean;
+  syncLog: string;
   onSaveTargets: (next: Record<TargetKind, BridgeTarget>) => void;
+  onSaveSyncConfig: (next: SyncConfig) => void;
+  onRunSync: (action: 'pull' | 'push' | 'status', cfg: SyncConfig) => void;
 }
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
@@ -15,11 +21,27 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onClose,
   targets,
   activeTarget,
+  syncConfig,
+  connected,
+  syncBusy,
+  syncLog,
   onSaveTargets,
+  onSaveSyncConfig,
+  onRunSync,
 }) => {
   const [editing, setEditing] = useState<TargetKind>(activeTarget);
   const [draft, setDraft] = useState<Record<TargetKind, BridgeTarget>>(targets);
+  const [syncDraft, setSyncDraft] = useState<SyncConfig>(syncConfig);
   const [urlError, setUrlError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setDraft(targets);
+      setSyncDraft(syncConfig);
+      setEditing(activeTarget);
+      setUrlError('');
+    }
+  }, [open, targets, syncConfig, activeTarget]);
 
   if (!open) return null;
 
@@ -40,14 +62,19 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       return;
     }
     onSaveTargets(draft);
+    onSaveSyncConfig({
+      ...syncDraft,
+      repoUrl: syncDraft.repoUrl.trim(),
+      branch: syncDraft.branch.trim() || 'main',
+    });
     onClose();
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Connection settings">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
       <form className="modal-sheet" onSubmit={handleSave}>
         <div className="modal-head">
-          <h2 className="modal-title">Connection settings</h2>
+          <h2 className="modal-title">Settings</h2>
           <button
             type="button"
             className="btn-ghost btn-icon"
@@ -122,6 +149,93 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             onChange={(e) => updateField('defaultWorkspace', e.target.value)}
             placeholder={editing === 'phone' ? '/data/data/com.termux/files/home' : 'C:\\Users\\Chlebqowy\\Projects'}
           />
+        </div>
+
+        <div className="sync-section">
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={syncDraft.enabled}
+              onChange={(e) => setSyncDraft((s) => ({ ...s, enabled: e.target.checked }))}
+            />
+            <span>Sync .claude &amp; .gemini setup with Git (optional)</span>
+          </label>
+
+          {syncDraft.enabled && (
+            <div className="sync-fields">
+              <div className="field">
+                <label htmlFor="sync-repo" className="field-label">
+                  Git repository URL
+                </label>
+                <input
+                  id="sync-repo"
+                  type="text"
+                  className="text-input mono-input"
+                  value={syncDraft.repoUrl}
+                  onChange={(e) => setSyncDraft((s) => ({ ...s, repoUrl: e.target.value }))}
+                  placeholder="https://github.com/Chlebqowy/claude-setup.git"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="sync-branch" className="field-label">
+                  Branch
+                </label>
+                <input
+                  id="sync-branch"
+                  type="text"
+                  className="text-input mono-input"
+                  value={syncDraft.branch}
+                  onChange={(e) => setSyncDraft((s) => ({ ...s, branch: e.target.value }))}
+                  placeholder="main"
+                />
+              </div>
+
+              <label className="checkbox-row checkbox-sub">
+                <input
+                  type="checkbox"
+                  checked={syncDraft.syncGemini}
+                  onChange={(e) => setSyncDraft((s) => ({ ...s, syncGemini: e.target.checked }))}
+                />
+                <span>Also mirror ~/.claude into ~/.gemini (claude-setup plugin)</span>
+              </label>
+
+              <div className="sync-actions">
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={!connected || syncBusy}
+                  onClick={() => {
+                    onSaveSyncConfig(syncDraft);
+                    onRunSync('pull', syncDraft);
+                  }}
+                >
+                  {syncBusy ? 'Syncing…' : 'Pull & Apply'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={!connected || syncBusy}
+                  onClick={() => {
+                    onSaveSyncConfig(syncDraft);
+                    onRunSync('push', syncDraft);
+                  }}
+                >
+                  Commit &amp; Push
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  disabled={!connected || syncBusy}
+                  onClick={() => onRunSync('status', syncDraft)}
+                >
+                  Status
+                </button>
+              </div>
+
+              {syncLog && <pre className="tool-pre sync-log">{syncLog}</pre>}
+            </div>
+          )}
         </div>
 
         <div className="modal-actions">

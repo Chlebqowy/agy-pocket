@@ -94,6 +94,13 @@ export interface SlashCommand {
   hint?: string;
 }
 
+export interface SyncConfig {
+  enabled: boolean;
+  repoUrl: string;
+  branch: string;
+  syncGemini: boolean;
+}
+
 declare global {
   interface Window {
     AndroidBridge?: {
