@@ -2860,7 +2860,19 @@ button.chip:hover {
 .mode-tone-search { --tone: var(--tone-search); --tone-2: var(--tone-search-2); }
 .mode-tone-read { --tone: var(--tone-read); --tone-2: var(--tone-read-2); }
 
-/* ---------- Phone <-> PC: the backdrop shifts hue, animated both ways ---------- */
+/* ---------- Linked modes (consistent across Phone<->PC, PC<->PC, Phone<->Phone): visible hue shift + 2.2s transition ---------- */
+:root {
+  --link-filter: hue-rotate(0deg) saturate(1);
+}
+:root[data-link='pc'],
+:root[data-link='peer-pc'],
+:root[data-target='pc'] {
+  --link-filter: hue-rotate(36deg) saturate(1.18);
+}
+:root[data-link='peer-phone'] {
+  --link-filter: hue-rotate(-34deg) saturate(1.18);
+}
+
 .backdrop {
   position: fixed;
   inset: 0;
@@ -2872,10 +2884,55 @@ button.chip:hover {
     radial-gradient(60% 40% at 0% 30%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
     radial-gradient(55% 35% at 100% 70%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
     linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 52%, var(--bg-3) 100%);
-  transition: filter 900ms cubic-bezier(0.4, 0, 0.2, 1);
+  filter: var(--link-filter);
+  transition: filter 2200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-:root[data-target='pc'] .backdrop {
-  filter: hue-rotate(26deg) saturate(1.12);
+
+.topbar::before,
+.topbar::after,
+.composer::before,
+.composer::after,
+.drawer::before,
+.drawer::after,
+.orbit-scene,
+.avatar {
+  filter: var(--link-filter);
+  transition: filter 2200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.link-sweep {
+  position: fixed;
+  inset: -20%;
+  z-index: 45;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    transparent 24%,
+    color-mix(in srgb, var(--agent-1) 24%, transparent) 44%,
+    color-mix(in srgb, var(--agent-3) 26%, transparent) 54%,
+    transparent 74%
+  );
+  filter: var(--link-filter);
+  opacity: 0;
+  transform: translateX(-65%);
+  animation: link-sweep-glide 2100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes link-sweep-glide {
+  0% {
+    opacity: 0;
+    transform: translateX(-65%);
+  }
+  20% {
+    opacity: 0.9;
+  }
+  70% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(65%);
+  }
 }
 
 /* Light-colored theme & TUI composer & multi-peer / custom theme controls */
@@ -2909,8 +2966,10 @@ button.chip:hover {
     radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
     radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
 }
-:root[data-theme='slate'][data-target='pc'] .backdrop {
-  filter: none;
+:root[data-theme='slate'][data-link='pc'] .backdrop,
+:root[data-theme='slate'][data-link='peer-phone'] .backdrop,
+:root[data-theme='slate'][data-link='peer-pc'] .backdrop {
+  filter: var(--link-filter);
 }
 .tui-composer-wrap {
   padding: 0;
