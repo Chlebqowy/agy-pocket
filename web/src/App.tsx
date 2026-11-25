@@ -592,6 +592,12 @@ export const App: React.FC = () => {
           setAgentAvailable((prev) => ({ ...prev, claude: !err }));
           break;
         }
+        case 'bridge:codex_error': {
+          const err = (msg.error as AgyCliError | null) || null;
+          setCodexError(err);
+          setAgentAvailable((prev) => ({ ...prev, codex: !err }));
+          break;
+        }
         case 'models:list': {
           const rawB = String(msg.backend || 'agy');
           const b: AgentBackend = isAgentBackend(rawB) ? rawB : 'agy';
@@ -626,7 +632,9 @@ export const App: React.FC = () => {
           setSetupLogs(
             msg.target === 'claude'
               ? 'Installing Claude Code CLI…\n'
-              : 'Starting Termux glibc + agy setup…\n'
+              : msg.target === 'codex'
+                ? 'Installing OpenAI Codex CLI…\n'
+                : 'Starting Termux glibc + agy setup…\n'
           );
           break;
         }
@@ -638,6 +646,8 @@ export const App: React.FC = () => {
           setSetupRunning(false);
           if (msg.target === 'claude' && typeof msg.claudeAvailable === 'boolean') {
             setAgentAvailable((prev) => ({ ...prev, claude: Boolean(msg.claudeAvailable) }));
+          } else if (msg.target === 'codex' && typeof msg.codexAvailable === 'boolean') {
+            setAgentAvailable((prev) => ({ ...prev, codex: Boolean(msg.codexAvailable) }));
           } else if (typeof msg.agyAvailable === 'boolean') {
             setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
           }
@@ -1595,13 +1605,22 @@ export const App: React.FC = () => {
               onRunAgySetup={() => {
                 setSetupRunning(true);
                 const isClaude = activeBackend === 'claude';
+                const isCodex = activeBackend === 'codex';
                 setSetupLogs(
                   isClaude
                     ? 'Installing Claude Code CLI…\n'
-                    : 'Starting Termux glibc + agy setup…\n'
+                    : isCodex
+                      ? 'Installing OpenAI Codex CLI…\n'
+                      : 'Starting Termux glibc + agy setup…\n'
                 );
                 clientRef.current
-                  ?.send(isClaude ? 'setup:install_claude' : 'setup:install_agy')
+                  ?.send(
+                    isClaude
+                      ? 'setup:install_claude'
+                      : isCodex
+                        ? 'setup:install_codex'
+                        : 'setup:install_agy'
+                  )
                   .catch((err) => {
                     setSetupRunning(false);
                     showToast(err instanceof Error ? err.message : 'Failed to start setup');

@@ -2402,7 +2402,7 @@ wssAcp.on('connection', (ws) => {
     ? {
         message: codexStatus.errorMessage || `'${config.codexBin}' was not found on PATH (ENOENT)`,
         stderr: (codexStatus.stderr || '').slice(-400),
-        hint: 'Install OpenAI Codex CLI (`npm install -g @openai/codex`) and sign in with `codex login`.',
+        hint: 'Tap "Install Codex CLI" below (or run `npm install -g @openai/codex`), then sign in with `/login` (`codex login`).',
       }
     : null;
   ws.send(JSON.stringify({
@@ -2595,6 +2595,55 @@ wssAcp.on('connection', (ws) => {
             child.unref();
             process.exit(0);
           }, 250);
+          break;
+        }
+        case 'setup:install_codex': {
+          const script = path.join(__dirname, 'install-codex.sh');
+          acp.broadcast({ type: 'setup:started', target: 'codex' });
+          const cmd = process.platform === 'win32'
+            ? ['npm', ['install', '-g', '@openai/codex']]
+            : fs.existsSync(script)
+              ? ['bash', [script]]
+              : ['npm', ['install', '-g', '@openai/codex']];
+          const proc = spawn(cmd[0], cmd[1], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env },
+            shell: process.platform === 'win32',
+          });
+          const emitChunk = (chunk) => {
+            const text = chunk.toString('utf8');
+            if (text) acp.broadcast({ type: 'setup:log', text });
+          };
+          proc.stdout.on('data', emitChunk);
+          proc.stderr.on('data', emitChunk);
+          proc.on('close', (code) => {
+            const ok = code === 0;
+            const codexStatus = checkCliStatus(config.codexBin, ['--version']);
+            const nowAvailable = codexStatus.available;
+            acp.broadcast({
+              type: 'bridge:codex_error',
+              error: ok && nowAvailable
+                ? null
+                : {
+                    message: codexStatus.errorMessage || `Codex install exited with code ${code}`,
+                    stderr: (codexStatus.stderr || '').slice(-400),
+                    hint: isTermuxEnv
+                      ? 'On Android Termux, @openai/codex native binaries may be unsupported — connect to a PC bridge for Codex, or check the install log above.'
+                      : 'Verify npm global bin is on PATH, then run `codex login`.',
+                  },
+            });
+            if (nowAvailable) {
+              acp.broadcast({ type: 'models:list', backend: 'codex', models: CODEX_DEFAULT_MODELS });
+            }
+            acp.broadcast({
+              type: 'setup:done',
+              target: 'codex',
+              ok: ok && nowAvailable,
+              exitCode: code,
+              codexAvailable: nowAvailable,
+            });
+          });
+          reply({ type: 'setup:accepted' });
           break;
         }
         case 'setup:install_claude': {

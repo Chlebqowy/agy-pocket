@@ -402,7 +402,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {setupRunning
                   ? activeBackend === 'claude'
                     ? 'Installing Claude Code CLI…'
-                    : 'Setting up glibc + agy in Termux…'
+                    : activeBackend === 'codex'
+                      ? 'Installing OpenAI Codex CLI…'
+                      : 'Setting up glibc + agy in Termux…'
                   : activeBackend === 'claude'
                     ? 'Claude CLI error'
                     : activeBackend === 'codex'
@@ -424,7 +426,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
           <div className="banner-actions">
             {onRunAgySetup &&
-              (activeBackend === 'claude' || (activeBackend === 'agy' && activeTarget === 'phone')) && (
+              (activeBackend === 'claude' ||
+                activeBackend === 'codex' ||
+                (activeBackend === 'agy' && activeTarget === 'phone')) && (
                 <button
                   type="button"
                   className="btn-primary btn-sm"
@@ -436,7 +440,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       ? 'Installing…'
                       : activeBackend === 'claude'
                         ? 'Install Claude Code'
-                        : 'Install glibc + agy'}
+                        : activeBackend === 'codex'
+                          ? 'Install Codex CLI'
+                          : 'Install glibc + agy'}
                   </span>
                 </button>
               )}

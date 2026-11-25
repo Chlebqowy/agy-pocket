@@ -24,8 +24,8 @@ termux-reload-settings || true
 DEST="$HOME/.agy-pocket/bridge"
 mkdir -p "$DEST"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cp "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/server.mjs" "$SCRIPT_DIR/pty-helper.py" "$SCRIPT_DIR/install-agy.sh" "$SCRIPT_DIR/install-claude.sh" "$SCRIPT_DIR/termux-setup.sh" "$DEST/"
-chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/termux-setup.sh"
+cp "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/server.mjs" "$SCRIPT_DIR/pty-helper.py" "$SCRIPT_DIR/install-agy.sh" "$SCRIPT_DIR/install-claude.sh" "$SCRIPT_DIR/install-codex.sh" "$SCRIPT_DIR/termux-setup.sh" "$DEST/"
+chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/install-codex.sh" "$DEST/termux-setup.sh"
 (cd "$DEST" && npm install --omit=dev)
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot

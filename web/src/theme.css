@@ -415,29 +415,37 @@
 /* ---- Slate: dark gray-ish theme similar to chezmoi (available to all users) ---- */
 
 :root[data-theme='slate'] {
-  --bg: #1e2024;
-  --bg-deep: #181a1e;
-  --bg-1: #1e2024;
-  --bg-2: #22252b;
-  --bg-3: #252830;
-  --glass: rgba(36, 39, 46, 0.88);
-  --glass-strong: #25282f;
-  --glass-grad: linear-gradient(150deg, rgba(38, 41, 48, 0.9), rgba(33, 36, 43, 0.9));
-  --glass-strong-grad: linear-gradient(150deg, #272a32, #22252c);
-  --surface: rgba(160, 168, 184, 0.075);
-  --surface-raised: rgba(160, 168, 184, 0.13);
-  --surface-hover: rgba(160, 168, 184, 0.2);
-  --code-bg: #17191d;
-  --border: rgba(145, 153, 170, 0.18);
-  --border-strong: rgba(145, 153, 170, 0.34);
-  --glow-1: 14%;
-  --glow-2: 10%;
-  --glow-3: 8%;
+  --bg: #1f2023;
+  --bg-deep: #18191c;
+  --bg-1: #1f2023;
+  --bg-2: #222429;
+  --bg-3: #26282e;
+  --glass: rgba(38, 40, 45, 0.88);
+  --glass-strong: #26282d;
+  --glass-grad: linear-gradient(rgba(38, 40, 45, 0.88), rgba(38, 40, 45, 0.88));
+  --glass-strong-grad: linear-gradient(#26282d, #26282d);
+  --surface: rgba(153, 158, 171, 0.08);
+  --surface-raised: rgba(153, 158, 171, 0.14);
+  --surface-hover: rgba(153, 158, 171, 0.21);
+  --code-bg: #17181b;
+  --border: rgba(145, 153, 170, 0.2);
+  --border-strong: rgba(145, 153, 170, 0.36);
+  --glow-1: 12%;
+  --glow-2: 8%;
+  --glow-3: 6%;
 
   --text: #e6ebf5;
   --text-secondary: #bcc3d4;
-  --text-muted: #939bb0;
+  --text-muted: #969eb2;
   --user-grad: linear-gradient(135deg, #3246b8, #4b3fb5);
+}
+
+:root[data-theme='slate'][data-agent='claude'],
+:root[data-theme='slate'][data-agent='local'],
+:root[data-theme='slate'][data-agent='codex'] {
+  --bg-1: #1f2023;
+  --bg-2: #222429;
+  --bg-3: #26282e;
 }
 
 /* ---- Custom: user-customisable theme (available to all users via Settings) ---- */

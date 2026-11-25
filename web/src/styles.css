@@ -2896,10 +2896,21 @@ button.chip:hover {
 [data-theme='light-color'] .drawer-open {
   box-shadow: 12px 0 40px rgba(34, 48, 120, 0.2);
 }
-[data-theme='slate'] {
+:root[data-theme='slate'],
+:root[data-theme='custom'] {
+  --ribbon-a: 9%;
+  --ribbon-b: 7%;
+  --ribbon-c: 6%;
   --sheen:
-    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 8%, transparent), transparent 70%),
-    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 7%, transparent), transparent 70%);
+    var(--grain),
+    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
+    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
+    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
+}
+:root[data-theme='slate'][data-target='pc'] .backdrop {
+  filter: none;
 }
 .tui-composer-wrap {
   padding: 0;
