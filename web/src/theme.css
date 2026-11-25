@@ -67,8 +67,8 @@
   --control-h: 44px;
   --control-h-compact: 36px;
 
-  /* system-ui first: some Android OEMs (e.g. OnePlus) have no Roboto and fall back oddly */
-  --font-sans: system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  /* Bundled Inter: device fonts vary (the user's OnePlus WebView maps system-ui to a mono face) */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, sans-serif;
   --font-display: "Space Grotesk", var(--font-sans);
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
 
