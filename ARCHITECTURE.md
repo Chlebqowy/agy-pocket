@@ -1,34 +1,38 @@
-# agy-pocket Architecture
+# Orbit (`agy-pocket`) Architecture
 
-Mobile-first Android client + Termux/PC bridge for Google Antigravity CLI (`agy`).
+Mobile-first Android client + Termux/PC bridge for **Google Antigravity CLI (`agy`)** and **Claude Code CLI (`claude`)**.
+Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 
 ## How to build / run / test
 
 - **Web UI** (`web/`): prepend `C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default` to `PATH`, then `npm install && npm run build`. Dev server: `npm run dev`.
 - **Bridge** (`bridge/`): `npm install && node server.mjs` (or `./start-pc.ps1` on Windows PC, `bash termux-setup.sh` in Android Termux).
-- **Android APK** (`android/`): copies `web/dist` into `android/app/src/main/assets/web` and builds with Gradle (`./build-apk.ps1`).
+- **Android APK** (`android/`): run `powershell -ExecutionPolicy Bypass -File android/build-apk.ps1` (pass `-Install` to sideload via `adb`). Uses user-scope Android SDK (`%LOCALAPPDATA%\Android\Sdk`) and Gradle 8.11.1 (`%LOCALAPPDATA%\gradle-8.11.1`).
 
 ## Directory map
 
-- `bridge/` — Zero-native-dep Node.js HTTP + WebSocket bridge (`server.mjs`), Linux/Termux stdlib PTY helper (`pty-helper.py`), Termux setup script (`termux-setup.sh`), and Windows PC launcher (`start-pc.ps1`).
-- `web/` — React + TypeScript + Vite mobile-first UI styled via chezmoi theme tokens (`~/.config/agy-pocket/theme.css` with compiled-in blue fallbacks).
-- `android/` — Native Kotlin WebView wrapper APK that serves bundled `web/dist` via `WebViewAssetLoader` and triggers Termux background startup via `com.termux.RUN_COMMAND` intent.
+- `bridge/` — Zero-native-dep Node.js HTTP + WebSocket bridge (`server.mjs`), Linux/Termux stdlib PTY helper (`pty-helper.py`), Termux setup script (`termux-setup.sh`), one-tap installers (`install-agy.sh`, `install-claude.sh`), and Windows PC launcher (`start-pc.ps1`).
+- `web/` — React + TypeScript + Vite mobile-first UI with compiled-in dark palette (matching chezmoi `blue` theme, no chezmoi needed on Android) plus a soft paper-slate Light mode (`[data-theme="light"]`).
+- `android/` — Native Kotlin WebView wrapper APK (`android:label="Orbit"`, `applicationId="com.agypocket.app"`, layered orbital adaptive vector icon) serving bundled `web/dist` via `WebViewAssetLoader` and triggering Termux via `com.termux.RUN_COMMAND` intent (with clipboard + open-Termux fallback).
 
 ## Data flow
 
-1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html` and exposes `window.AndroidBridge` (`startTermuxBridge()`, `openTermux()`, `copyToClipboard()`).
-2. When the **Phone (Termux)** target is active, the UI calls `AndroidBridge.startTermuxBridge()` -> Android fires `com.termux.RUN_COMMAND` for `~/.agy-pocket/start-bridge.sh` -> Termux starts `bridge/server.mjs` on `127.0.0.1:8787`.
-3. When the **PC** target is active, the UI connects directly over LAN/Tailscale to `ws://<pc-ip>:8787/ws` with Bearer token auth.
-4. `bridge/server.mjs` spawns `agy acp --stdio` (JSON-RPC 2.0 Agent Client Protocol) for structured chat, streaming tokens, thinking blocks, tool-call cards, live step checklists, and interactive `session/request_permission` approvals.
-5. The optional **TUI** tab opens `/ws/tui` -> `pty-helper.py` spawns `agy` in a real Linux/Termux PTY and streams to an interactive terminal view with touch shortcut keys (`Ctrl+K`, `Ctrl+C`, `Esc`, `Tab`, arrows).
+1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html` and exposes `window.AndroidBridge` (`startTermuxBridge()`, `restartTermuxBridge()`, `openTermux()`, `copyToClipboard()`, `getPlatformInfo()`).
+2. **Targets**: **Phone (Termux)** connects to `ws://127.0.0.1:8787/ws`; **PC (Remote)** connects over LAN/Tailscale to `ws://<pc-ip>:8787/ws` with Bearer token auth.
+3. **Dual Agent Backends (`agy` ↔ `claude`)**:
+   - **Antigravity (`agy`)**: `bridge/server.mjs` spawns `agy acp --stdio` (JSON-RPC 2.0 ACP) for structured streaming, thinking blocks, tool-call cards, live step checklists, and interactive `session/request_permission` approvals.
+   - **Claude Code (`claude`)**: spawns `claude -p <text> --output-format stream-json --verbose` with `--resume <claudeSessionId>`, `--model`, `--effort`, and `--permission-mode`, mapping events into the same structured Chat UI + per-agent token/context/cost usage display.
+4. **Raw TUI tab** (`/ws/tui?backend=agy|claude`): `pty-helper.py` spawns either `agy` or `claude` in a real Linux/Termux PTY with touch shortcut keys (`CLI: agy/claude`, `Ctrl+K`, `Ctrl+C`, `Esc`, `Tab`, arrows, `/model`, `/usage`).
+5. **In-app maintenance**: `bridge:restart` cleanly restarts `server.mjs`; `setup:install_agy` and `setup:install_claude` stream live install logs into scrollable error/setup banners.
 
 ## Key decisions
 
 - **Zero native Node addons in `bridge/`**: Termux doesn't need `clang`/`node-gyp` to install `bridge/`; PTY support uses Python 3's stdlib `pty` module.
-- **ACP (`agy acp`) over terminal scraping**: Gives clean structured thinking, tool calls, step plans, and one-tap permission approvals without fragile ANSI parsing.
-- **`WebViewAssetLoader` in Android**: Avoids `file://` origin restrictions so ES modules, `localStorage`, and `ws://127.0.0.1:8787` work reliably offline inside the APK.
+- **Keep `applicationId = "com.agypocket.app"`** after renaming app label to **Orbit** so `adb install -r` upgrades in place without losing `localStorage` settings.
+- **Per-agent usage isolation**: `usageByBackend` tracks token/context/cost usage separately for `agy` and `claude` so only the active agent's usage is shown.
 
 ## Known gotchas
 
-- `agy` on Android requires Termux (VA39-patched wrapper or `proot-distro` Ubuntu) because the official Linux ARM64 binary uses glibc + 48-bit VA TCMalloc.
-- Termux requires `allow-external-apps = true` in `~/.termux/termux.properties` (handled by `termux-setup.sh`) for `com.termux.RUN_COMMAND` to work.
+- **Google Play Termux** (`googleplay.*`) strips `RunCommandService` and uses dead/old mirrors without `glibc-repo`. Use **F-Droid or GitHub Releases Termux** for both `RUN_COMMAND` auto-start and `pkg install glibc-repo` (needed by `wallentx/antigravity-cli-termux` for the 39-bit VA / glibc loader).
+- **Do not use `pacman` on apt-based Termux** — it fails with `database is incorrect version`. Use `pkg install glibc-repo && pkg update && pkg install glibc glibc-runner`.
+- `npm install` / `vite build` / `adb` / `git` on Windows need `BypassSandbox: true` when accessing network, USB/ADB daemon, or directories created outside the sandbox.
