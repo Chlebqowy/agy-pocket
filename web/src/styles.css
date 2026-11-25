@@ -2877,3 +2877,89 @@ button.chip:hover {
 :root[data-target='pc'] .backdrop {
   filter: hue-rotate(26deg) saturate(1.12);
 }
+
+/* Light-colored theme & TUI composer & multi-peer / custom theme controls */
+[data-theme='light-color'] .agent-text,
+[data-theme='light-color'] .brand-title {
+  background: var(--fill-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+[data-theme='light-color'] .tui-window {
+  background: #101326;
+}
+[data-theme='light-color'] .composer,
+[data-theme='light-color'] .slash-menu,
+[data-theme='light-color'] .modal-sheet {
+  box-shadow: 0 -4px 30px rgba(34, 48, 120, 0.14);
+}
+[data-theme='light-color'] .drawer-open {
+  box-shadow: 12px 0 40px rgba(34, 48, 120, 0.2);
+}
+[data-theme='slate'] {
+  --sheen:
+    radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 8%, transparent), transparent 70%),
+    radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 7%, transparent), transparent 70%);
+}
+.tui-composer-wrap {
+  padding: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.peer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.peer-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.peer-pill-btn.seg-active {
+  background: var(--fill-grad);
+  border-color: transparent;
+  color: var(--on-fill);
+}
+.custom-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.color-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.color-field input[type='color'] {
+  width: 28px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.drawer-cloud {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+}
+.cloud-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}

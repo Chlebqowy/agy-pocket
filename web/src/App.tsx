@@ -19,6 +19,8 @@ import {
   AgentBackend,
   BridgeTarget,
   ChatMessage,
+  CloudConfig,
+  CloudConversationMeta,
   ConnectionState,
   PermissionRequest,
   SessionMeta,
@@ -30,100 +32,218 @@ import {
   WindowUsageLimits,
 } from './types';
 
-const STORAGE_TARGETS = 'agy-pocket.targets.v1';
+const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
+const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
 const STORAGE_THEME = 'agy-pocket.theme.v1';
+const STORAGE_CUSTOM_PALETTE = 'agy-pocket.customTheme.v1';
 const STORAGE_BACKEND = 'agy-pocket.backend.v1';
 const STORAGE_SYNC = 'agy-pocket.sync.v1';
+const STORAGE_CLOUD = 'agy-pocket.cloud.v1';
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
-  repoUrl: 'https://github.com/Chlebqowy/claude-setup.git',
+  repoUrl: '',
   branch: 'main',
   syncGemini: true,
 };
 
+const DEFAULT_CLOUD_CONFIG: CloudConfig = {
+  enabled: false,
+  repoUrl: '',
+  branch: 'main',
+  autoSync: false,
+};
+
+export interface CustomPalette {
+  bg: string;
+  surface: string;
+  accent: string;
+  text: string;
+}
+
+const DEFAULT_CUSTOM_PALETTE: CustomPalette = {
+  bg: '#1c1f26',
+  surface: '#262b36',
+  accent: '#38bdf8',
+  text: '#e8eefc',
+};
+
+function loadCustomPalette(): CustomPalette {
+  try {
+    const raw = localStorage.getItem(STORAGE_CUSTOM_PALETTE);
+    if (raw) return { ...DEFAULT_CUSTOM_PALETTE, ...JSON.parse(raw) };
+  } catch {}
+  return DEFAULT_CUSTOM_PALETTE;
+}
+
 function loadSyncConfig(): SyncConfig {
   try {
     const raw = localStorage.getItem(STORAGE_SYNC);
-    if (raw) {
-      return { ...DEFAULT_SYNC_CONFIG, ...JSON.parse(raw) };
-    }
+    if (raw) return { ...DEFAULT_SYNC_CONFIG, ...JSON.parse(raw) };
   } catch {}
   return DEFAULT_SYNC_CONFIG;
 }
 
-const DEFAULT_TARGETS: Record<TargetKind, BridgeTarget> = {
-  phone: {
+function loadCloudConfig(): CloudConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_CLOUD);
+    if (raw) return { ...DEFAULT_CLOUD_CONFIG, ...JSON.parse(raw) };
+  } catch {}
+  return DEFAULT_CLOUD_CONFIG;
+}
+
+const DEFAULT_TARGETS: BridgeTarget[] = [
+  {
     id: 'phone',
+    kind: 'phone',
     label: 'Phone',
     url: 'http://127.0.0.1:8787',
     token: '',
     defaultWorkspace: '/data/data/com.termux/files/home',
   },
-  pc: {
+  {
     id: 'pc',
+    kind: 'pc',
     label: 'PC',
     url: 'http://192.168.1.100:8787',
     token: '',
-    defaultWorkspace: 'C:\\Users\\Chlebqowy\\Projects',
+    defaultWorkspace: '',
   },
-};
+];
 
-function loadTargets(): Record<TargetKind, BridgeTarget> {
+function loadTargets(): BridgeTarget[] {
   try {
-    const raw = localStorage.getItem(STORAGE_TARGETS);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        phone: { ...DEFAULT_TARGETS.phone, ...(parsed.phone || {}) },
-        pc: { ...DEFAULT_TARGETS.pc, ...(parsed.pc || {}) },
-      };
+    const rawV2 = localStorage.getItem(STORAGE_TARGETS_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((t: any) => ({
+          id: String(t.id || 'pc'),
+          kind: (t.kind === 'phone' || t.id === 'phone' ? 'phone' : 'pc') as TargetKind,
+          label: String(t.label || (t.id === 'phone' ? 'Phone' : 'PC')),
+          url: String(t.url || 'http://127.0.0.1:8787'),
+          token: String(t.token || ''),
+          defaultWorkspace: String(t.defaultWorkspace || ''),
+        }));
+      }
+    }
+    const rawV1 = localStorage.getItem(STORAGE_TARGETS_V1);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1);
+      return [
+        { ...DEFAULT_TARGETS[0], ...(parsed.phone || {}), id: 'phone', kind: 'phone' },
+        { ...DEFAULT_TARGETS[1], ...(parsed.pc || {}), id: 'pc', kind: 'pc' },
+      ];
     }
   } catch {}
   return DEFAULT_TARGETS;
 }
 
-function loadActiveTarget(): TargetKind {
+function loadActiveTargetId(): string {
   try {
     const v = localStorage.getItem(STORAGE_ACTIVE);
-    if (v === 'pc' || v === 'phone') return v;
+    if (v && v.trim()) return v;
   } catch {}
   return 'phone';
 }
 
-export type ThemeMode = 'dark' | 'light' | 'chezmoi';
+export type ThemeMode = 'dark' | 'light' | 'light-color' | 'slate' | 'custom' | 'chezmoi';
 
-export function nextTheme(m: ThemeMode): ThemeMode {
-  return m === 'dark' ? 'light' : m === 'light' ? 'chezmoi' : 'dark';
+const BASE_THEMES: ThemeMode[] = ['dark', 'light', 'light-color', 'slate', 'custom'];
+
+export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
+  const list: ThemeMode[] = chezmoiEnabled ? [...BASE_THEMES, 'chezmoi'] : BASE_THEMES;
+  const idx = list.indexOf(m);
+  return list[(idx + 1) % list.length];
+}
+
+function backendFromSessionId(sid: string): AgentBackend | undefined {
+  if (sid.startsWith('claude-')) return 'claude';
+  if (sid.startsWith('codex-')) return 'codex';
+  if (sid.startsWith('local-')) return 'local';
+  return undefined;
 }
 
 export const App: React.FC = () => {
   const demo = useMemo(() => getDemoSnapshotFromHash(), []);
 
-  const [targets, setTargets] = useState<Record<TargetKind, BridgeTarget>>(loadTargets);
+  const [targets, setTargets] = useState<BridgeTarget[]>(loadTargets);
   const [syncConfig, setSyncConfig] = useState<SyncConfig>(loadSyncConfig);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncLog, setSyncLog] = useState('');
+  const [cloudConfig, setCloudConfig] = useState<CloudConfig>(loadCloudConfig);
+  const [cloudConversations, setCloudConversations] = useState<CloudConversationMeta[]>([]);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudLog, setCloudLog] = useState('');
+  const [chezmoiEnabled, setChezmoiEnabled] = useState<boolean>(() =>
+    Boolean(window.location.hash.match(/theme=chezmoi/))
+  );
+  const [customPalette, setCustomPalette] = useState<CustomPalette>(loadCustomPalette);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    const fromHash = window.location.hash.match(/theme=(light|chezmoi|dark)/)?.[1];
+    const fromHash = window.location.hash.match(/theme=(light-color|light|slate|custom|chezmoi|dark)/)?.[1];
     if (fromHash) return fromHash as ThemeMode;
     try {
       const saved = localStorage.getItem(STORAGE_THEME);
-      if (saved === 'light' || saved === 'dark' || saved === 'chezmoi') return saved;
+      if (
+        saved === 'dark' ||
+        saved === 'light' ||
+        saved === 'light-color' ||
+        saved === 'slate' ||
+        saved === 'custom' ||
+        saved === 'chezmoi'
+      ) {
+        return saved;
+      }
     } catch {}
     return 'dark';
   });
 
   useEffect(() => {
-    document.documentElement.dataset.theme = themeMode;
+    const effective = themeMode === 'chezmoi' && !chezmoiEnabled ? 'dark' : themeMode;
+    document.documentElement.dataset.theme = effective;
     try {
-      localStorage.setItem(STORAGE_THEME, themeMode);
+      localStorage.setItem(STORAGE_THEME, effective);
     } catch {}
-  }, [themeMode]);
-  const [activeTarget, setActiveTarget] = useState<TargetKind>(
-    demo?.activeTarget ?? loadActiveTarget()
+  }, [themeMode, chezmoiEnabled]);
+
+  useEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--custom-bg', customPalette.bg);
+    root.setProperty('--custom-surface', customPalette.surface);
+    root.setProperty('--custom-accent', customPalette.accent);
+    root.setProperty('--custom-text', customPalette.text);
+  }, [customPalette]);
+
+  const [activeTargetId, setActiveTargetId] = useState<string>(
+    demo?.activeTarget ?? loadActiveTargetId()
   );
+  const currentTarget = useMemo(
+    () => targets.find((t) => t.id === activeTargetId) || targets[0],
+    [targets, activeTargetId]
+  );
+  const activeTargetKind: TargetKind = currentTarget.kind || (currentTarget.id === 'phone' ? 'phone' : 'pc');
+
+  // Load config-gated chezmoi stylesheet dynamically from bridge only when enabled on that host
+  useEffect(() => {
+    const id = 'orbit-chezmoi-theme-css';
+    const existing = document.getElementById(id) as HTMLLinkElement | null;
+    if (chezmoiEnabled && currentTarget?.url) {
+      const href = `${currentTarget.url.replace(/\/+$/, '')}/chezmoi-theme.css`;
+      if (existing) {
+        if (existing.href !== href) existing.href = href;
+      } else {
+        const link = document.createElement('link');
+        link.id = id;
+        link.rel = 'stylesheet';
+        link.href = href;
+        document.head.appendChild(link);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }, [chezmoiEnabled, currentTarget?.url]);
+
   const [activeBackend, setActiveBackend] = useState<AgentBackend>(() => {
     if (demo?.backend) return demo.backend;
     try {
@@ -132,12 +252,22 @@ export const App: React.FC = () => {
     } catch {}
     return 'agy';
   });
+
+  // Ensure local LLM is strictly PC-only
+  useEffect(() => {
+    if (activeTargetKind !== 'pc' && activeBackend === 'local') {
+      setActiveBackend('agy');
+    }
+  }, [activeTargetKind, activeBackend]);
+
   const [connectionState, setConnectionState] = useState<ConnectionState>(
     demo?.connectionState ?? 'disconnected'
   );
   const [errorText, setErrorText] = useState<string | undefined>(demo?.errorText);
   const [agyError, setAgyError] = useState<AgyCliError | null>(null);
   const [claudeError, setClaudeError] = useState<AgyCliError | null>(null);
+  const [codexError, setCodexError] = useState<AgyCliError | null>(null);
+  const [localError, setLocalError] = useState<AgyCliError | null>(null);
   const [agentAvailable, setAgentAvailable] = useState<Record<AgentBackend, boolean>>({
     agy: true,
     claude: true,
@@ -187,8 +317,8 @@ export const App: React.FC = () => {
 
   // Phone <-> PC shifts the backdrop hue (animated in CSS)
   useEffect(() => {
-    document.documentElement.dataset.target = activeTarget;
-  }, [activeTarget]);
+    document.documentElement.dataset.target = activeTargetKind;
+  }, [activeTargetKind]);
 
   const [sessions, setSessions] = useState<SessionMeta[]>(demo?.sessions ?? []);
   const [activeSessionId, setActiveSessionId] = useState<string>(demo?.activeSessionId ?? '');
@@ -199,11 +329,10 @@ export const App: React.FC = () => {
   );
   const [isStreaming, setIsStreaming] = useState<boolean>(demo?.isStreaming ?? false);
   const agent = AGENTS[activeBackend];
-  /** agy/claude have a raw TUI; other agents fall back to agy there until supported */
-  const tuiBackend: 'agy' | 'claude' = activeBackend === 'claude' ? 'claude' : 'agy';
+  const tuiBackend: 'agy' | 'claude' | 'codex' =
+    activeBackend === 'claude' ? 'claude' : activeBackend === 'codex' ? 'codex' : 'agy';
 
-  // Drives the "aurora edge" effect on top bar, drawer, composer and settings:
-  // still while idle, flowing while the agent is working.
+  // Drives the "aurora edge" effect on top bar, drawer, composer and settings
   useEffect(() => {
     document.documentElement.dataset.busy = isStreaming ? 'true' : 'false';
   }, [isStreaming]);
@@ -212,6 +341,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.phase = launching ? 'launching' : '';
   }, [launching]);
+
   const [tuiLines, setTuiLines] = useState<string[]>(demo?.tuiLines ?? []);
   const [editingFile, setEditingFile] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
@@ -247,7 +377,7 @@ export const App: React.FC = () => {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'assistant' && last.streaming) {
-          return [...prev.slice(0, -1), { ...last, text: last.text + chunk }];
+          return [...prev.slice(0, -1), { ...last, phase: 'thinking', text: last.text + chunk }];
         }
         return [
           ...prev,
@@ -258,6 +388,7 @@ export const App: React.FC = () => {
             text: chunk,
             timestamp: Date.now(),
             streaming: true,
+            phase: 'thinking',
           },
         ];
       });
@@ -272,7 +403,7 @@ export const App: React.FC = () => {
         if (last && last.role === 'assistant' && last.streaming) {
           return [
             ...prev.slice(0, -1),
-            { ...last, thinking: (last.thinking || '') + chunk },
+            { ...last, phase: 'thinking', thinking: (last.thinking || '') + chunk },
           ];
         }
         return [
@@ -285,6 +416,7 @@ export const App: React.FC = () => {
             thinking: chunk,
             timestamp: Date.now(),
             streaming: true,
+            phase: 'thinking',
           },
         ];
       });
@@ -313,7 +445,7 @@ export const App: React.FC = () => {
         const targetMsg: ChatMessage =
           last && last.role === 'assistant' && last.streaming
             ? last
-            : { id: `a-${Date.now()}`, role: 'assistant', text: '', timestamp: Date.now(), streaming: true };
+            : { id: `a-${Date.now()}`, role: 'assistant', backend: backendHint, text: '', timestamp: Date.now(), streaming: true };
         const existing = targetMsg.toolCalls || [];
         const idx = existing.findIndex((t) => t.id === id);
         const nextCalls =
@@ -368,6 +500,16 @@ export const App: React.FC = () => {
     [applyAcpUpdate, demo]
   );
 
+  const refreshCloudList = useCallback(async () => {
+    if (demo) return;
+    try {
+      const res = await clientRef.current?.send('cloud:list');
+      if (Array.isArray(res?.conversations)) {
+        setCloudConversations(res.conversations);
+      }
+    } catch {}
+  }, [demo]);
+
   const handleBridgeEvent = useCallback(
     (msg: Record<string, unknown>) => {
       switch (msg.type) {
@@ -378,7 +520,6 @@ export const App: React.FC = () => {
             setActiveSessionId((cur) => {
               const targetId = cur || list[0].id;
               const match = list.find((s) => s.id === targetId);
-              // Replay session history when connecting into an existing session with no local messages yet
               setMessages((prev) => {
                 if (prev.length === 0 && targetId) {
                   void loadSessionHistory(targetId, match?.backend);
@@ -390,21 +531,27 @@ export const App: React.FC = () => {
           }
           const perms = (msg.pendingPermissions as PermissionRequest[]) || [];
           if (perms.length > 0) setPendingPermission(perms[0]);
+          setChezmoiEnabled(Boolean(msg.chezmoiAvailable));
           setAgyError((msg.agyError as AgyCliError | null) || null);
           setClaudeError((msg.claudeError as AgyCliError | null) || null);
+          setCodexError((msg.codexError as AgyCliError | null) || null);
           setAgentAvailable((prev) => ({
             ...prev,
             agy: msg.agyAvailable !== false,
             claude: msg.claudeAvailable !== false,
+            codex: msg.codexAvailable !== false,
+            local: msg.localAvailable !== false,
           }));
           const byBackend = msg.availableModelsByBackend as
-            | { agy?: Array<{ modelId?: string; id?: string; name?: string }>; claude?: Array<{ modelId?: string; id?: string; name?: string }> }
+            | Partial<Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>>
             | undefined;
           if (byBackend) {
             setModelsByBackend((prev) => ({
               ...prev,
               agy: Array.isArray(byBackend.agy) ? byBackend.agy : [],
               claude: Array.isArray(byBackend.claude) ? byBackend.claude : [],
+              codex: Array.isArray(byBackend.codex) ? byBackend.codex : [],
+              local: Array.isArray(byBackend.local) ? byBackend.local : [],
             }));
           }
           const limits = msg.usageLimits as
@@ -416,6 +563,19 @@ export const App: React.FC = () => {
               ...prev,
               agy: limits.agy ?? null,
               claude: limits.claude ?? null,
+            }));
+          }
+          void refreshCloudList();
+          break;
+        }
+        case 'local:status': {
+          const avail = msg.available !== false;
+          setAgentAvailable((prev) => ({ ...prev, local: avail }));
+          setLocalError((msg.error as AgyCliError | null) || null);
+          if (Array.isArray(msg.models)) {
+            setModelsByBackend((prev) => ({
+              ...prev,
+              local: msg.models as Array<{ modelId?: string; id?: string; name?: string }>,
             }));
           }
           break;
@@ -433,7 +593,8 @@ export const App: React.FC = () => {
           break;
         }
         case 'models:list': {
-          const b: AgentBackend = msg.backend === 'claude' ? 'claude' : 'agy';
+          const rawB = String(msg.backend || 'agy');
+          const b: AgentBackend = isAgentBackend(rawB) ? rawB : 'agy';
           const list = Array.isArray(msg.models)
             ? (msg.models as Array<{ modelId?: string; id?: string; name?: string }>)
             : [];
@@ -442,7 +603,7 @@ export const App: React.FC = () => {
         }
         case 'session:usage': {
           const sid = String(msg.sessionId || '');
-          const b: AgentBackend = sid.startsWith('claude-') ? 'claude' : 'agy';
+          const b: AgentBackend = backendFromSessionId(sid) || 'agy';
           setUsageByBackend((prev) => ({ ...prev, [b]: (msg.usage as SessionUsage) || null }));
           break;
         }
@@ -487,17 +648,25 @@ export const App: React.FC = () => {
           setSessions((msg.sessions as SessionMeta[]) || []);
           break;
         }
+        case 'acp:phase': {
+          const phase = msg.phase === 'launching' ? 'launching' : 'thinking';
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === 'assistant' && last.streaming) {
+              return [...prev.slice(0, -1), { ...last, phase }];
+            }
+            return prev;
+          });
+          break;
+        }
         case 'acp:prompt_started': {
           const text = String(msg.text || '').trim();
           const sid = String(msg.sessionId || '');
-          const backendHint: AgentBackend | undefined = sid.startsWith('claude-') ? 'claude' : undefined;
+          const backendHint = backendFromSessionId(sid);
           setIsStreaming(true);
           if (text) {
             setMessages((prev) => {
-              // Avoid duplicating a prompt just sent from this mobile client
-              const recentUser = [...prev]
-                .reverse()
-                .find((m) => m.role === 'user');
+              const recentUser = [...prev].reverse().find((m) => m.role === 'user');
               if (
                 recentUser &&
                 recentUser.text.trim() === text &&
@@ -523,6 +692,7 @@ export const App: React.FC = () => {
                   text: '',
                   timestamp: Date.now(),
                   streaming: true,
+                  phase: backendHint === 'local' ? 'launching' : 'thinking',
                 },
               ];
             });
@@ -531,14 +701,14 @@ export const App: React.FC = () => {
         }
         case 'acp:update': {
           const sid = String(msg.sessionId || '');
-          const backendHint: AgentBackend | undefined = sid.startsWith('claude-') ? 'claude' : undefined;
+          const backendHint = backendFromSessionId(sid);
           applyAcpUpdate(msg.update, backendHint);
           break;
         }
         case 'acp:prompt_finished': {
           setIsStreaming(false);
           setMessages((prev) =>
-            prev.map((m, i) => (i === prev.length - 1 ? { ...m, streaming: false } : m))
+            prev.map((m, i) => (i === prev.length - 1 ? { ...m, streaming: false, phase: undefined } : m))
           );
           break;
         }
@@ -557,15 +727,14 @@ export const App: React.FC = () => {
         }
       }
     },
-    [applyAcpUpdate, loadSessionHistory, showToast]
+    [applyAcpUpdate, loadSessionHistory, refreshCloudList, showToast]
   );
 
   // Connect whenever target changes (skip in demo hash mode)
   useEffect(() => {
     if (demo) return;
-    const target = targets[activeTarget];
     const client = new BridgeClient(
-      target,
+      currentTarget,
       (st, err) => {
         setConnectionState(st);
         setErrorText(err);
@@ -584,15 +753,15 @@ export const App: React.FC = () => {
       client.dispose();
       clientRef.current = null;
     };
-  }, [activeTarget, targets, demo, handleBridgeEvent]);
+  }, [currentTarget, demo, handleBridgeEvent]);
 
-  // Attach/detach TUI PTY when tab, agent backend, or micro file switches
+  // Attach/detach TUI PTY when tab, agent backend, or editor file switches
   useEffect(() => {
     if (demo) return;
     if (tab === 'tui' && connectionState === 'connected') {
       setTuiLines([]);
       clientRef.current?.connectTui(
-        activeSession?.cwd || targets[activeTarget].defaultWorkspace,
+        activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
         tuiBackend,
         64,
         26,
@@ -601,9 +770,13 @@ export const App: React.FC = () => {
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, activeTarget, activeBackend, editingFile, targets, demo]);
+  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, demo]);
 
   const handleSelectBackend = (next: AgentBackend) => {
+    if (next === 'local' && activeTargetKind !== 'pc') {
+      showToast('Local LLM is only available when connected to a PC bridge');
+      return;
+    }
     setActiveBackend(next);
     try {
       localStorage.setItem(STORAGE_BACKEND, next);
@@ -615,18 +788,28 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleSelectTarget = (next: TargetKind) => {
-    setActiveTarget(next);
-    if (!agentsFor(next).some((a) => a.id === activeBackend)) handleSelectBackend('agy');
+  const handleSelectTarget = (nextId: string) => {
+    setActiveTargetId(nextId);
+    const nextObj = targets.find((t) => t.id === nextId) || targets[0];
+    const nextKind: TargetKind = nextObj.kind || (nextObj.id === 'phone' ? 'phone' : 'pc');
+    if (!agentsFor(nextKind).some((a) => a.id === activeBackend)) {
+      setActiveBackend('agy');
+    }
     try {
-      localStorage.setItem(STORAGE_ACTIVE, next);
+      localStorage.setItem(STORAGE_ACTIVE, nextId);
     } catch {}
   };
 
-  const handleSaveTargets = (next: Record<TargetKind, BridgeTarget>) => {
+  const handleSaveTargets = (next: BridgeTarget[], selectId?: string) => {
     setTargets(next);
+    if (selectId && next.some((t) => t.id === selectId)) {
+      setActiveTargetId(selectId);
+      try {
+        localStorage.setItem(STORAGE_ACTIVE, selectId);
+      } catch {}
+    }
     try {
-      localStorage.setItem(STORAGE_TARGETS, JSON.stringify(next));
+      localStorage.setItem(STORAGE_TARGETS_V2, JSON.stringify(next));
     } catch {}
     showToast('Saved settings');
   };
@@ -635,6 +818,20 @@ export const App: React.FC = () => {
     setSyncConfig(next);
     try {
       localStorage.setItem(STORAGE_SYNC, JSON.stringify(next));
+    } catch {}
+  };
+
+  const handleSaveCloudConfig = (next: CloudConfig) => {
+    setCloudConfig(next);
+    try {
+      localStorage.setItem(STORAGE_CLOUD, JSON.stringify(next));
+    } catch {}
+  };
+
+  const handleSaveCustomPalette = (next: CustomPalette) => {
+    setCustomPalette(next);
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_PALETTE, JSON.stringify(next));
     } catch {}
   };
 
@@ -685,11 +882,104 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRunCloudSync = async (
+    action: 'sync' | 'status',
+    cfg: CloudConfig = cloudConfig,
+    echoToChat = false
+  ) => {
+    if (demo) {
+      showToast(`Cloud ${action} (demo)`);
+      return;
+    }
+    setCloudBusy(true);
+    setCloudLog(`Running cloud ${action} (${cfg.branch || 'main'})…`);
+    try {
+      const res = await clientRef.current?.send(`cloud:${action}`, {
+        repoUrl: cfg.repoUrl,
+        branch: cfg.branch || 'main',
+      });
+      if (Array.isArray(res?.conversations)) {
+        setCloudConversations(res.conversations);
+      }
+      const out = String(res?.log || (res?.ok ? 'Synced.' : 'Cloud sync failed.'));
+      setCloudLog(out);
+      showToast(res?.ok ? `Cloud ${action} complete` : `Cloud ${action} failed`);
+      if (echoToChat) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: `\`\`\`text\n${out}\n\`\`\``,
+            timestamp: Date.now(),
+            error: res?.ok ? undefined : `cloud ${action} failed`,
+          },
+        ]);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud sync failed';
+      setCloudLog(msg);
+      showToast(msg);
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSaveCloudConversation = async () => {
+    if (demo || messages.length === 0) {
+      showToast(messages.length === 0 ? 'Nothing to save yet' : 'Saved to cloud (demo)');
+      return;
+    }
+    setCloudBusy(true);
+    try {
+      const res = await clientRef.current?.send('cloud:save', {
+        id: activeSessionId || `conv-${Date.now()}`,
+        title: activeSession?.title || messages.find((m) => m.role === 'user')?.text.slice(0, 64) || 'Conversation',
+        backend: activeBackend,
+        cwd: activeSession?.cwd || currentTarget.defaultWorkspace || '',
+        messages,
+        repoUrl: cloudConfig.enabled ? cloudConfig.repoUrl : '',
+        branch: cloudConfig.branch || 'main',
+        autoPush: Boolean(cloudConfig.enabled && cloudConfig.repoUrl),
+      });
+      if (Array.isArray(res?.conversations)) setCloudConversations(res.conversations);
+      showToast(res?.ok ? 'Saved conversation to global cloud' : 'Saved locally (push failed)');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Cloud save failed');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleOpenCloudConversation = async (id: string) => {
+    if (demo) return;
+    try {
+      const res = await clientRef.current?.send('cloud:load', { id });
+      const conv = res?.conversation;
+      if (!conv) return;
+      const loaded: ChatMessage[] = (Array.isArray(conv.messages) ? conv.messages : []).map(
+        (m: any, idx: number) => ({
+          id: `cloud-${conv.id}-${idx}`,
+          role: m.role === 'user' || m.role === 'system' ? m.role : 'assistant',
+          backend: isAgentBackend(m.backend) ? m.backend : isAgentBackend(conv.backend) ? conv.backend : 'agy',
+          text: String(m.text || ''),
+          thinking: m.thinking ? String(m.thinking) : undefined,
+          timestamp: Number(m.timestamp || conv.updatedAt || Date.now()),
+        })
+      );
+      setMessages(loaded);
+      setSteps([]);
+      showToast(`Opened cloud conversation: ${conv.title}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load cloud conversation');
+    }
+  };
+
   const runBridgeCommand = async (
     label: string,
     payload: { kind: 'shell' | 'agy'; command?: string; args?: string[] }
   ) => {
-    const cwd = activeSession?.cwd || targets[activeTarget].defaultWorkspace;
+    const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || undefined;
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -729,7 +1019,6 @@ export const App: React.FC = () => {
     const trimmed = raw.trim();
     if (!trimmed) return;
 
-    // Direct shell execution: !cmd
     if (trimmed.startsWith('!')) {
       const shellCmd = trimmed.slice(1).trim();
       if (!shellCmd) return;
@@ -787,7 +1076,7 @@ export const App: React.FC = () => {
         showToast('Stopped active turn');
         return;
       case '/theme':
-        setThemeMode((m) => nextTheme(m));
+        setThemeMode((m) => nextTheme(m, chezmoiEnabled));
         return;
       case '/tui':
         setTab('tui');
@@ -801,16 +1090,47 @@ export const App: React.FC = () => {
         return;
       case '/backend': {
         const b = (rest[0] || '').toLowerCase();
-        if (isAgentBackend(b) && agentsFor(activeTarget).some((a) => a.id === b)) {
+        if (isAgentBackend(b) && agentsFor(activeTargetKind).some((a) => a.id === b)) {
           handleSelectBackend(b);
         } else {
-          handleSelectBackend(nextAgent(activeBackend, activeTarget));
+          handleSelectBackend(nextAgent(activeBackend, activeTargetKind));
         }
         return;
       }
       case '/claude': {
         if (activeBackend !== 'claude') handleSelectBackend('claude');
-        if (restText) await handleSendPrompt(restText);
+        if (restText) await handleSendPrompt(restText, 'claude');
+        return;
+      }
+      case '/codex': {
+        if (activeBackend !== 'codex') handleSelectBackend('codex');
+        if (restText) await handleSendPrompt(restText, 'codex');
+        return;
+      }
+      case '/local': {
+        if (activeTargetKind !== 'pc') {
+          showToast('Local LLM is only available when connected to a PC bridge');
+          return;
+        }
+        if (activeBackend !== 'local') handleSelectBackend('local');
+        if (restText) await handleSendPrompt(restText, 'local');
+        return;
+      }
+      case '/cloud': {
+        const sub = (rest[0] || 'sync').toLowerCase();
+        if (sub === 'save') {
+          await handleSaveCloudConversation();
+        } else if (sub === 'list') {
+          await refreshCloudList();
+          setDrawerOpen(true);
+        } else {
+          if (!cloudConfig.enabled) {
+            showToast('Enable Cloud Conversations in Settings first');
+            setSettingsOpen(true);
+            return;
+          }
+          await handleRunCloudSync(sub === 'status' ? 'status' : 'sync', cloudConfig, true);
+        }
         return;
       }
       case '/model': {
@@ -835,11 +1155,12 @@ export const App: React.FC = () => {
         return;
       }
       case '/login': {
-        // Claude Code / agy can't log in from non-interactive (-p / acp) mode: use the real TUI.
         setTab('tui');
         if (activeBackend === 'claude') {
           showToast('Opening Claude Code TUI to sign in…');
           window.setTimeout(() => clientRef.current?.sendTuiInput('/login\r'), 4500);
+        } else if (activeBackend === 'codex') {
+          showToast('Opening Codex TUI — sign in with `codex login`');
         } else {
           showToast('Opening Antigravity TUI — follow its sign-in prompt');
         }
@@ -862,14 +1183,13 @@ export const App: React.FC = () => {
         return;
       }
       default:
-        // Forward agent slash commands (/plan, /goal, /compact, /boost, /grill-me, /handoff, /pickup, etc.)
         await handleSendPrompt(trimmed);
     }
   };
 
   const handleStartTermux = () => {
     if (connectionState === 'connected') {
-      showToast('Restarting agy bridge…');
+      showToast('Restarting Orbit bridge…');
       clientRef.current?.send('bridge:restart').catch(() => {});
       setTimeout(() => clientRef.current?.connect(false), 1400);
       return;
@@ -920,7 +1240,7 @@ export const App: React.FC = () => {
     }
     try {
       const res = await clientRef.current?.send('session:new', {
-        cwd: targets[activeTarget].defaultWorkspace,
+        cwd: currentTarget.defaultWorkspace || undefined,
         backend: activeBackend,
         mode: modePref,
         model: modelPrefs[activeBackend],
@@ -938,9 +1258,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSendPrompt = async (text: string) => {
-    if (!agent.implemented) {
-      showToast(`${agent.name} isn't connected yet`);
+  const handleSendPrompt = async (text: string, overrideBackend?: AgentBackend) => {
+    const useBackend = overrideBackend || activeBackend;
+    const useAgent = AGENTS[useBackend];
+    if (!useAgent.implemented) {
+      showToast(`${useAgent.name} isn't connected yet`);
       return;
     }
     if (text.startsWith('/model ')) {
@@ -950,6 +1272,7 @@ export const App: React.FC = () => {
           await clientRef.current?.send('session:set_model', {
             sessionId: activeSessionId,
             modelId,
+            backend: useBackend,
           });
           showToast(`Model set to ${modelId}`);
         } catch (err) {
@@ -968,10 +1291,11 @@ export const App: React.FC = () => {
     const placeholder: ChatMessage = {
       id: `a-${Date.now() + 1}`,
       role: 'assistant',
-      backend: activeBackend,
+      backend: useBackend,
       text: '',
       timestamp: Date.now(),
       streaming: true,
+      phase: useAgent.hasLaunchPhase ? 'launching' : 'thinking',
     };
     setMessages((prev) => [...prev, userMsg, placeholder]);
     setIsStreaming(true);
@@ -979,13 +1303,14 @@ export const App: React.FC = () => {
     if (demo) return;
 
     try {
-      let sid = activeSessionId;
+      const currentSessBackend = activeSession?.backend || 'agy';
+      let sid = activeSessionId && currentSessBackend === useBackend ? activeSessionId : '';
       if (!sid) {
         const created = await clientRef.current?.send('session:new', {
-          cwd: targets[activeTarget].defaultWorkspace,
-          backend: activeBackend,
+          cwd: currentTarget.defaultWorkspace || undefined,
+          backend: useBackend,
           mode: modePref,
-          model: modelPrefs[activeBackend],
+          model: modelPrefs[useBackend],
           effort: effortPref,
         });
         sid = created?.session?.id || '';
@@ -994,14 +1319,14 @@ export const App: React.FC = () => {
       await clientRef.current?.send('session:prompt', {
         sessionId: sid,
         text,
-        backend: activeBackend,
+        backend: useBackend,
       });
     } catch (err) {
       setIsStreaming(false);
       const errMsg = err instanceof Error ? err.message : 'Prompt failed';
       setMessages((prev) =>
         prev.map((m, i) =>
-          i === prev.length - 1 ? { ...m, streaming: false, error: errMsg } : m
+          i === prev.length - 1 ? { ...m, streaming: false, phase: undefined, error: errMsg } : m
         )
       );
     }
@@ -1009,22 +1334,21 @@ export const App: React.FC = () => {
 
   const handleOpenFile = useCallback(
     (filePath: string, mode: 'default' | 'editor') => {
-      const cwd = activeSession?.cwd || targets[activeTarget].defaultWorkspace;
+      const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || '';
       if (mode === 'editor') {
         setEditingFile(filePath);
         setTab('tui');
         showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in Termux editor…`);
         return;
       }
-      const target = targets[activeTarget];
-      const base = target.url.replace(/\/+$/, '');
+      const base = currentTarget.url.replace(/\/+$/, '');
       const params = new URLSearchParams({ path: filePath, cwd });
-      if (target.token) params.set('token', target.token);
+      if (currentTarget.token) params.set('token', currentTarget.token);
       const downloadUrl = `${base}/api/file?${params.toString()}`;
       const cleanName = filePath.split('#')[0].split(/[\\/]/).pop() || 'file.txt';
 
       if (window.AndroidBridge?.openRemoteFile) {
-        window.AndroidBridge.openRemoteFile(downloadUrl, cleanName, '', target.token || '');
+        window.AndroidBridge.openRemoteFile(downloadUrl, cleanName, '', currentTarget.token || '');
         showToast(`Opening ${cleanName}…`);
       } else {
         clientRef.current?.send('file:open', { path: filePath, cwd }).catch(() => {
@@ -1032,7 +1356,7 @@ export const App: React.FC = () => {
         });
       }
     },
-    [activeSession?.cwd, activeTarget, targets, showToast]
+    [activeSession?.cwd, currentTarget, showToast]
   );
 
   const handleStop = () => {
@@ -1109,7 +1433,7 @@ export const App: React.FC = () => {
   };
 
   const statusChip = (() => {
-    const targetName = activeTarget === 'phone' ? 'Phone' : 'PC';
+    const targetName = currentTarget.label;
     if (connectionState === 'connected') {
       return { cls: 'chip-completed', state: 'Connected', target: targetName };
     }
@@ -1122,6 +1446,15 @@ export const App: React.FC = () => {
     return { cls: 'chip-failed', state: 'Offline', target: targetName };
   })();
 
+  const activeBackendError: AgyCliError | null =
+    activeBackend === 'claude'
+      ? claudeError
+      : activeBackend === 'codex'
+        ? codexError
+        : activeBackend === 'local'
+          ? localError
+          : agyError;
+
   return (
     <div className="app-shell">
       <div className="backdrop" aria-hidden="true" />
@@ -1129,14 +1462,19 @@ export const App: React.FC = () => {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         targets={targets}
-        activeTarget={activeTarget}
+        activeTargetId={currentTarget.id}
+        activeTargetKind={activeTargetKind}
         activeBackend={activeBackend}
         agentAvailable={agentAvailable}
         connectionState={connectionState}
         sessions={sessions}
         activeSessionId={activeSessionId}
+        cloudEnabled={cloudConfig.enabled}
+        cloudConversations={cloudConversations}
+        cloudBusy={cloudBusy}
         themeMode={themeMode}
-        onToggleTheme={setThemeMode}
+        chezmoiEnabled={chezmoiEnabled}
+        onCycleTheme={() => setThemeMode((m) => nextTheme(m, chezmoiEnabled))}
         onSelectTarget={handleSelectTarget}
         onSelectBackend={handleSelectBackend}
         onSelectSession={(id) => {
@@ -1150,6 +1488,9 @@ export const App: React.FC = () => {
           void loadSessionHistory(id, match?.backend);
         }}
         onNewSession={handleNewSession}
+        onOpenCloudConversation={handleOpenCloudConversation}
+        onSaveCloudConversation={handleSaveCloudConversation}
+        onSyncCloud={() => handleRunCloudSync('sync', cloudConfig, false)}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartTermux={handleStartTermux}
         onRunTermuxSetup={handleRunTermuxSetup}
@@ -1179,7 +1520,7 @@ export const App: React.FC = () => {
                 onClick={() => setSettingsOpen(true)}
                 title="Open settings"
               >
-                {activeTarget === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
+                {activeTargetKind === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
                 <span className="chip-state">{statusChip.state} · </span>
                 <span>{statusChip.target}</span>
                 <span className="chip-state-glyph" aria-hidden="true">
@@ -1193,7 +1534,7 @@ export const App: React.FC = () => {
                     ? 'chip-agent-unavailable'
                     : ''
                 }`}
-                onClick={() => handleSelectBackend(nextAgent(activeBackend, activeTarget))}
+                onClick={() => handleSelectBackend(nextAgent(activeBackend, activeTargetKind))}
                 title={`Agent: ${agent.name}${
                   connectionState === 'connected' && !agentAvailable[activeBackend] ? ' (Unavailable)' : ''
                 } (tap to switch)`}
@@ -1235,8 +1576,9 @@ export const App: React.FC = () => {
             <ChatView
               connectionState={connectionState}
               errorText={errorText}
-              agyError={activeBackend === 'claude' ? claudeError : agyError}
-              activeTarget={activeTarget}
+              agyError={activeBackendError}
+              activeTarget={activeTargetKind}
+              targetLabel={currentTarget.label}
               activeBackend={activeBackend}
               messages={messages}
               steps={steps}
@@ -1245,6 +1587,8 @@ export const App: React.FC = () => {
               onRetryConnect={() => clientRef.current?.connect(false)}
               onDismissAgyError={() => {
                 if (activeBackend === 'claude') setClaudeError(null);
+                else if (activeBackend === 'codex') setCodexError(null);
+                else if (activeBackend === 'local') setLocalError(null);
                 else setAgyError(null);
                 setSetupLogs('');
               }}
@@ -1308,7 +1652,7 @@ export const App: React.FC = () => {
                 clientRef.current?.send('usage:refresh').catch(() => {});
               }}
               prefill={prefill}
-              onSend={handleSendPrompt}
+              onSend={(t) => handleSendPrompt(t)}
               onRunCommand={handleExecuteCommand}
               onStop={handleStop}
               onChangeMode={handleChangeMode}
@@ -1328,7 +1672,7 @@ export const App: React.FC = () => {
             onReconnect={() => {
               setTuiLines([]);
               clientRef.current?.connectTui(
-                activeSession?.cwd || targets[activeTarget].defaultWorkspace,
+                activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
                 tuiBackend,
                 64,
                 26,
@@ -1343,14 +1687,24 @@ export const App: React.FC = () => {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         targets={targets}
-        activeTarget={activeTarget}
+        activeTargetId={currentTarget.id}
         syncConfig={syncConfig}
+        cloudConfig={cloudConfig}
+        themeMode={themeMode}
+        chezmoiEnabled={chezmoiEnabled}
+        customPalette={customPalette}
         connected={connectionState === 'connected'}
         syncBusy={syncBusy}
         syncLog={syncLog}
+        cloudBusy={cloudBusy}
+        cloudLog={cloudLog}
         onSaveTargets={handleSaveTargets}
         onSaveSyncConfig={handleSaveSyncConfig}
+        onSaveCloudConfig={handleSaveCloudConfig}
+        onSelectTheme={setThemeMode}
+        onSaveCustomPalette={handleSaveCustomPalette}
         onRunSync={(action, cfg) => handleRunSync(action, cfg, false)}
+        onRunCloudSync={(action, cfg) => handleRunCloudSync(action, cfg, false)}
       />
 
       {toast && (

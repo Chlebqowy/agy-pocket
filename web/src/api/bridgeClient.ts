@@ -38,7 +38,7 @@ export class BridgeClient {
     this.clearReconnect();
     this.closeSocketOnly();
 
-    if (this.target.id === 'phone' && autoStartTermux && window.AndroidBridge?.startTermuxBridge) {
+    if (this.target.kind === 'phone' && this.target.id === 'phone' && autoStartTermux && window.AndroidBridge?.startTermuxBridge) {
       this.onState('starting_termux');
       try {
         window.AndroidBridge.startTermuxBridge();
@@ -77,7 +77,7 @@ export class BridgeClient {
         const reason =
           ev.code === 1006
             ? `Could not reach bridge at ${this.target.url}. Check that ${
-                this.target.id === 'phone' ? 'Termux bridge' : 'PC start-pc.ps1'
+                (this.target.kind ?? this.target.id) === 'phone' ? 'Termux bridge' : 'PC bridge (start-pc.ps1)'
               } is running.`
             : ev.reason || `Disconnected (code ${ev.code})`;
         this.onState('error', reason);
@@ -108,7 +108,7 @@ export class BridgeClient {
 
   connectTui(
     cwd?: string,
-    backend: 'agy' | 'claude' = 'agy',
+    backend: 'agy' | 'claude' | 'codex' = 'agy',
     cols = 64,
     rows = 26,
     editorFile?: { cmd: 'editor'; file: string }

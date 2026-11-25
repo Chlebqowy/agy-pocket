@@ -39,6 +39,7 @@ interface ChatViewProps {
   errorText?: string;
   agyError?: AgyCliError | null;
   activeTarget: TargetKind;
+  targetLabel?: string;
   activeBackend?: AgentBackend;
   messages: ChatMessage[];
   steps: StepItem[];
@@ -329,6 +330,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   errorText,
   agyError,
   activeTarget,
+  targetLabel,
   activeBackend = 'agy',
   messages,
   steps,
@@ -403,7 +405,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     : 'Setting up glibc + agy in Termux…'
                   : activeBackend === 'claude'
                     ? 'Claude CLI error'
-                    : 'agy CLI error'}
+                    : activeBackend === 'codex'
+                      ? 'Codex CLI error'
+                      : activeBackend === 'local'
+                        ? 'Local LLM unavailable'
+                        : 'agy CLI error'}
               </strong>
               {agyError && <p>{agyError.message}</p>}
               {agyError?.hint && <p>{agyError.hint}</p>}
@@ -417,22 +423,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
             agyError?.stderr && <pre className="tool-pre">{agyError.stderr}</pre>
           )}
           <div className="banner-actions">
-            {onRunAgySetup && (activeTarget === 'phone' || activeBackend === 'claude') && (
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                disabled={setupRunning}
-                onClick={onRunAgySetup}
-              >
-                <span>
-                  {setupRunning
-                    ? 'Installing…'
-                    : activeBackend === 'claude'
-                      ? 'Install Claude Code'
-                      : 'Install glibc + agy'}
-                </span>
-              </button>
-            )}
+            {onRunAgySetup &&
+              (activeBackend === 'claude' || (activeBackend === 'agy' && activeTarget === 'phone')) && (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={setupRunning}
+                  onClick={onRunAgySetup}
+                >
+                  <span>
+                    {setupRunning
+                      ? 'Installing…'
+                      : activeBackend === 'claude'
+                        ? 'Install Claude Code'
+                        : 'Install glibc + agy'}
+                  </span>
+                </button>
+              )}
             <button type="button" className="btn-secondary btn-sm" onClick={onNewSession} disabled={setupRunning}>
               <RefreshIcon size={14} />
               <span>Retry</span>
@@ -456,7 +463,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <h2 className="state-title">
             {connectionState === 'starting_termux'
               ? `Starting Termux bridge…`
-              : `Connecting to ${activeTarget === 'phone' ? 'Phone' : 'PC'} bridge…`}
+              : `Connecting to ${targetLabel || (activeTarget === 'phone' ? 'Phone' : 'PC')} bridge…`}
           </h2>
           <p className="state-body">
             {connectionState === 'starting_termux'

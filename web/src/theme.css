@@ -311,7 +311,180 @@
   --bg-3: #ffe6e8;
 }
 
-/* ---- Chezmoi: the user's machine palette, as its own theme ------------- */
+:root[data-theme='light-color'] {
+  --bg: #d9e9ff;
+  --bg-deep: #cce0ff;
+  --glass: color-mix(in srgb, var(--bg-1) 68%, rgba(255, 255, 255, 0.55));
+  --glass-strong: color-mix(in srgb, var(--bg-1) 46%, rgba(255, 255, 255, 0.88));
+  --surface: rgba(255, 255, 255, 0.56);
+  --surface-raised: rgba(255, 255, 255, 0.82);
+  --surface-hover: rgba(255, 255, 255, 0.94);
+  --code-bg: color-mix(in srgb, var(--bg-2) 60%, white);
+  --border: rgba(34, 46, 118, 0.16);
+  --border-strong: rgba(34, 46, 118, 0.3);
+  --scrim: rgba(24, 30, 72, 0.36);
+  --glass-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, white 48%, var(--bg-1)),
+    color-mix(in srgb, white 48%, var(--bg-3))
+  );
+  --glass-strong-grad: linear-gradient(
+    150deg,
+    color-mix(in srgb, white 68%, var(--bg-1)),
+    color-mix(in srgb, white 68%, var(--bg-3))
+  );
+  --glow-1: 48%;
+  --glow-2: 38%;
+  --glow-3: 28%;
+
+  --text: #121736;
+  --text-secondary: #2c3560;
+  --text-muted: #4b5584;
+
+  --info: #047696;
+  --success: #117a45;
+  --warning: #945d00;
+  --danger: #bf2f2b;
+  --info-tint: rgba(4, 118, 150, 0.14);
+  --success-tint: rgba(17, 122, 69, 0.14);
+  --warning-tint: rgba(148, 93, 0, 0.14);
+  --danger-tint: rgba(191, 47, 43, 0.14);
+
+  --tone-read: #087da6;
+  --tone-edit: #a86400;
+  --tone-exec: #147f46;
+  --tone-search: #6c38d9;
+  --tone-web: #1d5cd6;
+  --tone-other: #4a5588;
+  --tone-read-2: #245fd6;
+  --tone-edit-2: #b83d2e;
+  --tone-exec-2: #087c76;
+  --tone-search-2: #a82ea8;
+  --tone-web-2: #523ed6;
+  --tone-other-2: #664890;
+
+  --shadow-card: 0 8px 24px rgba(34, 48, 120, 0.14);
+}
+
+:root[data-theme='light-color'] {
+  --bg-1: #b9e6ff;
+  --bg-2: #c9d4ff;
+  --bg-3: #e3c9ff;
+}
+:root[data-theme='light-color'][data-agent='claude'] {
+  --bg-1: #ffd8b8;
+  --bg-2: #ffc7dc;
+  --bg-3: #e5c9ff;
+}
+:root[data-theme='light-color'][data-agent='local'] {
+  --bg-1: #b8f2dc;
+  --bg-2: #bde6ff;
+  --bg-3: #cfd6ff;
+}
+:root[data-theme='light-color'][data-agent='codex'] {
+  --bg-1: #e4c4ff;
+  --bg-2: #ffc4e4;
+  --bg-3: #ffd0d6;
+}
+
+:root[data-theme='light-color'],
+[data-theme='light-color'] .tile-agy,
+[data-theme='light-color'] .agent-agy,
+[data-theme='light-color'] .tag-agy {
+  --agent-ink: #0c5d99;
+}
+:root[data-theme='light-color'][data-agent='claude'],
+[data-theme='light-color'] .tile-claude,
+[data-theme='light-color'] .agent-claude,
+[data-theme='light-color'] .tag-claude {
+  --agent-ink: #9e3522;
+}
+:root[data-theme='light-color'][data-agent='local'],
+[data-theme='light-color'] .tile-local,
+[data-theme='light-color'] .agent-local,
+[data-theme='light-color'] .tag-local {
+  --agent-ink: #08684d;
+}
+:root[data-theme='light-color'][data-agent='codex'],
+[data-theme='light-color'] .tile-codex,
+[data-theme='light-color'] .agent-codex,
+[data-theme='light-color'] .tag-codex {
+  --agent-ink: #7d158a;
+}
+
+/* ---- Slate: dark gray-ish theme similar to chezmoi (available to all users) ---- */
+
+:root[data-theme='slate'] {
+  --bg: #1e2024;
+  --bg-deep: #181a1e;
+  --bg-1: #1e2024;
+  --bg-2: #22252b;
+  --bg-3: #252830;
+  --glass: rgba(36, 39, 46, 0.88);
+  --glass-strong: #25282f;
+  --glass-grad: linear-gradient(150deg, rgba(38, 41, 48, 0.9), rgba(33, 36, 43, 0.9));
+  --glass-strong-grad: linear-gradient(150deg, #272a32, #22252c);
+  --surface: rgba(160, 168, 184, 0.075);
+  --surface-raised: rgba(160, 168, 184, 0.13);
+  --surface-hover: rgba(160, 168, 184, 0.2);
+  --code-bg: #17191d;
+  --border: rgba(145, 153, 170, 0.18);
+  --border-strong: rgba(145, 153, 170, 0.34);
+  --glow-1: 14%;
+  --glow-2: 10%;
+  --glow-3: 8%;
+
+  --text: #e6ebf5;
+  --text-secondary: #bcc3d4;
+  --text-muted: #939bb0;
+  --user-grad: linear-gradient(135deg, #3246b8, #4b3fb5);
+}
+
+/* ---- Custom: user-customisable theme (available to all users via Settings) ---- */
+
+:root[data-theme='custom'] {
+  --bg: var(--custom-bg, #1c1f26);
+  --bg-deep: color-mix(in srgb, var(--custom-bg, #1c1f26) 86%, black);
+  --bg-1: var(--custom-bg, #1c1f26);
+  --bg-2: color-mix(in srgb, var(--custom-bg, #1c1f26) 88%, var(--custom-accent, #38bdf8));
+  --bg-3: color-mix(in srgb, var(--custom-bg, #1c1f26) 82%, var(--custom-surface, #262b36));
+  --glass: color-mix(in srgb, var(--custom-surface, #262b36) 86%, transparent);
+  --glass-strong: var(--custom-surface, #262b36);
+  --glass-grad: linear-gradient(150deg, color-mix(in srgb, var(--custom-surface, #262b36) 90%, transparent), color-mix(in srgb, var(--custom-bg, #1c1f26) 90%, transparent));
+  --glass-strong-grad: linear-gradient(150deg, var(--custom-surface, #262b36), color-mix(in srgb, var(--custom-surface, #262b36) 88%, var(--custom-bg, #1c1f26)));
+  --surface: color-mix(in srgb, var(--custom-text, #e8eefc) 7%, transparent);
+  --surface-raised: color-mix(in srgb, var(--custom-text, #e8eefc) 12%, transparent);
+  --surface-hover: color-mix(in srgb, var(--custom-text, #e8eefc) 18%, transparent);
+  --code-bg: color-mix(in srgb, var(--custom-bg, #1c1f26) 80%, black);
+  --border: color-mix(in srgb, var(--custom-text, #e8eefc) 16%, transparent);
+  --border-strong: color-mix(in srgb, var(--custom-text, #e8eefc) 30%, transparent);
+  --glow-1: 18%;
+  --glow-2: 12%;
+  --glow-3: 10%;
+  --text: var(--custom-text, #e8eefc);
+  --text-secondary: color-mix(in srgb, var(--custom-text, #e8eefc) 78%, var(--custom-bg, #1c1f26));
+  --text-muted: color-mix(in srgb, var(--custom-text, #e8eefc) 58%, var(--custom-bg, #1c1f26));
+  --agent-1: var(--custom-accent, #38bdf8);
+  --agent-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 78%, #6366f1);
+  --agent-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 55%, #a855f7);
+  --agent-ink: var(--custom-accent, #38bdf8);
+  --fill-1: color-mix(in srgb, var(--custom-accent, #38bdf8) 70%, black);
+  --fill-2: color-mix(in srgb, var(--custom-accent, #38bdf8) 58%, #312e81);
+  --fill-3: color-mix(in srgb, var(--custom-accent, #38bdf8) 50%, #581c87);
+  --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2));
+  --agent-ramp: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
+  --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2));
+  --agent-soft-grad: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--agent-1) 18%, transparent),
+    color-mix(in srgb, var(--agent-2) 18%, transparent)
+  );
+  --agent-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
+  --agent-line: color-mix(in srgb, var(--agent-2) 45%, transparent);
+  --accent: var(--agent-2);
+}
+
+/* ---- Chezmoi: config-gated machine palette (only enabled via config) --- */
 /* Uses --c-* from ~/.config/agy-pocket/theme.css when present (desktop dev),
    otherwise the compiled-in "blue" palette (Android). */
 

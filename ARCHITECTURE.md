@@ -12,26 +12,30 @@ Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 ## Directory map
 
 - `bridge/` — Zero-native-dep Node.js HTTP + WebSocket bridge (`server.mjs`), Linux/Termux stdlib PTY helper (`pty-helper.py`), Termux setup script (`termux-setup.sh`), one-tap installers (`install-agy.sh`, `install-claude.sh`), and Windows PC launcher (`start-pc.ps1`).
-- `web/` — React + TypeScript + Vite mobile-first UI, "deep space" theme: nebula/starfield backdrop, glass surfaces, bundled Space Grotesk + JetBrains Mono (`@fontsource`). Tokens in `src/theme.css` (hues map to chezmoi `--c-*` with compiled-in fallbacks, so Android needs no chezmoi) plus a "dawn" Light mode and a flat "Chezmoi" theme that uses the user's machine palette directly (`[data-theme="dark|light|chezmoi"]`, cycled from the drawer or `/theme`). Backgrounds are a three-hue mesh per agent (`--bg-1..3`), never black-to-colour. Demo states for screenshots: `#state=populated|empty|permission|tui|error|loading` plus `&agent=claude`, `&open=drawer|settings`, `&theme=light|chezmoi`.
-- `android/` — Native Kotlin WebView wrapper APK (`android:label="Orbit"`, `applicationId="com.agypocket.app"`, layered orbital adaptive vector icon) serving bundled `web/dist` via `WebViewAssetLoader` and triggering Termux via `com.termux.RUN_COMMAND` intent (with clipboard + open-Termux fallback).
+- `web/` — React + TypeScript + Vite mobile-first UI, "deep space" theme: nebula/starfield backdrop, glass surfaces, bundled Inter + Space Grotesk + JetBrains Mono (`@fontsource`). Tokens in `src/theme.css` supporting **Orbit (`dark`)**, **Light (`light`)**, **Aurora Light (`light-color`)**, **Slate (`slate`, dark gray)**, **Custom (`custom`, user-editable palette)**, and config-gated **Chezmoi (`chezmoi`, only visible when `enableChezmoiTheme: true` in `~/.config/agy-pocket/config.json` and served at `/chezmoi-theme.css`)**. Demo states: `#state=populated|empty|permission|tui|error|loading` plus `&agent=claude|codex|local`, `&open=drawer|settings`, `&theme=light|light-color|slate|custom|chezmoi`.
+- `android/` — Native Kotlin WebView wrapper APK (`android:label="Orbit"`, `applicationId="com.agypocket.app"`, layered orbital adaptive vector icon, `FileProvider` for opening bridge files in default Android apps) serving bundled `web/dist` via `WebViewAssetLoader` and triggering Termux via `com.termux.RUN_COMMAND` intent.
 
 ## Data flow
 
-1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html` and exposes `window.AndroidBridge` (`startTermuxBridge()`, `restartTermuxBridge()`, `openTermux()`, `copyToClipboard()`, `getPlatformInfo()`).
-2. **Targets**: **Phone (Termux)** connects to `ws://127.0.0.1:8787/ws`; **PC (Remote)** connects over LAN/Tailscale to `ws://<pc-ip>:8787/ws` with Bearer token auth.
-3. **Dual Agent Backends (`agy` ↔ `claude`)**:
+1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html` and exposes `window.AndroidBridge` (`startTermuxBridge()`, `restartTermuxBridge()`, `openTermux()`, `openRemoteFile()`, `copyToClipboard()`, `getPlatformInfo()`).
+2. **Multi-peer Targets**: Supports default **Phone** (`127.0.0.1:8787`) and **PC** plus arbitrary user-added Phone/PC peers for **Phone↔Phone** (`start-bridge.sh --lan`), **PC↔PC**, and **Phone↔PC** connections with Bearer token auth.
+3. **Quad Agent Backends (`agy`, `claude`, `codex`, PC-only `local`)**:
    - **Antigravity (`agy`)**: `bridge/server.mjs` spawns `agy acp --stdio` (JSON-RPC 2.0 ACP) for structured streaming, thinking blocks, tool-call cards, live step checklists, and interactive `session/request_permission` approvals.
-   - **Claude Code (`claude`)**: spawns `claude -p <text> --output-format stream-json --verbose` with `--resume <claudeSessionId>`, `--model`, `--effort`, and `--permission-mode`, mapping events into the same structured Chat UI + per-agent token/context/cost usage display.
-4. **Raw TUI tab** (`/ws/tui?backend=agy|claude`): `pty-helper.py` spawns either `agy` or `claude` in a real Linux/Termux PTY with touch shortcut keys (`CLI: agy/claude`, `Ctrl+K`, `Ctrl+C`, `Esc`, `Tab`, arrows, `/model`, `/usage`).
-5. **In-app maintenance**: `bridge:restart` cleanly restarts `server.mjs`; `setup:install_agy` and `setup:install_claude` stream live install logs into scrollable error/setup banners.
+   - **Claude Code (`claude`)**: persistent `claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages` process with control-request permissions.
+   - **OpenAI Codex (`codex`)**: `codex exec [resume <thread_id>] --json --sandbox <mode>` streaming reasoning, messages, command execution, and file changes.
+   - **Local LLM (`local`, PC-only)**: `coder ask --raw` (code mode) or streaming Ollama `/api/chat` (chat mode), emitting `acp:phase` (`launching` → `thinking`) and `tokensPerSec`.
+4. **Global Cloud Conversations**: Optional private Git repo sync (`cloud:sync|status|list|save|load`) stored at `~/.orbit-cloud/conversations/<id>.json`, shared with Orbit Deck (`agytui/src/cloud.rs`).
+5. **Raw TUI & Terminal Editor** (`/ws/tui?backend=agy|claude|codex` or `cmd=editor&file=...`): `pty-helper.py` spawns the CLI or Termux default editor (`$VISUAL`→`$EDITOR`→`git core.editor`→`micro`/`nano`/`vim`/`vi`). `TuiView.tsx` renders a composer-style bottom input bar matching Chat unless direct keyboard mode (`Kbd`) is toggled on.
+6. **ToS-safe local usage metering**: 5h/7d usage limits are estimated purely from local transcript `.jsonl` files (no undocumented third-party OAuth scraping).
+7. **In-app maintenance**: `bridge:restart`, `bridge:run_setup`, `setup:install_agy`, and `setup:install_claude` stream live logs into banners.
 
 ## Key decisions
 
 - **Zero native Node addons in `bridge/`**: Termux doesn't need `clang`/`node-gyp` to install `bridge/`; PTY support uses Python 3's stdlib `pty` module.
 - **Keep `applicationId = "com.agypocket.app"`** after renaming app label to **Orbit** so `adb install -r` upgrades in place without losing `localStorage` settings.
-- **Per-agent usage isolation**: `usageByBackend` tracks token/context/cost usage separately for `agy` and `claude` so only the active agent's usage is shown.
-
-- **Agent registry (`web/src/agents.tsx`)**: one entry per agent (name, labels, icon, modes, efforts, models, `implemented`, `pcOnly`, `hasLaunchPhase`). Codex and Local LLM are UI-only previews (`implemented: false`): selectable, but nothing is sent to the bridge. Local LLM is PC-only and has `code` (localcoder) and `chat` (Ollama) modes with separate model families; local replies can show a `phase: 'launching'` state before thinking.
+- **Per-agent usage isolation**: `usageByBackend` tracks token/context/cost/tok-per-sec usage separately per backend.
+- **Agent registry (`web/src/agents.tsx`)**: one entry per agent (`agy`, `claude`, `codex`, `local`, all `implemented: true`). `local` has `pcOnly: true` and `hasLaunchPhase: true`.
+- **Config-gated Chezmoi**: Chezmoi theme is hidden unless `enableChezmoiTheme: true` in `~/.config/agy-pocket/config.json`, while `Custom` and `Slate` remain available for every user.
 - **Per-agent colour identity**: `<html data-agent="agy|claude">` swaps the `--agent-*` ramp (agy = cyan→indigo, Claude = amber→orchid) so the whole UI shows which agent is active. Elements that must show a *specific* agent (drawer tiles, session tags, past messages) use `tile-*`/`agent-*`/`tag-*` classes that re-declare the ramp; derived vars (`--agent-grad`, `--fill-grad`, `--agent-soft`) must be re-declared in the same selector list or they resolve to the root agent's colours. Filled buttons use the darker `--fill-*` ramp for white-text contrast.
 
 ## Known gotchas

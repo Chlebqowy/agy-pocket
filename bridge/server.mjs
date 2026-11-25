@@ -29,6 +29,8 @@ function parseArgs(argv) {
     token: process.env.AGY_POCKET_TOKEN || '',
     agyBin: process.env.AGY_BIN || 'agy',
     claudeBin: process.env.CLAUDE_BIN || 'claude',
+    codexBin: process.env.CODEX_BIN || 'codex',
+    ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
     workspaceRoot: process.env.AGY_POCKET_WORKSPACE || os.homedir(),
   };
   for (let i = 2; i < argv.length; i++) {
@@ -98,6 +100,101 @@ const CLAUDE_DEFAULT_MODELS = [
   { id: 'sonnet', name: 'Claude Sonnet (latest)' },
   { id: 'haiku', name: 'Claude Haiku (latest)' },
 ];
+
+const CODEX_DEFAULT_MODELS = [
+  { id: 'o4-mini', name: 'o4-mini' },
+  { id: 'o3', name: 'o3' },
+  { id: 'gpt-5-codex', name: 'GPT-5 Codex' },
+];
+
+const LOCAL_DEFAULT_MODELS = [
+  { id: 'gemma4:12b', name: 'Gemma 4 12B (Ollama)' },
+  { id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' },
+];
+
+const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
+
+let cachedLocalModels = [...LOCAL_DEFAULT_MODELS];
+
+async function probeLocalLlm() {
+  if (isTermuxEnv) {
+    return { available: false, ollamaUp: false, coderAvailable: false, models: [], error: { message: 'Local LLM is only available on PC.', hint: 'Switch target to PC to use Ollama or local coder.' } };
+  }
+  const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+  const coderAvailable = checkCliStatus(coderBin, ['--help']).available;
+  let ollamaUp = false;
+  const models = [];
+
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 1500);
+    const resp = await fetch(`${config.ollamaUrl.replace(/\/+$/, '')}/api/tags`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (resp.ok) {
+      ollamaUp = true;
+      const data = await resp.json();
+      if (Array.isArray(data?.models)) {
+        for (const m of data.models) {
+          if (m?.name) models.push({ id: m.name, name: `${m.name} (Ollama)` });
+        }
+      }
+    }
+  } catch {}
+
+  const ollamaInstalled = ollamaUp || checkCliStatus('ollama', ['--version']).available;
+  if (coderAvailable && !models.some((m) => m.id === 'coder')) {
+    models.push({ id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' });
+  }
+  if (models.length === 0 && (ollamaInstalled || coderAvailable)) {
+    models.push(...LOCAL_DEFAULT_MODELS);
+  }
+  if (models.length > 0) cachedLocalModels = models;
+
+  const available = ollamaInstalled || coderAvailable;
+  return {
+    available,
+    ollamaUp,
+    coderAvailable,
+    models: available ? cachedLocalModels : [],
+    error: available
+      ? null
+      : {
+          message: 'Neither Ollama nor local `coder` was found on this PC.',
+          hint: 'Start Ollama (`ollama serve`) or ensure `coder` is on PATH on your PC.',
+        },
+  };
+}
+
+async function ensureOllamaRunning() {
+  const base = config.ollamaUrl.replace(/\/+$/, '');
+  const ping = async () => {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 800);
+      const r = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
+      clearTimeout(t);
+      return r.ok;
+    } catch {
+      return false;
+    }
+  };
+  if (await ping()) return true;
+  try {
+    const child = spawn('ollama', ['serve'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (await ping()) return true;
+  }
+  return false;
+}
 
 let cachedAgyModels = [];
 let cachedAgyModelsAt = 0;
@@ -177,93 +274,12 @@ function mapClaudePermissionMode(mode) {
 }
 
 // ---------------------------------------------------------------------------
-// Rolling 5h / 7d usage scanner (ported from Orbit Deck agytui/src/usage.rs)
+// Rolling 5h / 7d local transcript usage estimator (100% local, zero OAuth scraping)
 // ---------------------------------------------------------------------------
 const AGY_CAP_5H = 25_000_000;
 const AGY_CAP_7D = 200_000_000;
 const CLAUDE_CAP_5H = 19_200_000;
 const CLAUDE_CAP_7D = 150_000_000;
-
-let claudeOauthUsageCache = null; // { fetchedAt, pct5h, pct7d }
-
-function readClaudeOauthToken() {
-  try {
-    const p = path.join(os.homedir(), '.claude', '.credentials.json');
-    if (!fs.existsSync(p)) return null;
-    const v = JSON.parse(fs.readFileSync(p, 'utf8'));
-    const tok = String(v?.claudeAiOauth?.accessToken || '').trim();
-    return tok || null;
-  } catch {
-    return null;
-  }
-}
-
-function parseClaudeOauthUsage(body) {
-  try {
-    const v = typeof body === 'string' ? JSON.parse(body) : body;
-    const clamp01 = (n) => Math.max(0, Math.min(1, n));
-    let p5 =
-      typeof v?.five_hour?.utilization === 'number'
-        ? clamp01(v.five_hour.utilization / 100)
-        : null;
-    let p7 =
-      typeof v?.seven_day?.utilization === 'number'
-        ? clamp01(v.seven_day.utilization / 100)
-        : null;
-
-    if ((p5 === null || p7 === null) && Array.isArray(v?.limits)) {
-      for (const item of v.limits) {
-        const kind = String(item?.kind || '');
-        if (typeof item?.percent === 'number') {
-          const norm = clamp01(item.percent / 100);
-          if (kind === 'session' && p5 === null) p5 = norm;
-          else if ((kind === 'weekly_all' || kind === 'weekly') && p7 === null) p7 = norm;
-        }
-      }
-    }
-
-    if (p5 === null && p7 === null) return null;
-    return { pct5h: p5 ?? 0, pct7d: p7 ?? 0 };
-  } catch {
-    return null;
-  }
-}
-
-async function fetchClaudeOauthUsage(force = false) {
-  const now = Date.now();
-  if (!force && claudeOauthUsageCache && now - claudeOauthUsageCache.fetchedAt < 60_000) {
-    return { pct5h: claudeOauthUsageCache.pct5h, pct7d: claudeOauthUsageCache.pct7d };
-  }
-  const token = readClaudeOauthToken();
-  if (!token) return null;
-
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    const resp = await fetch('https://api.anthropic.com/api/oauth/usage', {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'anthropic-beta': 'oauth-2025-04-20',
-        'User-Agent': 'claude-code/2.1.0',
-      },
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (resp.ok) {
-      const text = await resp.text();
-      const parsed = parseClaudeOauthUsage(text);
-      if (parsed) {
-        claudeOauthUsageCache = { fetchedAt: Date.now(), ...parsed };
-        return parsed;
-      }
-    }
-  } catch {}
-
-  if (claudeOauthUsageCache && now - claudeOauthUsageCache.fetchedAt < 600_000) {
-    return { pct5h: claudeOauthUsageCache.pct5h, pct7d: claudeOauthUsageCache.pct7d };
-  }
-  return null;
-}
 
 function collectRecentJsonl(dir, out, maxAgeMs) {
   let entries;
@@ -387,15 +403,14 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 }
 
 let lastLimitsSnapshot = null;
-async function scanUsageLimits(force = false) {
+async function scanUsageLimits() {
   const now = Date.now();
   const cutoff5h = now - 5 * 3600 * 1000;
   const cutoff7d = now - 7 * 86400 * 1000;
   const clamp01 = (n) => Math.max(0, Math.min(1, n));
 
   const agyTok = scanAgyTranscripts(cutoff5h, cutoff7d);
-  const claudeExact = await fetchClaudeOauthUsage(force);
-  const claudeTok = claudeExact ? { tokens5h: 0, tokens7d: 0 } : scanClaudeTranscripts(cutoff5h, cutoff7d);
+  const claudeTok = scanClaudeTranscripts(cutoff5h, cutoff7d);
 
   const snapshot = {
     agy: {
@@ -406,11 +421,11 @@ async function scanUsageLimits(force = false) {
       exact: false,
     },
     claude: {
-      pct5h: claudeExact ? claudeExact.pct5h : clamp01(claudeTok.tokens5h / CLAUDE_CAP_5H),
-      pct7d: claudeExact ? claudeExact.pct7d : clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
+      pct5h: clamp01(claudeTok.tokens5h / CLAUDE_CAP_5H),
+      pct7d: clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
       tokens5h: claudeTok.tokens5h,
       tokens7d: claudeTok.tokens7d,
-      exact: Boolean(claudeExact),
+      exact: false,
     },
     updatedAt: now,
   };
@@ -727,6 +742,7 @@ class AcpManager {
     this.stderrTail = [];
     this.lastAgyError = null;
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
+    this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
     this._loadSessions();
   }
 
@@ -735,6 +751,10 @@ class AcpManager {
       try { client.proc?.kill('SIGTERM'); } catch {}
     }
     this.claudeClients.clear();
+    for (const [, aux] of this.auxProcs) {
+      try { aux.kill(); } catch {}
+    }
+    this.auxProcs.clear();
   }
 
   _loadSessions() {
@@ -747,8 +767,10 @@ class AcpManager {
         if (!s || !s.id) continue;
         this.sessions.set(s.id, {
           id: String(s.id),
-          backend: s.backend === 'claude' ? 'claude' : 'agy',
+          backend: ['claude', 'codex', 'local'].includes(s.backend) ? s.backend : 'agy',
           claudeSessionId: s.claudeSessionId || null,
+          codexThreadId: s.codexThreadId || null,
+          localHistory: Array.isArray(s.localHistory) ? s.localHistory.slice(-60) : [],
           title: s.title || 'Session',
           cwd: s.cwd || config.workspaceRoot,
           mode: s.mode || 'auto',
@@ -760,7 +782,7 @@ class AcpManager {
           createdAt: Number(s.createdAt) || Date.now(),
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
-          _needsAgyLoad: s.backend !== 'claude',
+          _needsAgyLoad: !['claude', 'codex', 'local'].includes(s.backend),
         });
       }
       if (this.sessions.size > 0) {
@@ -1042,6 +1064,64 @@ class AcpManager {
           { id: 'opus', name: 'Claude Opus' },
           { id: 'haiku', name: 'Claude Haiku' },
         ],
+        usage: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        events: [],
+      };
+      this.sessions.set(sessionId, session);
+      this._saveSessionsNow();
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return session;
+    }
+
+    if (backend === 'codex') {
+      const sessionId = `codex-${crypto.randomUUID()}`;
+      const session = {
+        id: sessionId,
+        backend: 'codex',
+        codexThreadId: null,
+        title: title || path.basename(resolvedCwd) || 'Codex session',
+        cwd: resolvedCwd,
+        mode: mode && ['workspace-write', 'read-only', 'danger-full-access'].includes(mode) ? mode : 'workspace-write',
+        effort: effort || 'medium',
+        availableModes: [
+          { id: 'workspace-write', name: 'Workspace Write' },
+          { id: 'read-only', name: 'Read Only' },
+          { id: 'danger-full-access', name: 'Full Access' },
+        ],
+        model: model || 'o4-mini',
+        availableModels: CODEX_DEFAULT_MODELS,
+        usage: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        events: [],
+      };
+      this.sessions.set(sessionId, session);
+      this._saveSessionsNow();
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return session;
+    }
+
+    if (backend === 'local') {
+      if (isTermuxEnv) {
+        throw new Error('Local LLM is only available on the PC target.');
+      }
+      const sessionId = `local-${crypto.randomUUID()}`;
+      const session = {
+        id: sessionId,
+        backend: 'local',
+        localHistory: [],
+        title: title || path.basename(resolvedCwd) || 'Local LLM',
+        cwd: resolvedCwd,
+        mode: mode === 'coder-verify' ? 'coder-verify' : 'chat',
+        effort: effort || 'medium',
+        availableModes: [
+          { id: 'chat', name: 'Ollama Chat' },
+          { id: 'coder-verify', name: 'Coder Verified' },
+        ],
+        model: model || cachedLocalModels[0]?.id || 'gemma4:12b',
+        availableModels: cachedLocalModels,
         usage: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -1394,6 +1474,12 @@ class AcpManager {
     if (session.backend === 'claude') {
       return this._sendClaudePrompt(session, text);
     }
+    if (session.backend === 'codex') {
+      return this._sendCodexPrompt(session, text);
+    }
+    if (session.backend === 'local') {
+      return this._sendLocalPrompt(session, text);
+    }
 
     await this.ensureStarted();
     if (session._needsAgyLoad) {
@@ -1426,7 +1512,327 @@ class AcpManager {
     return res;
   }
 
+  async _sendCodexPrompt(session, text) {
+    const prev = this.auxProcs.get(session.id);
+    if (prev) {
+      try { prev.kill(); } catch {}
+      this.auxProcs.delete(session.id);
+    }
+
+    const modeMap = {
+      suggest: 'read-only',
+      'read-only': 'read-only',
+      'auto-edit': 'workspace-write',
+      'workspace-write': 'workspace-write',
+      'full-auto': 'danger-full-access',
+      'danger-full-access': 'danger-full-access',
+    };
+    const sandboxMode = modeMap[session.mode] || 'workspace-write';
+    const args = ['exec'];
+    if (session.codexThreadId) {
+      args.push('resume', session.codexThreadId);
+    }
+    args.push('--json', '--sandbox', sandboxMode);
+    if (session.model && session.model !== 'default') {
+      args.push('-m', session.model);
+    }
+    args.push(text);
+
+    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
+
+    const pushUpdate = (update) => {
+      session.updatedAt = Date.now();
+      session.events.push({ ts: Date.now(), update });
+      if (session.events.length > 1500) session.events.shift();
+      this._scheduleSaveSessions();
+      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
+    };
+
+    return new Promise((resolve, reject) => {
+      const proc = spawn(config.codexBin, args, {
+        cwd: session.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env },
+        shell: process.platform === 'win32',
+      });
+      this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
+
+      let buf = '';
+      let stderrText = '';
+      let turnError = null;
+      const startedAt = Date.now();
+
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let idx;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let ev;
+          try { ev = JSON.parse(line); } catch { continue; }
+
+          if (ev.type === 'thread.started' && ev.thread_id) {
+            session.codexThreadId = ev.thread_id;
+            this._saveSessionsNow();
+          } else if (ev.type === 'item.started' || ev.type === 'item.updated' || ev.type === 'item.completed') {
+            const item = ev.item;
+            if (!item) continue;
+            if (item.type === 'agent_message' && ev.type === 'item.completed' && item.text) {
+              pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: item.text } });
+            } else if (item.type === 'reasoning' && ev.type === 'item.completed' && item.text) {
+              pushUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: item.text } });
+            } else if (item.type === 'command_execution') {
+              const status =
+                ev.type === 'item.completed'
+                  ? (item.exit_code === 0 || item.exit_code == null ? 'completed' : 'failed')
+                  : 'in_progress';
+              pushUpdate({
+                sessionUpdate: ev.type === 'item.started' ? 'tool_call' : 'tool_call_update',
+                toolCallId: item.id || 'cmd',
+                title: item.command || 'shell',
+                kind: 'execute',
+                status,
+                rawInput: { command: item.command },
+                rawOutput: item.aggregated_output || undefined,
+              });
+            } else if (item.type === 'file_change' && Array.isArray(item.changes)) {
+              for (const ch of item.changes) {
+                pushUpdate({
+                  sessionUpdate: ev.type === 'item.started' ? 'tool_call' : 'tool_call_update',
+                  toolCallId: `${item.id || 'fc'}-${ch.path || ''}`,
+                  title: `Edit ${ch.path || 'file'}`,
+                  kind: 'edit',
+                  status: ev.type === 'item.completed' ? 'completed' : 'in_progress',
+                  rawInput: { file_path: ch.path },
+                });
+              }
+            }
+          } else if (ev.type === 'turn.completed' && ev.usage) {
+            const u = ev.usage;
+            const usage = {
+              inputTokens: Number(u.input_tokens || 0) + Number(u.cached_input_tokens || 0),
+              outputTokens: Number(u.output_tokens || 0),
+              cacheReadTokens: Number(u.cached_input_tokens || 0),
+              costUsd: null,
+              contextWindow: 200_000,
+              durationMs: Date.now() - startedAt,
+            };
+            session.usage = usage;
+            this._saveSessionsNow();
+            this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+          } else if (ev.type === 'error' || ev.type === 'turn.failed') {
+            turnError = ev.message || ev.error?.message || 'Codex turn failed';
+          }
+        }
+      });
+
+      proc.stderr.setEncoding('utf8');
+      proc.stderr.on('data', (c) => { stderrText += c; });
+
+      proc.on('error', (err) => {
+        this.auxProcs.delete(session.id);
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+        reject(new Error(`Failed to run '${config.codexBin}': ${err.message}`));
+      });
+
+      proc.on('close', (code) => {
+        this.auxProcs.delete(session.id);
+        const ok = code === 0 && !turnError;
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: ok ? 'end_turn' : 'error' });
+        if (ok) resolve({ stopReason: 'end_turn' });
+        else reject(new Error(turnError || stderrText.trim() || `codex exited with code ${code}`));
+      });
+    });
+  }
+
+  async _sendLocalPrompt(session, text) {
+    if (isTermuxEnv) {
+      throw new Error('Local LLM is only available when connected to PC.');
+    }
+    const prev = this.auxProcs.get(session.id);
+    if (prev) {
+      try { prev.kill(); } catch {}
+      this.auxProcs.delete(session.id);
+    }
+
+    if (!Array.isArray(session.localHistory)) session.localHistory = [];
+    session.localHistory.push({ role: 'user', content: text });
+    if (session.localHistory.length > 60) session.localHistory = session.localHistory.slice(-60);
+    this._saveSessionsNow();
+
+    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
+
+    const pushUpdate = (update) => {
+      session.updatedAt = Date.now();
+      session.events.push({ ts: Date.now(), update });
+      if (session.events.length > 1500) session.events.shift();
+      this._scheduleSaveSessions();
+      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
+    };
+
+    const startedAt = Date.now();
+
+    // Mode 1: code / coder-verify (or explicit `coder` / `qwen2.5-coder-14b` model) -> local Qwen2.5-Coder-14B CLI
+    if (
+      session.mode === 'code' ||
+      session.mode === 'coder-verify' ||
+      session.model === 'coder' ||
+      session.model === 'qwen2.5-coder-14b'
+    ) {
+      this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
+      const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+      return new Promise((resolve, reject) => {
+        const proc = spawn(coderBin, ['ask', text, '--raw'], {
+          cwd: session.cwd,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env },
+          shell: process.platform === 'win32',
+        });
+        this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
+        let out = '';
+        let err = '';
+        let switchedToThinking = false;
+        proc.stdout.setEncoding('utf8');
+        proc.stdout.on('data', (c) => {
+          if (!switchedToThinking) {
+            switchedToThinking = true;
+            this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'thinking' });
+          }
+          out += c;
+          pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: c } });
+        });
+        proc.stderr.setEncoding('utf8');
+        proc.stderr.on('data', (c) => { err += c; });
+        proc.on('error', (e) => {
+          this.auxProcs.delete(session.id);
+          this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+          reject(new Error(`Failed to run '${coderBin}': ${e.message}`));
+        });
+        proc.on('close', (code) => {
+          this.auxProcs.delete(session.id);
+          const durationMs = Date.now() - startedAt;
+          if (code === 0 && out.trim()) {
+            session.localHistory.push({ role: 'assistant', content: out.trim() });
+            const approxTokens = Math.max(1, Math.round(out.length / 4));
+            const usage = {
+              inputTokens: Math.round(text.length / 4),
+              outputTokens: approxTokens,
+              tokensPerSec: Number((approxTokens / Math.max(0.1, durationMs / 1000)).toFixed(1)),
+              durationMs,
+              contextWindow: 32768,
+            };
+            session.usage = usage;
+            this._saveSessionsNow();
+            this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+            this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'end_turn' });
+            resolve({ stopReason: 'end_turn' });
+          } else {
+            this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+            reject(new Error(err.trim() || `coder exited with code ${code}`));
+          }
+        });
+      });
+    }
+
+    // Mode 2: Ollama streaming /api/chat
+    this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
+    const ok = await ensureOllamaRunning();
+    if (!ok) {
+      this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+      throw new Error(`Could not connect to Ollama at ${config.ollamaUrl}. Start Ollama (\`ollama serve\`) or switch to \`code\` mode.`);
+    }
+
+    this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'thinking' });
+    const ctrl = new AbortController();
+    this.auxProcs.set(session.id, { kill: () => ctrl.abort() });
+
+    let model = session.model || 'gemma4:12b';
+    if (model === 'gemma-4') {
+      const found = cachedLocalModels.find((m) => /^gemma4/i.test(m.id));
+      model = found ? found.id : 'gemma4:12b';
+    }
+    const messages = [
+      { role: 'system', content: 'You are a helpful, concise local coding & research assistant running on the user\'s PC GPU.' },
+      ...session.localHistory,
+    ];
+
+    try {
+      const resp = await fetch(`${config.ollamaUrl.replace(/\/+$/, '')}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages, stream: true, keep_alive: '30m' }),
+        signal: ctrl.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        const bodyTxt = await resp.text().catch(() => '');
+        throw new Error(`Ollama error (${resp.status}): ${bodyTxt || resp.statusText}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buf = '';
+      let fullReply = '';
+      let finalStats = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let v;
+          try { v = JSON.parse(line); } catch { continue; }
+          if (v.error) throw new Error(String(v.error));
+          if (v.message?.thinking) {
+            pushUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: v.message.thinking } });
+          }
+          if (v.message?.content) {
+            fullReply += v.message.content;
+            pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: v.message.content } });
+          }
+          if (v.done) finalStats = v;
+        }
+      }
+
+      session.localHistory.push({ role: 'assistant', content: fullReply });
+      const evalCount = Number(finalStats?.eval_count || Math.round(fullReply.length / 4));
+      const evalDurationNs = Number(finalStats?.eval_duration || 0);
+      const durationMs = Date.now() - startedAt;
+      const tps = evalDurationNs > 0
+        ? Number((evalCount / (evalDurationNs / 1e9)).toFixed(1))
+        : Number((evalCount / Math.max(0.1, durationMs / 1000)).toFixed(1));
+      const usage = {
+        inputTokens: Number(finalStats?.prompt_eval_count || 0),
+        outputTokens: evalCount,
+        tokensPerSec: tps,
+        durationMs,
+        contextWindow: 32768,
+      };
+      session.usage = usage;
+      this._saveSessionsNow();
+      this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+      this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'end_turn' });
+      return { stopReason: 'end_turn' };
+    } catch (err) {
+      this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
+      throw err;
+    } finally {
+      this.auxProcs.delete(session.id);
+    }
+  }
+
   async cancelPrompt(sessionId) {
+    const aux = this.auxProcs.get(sessionId);
+    if (aux) {
+      try { aux.kill(); } catch {}
+      this.auxProcs.delete(sessionId);
+      return;
+    }
     const client = this.claudeClients.get(sessionId);
     if (client && client.alive) {
       try {
@@ -1449,18 +1855,20 @@ class AcpManager {
   async setMode(sessionId, modeId, backend = 'agy') {
     const s = this.sessions.get(sessionId);
     const effectiveBackend = s?.backend || backend;
-    if (effectiveBackend === 'claude') {
+    if (effectiveBackend === 'claude' || effectiveBackend === 'codex' || effectiveBackend === 'local') {
       if (s) s.mode = modeId;
-      const client = this.claudeClients.get(sessionId);
-      if (client && client.alive) {
-        try {
-          const id = client.nextReqId++;
-          this._sendClaudeJson(client, {
-            type: 'control_request',
-            request_id: `req_${id}`,
-            request: { subtype: 'set_permission_mode', mode: mapClaudePermissionMode(modeId) },
-          });
-        } catch {}
+      if (effectiveBackend === 'claude') {
+        const client = this.claudeClients.get(sessionId);
+        if (client && client.alive) {
+          try {
+            const id = client.nextReqId++;
+            this._sendClaudeJson(client, {
+              type: 'control_request',
+              request_id: `req_${id}`,
+              request: { subtype: 'set_permission_mode', mode: mapClaudePermissionMode(modeId) },
+            });
+          } catch {}
+        }
       }
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
@@ -1477,18 +1885,20 @@ class AcpManager {
   async setModel(sessionId, modelId, backend = 'agy') {
     const s = this.sessions.get(sessionId);
     const effectiveBackend = s?.backend || backend;
-    if (effectiveBackend === 'claude') {
+    if (effectiveBackend === 'claude' || effectiveBackend === 'codex' || effectiveBackend === 'local') {
       if (s) s.model = modelId;
-      const client = this.claudeClients.get(sessionId);
-      if (client && client.alive) {
-        try {
-          const id = client.nextReqId++;
-          this._sendClaudeJson(client, {
-            type: 'control_request',
-            request_id: `req_${id}`,
-            request: { subtype: 'set_model', model: modelId },
-          });
-        } catch {}
+      if (effectiveBackend === 'claude') {
+        const client = this.claudeClients.get(sessionId);
+        if (client && client.alive) {
+          try {
+            const id = client.nextReqId++;
+            this._sendClaudeJson(client, {
+              type: 'control_request',
+              request_id: `req_${id}`,
+              request: { subtype: 'set_model', model: modelId },
+            });
+          } catch {}
+        }
       }
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
@@ -1628,6 +2038,217 @@ function resolveUserFilePath(rawPath, cwd) {
   return p;
 }
 
+function getOrbitConfigPath() {
+  return path.join(os.homedir(), '.config', 'agy-pocket', 'config.json');
+}
+
+function readOrbitConfig() {
+  try {
+    const p = getOrbitConfigPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function getChezmoiThemePath() {
+  return path.join(os.homedir(), '.config', 'agy-pocket', 'theme.css');
+}
+
+function hasChezmoiTheme() {
+  try {
+    const cfg = readOrbitConfig();
+    const enabledByConfig =
+      Boolean(cfg.enableChezmoiTheme) || process.env.ORBIT_CHEZMOI_THEME === '1';
+    if (!enabledByConfig) return false;
+    return fs.existsSync(getChezmoiThemePath()) && fs.statSync(getChezmoiThemePath()).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const CLOUD_ROOT = path.join(os.homedir(), '.orbit-cloud');
+const CLOUD_CONV_DIR = path.join(CLOUD_ROOT, 'conversations');
+
+function safeCloudId(raw) {
+  return String(raw || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `conv-${Date.now()}`;
+}
+
+function runGitIn(dir, args) {
+  const res = spawnSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    timeout: 60000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+  return {
+    ok: !res.error && res.status === 0,
+    out: `${res.stdout || ''}${res.stderr || ''}`.trim(),
+    status: res.status,
+  };
+}
+
+function listCloudConversations() {
+  try {
+    if (!fs.existsSync(CLOUD_CONV_DIR)) return [];
+    const files = fs.readdirSync(CLOUD_CONV_DIR).filter((f) => f.endsWith('.json'));
+    const out = [];
+    for (const f of files) {
+      try {
+        const raw = fs.readFileSync(path.join(CLOUD_CONV_DIR, f), 'utf8');
+        const c = JSON.parse(raw);
+        if (!c || typeof c !== 'object') continue;
+        out.push({
+          id: String(c.id || f.replace(/\.json$/, '')),
+          title: String(c.title || 'Untitled conversation'),
+          backend: ['agy', 'claude', 'codex', 'local'].includes(c.backend) ? c.backend : 'agy',
+          cwd: c.cwd || '',
+          sourceHost: c.sourceHost || '',
+          createdAt: Number(c.createdAt || Date.now()),
+          updatedAt: Number(c.updatedAt || Date.now()),
+          messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
+        });
+      } catch {}
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+}
+
+function ensureCloudRepo({ repoUrl, branch = 'main' }) {
+  const logs = [];
+  fs.mkdirSync(CLOUD_ROOT, { recursive: true });
+  const gitDir = path.join(CLOUD_ROOT, '.git');
+  if (!fs.existsSync(gitDir)) {
+    if (repoUrl && repoUrl.trim()) {
+      // Clone if empty, else init + attach remote
+      const entries = fs.readdirSync(CLOUD_ROOT);
+      if (entries.length === 0) {
+        const cl = runGitIn(os.homedir(), ['clone', '--branch', branch, repoUrl.trim(), CLOUD_ROOT]);
+        logs.push(cl.out || (cl.ok ? `Cloned ${repoUrl}` : 'Clone failed'));
+        if (!cl.ok) {
+          // Branch might not exist yet on empty repo; try bare clone/init
+          const cl2 = runGitIn(os.homedir(), ['clone', repoUrl.trim(), CLOUD_ROOT]);
+          logs.push(cl2.out);
+          if (!cl2.ok) {
+            runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
+            runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
+          }
+        }
+      } else {
+        runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
+        runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
+      }
+    } else {
+      runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
+    }
+  } else if (repoUrl && repoUrl.trim()) {
+    const cur = runGitIn(CLOUD_ROOT, ['remote', 'get-url', 'origin']);
+    if (!cur.ok) runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
+    else if (cur.out !== repoUrl.trim()) runGitIn(CLOUD_ROOT, ['remote', 'set-url', 'origin', repoUrl.trim()]);
+  }
+  fs.mkdirSync(CLOUD_CONV_DIR, { recursive: true });
+  return logs.filter(Boolean).join('\n');
+}
+
+function syncCloudConversations({ action = 'sync', repoUrl = '', branch = 'main' }) {
+  const logs = [];
+  const initLog = ensureCloudRepo({ repoUrl, branch });
+  if (initLog) logs.push(initLog);
+
+  if (action === 'status') {
+    const st = runGitIn(CLOUD_ROOT, ['status', '-sb']);
+    if (st.out) logs.push(st.out);
+    return { ok: true, log: logs.join('\n') || 'Cloud store ready.', conversations: listCloudConversations() };
+  }
+
+  if (!repoUrl || !repoUrl.trim()) {
+    return {
+      ok: false,
+      log: 'Set a Cloud Conversations Git repository URL in Settings first.',
+      conversations: listCloudConversations(),
+    };
+  }
+
+  const add = runGitIn(CLOUD_ROOT, ['add', 'conversations']);
+  if (add.out) logs.push(add.out);
+  const diff = runGitIn(CLOUD_ROOT, ['diff', '--cached', '--quiet']);
+  if (!diff.ok) {
+    const cm = runGitIn(CLOUD_ROOT, ['commit', '-m', `orbit cloud sync (${os.hostname()})`]);
+    if (cm.out) logs.push(cm.out);
+  }
+
+  const pull = runGitIn(CLOUD_ROOT, ['pull', '--rebase', '--autostash', 'origin', branch]);
+  if (pull.out) logs.push(pull.out);
+
+  const push = runGitIn(CLOUD_ROOT, ['push', '-u', 'origin', `HEAD:${branch}`]);
+  if (push.out) logs.push(push.out);
+
+  return {
+    ok: push.ok,
+    log: logs.filter(Boolean).join('\n') || (push.ok ? 'Synced cloud conversations.' : 'Cloud sync failed.'),
+    conversations: listCloudConversations(),
+  };
+}
+
+function saveCloudConversation({ id, title, backend = 'agy', cwd = '', messages = [], repoUrl = '', branch = 'main', autoPush = false }) {
+  fs.mkdirSync(CLOUD_CONV_DIR, { recursive: true });
+  const safeId = safeCloudId(id);
+  const filePath = path.join(CLOUD_CONV_DIR, `${safeId}.json`);
+  const now = Date.now();
+  let createdAt = now;
+  try {
+    if (fs.existsSync(filePath)) {
+      const prev = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (prev?.createdAt) createdAt = Number(prev.createdAt);
+    }
+  } catch {}
+  const payload = {
+    version: 1,
+    id: safeId,
+    title: String(title || 'Untitled conversation').slice(0, 120),
+    backend: ['agy', 'claude', 'codex', 'local'].includes(backend) ? backend : 'agy',
+    cwd: String(cwd || ''),
+    sourceHost: os.hostname(),
+    createdAt,
+    updatedAt: now,
+    messages: Array.isArray(messages)
+      ? messages.slice(-500).map((m) => ({
+          role: m.role || 'assistant',
+          backend: m.backend,
+          text: String(m.text || ''),
+          thinking: m.thinking ? String(m.thinking) : undefined,
+          timestamp: Number(m.timestamp || now),
+        }))
+      : [],
+  };
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2));
+  let syncRes = null;
+  if (autoPush && repoUrl && repoUrl.trim()) {
+    syncRes = syncCloudConversations({ action: 'sync', repoUrl, branch });
+  }
+  return {
+    ok: syncRes ? syncRes.ok : true,
+    conversation: payload,
+    conversations: listCloudConversations(),
+    log: syncRes?.log || `Saved cloud conversation ${safeId}`,
+  };
+}
+
+function loadCloudConversation(id) {
+  const safeId = safeCloudId(id);
+  const filePath = path.join(CLOUD_CONV_DIR, `${safeId}.json`);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -1641,17 +2262,30 @@ const server = http.createServer((req, res) => {
 
   const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
+  if (u.pathname === '/chezmoi-theme.css') {
+    const tp = getChezmoiThemePath();
+    if (hasChezmoiTheme() && fs.existsSync(tp) && fs.statSync(tp).isFile()) {
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
+      fs.createReadStream(tp).pipe(res);
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/css; charset=utf-8' });
+      res.end('/* chezmoi theme disabled or not present on this host */\n');
+    }
+    return;
+  }
+
   if (u.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
       name: 'agy-pocket-bridge',
-      version: '0.1.0',
+      version: '0.3.0',
       host: os.hostname(),
       platform: process.platform,
       arch: process.arch,
       agyBin: config.agyBin,
       agyAvailable,
+      chezmoiAvailable: hasChezmoiTheme(),
       acpRunning: Boolean(acp.proc && acp.initialized),
       workspaceRoot: config.workspaceRoot,
       authRequired: Boolean(config.token),
@@ -1754,22 +2388,35 @@ wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
   const agyStatus = checkCliStatus(config.agyBin, ['--help']);
   const claudeStatus = checkCliStatus(config.claudeBin, ['--version']);
+  const codexStatus = checkCliStatus(config.codexBin, ['--version']);
   const currentAvailable = agyStatus.available;
   const claudeAvailable = claudeStatus.available;
+  const codexAvailable = codexStatus.available;
   const initialAgyError =
     acp.lastAgyError ||
     (!currentAvailable
       ? acp._classifyAgyError(agyStatus.errorMessage || `'${config.agyBin}' was not found on PATH (ENOENT)`, agyStatus.stderr)
       : null);
   const initialClaudeError = buildClaudeError(claudeStatus);
+  const initialCodexError = !codexAvailable
+    ? {
+        message: codexStatus.errorMessage || `'${config.codexBin}' was not found on PATH (ENOENT)`,
+        stderr: (codexStatus.stderr || '').slice(-400),
+        hint: 'Install OpenAI Codex CLI (`npm install -g @openai/codex`) and sign in with `codex login`.',
+      }
+    : null;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     host: os.hostname(),
     platform: process.platform,
+    chezmoiAvailable: hasChezmoiTheme(),
     agyAvailable: currentAvailable,
     claudeAvailable,
+    codexAvailable,
+    localAvailable: !isTermuxEnv,
     agyError: initialAgyError,
     claudeError: initialClaudeError,
+    codexError: initialCodexError,
     acpRunning: Boolean(acp.proc && acp.initialized),
     workspaceRoot: config.workspaceRoot,
     sessions: acp.listSessions(),
@@ -1778,8 +2425,26 @@ wssAcp.on('connection', (ws) => {
     availableModelsByBackend: {
       agy: currentAvailable ? cachedAgyModels : [],
       claude: claudeAvailable ? CLAUDE_DEFAULT_MODELS : [],
+      codex: codexAvailable ? CODEX_DEFAULT_MODELS : [],
+      local: !isTermuxEnv ? cachedLocalModels : [],
     },
   }));
+  if (!isTermuxEnv) {
+    probeLocalLlm()
+      .then((info) => {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({
+            type: 'local:status',
+            available: info.available,
+            ollamaUp: info.ollamaUp,
+            coderAvailable: info.coderAvailable,
+            models: info.models,
+            error: info.error,
+          }));
+        }
+      })
+      .catch(() => {});
+  }
   if (currentAvailable) {
     fetchAgyModels(false)
       .then((models) => {
@@ -2048,6 +2713,44 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'sync:result', action, ...res });
           break;
         }
+        case 'cloud:status':
+        case 'cloud:sync': {
+          const action = msg.type.split(':')[1];
+          const res = syncCloudConversations({
+            action,
+            repoUrl: msg.repoUrl || '',
+            branch: msg.branch || 'main',
+          });
+          reply({ type: 'cloud:result', action, ...res });
+          break;
+        }
+        case 'cloud:list': {
+          reply({ type: 'cloud:list', ok: true, conversations: listCloudConversations() });
+          break;
+        }
+        case 'cloud:save': {
+          const res = saveCloudConversation({
+            id: msg.id || msg.sessionId,
+            title: msg.title,
+            backend: msg.backend || 'agy',
+            cwd: msg.cwd || config.workspaceRoot,
+            messages: msg.messages || [],
+            repoUrl: msg.repoUrl || '',
+            branch: msg.branch || 'main',
+            autoPush: Boolean(msg.autoPush),
+          });
+          reply({ type: 'cloud:saved', ...res });
+          break;
+        }
+        case 'cloud:load': {
+          const conv = loadCloudConversation(msg.id);
+          if (!conv) {
+            reply({ type: 'bridge:error', message: `Cloud conversation '${msg.id}' not found` });
+          } else {
+            reply({ type: 'cloud:loaded', ok: true, conversation: conv });
+          }
+          break;
+        }
         default:
           reply({ type: 'bridge:error', message: `Unknown message type: ${msg.type}` });
       }
@@ -2067,10 +2770,11 @@ wssTui.on('connection', (ws, req) => {
   const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
   const cols = u.searchParams.get('cols') || '80';
   const rows = u.searchParams.get('rows') || '28';
-  const backend = u.searchParams.get('backend') === 'claude' ? 'claude' : 'agy';
+  const rawBackend = u.searchParams.get('backend');
+  const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : 'agy';
   const cmdKind = u.searchParams.get('cmd') || '';
   const fileParam = u.searchParams.get('file') || '';
-  const tuiBin = backend === 'claude' ? config.claudeBin : config.agyBin;
+  const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : config.agyBin;
 
   if (process.platform === 'win32') {
     ws.send(JSON.stringify({

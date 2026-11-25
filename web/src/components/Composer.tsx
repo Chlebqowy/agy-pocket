@@ -45,9 +45,12 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/new', description: 'Start a new session' },
   { name: '/clear', description: 'Clear chat stream' },
   { name: '/halt', description: 'Stop active agent turn' },
-  { name: '/theme', description: 'Switch theme (Orbit, Light, Chezmoi)' },
-  { name: '/backend', description: 'Switch agent (agy or claude)', hint: '/backend claude' },
+  { name: '/theme', description: 'Switch color theme' },
+  { name: '/backend', description: 'Switch agent (agy, claude, codex, local)', hint: '/backend claude' },
   { name: '/claude', description: 'Switch to Claude Code (optional prompt)', hint: '/claude ' },
+  { name: '/codex', description: 'Switch to OpenAI Codex (optional prompt)', hint: '/codex ' },
+  { name: '/local', description: 'Switch to Local LLM on PC (optional prompt)', hint: '/local ' },
+  { name: '/cloud', description: 'Global cloud conversations (sync|save|list)', hint: '/cloud sync' },
   { name: '/model', description: 'Switch model', hint: '/model opus' },
   { name: '/mode', description: 'Switch mode (auto, accept-edits, plan)', hint: '/mode plan' },
   { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },
@@ -187,6 +190,9 @@ export const Composer: React.FC<ComposerProps> = ({
       const p7 = Math.round((usageLimits.pct7d || 0) * 100);
       parts.push(`5h ${p5}% · 7d ${p7}%`);
     }
+    if (typeof usage?.tokensPerSec === 'number' && usage.tokensPerSec > 0) {
+      parts.push(`⚡ ${usage.tokensPerSec.toFixed(1)} tok/s`);
+    }
     if (usage?.contextWindow && usage.inputTokens) {
       const pct = Math.min(100, Math.round((usage.inputTokens / usage.contextWindow) * 100));
       parts.push(`ctx ${pct}%`);
@@ -322,11 +328,7 @@ export const Composer: React.FC<ComposerProps> = ({
               type="button"
               className="meta-pill usage-meta"
               onClick={() => onRefreshUsage?.()}
-              title={
-                usageLimits?.exact
-                  ? 'Live OAuth 5h / 7d usage (tap to refresh)'
-                  : 'Rolling 5h / 7d usage estimate (tap to refresh)'
-              }
+              title="Rolling 5h / 7d local usage estimate (tap to refresh)"
             >
               <span className="tabular-meta">{usageSummary}</span>
             </button>

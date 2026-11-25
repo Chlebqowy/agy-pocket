@@ -1,14 +1,24 @@
 <#
 .SYNOPSIS
-  Starts the agy-pocket bridge on your Windows PC so your Android phone can connect over LAN or Tailscale.
+  Starts the Orbit PC bridge on Windows so Android devices or other PCs can connect over LAN or Tailscale.
 #>
 param(
   [int]$Port = 8787,
   [string]$Token = "",
-  [string]$Workspace = "$env:USERPROFILE\Projects"
+  [string]$Workspace = ""
 )
 
-$env:Path = "C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default;$env:Path"
+if (-not $Workspace) {
+  $defaultProjects = Join-Path $env:USERPROFILE "Projects"
+  $Workspace = if (Test-Path $defaultProjects) { $defaultProjects } else { $env:USERPROFILE }
+}
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  $fnmDefault = Join-Path $env:APPDATA "fnm\aliases\default"
+  if (Test-Path $fnmDefault) {
+    $env:Path = "$fnmDefault;$env:Path"
+  }
+}
 $BridgeDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not (Test-Path "$BridgeDir\node_modules")) {

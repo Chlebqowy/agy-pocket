@@ -47,6 +47,12 @@ function stripAnsi(raw: string): string {
     .replace(/\r/g, '\n');
 }
 
+function nextTuiCli(b: AgentBackend): AgentBackend {
+  if (b === 'agy') return 'claude';
+  if (b === 'claude') return 'codex';
+  return 'agy';
+}
+
 export const TuiView: React.FC<TuiViewProps> = ({
   lines,
   connected,
@@ -58,7 +64,9 @@ export const TuiView: React.FC<TuiViewProps> = ({
   onReconnect,
 }) => {
   const [cmd, setCmd] = useState('');
+  const [keyboardOn, setKeyboardOn] = useState(false);
   const outRef = useRef<HTMLPreElement>(null);
+  const directInputRef = useRef<HTMLInputElement>(null);
   const activeKeys = editingFile ? EDITOR_KEYS : TOUCH_KEYS;
 
   useEffect(() => {
@@ -67,24 +75,90 @@ export const TuiView: React.FC<TuiViewProps> = ({
     }
   }, [lines]);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (keyboardOn) {
+      directInputRef.current?.focus();
+    } else {
+      directInputRef.current?.blur();
+    }
+  }, [keyboardOn]);
+
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!connected) return;
     if (!cmd) {
       onSendInput('\r');
       return;
     }
-    onSendInput(cmd + '\r');
+    const normalized = cmd.replace(/\r?\n/g, '\r');
+    onSendInput(editingFile ? normalized : normalized + '\r');
     setCmd('');
   };
 
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  const handleDirectKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!connected) return;
+    if (e.ctrlKey && e.key.length === 1) {
+      const code = e.key.toUpperCase().charCodeAt(0);
+      if (code >= 65 && code <= 90) {
+        e.preventDefault();
+        onSendInput(String.fromCharCode(code - 64));
+        return;
+      }
+    }
+    switch (e.key) {
+      case 'Enter':
+        e.preventDefault();
+        onSendInput('\r');
+        break;
+      case 'Backspace':
+        e.preventDefault();
+        onSendInput('\x7f');
+        break;
+      case 'Tab':
+        e.preventDefault();
+        onSendInput('\t');
+        break;
+      case 'Escape':
+        e.preventDefault();
+        onSendInput('\x1b');
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        onSendInput('\x1b[A');
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        onSendInput('\x1b[B');
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        onSendInput('\x1b[C');
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        onSendInput('\x1b[D');
+        break;
+    }
+  };
+
+  const cliLabel =
+    backend === 'claude' ? 'Claude Code' : backend === 'codex' ? 'OpenAI Codex' : 'Antigravity';
+
   return (
-    <main className="tui-main" aria-label="Raw CLI TUI">
+    <main className="tui-main" aria-label={editingFile ? 'Terminal text editor' : 'Raw CLI TUI'}>
       <div className="tui-toolbar" role="toolbar" aria-label="Terminal shortcut keys">
         {editingFile ? (
           <button
             type="button"
             className="tui-key key-agent"
-            title="Exit micro and return to agent CLI"
+            title="Exit editor and return to agent CLI"
             onClick={() => onCloseEditor?.()}
           >
             ← Back to {backend}
@@ -93,12 +167,26 @@ export const TuiView: React.FC<TuiViewProps> = ({
           <button
             type="button"
             className="tui-key key-agent"
-            title="Switch between agy and claude TUI"
-            onClick={() => onSelectBackend(backend === 'claude' ? 'agy' : 'claude')}
+            title="Switch between agy, claude, and codex TUI"
+            onClick={() => onSelectBackend(nextTuiCli(backend))}
           >
-            CLI: {backend}
+            CLI: {backend === 'local' ? 'agy' : backend}
           </button>
         )}
+        <button
+          type="button"
+          className={`tui-key ${keyboardOn ? 'key-agent' : 'key-cmd'}`}
+          aria-pressed={keyboardOn}
+          title={
+            keyboardOn
+              ? 'Direct keyboard mode ON (tap to show bottom text input)'
+              : 'Direct keyboard mode OFF (tap to type directly & hide bottom text input)'
+          }
+          disabled={!connected}
+          onClick={() => setKeyboardOn((v) => !v)}
+        >
+          {keyboardOn ? 'Kbd: ON' : 'Kbd'}
+        </button>
         {activeKeys.map((k) => (
           <button
             key={k.label}
@@ -116,39 +204,73 @@ export const TuiView: React.FC<TuiViewProps> = ({
         </button>
       </div>
 
-      <div className="tui-window">
+      <div
+        className="tui-window"
+        onClick={() => {
+          if (keyboardOn) directInputRef.current?.focus();
+        }}
+      >
+        <input
+          ref={directInputRef}
+          type="text"
+          className="sr-only"
+          aria-label="Direct terminal keyboard input"
+          value=""
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          disabled={!connected || !keyboardOn}
+          onKeyDown={handleDirectKeyDown}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val) onSendInput(val);
+          }}
+        />
         <pre ref={outRef} className="tui-screen" aria-live="off">
           {lines.length > 0
             ? stripAnsi(lines.join('\n'))
-            : `Waiting for ${backend === 'claude' ? 'Claude Code' : 'Antigravity'} TUI output…\n(On Android, this attaches directly to your Termux PTY.)`}
+            : editingFile
+              ? `Opening ${editingFile} in terminal editor…\n(Type in the input bar below or tap Kbd for direct keystrokes.)`
+              : `Waiting for ${cliLabel} TUI output…\n(On Android, this attaches directly to your Termux PTY.)`}
         </pre>
       </div>
 
-      <form className="tui-input-bar" onSubmit={submit}>
-        <label htmlFor="tui-input" className="sr-only">
-          Send input to {backend === 'claude' ? 'Claude Code' : 'Antigravity'} TUI
-        </label>
-        <span className="tui-prompt" aria-hidden="true">›</span>
-        <input
-          id="tui-input"
-          type="text"
-          className="tui-input"
-          value={cmd}
-          onChange={(e) => setCmd(e.target.value)}
-          placeholder="Type input or slash command…"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={!connected}
-        />
-        <button
-          type="submit"
-          className="btn-primary btn-icon btn-send"
-          aria-label="Send to TUI"
-          disabled={!connected}
-        >
-          <SendIcon size={18} />
-        </button>
-      </form>
+      {!keyboardOn && (
+        <div className="composer-wrap tui-composer-wrap">
+          <form className="composer" onSubmit={submit}>
+            <div className="composer-input-row">
+              <label htmlFor="tui-input" className="sr-only">
+                {editingFile ? `Send text to ${editingFile}` : `Send input to ${cliLabel} TUI`}
+              </label>
+              <textarea
+                id="tui-input"
+                className="composer-textarea"
+                rows={1}
+                value={cmd}
+                onChange={(e) => setCmd(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                placeholder={
+                  editingFile
+                    ? 'Type text for editor (Enter to send, Kbd for direct keys)…'
+                    : 'Type input or slash command…'
+                }
+                autoComplete="off"
+                spellCheck={false}
+                disabled={!connected}
+              />
+              <button
+                type="submit"
+                className="btn-primary btn-icon btn-send"
+                aria-label={editingFile ? 'Send text to editor' : 'Send to TUI'}
+                disabled={!connected}
+              >
+                <SendIcon size={18} />
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 };

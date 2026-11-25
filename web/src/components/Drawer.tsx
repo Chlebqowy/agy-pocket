@@ -1,39 +1,54 @@
 import React from 'react';
-import { AgentBackend, BridgeTarget, ConnectionState, SessionMeta, TargetKind } from '../types';
+import {
+  AgentBackend,
+  BridgeTarget,
+  CloudConversationMeta,
+  ConnectionState,
+  SessionMeta,
+  TargetKind,
+} from '../types';
 import {
   CloseIcon,
   FolderIcon,
+  GlobeIcon,
   LaptopIcon,
   MoonIcon,
-  OrbitIcon,
   OrbitMark,
   PaletteIcon,
   PhoneIcon,
   PlusIcon,
   RefreshIcon,
   SettingsIcon,
-  SparkIcon,
   SunIcon,
   TerminalIcon,
 } from './Icons';
 import { AGENTS, AgentIcon, agentsFor } from '../agents';
+import type { ThemeMode } from '../App';
 
 interface DrawerProps {
   open: boolean;
   onClose: () => void;
-  targets: Record<TargetKind, BridgeTarget>;
-  activeTarget: TargetKind;
+  targets: BridgeTarget[];
+  activeTargetId: string;
+  activeTargetKind: TargetKind;
   activeBackend: AgentBackend;
   agentAvailable?: Record<AgentBackend, boolean>;
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
-  themeMode: 'dark' | 'light' | 'chezmoi';
-  onToggleTheme: (mode: 'dark' | 'light' | 'chezmoi') => void;
-  onSelectTarget: (t: TargetKind) => void;
+  cloudEnabled?: boolean;
+  cloudConversations?: CloudConversationMeta[];
+  cloudBusy?: boolean;
+  themeMode: ThemeMode;
+  chezmoiEnabled: boolean;
+  onCycleTheme: () => void;
+  onSelectTarget: (targetId: string) => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
+  onOpenCloudConversation?: (id: string) => void;
+  onSaveCloudConversation?: () => void;
+  onSyncCloud?: () => void;
   onOpenSettings: () => void;
   onStartTermux: () => void;
   onRunTermuxSetup?: () => void;
@@ -46,7 +61,14 @@ function middleTruncate(path: string, max = 38): string {
   return `${path.slice(0, keepStart)}…${path.slice(-keepEnd)}`;
 }
 
-const THEME_NAME = { dark: 'Orbit', light: 'Light', chezmoi: 'Chezmoi' } as const;
+const THEME_NAME: Record<ThemeMode, string> = {
+  dark: 'Orbit',
+  light: 'Light',
+  'light-color': 'Aurora Light',
+  slate: 'Slate',
+  custom: 'Custom',
+  chezmoi: 'Chezmoi',
+};
 
 /** Stable hue per session so each one gets its own colour badge. */
 function sessionHue(id: string): number {
@@ -74,22 +96,31 @@ export const Drawer: React.FC<DrawerProps> = ({
   open,
   onClose,
   targets,
-  activeTarget,
+  activeTargetId,
+  activeTargetKind,
   activeBackend,
   agentAvailable,
   connectionState,
   sessions,
   activeSessionId,
+  cloudEnabled = false,
+  cloudConversations = [],
+  cloudBusy = false,
   themeMode,
-  onToggleTheme,
+  onCycleTheme,
   onSelectTarget,
   onSelectBackend,
   onSelectSession,
   onNewSession,
+  onOpenCloudConversation,
+  onSaveCloudConversation,
+  onSyncCloud,
   onOpenSettings,
   onStartTermux,
   onRunTermuxSetup,
 }) => {
+  const currentTarget = targets.find((t) => t.id === activeTargetId) || targets[0];
+
   return (
     <>
       {open && <div className="drawer-backdrop" onClick={onClose} aria-hidden="true" />}
@@ -112,30 +143,48 @@ export const Drawer: React.FC<DrawerProps> = ({
         </div>
 
         <div className="drawer-section drawer-switches">
-          <div className="segmented target-switch" role="radiogroup" aria-label="Bridge target">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeTarget === 'phone'}
-              className={`seg-btn ${activeTarget === 'phone' ? 'seg-active' : ''}`}
-              onClick={() => onSelectTarget('phone')}
-            >
-              <PhoneIcon size={14} />
-              <span>Phone</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeTarget === 'pc'}
-              className={`seg-btn ${activeTarget === 'pc' ? 'seg-active' : ''}`}
-              onClick={() => onSelectTarget('pc')}
-            >
-              <LaptopIcon size={14} />
-              <span>PC</span>
-            </button>
-          </div>
+          {targets.length <= 2 ? (
+            <div className="segmented target-switch" role="radiogroup" aria-label="Bridge target">
+              {targets.map((t) => {
+                const kind = t.kind || (t.id === 'phone' ? 'phone' : 'pc');
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={activeTargetId === t.id}
+                    className={`seg-btn ${activeTargetId === t.id ? 'seg-active' : ''}`}
+                    onClick={() => onSelectTarget(t.id)}
+                  >
+                    {kind === 'phone' ? <PhoneIcon size={14} /> : <LaptopIcon size={14} />}
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="peer-pills" role="radiogroup" aria-label="Bridge peers">
+              {targets.map((t) => {
+                const kind = t.kind || (t.id === 'phone' ? 'phone' : 'pc');
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={activeTargetId === t.id}
+                    className={`peer-pill-btn ${activeTargetId === t.id ? 'seg-active' : ''}`}
+                    onClick={() => onSelectTarget(t.id)}
+                  >
+                    {kind === 'phone' ? <PhoneIcon size={13} /> : <LaptopIcon size={13} />}
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="agent-grid" role="radiogroup" aria-label="Agent">
-            {agentsFor(activeTarget).map((a) => {
+            {agentsFor(activeTargetKind).map((a) => {
               const unavailable =
                 a.implemented && connectionState === 'connected' && !!agentAvailable && !agentAvailable[a.id];
               return (
@@ -165,25 +214,23 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
           {connectionState === 'connected' &&
             agentAvailable &&
-            agentsFor(activeTarget).some((a) => a.implemented && !agentAvailable[a.id]) && (
+            agentsFor(activeTargetKind).some((a) => a.implemented && !agentAvailable[a.id]) && (
               <div className="agent-unavailable-note">
                 Unavailable:{' '}
-                {agentsFor(activeTarget)
+                {agentsFor(activeTargetKind)
                   .filter((a) => a.implemented && !agentAvailable[a.id])
                   .map((a) => a.short)
                   .join(', ')}
               </div>
             )}
-          <div className="target-url" title={targets[activeTarget].url}>
-            {targets[activeTarget].url}
+          <div className="target-url" title={currentTarget?.url}>
+            {currentTarget?.url}
           </div>
         </div>
 
         <div className="drawer-section drawer-sessions">
           <div className="section-row">
-            <span className="section-label">
-              Sessions ({sessions.length})
-            </span>
+            <span className="section-label">Sessions ({sessions.length})</span>
             <button
               type="button"
               className="btn-secondary btn-xs"
@@ -195,7 +242,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               title={
                 connectionState !== 'connected'
                   ? 'Connect to a bridge first'
-                  : `Create a new ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} session`
+                  : `Create a new ${AGENTS[activeBackend].name} session`
               }
             >
               <PlusIcon size={13} />
@@ -248,27 +295,102 @@ export const Drawer: React.FC<DrawerProps> = ({
               })}
             </ul>
           )}
+
+          {(cloudEnabled || cloudConversations.length > 0) && (
+            <div className="drawer-cloud">
+              <div className="section-row">
+                <span className="section-label">
+                  <GlobeIcon size={12} /> Cloud ({cloudConversations.length})
+                </span>
+                <span className="cloud-actions-inline">
+                  {onSaveCloudConversation && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      disabled={connectionState !== 'connected' || cloudBusy}
+                      onClick={() => onSaveCloudConversation()}
+                      title="Save current conversation to global cloud"
+                    >
+                      Save
+                    </button>
+                  )}
+                  {onSyncCloud && (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={connectionState !== 'connected' || cloudBusy}
+                      onClick={() => onSyncCloud()}
+                      title="Sync cloud conversations"
+                    >
+                      <RefreshIcon size={11} />
+                      <span>{cloudBusy ? '…' : 'Sync'}</span>
+                    </button>
+                  )}
+                </span>
+              </div>
+              {cloudConversations.length === 0 ? (
+                <p className="drawer-empty">No cloud conversations synced yet.</p>
+              ) : (
+                <ul className="session-list" role="listbox" aria-label="Cloud conversations">
+                  {cloudConversations.slice(0, 15).map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        className="session-row"
+                        onClick={() => {
+                          onOpenCloudConversation?.(c.id);
+                          onClose();
+                        }}
+                      >
+                        <span
+                          className="session-avatar"
+                          style={{ '--hue': sessionHue(c.id) } as React.CSSProperties}
+                          aria-hidden="true"
+                        >
+                          {sessionInitials(c.title)}
+                        </span>
+                        <span className="session-text">
+                          <span className="session-title" title={c.title}>
+                            {c.title}
+                          </span>
+                          <span className="session-path">
+                            <span>
+                              {c.sourceHost || 'cloud'} · {c.messageCount} msgs
+                            </span>
+                          </span>
+                        </span>
+                        <span className="session-side">
+                          <span className={`session-agent tag-${c.backend}`}>
+                            {AGENTS[c.backend]?.short || c.backend}
+                          </span>
+                          <span className="tabular-meta">{relativeTime(c.updatedAt)}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="drawer-foot">
           <button
             type="button"
             className="btn-ghost btn-icon"
-            onClick={() =>
-              onToggleTheme(themeMode === 'dark' ? 'light' : themeMode === 'light' ? 'chezmoi' : 'dark')
-            }
+            onClick={onCycleTheme}
             aria-label={`Theme: ${THEME_NAME[themeMode]}`}
-            title={`Theme: ${THEME_NAME[themeMode]}`}
+            title={`Theme: ${THEME_NAME[themeMode]} (tap to cycle)`}
           >
-            {themeMode === 'dark' ? (
+            {themeMode === 'dark' || themeMode === 'slate' ? (
               <MoonIcon size={17} />
-            ) : themeMode === 'light' ? (
+            ) : themeMode === 'light' || themeMode === 'light-color' ? (
               <SunIcon size={17} />
             ) : (
               <PaletteIcon size={17} />
             )}
           </button>
-          {(activeTarget === 'phone' || connectionState === 'connected') && (
+          {(activeTargetId === 'phone' || connectionState === 'connected') && (
             <button
               type="button"
               className="btn-secondary btn-sm foot-grow"
@@ -281,7 +403,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               <span>{connectionState === 'connected' ? 'Restart bridge' : 'Start bridge'}</span>
             </button>
           )}
-          {activeTarget === 'phone' && connectionState === 'connected' && onRunTermuxSetup && (
+          {activeTargetId === 'phone' && connectionState === 'connected' && onRunTermuxSetup && (
             <button
               type="button"
               className="btn-ghost btn-icon"

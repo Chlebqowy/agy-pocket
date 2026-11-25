@@ -29,14 +29,30 @@ chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/termux-setup.sh
 (cd "$DEST" && npm install --omit=dev)
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot
+# Supports: --restart, --lan (listen on 0.0.0.0 for Phone<->Phone or PC<->Phone), --token <tok>, --port <p>
 LAUNCHER="$HOME/.agy-pocket/start-bridge.sh"
 cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
+TOKENFILE="$HOME/.agy-pocket/lan.token"
 
-if [ "${1:-}" = "--restart" ]; then
+RESTART=0
+LAN=0
+PORT=8787
+TOKEN=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --restart) RESTART=1 ;;
+    --lan) LAN=1; RESTART=1 ;;
+    --port) shift; PORT="${1:-8787}" ;;
+    --token) shift; TOKEN="${1:-}" ;;
+  esac
+  shift || true
+done
+
+if [ "$RESTART" -eq 1 ]; then
   if [ -f "$PIDFILE" ]; then
     kill "$(cat "$PIDFILE")" 2>/dev/null || true
   fi
@@ -47,7 +63,22 @@ elif [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
 fi
 
 cd "$HOME/.agy-pocket/bridge"
-nohup node server.mjs --host 127.0.0.1 --port 8787 > "$LOGFILE" 2>&1 &
+if [ "$LAN" -eq 1 ]; then
+  if [ -z "$TOKEN" ]; then
+    if [ -f "$TOKENFILE" ]; then
+      TOKEN="$(cat "$TOKENFILE")"
+    else
+      TOKEN="$(node -e "console.log(require('crypto').randomBytes(12).toString('hex'))")"
+      echo "$TOKEN" > "$TOKENFILE"
+      chmod 600 "$TOKENFILE"
+    fi
+  fi
+  echo "Starting Orbit Termux bridge on LAN (0.0.0.0:$PORT)"
+  echo "Token: $TOKEN"
+  nohup node server.mjs --lan --port "$PORT" --token "$TOKEN" > "$LOGFILE" 2>&1 &
+else
+  nohup node server.mjs --host 127.0.0.1 --port "$PORT" > "$LOGFILE" 2>&1 &
+fi
 echo $! > "$PIDFILE"
 EOF
 chmod +x "$LAUNCHER"

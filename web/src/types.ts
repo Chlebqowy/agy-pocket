@@ -2,7 +2,8 @@ export type TargetKind = 'phone' | 'pc';
 export type AgentBackend = 'agy' | 'claude' | 'codex' | 'local';
 
 export interface BridgeTarget {
-  id: TargetKind;
+  id: string;
+  kind?: TargetKind;
   label: string;
   url: string;
   token: string;
@@ -25,6 +26,7 @@ export interface SessionUsage {
   costUsd?: number | null;
   contextWindow?: number | null;
   durationMs?: number | null;
+  tokensPerSec?: number | null;
 }
 
 export interface WindowUsageLimits {
@@ -110,6 +112,24 @@ export interface SyncConfig {
   repoUrl: string;
   branch: string;
   syncGemini: boolean;
+}
+
+export interface CloudConfig {
+  enabled: boolean;
+  repoUrl: string;
+  branch: string;
+  autoSync?: boolean;
+}
+
+export interface CloudConversationMeta {
+  id: string;
+  title: string;
+  backend: AgentBackend;
+  cwd?: string;
+  sourceHost?: string;
+  createdAt: number;
+  updatedAt: number;
+  messageCount: number;
 }
 
 declare global {
