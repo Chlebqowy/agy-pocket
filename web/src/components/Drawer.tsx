@@ -93,7 +93,6 @@ export const Drawer: React.FC<DrawerProps> = ({
             <OrbitMark size={32} />
             <span className="brand-text">
               <span className="brand-title">Orbit</span>
-              <span className="brand-sub">Pocket agent console</span>
             </span>
           </span>
           <button
@@ -106,62 +105,57 @@ export const Drawer: React.FC<DrawerProps> = ({
           </button>
         </div>
 
-        <div className="drawer-section">
-          <div className="section-label">Target</div>
-          <div className="segmented" role="radiogroup" aria-label="Bridge target">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeTarget === 'phone'}
-              className={`seg-btn ${activeTarget === 'phone' ? 'seg-active' : ''}`}
-              onClick={() => onSelectTarget('phone')}
-            >
-              <PhoneIcon size={14} />
-              <span>Phone</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeTarget === 'pc'}
-              className={`seg-btn ${activeTarget === 'pc' ? 'seg-active' : ''}`}
-              onClick={() => onSelectTarget('pc')}
-            >
-              <LaptopIcon size={14} />
-              <span>PC</span>
-            </button>
+        <div className="drawer-section drawer-switches">
+          <div className="switch-row">
+            <div className="segmented" role="radiogroup" aria-label="Bridge target">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeTarget === 'phone'}
+                className={`seg-btn ${activeTarget === 'phone' ? 'seg-active' : ''}`}
+                onClick={() => onSelectTarget('phone')}
+              >
+                <PhoneIcon size={14} />
+                <span>Phone</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeTarget === 'pc'}
+                className={`seg-btn ${activeTarget === 'pc' ? 'seg-active' : ''}`}
+                onClick={() => onSelectTarget('pc')}
+              >
+                <LaptopIcon size={14} />
+                <span>PC</span>
+              </button>
+            </div>
+            <div className="agent-switch" role="radiogroup" aria-label="Agent">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeBackend === 'agy'}
+                className={`agent-pick tile-agy ${activeBackend === 'agy' ? 'agent-pick-active' : ''}`}
+                onClick={() => onSelectBackend('agy')}
+                title="Antigravity"
+              >
+                <OrbitIcon size={14} />
+                <span>agy</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeBackend === 'claude'}
+                className={`agent-pick tile-claude ${activeBackend === 'claude' ? 'agent-pick-active' : ''}`}
+                onClick={() => onSelectBackend('claude')}
+                title="Claude Code"
+              >
+                <SparkIcon size={14} />
+                <span>Claude</span>
+              </button>
+            </div>
           </div>
           <div className="target-url" title={targets[activeTarget].url}>
             {targets[activeTarget].url}
-          </div>
-
-          <div className="section-label">Agent CLI</div>
-          <div className="agent-tiles" role="radiogroup" aria-label="Agent CLI">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeBackend === 'agy'}
-              className={`agent-tile tile-agy ${activeBackend === 'agy' ? 'agent-tile-active' : ''}`}
-              onClick={() => onSelectBackend('agy')}
-            >
-              <span className="agent-tile-icon" aria-hidden="true">
-                <OrbitIcon size={16} />
-              </span>
-              <span className="agent-tile-name">Antigravity</span>
-              <span className="agent-tile-sub">agy acp</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={activeBackend === 'claude'}
-              className={`agent-tile tile-claude ${activeBackend === 'claude' ? 'agent-tile-active' : ''}`}
-              onClick={() => onSelectBackend('claude')}
-            >
-              <span className="agent-tile-icon" aria-hidden="true">
-                <SparkIcon size={16} />
-              </span>
-              <span className="agent-tile-name">Claude</span>
-              <span className="agent-tile-sub">claude -p</span>
-            </button>
           </div>
         </div>
 
@@ -190,7 +184,7 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
 
           {sessions.length === 0 ? (
-            <p className="drawer-empty">No sessions yet. Create one to start chatting.</p>
+            <p className="drawer-empty">No sessions yet.</p>
           ) : (
             <ul className="session-list" role="listbox" aria-label="Sessions">
               {sessions.map((s) => {
@@ -237,67 +231,53 @@ export const Drawer: React.FC<DrawerProps> = ({
         </div>
 
         <div className="drawer-foot">
-          <div className="segmented" role="radiogroup" aria-label="Theme">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={themeMode === 'dark'}
-              className={`seg-btn ${themeMode === 'dark' ? 'seg-active' : ''}`}
-              onClick={() => onToggleTheme('dark')}
-            >
-              <MoonIcon size={14} />
-              <span>Dark</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={themeMode === 'light'}
-              className={`seg-btn ${themeMode === 'light' ? 'seg-active' : ''}`}
-              onClick={() => onToggleTheme('light')}
-            >
-              <SunIcon size={14} />
-              <span>Light</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-icon"
+            onClick={() => onToggleTheme(themeMode === 'dark' ? 'light' : 'dark')}
+            aria-label={themeMode === 'dark' ? 'Light theme' : 'Dark theme'}
+            title={themeMode === 'dark' ? 'Light theme' : 'Dark theme'}
+          >
+            {themeMode === 'dark' ? <SunIcon size={17} /> : <MoonIcon size={17} />}
+          </button>
           {(activeTarget === 'phone' || connectionState === 'connected') && (
             <button
               type="button"
-              className="btn-secondary btn-full"
+              className="btn-secondary btn-sm foot-grow"
               onClick={() => {
                 onStartTermux();
                 onClose();
               }}
             >
-              <TerminalIcon size={15} />
-              <span>
-                {connectionState === 'connected' ? 'Restart bridge' : 'Start Termux bridge'}
-              </span>
+              <TerminalIcon size={14} />
+              <span>{connectionState === 'connected' ? 'Restart bridge' : 'Start bridge'}</span>
             </button>
           )}
           {activeTarget === 'phone' && connectionState === 'connected' && onRunTermuxSetup && (
             <button
               type="button"
-              className="btn-secondary btn-full"
+              className="btn-ghost btn-icon"
               onClick={() => {
                 onRunTermuxSetup();
                 onClose();
               }}
-              title="Re-run termux-setup.sh to copy updated bridge scripts and restart"
+              aria-label="Run Termux setup"
+              title="Run Termux setup"
             >
-              <RefreshIcon size={15} />
-              <span>Run Termux setup</span>
+              <RefreshIcon size={17} />
             </button>
           )}
           <button
             type="button"
-            className="btn-ghost btn-full"
+            className="btn-ghost btn-icon foot-end"
             onClick={() => {
               onOpenSettings();
               onClose();
             }}
+            aria-label="Settings"
+            title="Settings"
           >
-            <SettingsIcon size={15} />
-            <span>Settings</span>
+            <SettingsIcon size={17} />
           </button>
         </div>
       </aside>

@@ -91,8 +91,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             <OrbitIcon size={16} />
           </span>
           <span>
-            <span className="settings-section-title">Bridge connection</span>
-            <span className="settings-section-sub">Where Orbit sends prompts</span>
+            <span className="settings-section-title">Bridge</span>
           </span>
         </div>
 
@@ -169,7 +168,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </span>
             <span>
               <span className="settings-section-title">Config sync</span>
-              <span className="settings-section-sub">Keep agent setup in a Git repo</span>
             </span>
           </div>
           <label className="checkbox-row">

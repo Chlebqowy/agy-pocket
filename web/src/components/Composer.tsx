@@ -243,7 +243,7 @@ export const Composer: React.FC<ComposerProps> = ({
               const next = order[(order.indexOf(mode) + 1) % order.length];
               onChangeMode(next);
             }}
-            title="Cycle agent mode (auto, accept-edits, plan)"
+            title="Mode: auto → accept-edits → plan"
           >
             <span className="pill-dot" aria-hidden="true" />
             <span>{mode || 'auto'}</span>
@@ -256,7 +256,7 @@ export const Composer: React.FC<ComposerProps> = ({
               const next = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.length];
               onChangeEffort(next);
             }}
-            title="Cycle reasoning effort (low, medium, high, max)"
+            title="Effort: low → medium → high → max"
           >
             <span className="effort-bars" aria-hidden="true">
               {EFFORT_LEVELS.map((lvl, i) => (
@@ -266,7 +266,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 />
               ))}
             </span>
-            <span>Effort: {effort || 'medium'}</span>
+            <span>{effort || 'medium'}</span>
           </button>
           <button
             type="button"
@@ -283,16 +283,16 @@ export const Composer: React.FC<ComposerProps> = ({
           </button>
           <button
             type="button"
-            className="meta-pill"
+            className="meta-pill pill-icon"
             onClick={() => {
               setShowSlash((s) => !s);
               setShowModels(false);
             }}
             aria-expanded={showSlash}
-            title="Show slash commands"
+            title="Slash commands"
+            aria-label="Slash commands"
           >
-            <SlashIcon size={12} />
-            <span>Commands</span>
+            <SlashIcon size={13} />
           </button>
           {usageSummary && (
             <span className="tabular-meta usage-meta" title="Session token usage and cost">
@@ -319,7 +319,7 @@ export const Composer: React.FC<ComposerProps> = ({
             placeholder={
               disabled
                 ? disabledReason || 'Connect to send a prompt…'
-                : `Ask ${backend === 'claude' ? 'Claude' : 'agy'} anything or type /…`
+                : `Message ${backend === 'claude' ? 'Claude' : 'agy'}`
             }
             disabled={disabled && !isStreaming}
           />

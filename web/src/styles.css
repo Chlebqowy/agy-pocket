@@ -229,8 +229,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-4);
-  padding-top: max(var(--space-4), env(safe-area-inset-top));
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  padding-top: max(var(--space-3), env(safe-area-inset-top));
 }
 
 .brand {
@@ -274,6 +274,7 @@ body {
   overflow: hidden;
   border-top: 1px solid var(--border);
   padding-top: var(--space-3);
+  padding-bottom: 0;
 }
 
 .section-row {
@@ -301,73 +302,61 @@ body {
   white-space: nowrap;
 }
 
-/* Agent picker tiles: each always shows its own colours */
-.agent-tiles {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+/* Target + agent switches share one row */
+.switch-row {
+  display: flex;
   gap: var(--space-2);
 }
 
-.agent-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+.switch-row .segmented,
+.switch-row .agent-switch {
+  flex: 1 1 0;
   min-width: 0;
-  text-align: left;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  transition: background var(--ease), border-color var(--ease), box-shadow var(--ease);
 }
 
-.agent-tile:hover {
-  background: var(--surface-raised);
-}
-
-.agent-tile-icon {
-  margin-bottom: var(--space-1);
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  display: inline-flex;
-  align-items: center;
+.switch-row .seg-btn,
+.agent-pick {
+  flex: 1;
   justify-content: center;
-  background: var(--agent-soft);
-  color: var(--agent-ink);
-}
-
-.agent-tile-name {
-  max-width: 100%;
-  font-weight: 600;
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 0 var(--space-1);
   white-space: nowrap;
 }
 
-.agent-tile-sub {
-  font-family: var(--font-mono);
+.agent-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* Each agent button always shows its own colours (tile-* classes set the ramp) */
+.agent-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-h-compact);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--agent-ink);
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--ease), box-shadow var(--ease);
 }
 
-.agent-tile-active {
-  border-color: transparent;
-  background:
-    linear-gradient(var(--glass-strong), var(--glass-strong)) padding-box,
-    var(--agent-grad) border-box;
-  border: 1.5px solid transparent;
-  box-shadow: 0 0 18px color-mix(in srgb, var(--agent-2) 30%, transparent);
+.agent-pick:hover {
+  background: var(--agent-soft);
 }
 
-.agent-tile-active .agent-tile-icon {
+.agent-pick-active,
+.agent-pick-active:hover {
   background: var(--fill-grad);
   color: var(--on-fill);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--agent-2) 35%, transparent);
 }
 
 /* Sessions */
@@ -379,7 +368,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  max-height: 100%;
+  max-height: calc(100% - var(--space-6));
+  padding-bottom: var(--space-3);
 }
 
 .session-row {
@@ -478,12 +468,26 @@ body {
 }
 
 .drawer-foot {
-  padding: var(--space-3) var(--space-4);
-  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-3);
+  padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
   border-top: 1px solid var(--border);
+}
+
+.foot-grow {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.drawer-foot .btn-icon {
+  width: 40px;
+  min-width: 40px;
+}
+
+.foot-end {
+  margin-left: auto;
 }
 
 /* ---------- Buttons ---------- */
@@ -969,15 +973,6 @@ button.chip:hover {
   gap: var(--space-3);
 }
 
-.state-eyebrow {
-  margin: 0;
-  font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--agent-ink);
-}
-
 .state-title {
   margin: 0;
   font-family: var(--font-display);
@@ -989,7 +984,6 @@ button.chip:hover {
 .state-title-hero {
   font-size: var(--text-xl);
   line-height: 1.15;
-  margin-top: calc(-1 * var(--space-2));
 }
 
 .agent-text {
@@ -1007,26 +1001,25 @@ button.chip:hover {
 }
 
 .suggest-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--space-2);
-  width: 100%;
-  max-width: 440px;
+  max-width: 400px;
   margin-top: var(--space-2);
 }
 
 .suggest-card {
   --tone: var(--tone-other);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  text-align: left;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-4) var(--space-1) var(--space-1);
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--tone) 32%, transparent);
   background:
-    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 70%),
+    linear-gradient(90deg, color-mix(in srgb, var(--tone) 14%, transparent), transparent 80%),
     var(--glass);
   color: var(--text);
   cursor: pointer;
@@ -1034,27 +1027,21 @@ button.chip:hover {
 }
 
 .suggest-card:hover {
-  border-color: color-mix(in srgb, var(--tone) 60%, transparent);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--tone) 18%, transparent);
+  border-color: color-mix(in srgb, var(--tone) 65%, transparent);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--tone) 20%, transparent);
 }
 
 .suggest-card:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .suggest-card .tool-icon {
-  margin-bottom: var(--space-1);
+  border-radius: 50%;
 }
 
 .suggest-title {
   font-weight: 600;
   font-size: var(--text-sm);
-}
-
-.suggest-sub {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  line-height: 1.35;
 }
 
 /* Orbit illustration */
@@ -1531,16 +1518,7 @@ button.chip:hover {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  overflow-x: auto;
-  scrollbar-width: none;
-  /* fade the right edge so it reads as scrollable */
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-  padding-right: var(--space-5);
-}
-
-.composer-meta-row::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
 }
 
 .meta-pill {
@@ -1564,6 +1542,12 @@ button.chip:hover {
 .meta-pill:hover {
   background: var(--surface-hover);
   color: var(--text);
+}
+
+.pill-icon {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
 }
 
 .meta-pill-static {

@@ -18,7 +18,6 @@ import {
   GlobeIcon,
   OrbitIcon,
   PencilIcon,
-  PlusIcon,
   RefreshIcon,
   SearchIcon,
   ShieldIcon,
@@ -339,19 +338,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ) : messages.length === 0 ? (
         <div className="state-center state-hero">
           <OrbitScene />
-          <p className="state-eyebrow">
-            {activeTarget === 'phone' ? 'Termux on this phone' : 'Remote PC'}
-          </p>
           <h2 className="state-title state-title-hero">
-            Ready to launch{' '}
             <span className="agent-text">
               {activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}
             </span>
           </h2>
-          <p className="state-body">
-            Pick a starter or write your own prompt below. Type{' '}
-            <code className="md-inline-code">/</code> for commands.
-          </p>
           <div className="suggest-grid">
             {SUGGESTIONS.map((sg) => {
               const Icon = TOOL_ICON[sg.tone];
@@ -363,18 +354,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   onClick={() => (onSuggest ? onSuggest(sg.prompt) : onNewSession())}
                 >
                   <span className="tool-icon" aria-hidden="true">
-                    <Icon size={16} />
+                    <Icon size={14} />
                   </span>
                   <span className="suggest-title">{sg.title}</span>
-                  <span className="suggest-sub">{sg.sub}</span>
                 </button>
               );
             })}
           </div>
-          <button type="button" className="btn-ghost btn-sm" onClick={onNewSession}>
-            <PlusIcon size={14} />
-            <span>Create new session</span>
-          </button>
         </div>
       ) : (
         <div className="message-list">
@@ -518,28 +504,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
   );
 };
 
-const SUGGESTIONS: Array<{ title: string; sub: string; prompt: string; tone: ToolTone }> = [
+const SUGGESTIONS: Array<{ title: string; prompt: string; tone: ToolTone }> = [
   {
     title: 'Map this repo',
-    sub: 'Modules, entry points, data flow',
     prompt: 'Give me a quick map of this repository: main modules, entry points and how data flows between them.',
     tone: 'read',
   },
   {
     title: 'Run the tests',
-    sub: 'Find the suite, fix failures',
     prompt: 'Find and run the test suite, then summarise any failures and propose fixes.',
     tone: 'exec',
   },
   {
-    title: 'Review my changes',
-    sub: 'Bugs in the current diff',
+    title: 'Review my diff',
     prompt: 'Review the uncommitted git diff for bugs and risky changes.',
     tone: 'search',
   },
   {
     title: 'Plan a feature',
-    sub: 'Step by step, before editing',
     prompt: 'Help me plan a new feature step by step before touching any code. Ask me what it should do first.',
     tone: 'edit',
   },
