@@ -91,6 +91,12 @@ function loadActiveTarget(): TargetKind {
   return 'phone';
 }
 
+export type ThemeMode = 'dark' | 'light' | 'chezmoi';
+
+export function nextTheme(m: ThemeMode): ThemeMode {
+  return m === 'dark' ? 'light' : m === 'light' ? 'chezmoi' : 'dark';
+}
+
 export const App: React.FC = () => {
   const demo = useMemo(() => getDemoSnapshotFromHash(), []);
 
@@ -98,11 +104,12 @@ export const App: React.FC = () => {
   const [syncConfig, setSyncConfig] = useState<SyncConfig>(loadSyncConfig);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncLog, setSyncLog] = useState('');
-  const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
-    if (window.location.hash.includes('theme=light')) return 'light';
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const fromHash = window.location.hash.match(/theme=(light|chezmoi|dark)/)?.[1];
+    if (fromHash) return fromHash as ThemeMode;
     try {
       const saved = localStorage.getItem(STORAGE_THEME);
-      if (saved === 'light' || saved === 'dark') return saved;
+      if (saved === 'light' || saved === 'dark' || saved === 'chezmoi') return saved;
     } catch {}
     return 'dark';
   });
@@ -741,7 +748,7 @@ export const App: React.FC = () => {
         showToast('Stopped active turn');
         return;
       case '/theme':
-        setThemeMode((m) => (m === 'dark' ? 'light' : 'dark'));
+        setThemeMode((m) => nextTheme(m));
         return;
       case '/tui':
         setTab('tui');
@@ -1057,15 +1064,15 @@ export const App: React.FC = () => {
   const statusChip = (() => {
     const targetName = activeTarget === 'phone' ? 'Phone' : 'PC';
     if (connectionState === 'connected') {
-      return { cls: 'chip-completed', label: `Connected · ${targetName}` };
+      return { cls: 'chip-completed', state: 'Connected', target: targetName };
     }
     if (connectionState === 'starting_termux') {
-      return { cls: 'chip-in_progress', label: 'Starting Termux…' };
+      return { cls: 'chip-in_progress', state: 'Starting', target: 'Termux' };
     }
     if (connectionState === 'connecting') {
-      return { cls: 'chip-in_progress', label: `Connecting · ${targetName}` };
+      return { cls: 'chip-in_progress', state: 'Connecting', target: targetName };
     }
-    return { cls: 'chip-failed', label: `Offline · ${targetName}` };
+    return { cls: 'chip-failed', state: 'Offline', target: targetName };
   })();
 
   return (
@@ -1125,7 +1132,11 @@ export const App: React.FC = () => {
                 title="Open settings"
               >
                 {activeTarget === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
-                <span>{statusChip.label}</span>
+                <span className="chip-state">{statusChip.state} · </span>
+                <span>{statusChip.target}</span>
+                <span className="chip-state-glyph" aria-hidden="true">
+                  {statusChip.cls === 'chip-completed' ? '✓' : statusChip.cls === 'chip-failed' ? '!' : '…'}
+                </span>
               </button>
               <button
                 type="button"

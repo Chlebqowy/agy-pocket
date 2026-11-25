@@ -195,6 +195,22 @@ export const OrbitIcon: React.FC<IconProps> = ({ size = 14, className }) => (
   </svg>
 );
 
+export const CodexIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <polygon points="12 2.5 20.5 7.25 20.5 16.75 12 21.5 3.5 16.75 3.5 7.25" />
+    <polyline points="9.5 9.5 7 12 9.5 14.5" />
+    <polyline points="14.5 9.5 17 12 14.5 14.5" />
+  </svg>
+);
+
+export const CpuIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+    <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="currentColor" stroke="none" />
+    <path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9h3.5M2.5 15h3.5M18 9h3.5M18 15h3.5" />
+  </svg>
+);
+
 export const BoltIcon: React.FC<IconProps> = ({ size = 14, className }) => (
   <svg {...base(size, className)}>
     <path d="M13 3 5 13.5h6L10 21l8-10.5h-6z" />
@@ -247,5 +263,14 @@ export const OrbitMark: React.FC<{ size?: number; className?: string }> = ({ siz
     <circle cx="16" cy="16" r="7.5" fill="url(#om-planet)" />
     <ellipse cx="16" cy="16" rx="14" ry="5" fill="none" stroke="url(#om-ring)" strokeWidth="2" transform="rotate(-24 16 16)" />
     <circle cx="27.2" cy="9.8" r="1.8" fill="var(--text)" />
+  </svg>
+);
+
+export const PaletteIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.9 1.4-1.9-.5-1.2.3-2.6 1.6-2.6h1.8a3.7 3.7 0 0 0 3.7-3.7C20.5 7.3 16.7 3.5 12 3.5z" />
+    <circle cx="7.8" cy="11" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="10.5" cy="7.4" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="7.6" r="1.1" fill="currentColor" stroke="none" />
   </svg>
 );

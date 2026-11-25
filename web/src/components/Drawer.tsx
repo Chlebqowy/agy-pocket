@@ -7,6 +7,7 @@ import {
   MoonIcon,
   OrbitIcon,
   OrbitMark,
+  PaletteIcon,
   PhoneIcon,
   PlusIcon,
   RefreshIcon,
@@ -26,8 +27,8 @@ interface DrawerProps {
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
-  themeMode: 'dark' | 'light';
-  onToggleTheme: (mode: 'dark' | 'light') => void;
+  themeMode: 'dark' | 'light' | 'chezmoi';
+  onToggleTheme: (mode: 'dark' | 'light' | 'chezmoi') => void;
   onSelectTarget: (t: TargetKind) => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
@@ -43,6 +44,8 @@ function middleTruncate(path: string, max = 38): string {
   const keepStart = max - keepEnd - 1;
   return `${path.slice(0, keepStart)}…${path.slice(-keepEnd)}`;
 }
+
+const THEME_NAME = { dark: 'Orbit', light: 'Light', chezmoi: 'Chezmoi' } as const;
 
 /** Stable hue per session so each one gets its own colour badge. */
 function sessionHue(id: string): number {
@@ -265,11 +268,19 @@ export const Drawer: React.FC<DrawerProps> = ({
           <button
             type="button"
             className="btn-ghost btn-icon"
-            onClick={() => onToggleTheme(themeMode === 'dark' ? 'light' : 'dark')}
-            aria-label={themeMode === 'dark' ? 'Light theme' : 'Dark theme'}
-            title={themeMode === 'dark' ? 'Light theme' : 'Dark theme'}
+            onClick={() =>
+              onToggleTheme(themeMode === 'dark' ? 'light' : themeMode === 'light' ? 'chezmoi' : 'dark')
+            }
+            aria-label={`Theme: ${THEME_NAME[themeMode]}`}
+            title={`Theme: ${THEME_NAME[themeMode]}`}
           >
-            {themeMode === 'dark' ? <SunIcon size={17} /> : <MoonIcon size={17} />}
+            {themeMode === 'dark' ? (
+              <MoonIcon size={17} />
+            ) : themeMode === 'light' ? (
+              <SunIcon size={17} />
+            ) : (
+              <PaletteIcon size={17} />
+            )}
           </button>
           {(activeTarget === 'phone' || connectionState === 'connected') && (
             <button

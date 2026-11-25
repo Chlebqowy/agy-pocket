@@ -42,7 +42,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/new', description: 'Start a new session' },
   { name: '/clear', description: 'Clear chat stream' },
   { name: '/halt', description: 'Stop active agent turn' },
-  { name: '/theme', description: 'Toggle dark / light theme' },
+  { name: '/theme', description: 'Switch theme (Orbit, Light, Chezmoi)' },
   { name: '/backend', description: 'Switch agent (agy or claude)', hint: '/backend claude' },
   { name: '/claude', description: 'Switch to Claude Code (optional prompt)', hint: '/claude ' },
   { name: '/model', description: 'Switch model', hint: '/model opus' },

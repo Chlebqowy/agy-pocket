@@ -11,8 +11,12 @@
   /* Backdrop + surfaces (translucent glass over the nebula) */
   --bg: #0b0d1c;
   --bg-deep: #070814;
-  --glass: rgba(18, 21, 44, 0.72);
-  --glass-strong: rgba(20, 23, 48, 0.9);
+  /* Glass takes on the hue of the backdrop mesh (see --bg-1 below) */
+  --glass: color-mix(in srgb, var(--bg-1) 70%, transparent);
+  --glass-strong: color-mix(in srgb, var(--bg-1) 90%, rgba(8, 8, 20, 0.9));
+  --glow-1: 44%;
+  --glow-2: 34%;
+  --glow-3: 24%;
   --surface: rgba(150, 165, 255, 0.055);
   --surface-raised: rgba(150, 165, 255, 0.1);
   --surface-hover: rgba(150, 165, 255, 0.16);
@@ -63,7 +67,8 @@
   --control-h: 44px;
   --control-h-compact: 36px;
 
-  --font-sans: Roboto, "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* system-ui first: some Android OEMs (e.g. OnePlus) have no Roboto and fall back oddly */
+  --font-sans: system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --font-display: "Space Grotesk", var(--font-sans);
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
 
@@ -105,14 +110,46 @@
   --fill-3: #943d96;
 }
 
+:root[data-agent='codex'],
+.tile-codex,
+.agent-codex,
+.tag-codex {
+  --agent-1: #5eead4;
+  --agent-2: #10b981;
+  --agent-3: #0ea5e9;
+  --agent-ink: #6ee7b7;
+  --fill-1: #0f766e;
+  --fill-2: #0d8a61;
+  --fill-3: #0369a1;
+}
+
+:root[data-agent='local'],
+.tile-local,
+.agent-local,
+.tag-local {
+  --agent-1: #c084fc;
+  --agent-2: #d946ef;
+  --agent-3: #f43f5e;
+  --agent-ink: #e879f9;
+  --fill-1: #7e22ce;
+  --fill-2: #a21caf;
+  --fill-3: #be123c;
+}
+
 /* Derived values must be re-declared wherever the ramp changes */
 :root,
 .tile-agy,
 .tile-claude,
+.tile-codex,
+.tile-local,
 .agent-agy,
 .agent-claude,
+.agent-codex,
+.agent-local,
 .tag-agy,
-.tag-claude {
+.tag-claude,
+.tag-codex,
+.tag-local {
   --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
   --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2) 55%, var(--fill-3));
   --agent-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
@@ -134,6 +171,9 @@
   --border: rgba(40, 50, 110, 0.13);
   --border-strong: rgba(40, 50, 110, 0.26);
   --scrim: rgba(30, 34, 70, 0.4);
+  --glow-1: 30%;
+  --glow-2: 22%;
+  --glow-3: 16%;
 
   --text: #161a33;
   --text-secondary: #3c4366;
@@ -170,4 +210,155 @@
 [data-theme='light'] .agent-claude,
 [data-theme='light'] .tag-claude {
   --agent-ink: #a8402c;
+}
+
+:root[data-theme='light'][data-agent='codex'],
+[data-theme='light'] .tile-codex,
+[data-theme='light'] .agent-codex,
+[data-theme='light'] .tag-codex {
+  --agent-ink: #0c6e52;
+}
+
+:root[data-theme='light'][data-agent='local'],
+[data-theme='light'] .tile-local,
+[data-theme='light'] .agent-local,
+[data-theme='light'] .tag-local {
+  --agent-ink: #86198f;
+}
+
+/* ---- Backdrop mesh: three deep hues per agent (never black -> colour) ---- */
+
+:root {
+  --bg-1: #0c1a3e; /* navy */
+  --bg-2: #07303f; /* deep teal */
+  --bg-3: #221358; /* deep violet */
+}
+:root[data-agent='claude'] {
+  --bg-1: #2c0f33; /* plum */
+  --bg-2: #3d1024; /* wine */
+  --bg-3: #1d1346; /* indigo */
+}
+:root[data-agent='codex'] {
+  --bg-1: #062c2a;
+  --bg-2: #08263f;
+  --bg-3: #10204a;
+}
+:root[data-agent='local'] {
+  --bg-1: #261044;
+  --bg-2: #3e0f35;
+  --bg-3: #1b1036;
+}
+
+:root[data-theme='light'] {
+  --bg-1: #ddf1fb;
+  --bg-2: #e6e7ff;
+  --bg-3: #f1e3fb;
+}
+:root[data-theme='light'][data-agent='claude'] {
+  --bg-1: #ffeedd;
+  --bg-2: #ffe3ea;
+  --bg-3: #f1e4fb;
+}
+:root[data-theme='light'][data-agent='codex'] {
+  --bg-1: #dcf6ec;
+  --bg-2: #def0fb;
+  --bg-3: #e8e9ff;
+}
+:root[data-theme='light'][data-agent='local'] {
+  --bg-1: #f1e3ff;
+  --bg-2: #ffe3f2;
+  --bg-3: #ffe6e8;
+}
+
+/* ---- Chezmoi: the user's machine palette, as its own theme ------------- */
+/* Uses --c-* from ~/.config/agy-pocket/theme.css when present (desktop dev),
+   otherwise the compiled-in "blue" palette (Android). */
+
+:root[data-theme='chezmoi'] {
+  --bg: var(--c-bg, #1f2023);
+  --bg-deep: var(--c-bg, #1f2023);
+  --bg-1: var(--c-bg, #1f2023);
+  --bg-2: color-mix(in srgb, var(--c-bg, #1f2023) 90%, var(--c-primbg, #24236a));
+  --bg-3: color-mix(in srgb, var(--c-bg, #1f2023) 80%, var(--c-primbg, #24236a));
+  --glass: rgba(38, 40, 45, 0.86);
+  --glass-strong: #26282d;
+  --surface: rgba(153, 158, 171, 0.07);
+  --surface-raised: rgba(153, 158, 171, 0.13);
+  --surface-hover: rgba(153, 158, 171, 0.2);
+  --code-bg: color-mix(in srgb, var(--c-bg, #1f2023) 80%, black);
+  --border: color-mix(in srgb, var(--c-gray, #515561) 70%, transparent);
+  --border-strong: var(--c-gray, #515561);
+  --glow-1: 14%;
+  --glow-2: 10%;
+  --glow-3: 8%;
+
+  --text: var(--c-fg, #e2e9ff);
+  --text-secondary: color-mix(in srgb, var(--c-fg, #e2e9ff) 80%, var(--c-light-gray, #999eab));
+  --text-muted: var(--c-light-gray, #999eab);
+
+  --info: var(--c-secondary, #36bdd8);
+  --success: var(--c-light-green, #4cb86a);
+  --warning: var(--c-light-yellow, #be9a2a);
+  --danger: var(--c-light-red, #ed7665);
+
+  --tone-read: var(--c-light-cyan, #06b1ce);
+  --tone-edit: var(--c-light-yellow, #be9a2a);
+  --tone-exec: var(--c-light-green, #4cb86a);
+  --tone-search: var(--c-light-purple, #d179ca);
+  --tone-web: var(--c-light-blue, #7a97fb);
+  --tone-other: var(--c-light-gray, #999eab);
+
+  --user-grad: linear-gradient(135deg, var(--c-primary1, #2b28ed), var(--c-dark-blue, #3e55c8));
+}
+
+:root[data-theme='chezmoi'],
+[data-theme='chezmoi'] .tile-agy,
+[data-theme='chezmoi'] .agent-agy,
+[data-theme='chezmoi'] .tag-agy {
+  --agent-1: var(--c-secondary, #36bdd8);
+  --agent-2: var(--c-primary2, #2887ed);
+  --agent-3: var(--c-light-blue, #7a97fb);
+  --agent-ink: var(--c-secondary, #36bdd8);
+  --fill-1: var(--c-dark-cyan, #176f7c);
+  --fill-2: var(--c-dark-blue, #3e55c8);
+  --fill-3: var(--c-primary1, #2b28ed);
+}
+
+:root[data-theme='chezmoi'][data-agent='claude'],
+[data-theme='chezmoi'] .tile-claude,
+[data-theme='chezmoi'] .agent-claude,
+[data-theme='chezmoi'] .tag-claude {
+  --agent-1: var(--c-light-yellow, #be9a2a);
+  --agent-2: var(--c-light-red, #ed7665);
+  --agent-3: var(--c-light-purple, #d179ca);
+  --agent-ink: var(--c-light-red, #ed7665);
+  --fill-1: var(--c-dark-yellow, #796006);
+  --fill-2: var(--c-dark-red, #b32517);
+  --fill-3: var(--c-dark-purple, #982f93);
+}
+
+:root[data-theme='chezmoi'][data-agent='codex'],
+[data-theme='chezmoi'] .tile-codex,
+[data-theme='chezmoi'] .agent-codex,
+[data-theme='chezmoi'] .tag-codex {
+  --agent-1: var(--c-light-green, #4cb86a);
+  --agent-2: var(--c-light-cyan, #06b1ce);
+  --agent-3: var(--c-secondary, #36bdd8);
+  --agent-ink: var(--c-light-green, #4cb86a);
+  --fill-1: var(--c-dark-green, #137738);
+  --fill-2: var(--c-dark-cyan, #176f7c);
+  --fill-3: var(--c-dark-blue, #3e55c8);
+}
+
+:root[data-theme='chezmoi'][data-agent='local'],
+[data-theme='chezmoi'] .tile-local,
+[data-theme='chezmoi'] .agent-local,
+[data-theme='chezmoi'] .tag-local {
+  --agent-1: var(--c-light-purple, #d179ca);
+  --agent-2: var(--c-light-red, #ed7665);
+  --agent-3: var(--c-light-blue, #7a97fb);
+  --agent-ink: var(--c-light-purple, #d179ca);
+  --fill-1: var(--c-dark-purple, #982f93);
+  --fill-2: var(--c-dark-red, #b32517);
+  --fill-3: var(--c-primary1, #2b28ed);
 }
