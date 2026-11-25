@@ -106,7 +106,13 @@ export class BridgeClient {
     });
   }
 
-  connectTui(cwd?: string, backend: 'agy' | 'claude' = 'agy', cols = 64, rows = 26) {
+  connectTui(
+    cwd?: string,
+    backend: 'agy' | 'claude' = 'agy',
+    cols = 64,
+    rows = 26,
+    editorFile?: { cmd: 'editor'; file: string }
+  ) {
     this.disconnectTui();
     const base = this.target.url.replace(/\/+$/, '');
     const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
@@ -116,6 +122,10 @@ export class BridgeClient {
       backend,
     });
     if (cwd) params.set('cwd', cwd);
+    if (editorFile) {
+      params.set('cmd', editorFile.cmd);
+      params.set('file', editorFile.file);
+    }
     if (this.target.token) params.set('token', this.target.token);
 
     const ws = new WebSocket(`${wsBase}/ws/tui?${params.toString()}`);

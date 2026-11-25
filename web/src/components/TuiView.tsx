@@ -6,6 +6,8 @@ interface TuiViewProps {
   lines: string[];
   connected: boolean;
   backend: AgentBackend;
+  editingFile?: string | null;
+  onCloseEditor?: () => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSendInput: (data: string) => void;
   onReconnect: () => void;
@@ -24,6 +26,18 @@ const TOUCH_KEYS: Array<{ label: string; seq: string; title: string; group: KeyG
   { label: '/usage', seq: '/usage\r', title: 'Show usage limits', group: 'cmd' },
 ];
 
+const EDITOR_KEYS: Array<{ label: string; seq: string; title: string; group: KeyGroup }> = [
+  { label: 'Ctrl+S', seq: '\x13', title: 'Save (micro)', group: 'cmd' },
+  { label: 'Ctrl+Q', seq: '\x11', title: 'Quit (micro)', group: 'ctrl' },
+  { label: 'Ctrl+O', seq: '\x0f', title: 'Save (nano)', group: 'cmd' },
+  { label: 'Ctrl+X', seq: '\x18', title: 'Exit (nano)', group: 'ctrl' },
+  { label: 'Esc', seq: '\x1b', title: 'Escape (vim/micro)', group: 'nav' },
+  { label: '↑', seq: '\x1b[A', title: 'Up', group: 'nav' },
+  { label: '↓', seq: '\x1b[B', title: 'Down', group: 'nav' },
+  { label: '←', seq: '\x1b[D', title: 'Left', group: 'nav' },
+  { label: '→', seq: '\x1b[C', title: 'Right', group: 'nav' },
+];
+
 function stripAnsi(raw: string): string {
   // Strip CSI/OSC ANSI escape sequences cleanly for readable monospace rendering
   return raw
@@ -37,12 +51,15 @@ export const TuiView: React.FC<TuiViewProps> = ({
   lines,
   connected,
   backend,
+  editingFile,
+  onCloseEditor,
   onSelectBackend,
   onSendInput,
   onReconnect,
 }) => {
   const [cmd, setCmd] = useState('');
   const outRef = useRef<HTMLPreElement>(null);
+  const activeKeys = editingFile ? EDITOR_KEYS : TOUCH_KEYS;
 
   useEffect(() => {
     if (outRef.current) {
@@ -63,15 +80,26 @@ export const TuiView: React.FC<TuiViewProps> = ({
   return (
     <main className="tui-main" aria-label="Raw CLI TUI">
       <div className="tui-toolbar" role="toolbar" aria-label="Terminal shortcut keys">
-        <button
-          type="button"
-          className="tui-key key-agent"
-          title="Switch between agy and claude TUI"
-          onClick={() => onSelectBackend(backend === 'claude' ? 'agy' : 'claude')}
-        >
-          CLI: {backend}
-        </button>
-        {TOUCH_KEYS.map((k) => (
+        {editingFile ? (
+          <button
+            type="button"
+            className="tui-key key-agent"
+            title="Exit micro and return to agent CLI"
+            onClick={() => onCloseEditor?.()}
+          >
+            ← Back to {backend}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tui-key key-agent"
+            title="Switch between agy and claude TUI"
+            onClick={() => onSelectBackend(backend === 'claude' ? 'agy' : 'claude')}
+          >
+            CLI: {backend}
+          </button>
+        )}
+        {activeKeys.map((k) => (
           <button
             key={k.label}
             type="button"
@@ -96,7 +124,7 @@ export const TuiView: React.FC<TuiViewProps> = ({
             <i />
           </span>
           <span className="tui-window-title">
-            {backend === 'claude' ? 'claude' : 'agy'} · pty
+            {editingFile ? `editor · ${editingFile.split(/[\\/]/).pop()}` : `${backend === 'claude' ? 'claude' : 'agy'} · pty`}
           </span>
           <span className={`tui-live ${connected ? 'is-live' : ''}`}>{connected ? 'Live' : 'Offline'}</span>
         </div>

@@ -176,6 +176,7 @@ export const App: React.FC = () => {
   );
   const [isStreaming, setIsStreaming] = useState<boolean>(demo?.isStreaming ?? false);
   const [tuiLines, setTuiLines] = useState<string[]>(demo?.tuiLines ?? []);
+  const [editingFile, setEditingFile] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
 
   const clientRef = useRef<BridgeClient | null>(null);
@@ -544,19 +545,22 @@ export const App: React.FC = () => {
     };
   }, [activeTarget, targets, demo, handleBridgeEvent]);
 
-  // Attach/detach TUI PTY when tab or agent backend switches
+  // Attach/detach TUI PTY when tab, agent backend, or micro file switches
   useEffect(() => {
     if (demo) return;
     if (tab === 'tui' && connectionState === 'connected') {
       setTuiLines([]);
       clientRef.current?.connectTui(
         activeSession?.cwd || targets[activeTarget].defaultWorkspace,
-        activeBackend
+        activeBackend,
+        64,
+        26,
+        editingFile ? { cmd: 'editor', file: editingFile } : undefined
       );
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, activeTarget, activeBackend, targets, demo]);
+  }, [tab, connectionState, activeSession?.cwd, activeTarget, activeBackend, editingFile, targets, demo]);
 
   const handleSelectBackend = (next: AgentBackend) => {
     setActiveBackend(next);
@@ -949,6 +953,34 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleOpenFile = useCallback(
+    (filePath: string, mode: 'default' | 'editor') => {
+      const cwd = activeSession?.cwd || targets[activeTarget].defaultWorkspace;
+      if (mode === 'editor') {
+        setEditingFile(filePath);
+        setTab('tui');
+        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in Termux editor…`);
+        return;
+      }
+      const target = targets[activeTarget];
+      const base = target.url.replace(/\/+$/, '');
+      const params = new URLSearchParams({ path: filePath, cwd });
+      if (target.token) params.set('token', target.token);
+      const downloadUrl = `${base}/api/file?${params.toString()}`;
+      const cleanName = filePath.split('#')[0].split(/[\\/]/).pop() || 'file.txt';
+
+      if (window.AndroidBridge?.openRemoteFile) {
+        window.AndroidBridge.openRemoteFile(downloadUrl, cleanName, '', target.token || '');
+        showToast(`Opening ${cleanName}…`);
+      } else {
+        clientRef.current?.send('file:open', { path: filePath, cwd }).catch(() => {
+          window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+        });
+      }
+    },
+    [activeSession?.cwd, activeTarget, targets, showToast]
+  );
+
   const handleStop = () => {
     if (activeSessionId) {
       clientRef.current?.send('session:cancel', { sessionId: activeSessionId }).catch(() => {});
@@ -1178,6 +1210,7 @@ export const App: React.FC = () => {
               onNewSession={handleNewSession}
               onSuggest={(text) => setPrefill({ text, nonce: Date.now() })}
               onRespondPermission={handleRespondPermission}
+              onOpenFile={handleOpenFile}
             />
             <Composer
               disabled={connectionState !== 'connected'}
@@ -1227,13 +1260,18 @@ export const App: React.FC = () => {
             lines={tuiLines}
             connected={connectionState === 'connected'}
             backend={activeBackend}
+            editingFile={editingFile}
+            onCloseEditor={() => setEditingFile(null)}
             onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
             onReconnect={() => {
               setTuiLines([]);
               clientRef.current?.connectTui(
                 activeSession?.cwd || targets[activeTarget].defaultWorkspace,
-                activeBackend
+                activeBackend,
+                64,
+                26,
+                editingFile ? { cmd: 'editor', file: editingFile } : undefined
               );
             }}
           />

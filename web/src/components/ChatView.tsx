@@ -52,6 +52,133 @@ interface ChatViewProps {
   onNewSession: () => void;
   onSuggest?: (text: string) => void;
   onRespondPermission: (rpcId: number | string, optionId: string, cancelled?: boolean) => void;
+  onOpenFile?: (path: string, mode: 'default' | 'editor') => void;
+}
+
+interface ExtractedFile {
+  path: string;
+  name: string;
+  action: string;
+  added: number;
+  removed: number;
+}
+
+function countLines(s: unknown): number {
+  if (typeof s !== 'string' || !s) return 0;
+  return s.split(/\r?\n/).length;
+}
+
+function computeDiffCounts(oldStr: string, newStr: string): { added: number; removed: number } {
+  const oldLines = oldStr ? oldStr.split(/\r?\n/) : [];
+  const newLines = newStr ? newStr.split(/\r?\n/) : [];
+  // Trim common prefix & suffix for a concise, accurate changed-line count
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
+    start++;
+  }
+  let endOld = oldLines.length - 1;
+  let endNew = newLines.length - 1;
+  while (endOld >= start && endNew >= start && oldLines[endOld] === newLines[endNew]) {
+    endOld--;
+    endNew--;
+  }
+  return {
+    removed: Math.max(0, endOld - start + 1),
+    added: Math.max(0, endNew - start + 1),
+  };
+}
+
+function extractMessageFiles(msg: ChatMessage): ExtractedFile[] {
+  const seen = new Map<string, ExtractedFile>();
+  const add = (rawPath: string, action: string, added = 0, removed = 0) => {
+    const clean = rawPath.replace(/^file:\/+/i, (m) => (m.length === 8 ? '/' : '')).split('#')[0].trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    const parts = clean.split(/[\\/]/);
+    const name = parts[parts.length - 1] || clean;
+    const prev = seen.get(key);
+    if (!prev) {
+      seen.set(key, { path: clean, name, action, added, removed });
+    } else {
+      const nextAction =
+        action === 'Written' || action === 'Edited'
+          ? action
+          : prev.action;
+      seen.set(key, {
+        ...prev,
+        action: nextAction,
+        added: prev.added + added,
+        removed: prev.removed + removed,
+      });
+    }
+  };
+
+  if (Array.isArray(msg.toolCalls)) {
+    for (const tc of msg.toolCalls) {
+      const t = (tc.title || '').toLowerCase();
+      const action =
+        t.includes('write') || t.includes('create')
+          ? 'Written'
+          : t.includes('edit') || t.includes('replace')
+            ? 'Edited'
+            : t.includes('read') || t.includes('view')
+              ? 'Read'
+              : 'File';
+      let filePath = '';
+      let added = 0;
+      let removed = 0;
+
+      if (tc.input) {
+        try {
+          const obj = JSON.parse(tc.input);
+          const candidate =
+            obj.file_path || obj.path || obj.Path || obj.TargetFile || obj.AbsolutePath || obj.notebook_path;
+          if (typeof candidate === 'string') filePath = candidate;
+
+          if (Array.isArray(obj.edits)) {
+            for (const ed of obj.edits) {
+              const d = computeDiffCounts(String(ed.old_string ?? ed.Target ?? ''), String(ed.new_string ?? ed.Replacement ?? ''));
+              added += d.added;
+              removed += d.removed;
+            }
+          } else if (obj.old_string !== undefined || obj.new_string !== undefined) {
+            const d = computeDiffCounts(String(obj.old_string ?? ''), String(obj.new_string ?? ''));
+            added += d.added;
+            removed += d.removed;
+          } else if (obj.Target !== undefined || obj.Replacement !== undefined) {
+            const d = computeDiffCounts(String(obj.Target ?? ''), String(obj.Replacement ?? ''));
+            added += d.added;
+            removed += d.removed;
+          } else if (action === 'Written' && (obj.content !== undefined || obj.Content !== undefined)) {
+            added += countLines(obj.content ?? obj.Content);
+          }
+        } catch {
+          const m = tc.input.match(/(?:file_path|path|Path)\s*[:=]\s*["']?([^\s"',\n)]+)/);
+          if (m?.[1]) filePath = m[1];
+        }
+      }
+
+      if (added === 0 && removed === 0 && tc.output) {
+        const diffMatch = tc.output.match(/\(\+(\d+)\s*\/\s*-(\d+)\s*lines?\)/i);
+        if (diffMatch) {
+          added = Number(diffMatch[1]) || 0;
+          removed = Number(diffMatch[2]) || 0;
+        }
+      }
+
+      if (filePath) add(filePath, action, added, removed);
+    }
+  }
+
+  if (msg.text) {
+    const linkRe = /\[[^\]]+\]\((file:\/\/[^\s)]+)\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(msg.text)) !== null) {
+      add(m[1], 'File');
+    }
+  }
+
+  return Array.from(seen.values());
 }
 
 const StepChecklist: React.FC<{ steps: StepItem[] }> = ({ steps }) => {
@@ -215,6 +342,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onNewSession,
   onSuggest,
   onRespondPermission,
+  onOpenFile,
 }) => {
   const endRef = useRef<HTMLDivElement>(null);
   const setupLogRef = useRef<HTMLPreElement>(null);
@@ -410,7 +538,47 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   )}
 
-                  {msg.text && <Markdown text={msg.text} />}
+                  {msg.text && <Markdown text={msg.text} onOpenFile={onOpenFile} />}
+                  {onOpenFile && (() => {
+                    const files = extractMessageFiles(msg);
+                    if (files.length === 0) return null;
+                    return (
+                      <div className="file-list" aria-label="Message files">
+                        {files.map((f) => (
+                          <div key={f.path} className="file-row">
+                            <button
+                              type="button"
+                              className="file-open-btn"
+                              onClick={() => onOpenFile(f.path, 'default')}
+                              title={`Open ${f.path} in default app`}
+                            >
+                              <span className={`file-badge file-badge-${f.action.toLowerCase()}`}>{f.action}</span>
+                              <span className="file-meta">
+                                <span className="file-name-row">
+                                  <span className="file-name">{f.name}</span>
+                                  {(f.added > 0 || f.removed > 0) && (
+                                    <span className="file-diff tabular-meta">
+                                      {f.added > 0 && <span className="diff-add">+{f.added}</span>}
+                                      {f.removed > 0 && <span className="diff-del">-{f.removed}</span>}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="file-path">{f.path}</span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="file-micro-btn"
+                              onClick={() => onOpenFile(f.path, 'editor')}
+                              title={`Open ${f.name} in Termux default editor`}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {msg.streaming && !msg.text && (
                     <div className="streaming-hint">
                       <span className="typing-dots" aria-hidden="true">

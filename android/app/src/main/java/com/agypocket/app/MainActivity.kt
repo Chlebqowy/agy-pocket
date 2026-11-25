@@ -10,16 +10,22 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -154,6 +160,65 @@ class MainActivity : AppCompatActivity() {
         fun copyToClipboard(text: String) {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("agy-pocket", text))
+        }
+
+        @JavascriptInterface
+        fun openRemoteFile(downloadUrl: String, fileName: String, mimeType: String, authToken: String): Boolean {
+            Thread {
+                try {
+                    val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 20000
+                        if (authToken.isNotBlank()) {
+                            setRequestProperty("Authorization", "Bearer $authToken")
+                        }
+                    }
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw RuntimeException("HTTP $code")
+                    }
+                    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "file.txt" }
+                    val dir = File(ctx.cacheDir, "shared").apply { mkdirs() }
+                    val outFile = File(dir, safeName)
+                    conn.inputStream.use { input ->
+                        outFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    conn.disconnect()
+
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    val ext = safeName.substringAfterLast('.', "").lowercase()
+                    val guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    val resolvedMime = when {
+                        mimeType.isNotBlank() && mimeType != "application/octet-stream" -> mimeType
+                        !guessed.isNullOrBlank() -> guessed
+                        else -> "text/plain"
+                    }
+
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, resolvedMime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        ctx.startActivity(intent)
+                    } catch (_: Exception) {
+                        val fallback = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "*/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val chooser = Intent.createChooser(fallback, "Open $safeName").apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        ctx.startActivity(chooser)
+                    }
+                } catch (e: Exception) {
+                    (ctx as? AppCompatActivity)?.runOnUiThread {
+                        Toast.makeText(ctx, "Could not open file: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+            return true
         }
 
         @JavascriptInterface

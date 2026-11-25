@@ -116,6 +116,7 @@ declare global {
       startTermuxBridge: () => boolean;
       restartTermuxBridge?: () => boolean;
       openTermux: () => boolean;
+      openRemoteFile?: (downloadUrl: string, fileName: string, mimeType: string, authToken: string) => boolean;
       copyToClipboard: (text: string) => void;
       getPlatformInfo: () => string;
     };

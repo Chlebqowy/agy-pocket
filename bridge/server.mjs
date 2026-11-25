@@ -1572,14 +1572,61 @@ function isAuthorized(req) {
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.jsx': 'text/plain; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.py': 'text/x-python; charset=utf-8',
+  '.rs': 'text/plain; charset=utf-8',
+  '.sh': 'text/x-shellscript; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8',
+  '.toml': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4',
+  '.zip': 'application/zip',
   '.webmanifest': 'application/manifest+json',
 };
+
+function resolveUserFilePath(rawPath, cwd) {
+  let p = String(rawPath || '').trim();
+  if (!p) return '';
+  if (p.startsWith('file://')) {
+    try {
+      p = fileURLToPath(p.split('#')[0]);
+    } catch {
+      p = p.replace(/^file:\/+/i, process.platform === 'win32' ? '' : '/').split('#')[0];
+    }
+  } else {
+    p = p.split('#')[0];
+  }
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) {
+    p = path.join(os.homedir(), p.slice(2));
+  }
+  if (!path.isAbsolute(p)) {
+    p = path.resolve(cwd || config.workspaceRoot, p);
+  }
+  return p;
+}
 
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1623,6 +1670,26 @@ const server = http.createServer((req, res) => {
     if (u.pathname === '/api/sessions') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ sessions: acp.listSessions() }));
+      return;
+    }
+
+    if (u.pathname === '/api/file') {
+      const rawPath = u.searchParams.get('path') || '';
+      const cwdParam = u.searchParams.get('cwd') || config.workspaceRoot;
+      const full = resolveUserFilePath(rawPath, cwdParam);
+      if (!full || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `File not found: ${rawPath}` }));
+        return;
+      }
+      const ext = path.extname(full).toLowerCase();
+      const mime = MIME[ext] || 'text/plain; charset=utf-8';
+      const baseName = path.basename(full).replace(/"/g, '');
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Disposition': `inline; filename="${baseName}"`,
+      });
+      fs.createReadStream(full).pipe(res);
       return;
     }
 
@@ -1941,6 +2008,21 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'setup:accepted' });
           break;
         }
+        case 'file:open': {
+          const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
+          if (!full || !fs.existsSync(full)) {
+            reply({ type: 'bridge:error', message: `File not found: ${msg.path}` });
+            break;
+          }
+          if (process.platform === 'win32') {
+            spawn('cmd.exe', ['/c', 'start', '', full], { detached: true, stdio: 'ignore' }).unref();
+          } else {
+            const opener = checkCliStatus('termux-open', ['--help']).available ? 'termux-open' : 'xdg-open';
+            spawn(opener, [full], { detached: true, stdio: 'ignore' }).unref();
+          }
+          reply({ type: 'file:opened', path: full });
+          break;
+        }
         case 'cmd:exec': {
           const result = await runCapturedCommand({
             kind: msg.kind === 'agy' ? 'agy' : 'shell',
@@ -1986,20 +2068,39 @@ wssTui.on('connection', (ws, req) => {
   const cols = u.searchParams.get('cols') || '80';
   const rows = u.searchParams.get('rows') || '28';
   const backend = u.searchParams.get('backend') === 'claude' ? 'claude' : 'agy';
+  const cmdKind = u.searchParams.get('cmd') || '';
+  const fileParam = u.searchParams.get('file') || '';
   const tuiBin = backend === 'claude' ? config.claudeBin : config.agyBin;
 
   if (process.platform === 'win32') {
     ws.send(JSON.stringify({
       type: 'tui:output',
       data: Buffer.from(
-        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or use the Chat tab on Windows).\r\n`
+        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${cmdKind === 'micro' ? 'micro' : tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or open in the default app).\r\n`
       ).toString('base64'),
     }));
     return;
   }
 
   const helperPath = path.join(__dirname, 'pty-helper.py');
-  const ptyProc = spawn('python3', [helperPath, tuiBin], {
+  let ptyArgs;
+  if ((cmdKind === 'editor' || cmdKind === 'micro') && fileParam) {
+    const resolvedFile = resolveUserFilePath(fileParam, cwd);
+    const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+    const editorLaunch = [
+      '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
+      '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
+      'ED="${VISUAL:-${EDITOR:-}}"',
+      'if [ -z "$ED" ]; then ED="$(git config --global core.editor 2>/dev/null || true)"; fi',
+      'if [ -z "$ED" ]; then for cand in micro nano vim vi; do if command -v "$cand" >/dev/null 2>&1; then ED="$cand"; break; fi; done; fi',
+      'if [ -z "$ED" ]; then echo "Installing micro editor..."; pkg install -y micro || apt-get install -y micro; ED="micro"; fi',
+      'exec $ED "$1"',
+    ].join('; ');
+    ptyArgs = [helperPath, bashBin, '-c', editorLaunch, '--', resolvedFile];
+  } else {
+    ptyArgs = [helperPath, tuiBin];
+  }
+  const ptyProc = spawn('python3', ptyArgs, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,

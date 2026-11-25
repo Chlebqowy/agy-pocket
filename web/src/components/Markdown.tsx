@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon } from './Icons';
 
 interface MarkdownProps {
   text: string;
+  onOpenFile?: (path: string, mode: 'default' | 'editor') => void;
 }
 
 function copyText(value: string) {
@@ -36,9 +37,14 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
   );
 };
 
-function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
+function renderInline(
+  line: string,
+  keyPrefix: string,
+  onOpenFile?: (path: string, mode: 'default' | 'editor') => void
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  const regex =
+    /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\(((?:https?|file):\/\/[^\s)]+)\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -59,17 +65,42 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
     } else if (token.startsWith('*')) {
       nodes.push(<em key={`${keyPrefix}-i-${idx++}`}>{token.slice(1, -1)}</em>);
     } else if (match[2] && match[3]) {
-      nodes.push(
-        <a
-          key={`${keyPrefix}-a-${idx++}`}
-          href={match[3]}
-          target="_blank"
-          rel="noreferrer"
-          className="md-link"
-        >
-          {match[2]}
-        </a>
-      );
+      const href = match[3];
+      if (href.startsWith('file://') && onOpenFile) {
+        const label = match[2];
+        nodes.push(
+          <span key={`${keyPrefix}-f-${idx++}`} className="md-file-chip">
+            <button
+              type="button"
+              className="md-file-open"
+              onClick={() => onOpenFile(href, 'default')}
+              title={`Open ${label} in default app`}
+            >
+              {label}
+            </button>
+            <button
+              type="button"
+              className="md-file-micro"
+              onClick={() => onOpenFile(href, 'editor')}
+              title={`Open ${label} in Termux editor`}
+            >
+              Edit
+            </button>
+          </span>
+        );
+      } else {
+        nodes.push(
+          <a
+            key={`${keyPrefix}-a-${idx++}`}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="md-link"
+          >
+            {match[2]}
+          </a>
+        );
+      }
     }
     last = match.index + token.length;
   }
@@ -79,7 +110,7 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
   return nodes;
 }
 
-export const Markdown: React.FC<MarkdownProps> = ({ text }) => {
+export const Markdown: React.FC<MarkdownProps> = ({ text, onOpenFile }) => {
   const blocks: React.ReactNode[] = [];
   const parts = text.split(/(```[\s\S]*?```)/g);
 
@@ -100,7 +131,7 @@ export const Markdown: React.FC<MarkdownProps> = ({ text }) => {
       blocks.push(
         <ul key={key} className="md-list">
           {listItems.map((item, i) => (
-            <li key={i}>{renderInline(item, `${key}-${i}`)}</li>
+            <li key={i}>{renderInline(item, `${key}-${i}`, onOpenFile)}</li>
           ))}
         </ul>
       );
@@ -122,19 +153,19 @@ export const Markdown: React.FC<MarkdownProps> = ({ text }) => {
       if (trimmed.startsWith('### ')) {
         blocks.push(
           <h4 key={`h4-${pIdx}-${lIdx}`} className="md-h4">
-            {renderInline(trimmed.slice(4), `h4-${pIdx}-${lIdx}`)}
+            {renderInline(trimmed.slice(4), `h4-${pIdx}-${lIdx}`, onOpenFile)}
           </h4>
         );
       } else if (trimmed.startsWith('## ')) {
         blocks.push(
           <h3 key={`h3-${pIdx}-${lIdx}`} className="md-h3">
-            {renderInline(trimmed.slice(3), `h3-${pIdx}-${lIdx}`)}
+            {renderInline(trimmed.slice(3), `h3-${pIdx}-${lIdx}`, onOpenFile)}
           </h3>
         );
       } else {
         blocks.push(
           <p key={`p-${pIdx}-${lIdx}`} className="md-p">
-            {renderInline(line, `p-${pIdx}-${lIdx}`)}
+            {renderInline(line, `p-${pIdx}-${lIdx}`, onOpenFile)}
           </p>
         );
       }
