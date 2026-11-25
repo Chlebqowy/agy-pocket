@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
             .build()
 
         webView = WebView(this).apply {
-            setBackgroundColor(0xFF1F2023.toInt())
+            setBackgroundColor(0xFF0B0D1C.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true

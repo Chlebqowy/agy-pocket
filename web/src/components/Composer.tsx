@@ -1,6 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBackend, SessionUsage, SlashCommand } from '../types';
-import { SendIcon, SlashIcon, StopIcon } from './Icons';
+import { BoltIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
 
 interface ModelOption {
   id: string;
@@ -17,6 +17,7 @@ interface ComposerProps {
   model: string;
   availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
   usage?: SessionUsage | null;
+  prefill?: { text: string; nonce: number } | null;
   onSend: (text: string) => void;
   onRunCommand: (cmd: string) => void;
   onStop: () => void;
@@ -48,6 +49,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/login', description: 'Sign in to the active agent (opens TUI)' },
   { name: '/tui', description: 'Open the raw CLI TUI tab' },
   { name: '/reconnect', description: 'Restart / reconnect bridge' },
+  { name: '/update-bridge', description: 'Re-run termux-setup.sh and restart Termux bridge' },
   // Agent slash commands (forwarded to active backend)
   { name: '/plan', description: 'Step-by-step planning before execution' },
   { name: '/goal', description: 'Thorough long-running goal mode' },
@@ -95,6 +97,7 @@ export const Composer: React.FC<ComposerProps> = ({
   model,
   availableModels,
   usage,
+  prefill,
   onSend,
   onRunCommand,
   onStop,
@@ -106,6 +109,13 @@ export const Composer: React.FC<ComposerProps> = ({
   const [showSlash, setShowSlash] = useState(false);
   const [showModels, setShowModels] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    setShowSlash(false);
+    inputRef.current?.focus();
+  }, [prefill]);
 
   const modelOptions: ModelOption[] = useMemo(() => {
     if (availableModels && availableModels.length > 0) {
@@ -227,7 +237,7 @@ export const Composer: React.FC<ComposerProps> = ({
         <div className="composer-meta-row">
           <button
             type="button"
-            className="meta-pill"
+            className={`meta-pill pill-mode mode-${mode || 'auto'}`}
             onClick={() => {
               const order = ['auto', 'accept-edits', 'plan'];
               const next = order[(order.indexOf(mode) + 1) % order.length];
@@ -235,11 +245,12 @@ export const Composer: React.FC<ComposerProps> = ({
             }}
             title="Cycle agent mode (auto, accept-edits, plan)"
           >
-            Mode: {mode || 'auto'}
+            <span className="pill-dot" aria-hidden="true" />
+            <span>{mode || 'auto'}</span>
           </button>
           <button
             type="button"
-            className="meta-pill"
+            className="meta-pill pill-effort"
             onClick={() => {
               const idx = EFFORT_LEVELS.indexOf(effort as any);
               const next = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.length];
@@ -247,11 +258,19 @@ export const Composer: React.FC<ComposerProps> = ({
             }}
             title="Cycle reasoning effort (low, medium, high, max)"
           >
-            Effort: {effort || 'medium'}
+            <span className="effort-bars" aria-hidden="true">
+              {EFFORT_LEVELS.map((lvl, i) => (
+                <i
+                  key={lvl}
+                  className={i <= Math.max(0, EFFORT_LEVELS.indexOf((effort || 'medium') as any)) ? 'on' : ''}
+                />
+              ))}
+            </span>
+            <span>Effort: {effort || 'medium'}</span>
           </button>
           <button
             type="button"
-            className="meta-pill"
+            className="meta-pill pill-model"
             onClick={() => {
               setShowModels((s) => !s);
               setShowSlash(false);
@@ -259,7 +278,8 @@ export const Composer: React.FC<ComposerProps> = ({
             aria-expanded={showModels}
             title="Choose model"
           >
-            {model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}
+            <BoltIcon size={11} />
+            <span>{model || (backend === 'claude' ? 'sonnet' : 'gemini-4-neon')}</span>
           </button>
           <button
             type="button"
@@ -275,7 +295,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <span>Commands</span>
           </button>
           {usageSummary && (
-            <span className="tabular-meta" title="Session token usage and cost">
+            <span className="tabular-meta usage-meta" title="Session token usage and cost">
               {usageSummary}
             </span>
           )}
@@ -306,7 +326,7 @@ export const Composer: React.FC<ComposerProps> = ({
           {isStreaming ? (
             <button
               type="button"
-              className="btn-danger btn-icon"
+              className="btn-danger btn-icon btn-send"
               onClick={onStop}
               aria-label="Stop generation"
               title="Cancel current turn"
@@ -316,7 +336,7 @@ export const Composer: React.FC<ComposerProps> = ({
           ) : (
             <button
               type="submit"
-              className="btn-primary btn-icon"
+              className="btn-primary btn-icon btn-send"
               disabled={disabled || !text.trim()}
               aria-label="Send prompt"
               title={disabled ? disabledReason || 'Not connected' : 'Send prompt (Enter)'}

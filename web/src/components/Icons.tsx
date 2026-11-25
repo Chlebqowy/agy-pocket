@@ -150,3 +150,102 @@ export const ShieldIcon: React.FC<IconProps> = ({ size = 16, className }) => (
     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
   </svg>
 );
+
+export const FileIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5" />
+    <path d="M9 13h6M9 17h4" />
+  </svg>
+);
+
+export const PencilIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z" />
+    <path d="m14.5 5.5 3 3" />
+  </svg>
+);
+
+export const SearchIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m20 20-4.2-4.2" />
+  </svg>
+);
+
+export const GlobeIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17M12 3.5c2.4 2.6 3.5 5.4 3.5 8.5s-1.1 5.9-3.5 8.5c-2.4-2.6-3.5-5.4-3.5-8.5s1.1-5.9 3.5-8.5z" />
+  </svg>
+);
+
+export const SparkIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M12 3.5c.6 4.3 2.2 5.9 6.5 6.5-4.3.6-5.9 2.2-6.5 6.5-.6-4.3-2.2-5.9-6.5-6.5 4.3-.6 5.9-2.2 6.5-6.5z" />
+    <path d="M18.5 15.5c.3 1.6.9 2.2 2.5 2.5-1.6.3-2.2.9-2.5 2.5-.3-1.6-.9-2.2-2.5-2.5 1.6-.3 2.2-.9 2.5-2.5z" />
+  </svg>
+);
+
+export const OrbitIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="3.2" />
+    <ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-28 12 12)" />
+    <circle cx="19.6" cy="7.4" r="1.2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const BoltIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M13 3 5 13.5h6L10 21l8-10.5h-6z" />
+  </svg>
+);
+
+export const ClockIcon: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </svg>
+);
+
+export const SunIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" />
+  </svg>
+);
+
+export const MoonIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+  </svg>
+);
+
+export const BranchIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="6.5" cy="5.5" r="2" />
+    <circle cx="6.5" cy="18.5" r="2" />
+    <circle cx="17.5" cy="8.5" r="2" />
+    <path d="M6.5 7.5v9M17.5 10.5c0 4-5 3.5-9.5 6.5" />
+  </svg>
+);
+
+/** Brand mark: gradient planet with a tilted ring. Colours follow the active agent via CSS vars. */
+export const OrbitMark: React.FC<{ size?: number; className?: string }> = ({ size = 28, className }) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" className={className} aria-hidden="true">
+    <defs>
+      <linearGradient id="om-planet" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="var(--agent-1)" />
+        <stop offset="1" stopColor="var(--agent-3)" />
+      </linearGradient>
+      <linearGradient id="om-ring" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stopColor="var(--agent-1)" stopOpacity="0.2" />
+        <stop offset="0.5" stopColor="var(--agent-2)" />
+        <stop offset="1" stopColor="var(--agent-3)" stopOpacity="0.9" />
+      </linearGradient>
+    </defs>
+    <circle cx="16" cy="16" r="7.5" fill="url(#om-planet)" />
+    <ellipse cx="16" cy="16" rx="14" ry="5" fill="none" stroke="url(#om-ring)" strokeWidth="2" transform="rotate(-24 16 16)" />
+    <circle cx="27.2" cy="9.8" r="1.8" fill="var(--text)" />
+  </svg>
+);

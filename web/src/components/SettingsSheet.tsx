@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BridgeTarget, SyncConfig, TargetKind } from '../types';
-import { CloseIcon } from './Icons';
+import { BranchIcon, CloseIcon, OrbitIcon } from './Icons';
 
 interface SettingsSheetProps {
   open: boolean;
@@ -73,6 +73,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
       <form className="modal-sheet" onSubmit={handleSave}>
+        <span className="sheet-handle" aria-hidden="true" />
         <div className="modal-head">
           <h2 className="modal-title">Settings</h2>
           <button
@@ -83,6 +84,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           >
             <CloseIcon size={18} />
           </button>
+        </div>
+
+        <div className="settings-section-head tone-read">
+          <span className="tool-icon" aria-hidden="true">
+            <OrbitIcon size={16} />
+          </span>
+          <span>
+            <span className="settings-section-title">Bridge connection</span>
+            <span className="settings-section-sub">Where Orbit sends prompts</span>
+          </span>
         </div>
 
         <div className="segmented" role="tablist" aria-label="Target configuration">
@@ -152,6 +163,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         </div>
 
         <div className="sync-section">
+          <div className="settings-section-head tone-search">
+            <span className="tool-icon" aria-hidden="true">
+              <BranchIcon size={16} />
+            </span>
+            <span>
+              <span className="settings-section-title">Config sync</span>
+              <span className="settings-section-sub">Keep agent setup in a Git repo</span>
+            </span>
+          </div>
           <label className="checkbox-row">
             <input
               type="checkbox"

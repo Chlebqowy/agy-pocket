@@ -1,4 +1,5 @@
 import {
+  AgentBackend,
   ChatMessage,
   ConnectionState,
   PermissionRequest,
@@ -20,6 +21,8 @@ export interface DemoSnapshot {
   pendingPermission: PermissionRequest | null;
   isStreaming: boolean;
   tuiLines: string[];
+  backend?: AgentBackend;
+  open?: 'drawer' | 'settings';
 }
 
 const now = Date.now();
@@ -39,7 +42,8 @@ const sampleSessions: SessionMeta[] = [
     title: 'Add SIMD filter pass to BytebeatSynth DSP loop',
     cwd: '/data/data/com.termux/files/home/projects/BytebeatSynth',
     mode: 'plan',
-    model: 'gemini-4-neon',
+    model: 'opus',
+    backend: 'claude',
     createdAt: now - 1000 * 60 * 190,
     updatedAt: now - 1000 * 60 * 115,
   },
@@ -99,8 +103,15 @@ export function getDemoSnapshotFromHash(): DemoSnapshot | null {
   const hash = window.location.hash || '';
   const match = hash.match(/state=([a-z_]+)/i);
   if (!match) return null;
-  const state = match[1].toLowerCase();
+  const snap = buildSnapshot(match[1].toLowerCase());
+  const agent = hash.match(/agent=(agy|claude)/i)?.[1];
+  if (agent) snap.backend = agent.toLowerCase() as AgentBackend;
+  const open = hash.match(/open=(drawer|settings)/i)?.[1];
+  if (open) snap.open = open.toLowerCase() as 'drawer' | 'settings';
+  return snap;
+}
 
+function buildSnapshot(state: string): DemoSnapshot {
   if (state === 'empty') {
     return {
       connectionState: 'connected',

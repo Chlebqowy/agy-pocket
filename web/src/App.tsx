@@ -8,6 +8,7 @@ import {
   ChatIcon,
   LaptopIcon,
   MenuIcon,
+  OrbitMark,
   PhoneIcon,
   TerminalIcon,
 } from './components/Icons';
@@ -115,6 +116,7 @@ export const App: React.FC = () => {
     demo?.activeTarget ?? loadActiveTarget()
   );
   const [activeBackend, setActiveBackend] = useState<AgentBackend>(() => {
+    if (demo?.backend) return demo.backend;
     try {
       const saved = localStorage.getItem(STORAGE_BACKEND);
       if (saved === 'claude' || saved === 'agy') return saved;
@@ -140,8 +142,13 @@ export const App: React.FC = () => {
     claude: null,
   });
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
+  const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.agent = activeBackend;
+  }, [activeBackend]);
 
   const [sessions, setSessions] = useState<SessionMeta[]>(demo?.sessions ?? []);
   const [activeSessionId, setActiveSessionId] = useState<string>(demo?.activeSessionId ?? '');
@@ -575,6 +582,10 @@ export const App: React.FC = () => {
       case '/reconnect':
         handleStartTermux();
         return;
+      case '/update-bridge':
+      case '/termux-setup':
+        handleRunTermuxSetup();
+        return;
       case '/backend': {
         const b = (rest[0] || '').toLowerCase();
         if (b === 'claude' || b === 'agy') {
@@ -663,6 +674,26 @@ export const App: React.FC = () => {
     } else {
       showToast('Run ~/.agy-pocket/start-bridge.sh --restart in Termux');
     }
+  };
+
+  const handleRunTermuxSetup = () => {
+    if (demo) {
+      showToast('Running termux-setup.sh (demo)');
+      return;
+    }
+    if (connectionState !== 'connected') {
+      showToast('Connect to the Phone bridge first');
+      return;
+    }
+    showToast('Running termux-setup.sh & restarting bridge…');
+    clientRef.current
+      ?.send('bridge:run_setup')
+      .then(() => {
+        window.setTimeout(() => clientRef.current?.connect(false), 3500);
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Failed to run termux-setup.sh');
+      });
   };
 
   const handleNewSession = async () => {
@@ -861,6 +892,7 @@ export const App: React.FC = () => {
         onNewSession={handleNewSession}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartTermux={handleStartTermux}
+        onRunTermuxSetup={handleRunTermuxSetup}
       />
 
       <div className="main-column">
@@ -874,19 +906,32 @@ export const App: React.FC = () => {
             <MenuIcon size={18} />
           </button>
 
+          <OrbitMark size={30} className="topbar-mark" />
+
           <div className="topbar-title-group">
             <h1 className="topbar-title" title={activeSession?.title || 'New session'}>
               {activeSession?.title || 'New session'}
             </h1>
-            <button
-              type="button"
-              className={`chip ${statusChip.cls}`}
-              onClick={() => setSettingsOpen(true)}
-              title="Open settings"
-            >
-              {activeTarget === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
-              <span>{statusChip.label}</span>
-            </button>
+            <div className="topbar-chips">
+              <button
+                type="button"
+                className={`chip ${statusChip.cls}`}
+                onClick={() => setSettingsOpen(true)}
+                title="Open settings"
+              >
+                {activeTarget === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
+                <span>{statusChip.label}</span>
+              </button>
+              <button
+                type="button"
+                className="chip chip-agent"
+                onClick={() => handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude')}
+                title={`Agent: ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'} (tap to switch)`}
+              >
+                <span className="agent-dot" aria-hidden="true" />
+                <span>{activeBackend === 'claude' ? 'Claude' : 'agy'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="segmented segmented-compact" role="tablist" aria-label="View mode">
@@ -894,6 +939,7 @@ export const App: React.FC = () => {
               type="button"
               role="tab"
               aria-selected={tab === 'chat'}
+              aria-label="Chat"
               className={`seg-btn ${tab === 'chat' ? 'seg-active' : ''}`}
               onClick={() => setTab('chat')}
             >
@@ -904,6 +950,7 @@ export const App: React.FC = () => {
               type="button"
               role="tab"
               aria-selected={tab === 'tui'}
+              aria-label="Raw TUI"
               className={`seg-btn ${tab === 'tui' ? 'seg-active' : ''}`}
               onClick={() => setTab('tui')}
             >
@@ -950,6 +997,7 @@ export const App: React.FC = () => {
               setupLogs={setupLogs}
               onStartTermux={handleStartTermux}
               onNewSession={handleNewSession}
+              onSuggest={(text) => setPrefill({ text, nonce: Date.now() })}
               onRespondPermission={handleRespondPermission}
             />
             <Composer
@@ -970,6 +1018,7 @@ export const App: React.FC = () => {
                   ? activeSession.usage || usageByBackend[activeBackend]
                   : usageByBackend[activeBackend]
               }
+              prefill={prefill}
               onSend={handleSendPrompt}
               onRunCommand={handleExecuteCommand}
               onStop={handleStop}

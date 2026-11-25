@@ -10,12 +10,20 @@ import {
 } from '../types';
 import {
   AlertIcon,
+  BoltIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FileIcon,
+  GlobeIcon,
+  OrbitIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
+  SearchIcon,
   ShieldIcon,
+  SparkIcon,
+  TerminalIcon,
   WrenchIcon,
 } from './Icons';
 import { Markdown } from './Markdown';
@@ -43,6 +51,7 @@ interface ChatViewProps {
   setupLogs?: string;
   onStartTermux: () => void;
   onNewSession: () => void;
+  onSuggest?: (text: string) => void;
   onRespondPermission: (rpcId: number | string, optionId: string, cancelled?: boolean) => void;
 }
 
@@ -50,9 +59,10 @@ const StepChecklist: React.FC<{ steps: StepItem[] }> = ({ steps }) => {
   const [open, setOpen] = useState(true);
   if (steps.length === 0) return null;
   const doneCount = steps.filter((s) => s.status === 'completed').length;
+  const pct = Math.round((doneCount / steps.length) * 100);
 
   return (
-    <section className="steps-card" aria-label="Agent steps">
+    <section className="steps-card" aria-label="Agent plan">
       <button
         type="button"
         className="steps-header"
@@ -60,35 +70,55 @@ const StepChecklist: React.FC<{ steps: StepItem[] }> = ({ steps }) => {
         aria-expanded={open}
       >
         <span className="steps-title-row">
-          {open ? <ChevronDownIcon size={15} /> : <ChevronRightIcon size={15} />}
-          <span>Steps</span>
+          <span className="steps-icon" aria-hidden="true">
+            <BoltIcon size={13} />
+          </span>
+          <span>Plan</span>
+        </span>
+        <span className="steps-progress" aria-hidden="true">
+          <span className="steps-progress-fill" style={{ width: `${pct}%` }} />
         </span>
         <span className="tabular-meta">
           {doneCount}/{steps.length} done
         </span>
+        {open ? <ChevronDownIcon size={15} /> : <ChevronRightIcon size={15} />}
       </button>
       {open && (
         <ol className="steps-list">
-          {steps.map((s) => (
+          {steps.map((s, i) => (
             <li key={s.id} className={`step-row step-${s.status}`}>
-              <span className="step-badge" aria-label={s.status}>
-                {s.status === 'completed' ? (
-                  <CheckIcon size={12} />
-                ) : s.status === 'in_progress' ? (
-                  <span className="dot-pulse" />
-                ) : s.status === 'failed' ? (
-                  '✕'
-                ) : (
-                  '○'
-                )}
+              <span className="step-badge" aria-label={s.status.replace('_', ' ')}>
+                {s.status === 'completed' ? <CheckIcon size={11} /> : s.status === 'failed' ? '✕' : i + 1}
               </span>
               <span className="step-label">{s.title}</span>
+              {s.status === 'in_progress' && <span className="step-now">Now</span>}
             </li>
           ))}
         </ol>
       )}
     </section>
   );
+};
+
+type ToolTone = 'read' | 'edit' | 'exec' | 'search' | 'web' | 'other';
+
+function toolTone(tc: ToolCallItem): ToolTone {
+  const k = `${tc.kind || ''} ${tc.title}`.toLowerCase();
+  if (/execute|run |shell|bash|command/.test(k)) return 'exec';
+  if (/edit|write|delete|move|patch|create/.test(k)) return 'edit';
+  if (/search|grep|glob|find/.test(k)) return 'search';
+  if (/fetch|web|browse|http/.test(k)) return 'web';
+  if (/read|open|view|cat /.test(k)) return 'read';
+  return 'other';
+}
+
+const TOOL_ICON: Record<ToolTone, React.FC<{ size?: number }>> = {
+  read: FileIcon,
+  edit: PencilIcon,
+  exec: TerminalIcon,
+  search: SearchIcon,
+  web: GlobeIcon,
+  other: WrenchIcon,
 };
 
 const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
@@ -102,8 +132,11 @@ const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
           ? 'Running'
           : 'Queued';
 
+  const tone = toolTone(tc);
+  const Icon = TOOL_ICON[tone];
+
   return (
-    <div className="tool-item">
+    <div className={`tool-item tone-${tone} tool-${tc.status}`}>
       <button
         type="button"
         className="tool-header"
@@ -111,7 +144,9 @@ const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
         aria-expanded={open}
       >
         <span className="tool-title-wrap">
-          <WrenchIcon size={13} />
+          <span className="tool-icon" aria-hidden="true">
+            <Icon size={14} />
+          </span>
           <span className="tool-title" title={tc.title}>
             {tc.title}
           </span>
@@ -119,6 +154,7 @@ const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
         <span className={`chip chip-${tc.status}`}>
           {tc.status === 'completed' && <CheckIcon size={11} />}
           {tc.status === 'failed' && <AlertIcon size={11} />}
+          {tc.status === 'in_progress' && <span className="dot-pulse" />}
           <span>{statusLabel}</span>
         </span>
       </button>
@@ -152,8 +188,9 @@ const ThinkingBlock: React.FC<{ text: string }> = ({ text }) => {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
       >
-        {open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+        <SparkIcon size={13} />
         <span>Thinking</span>
+        {open ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
       </button>
       {open && <p className="thinking-body">{text}</p>}
     </div>
@@ -177,6 +214,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   setupLogs,
   onStartTermux,
   onNewSession,
+  onSuggest,
   onRespondPermission,
 }) => {
   const endRef = useRef<HTMLDivElement>(null);
@@ -201,7 +239,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {connectionState === 'error' && (
         <div className="banner banner-error" role="alert">
           <div className="banner-row">
-            <AlertIcon size={16} />
+            <span className="banner-icon" aria-hidden="true">
+              <AlertIcon size={16} />
+            </span>
             <div className="banner-copy">
               <strong>Connection lost</strong>
               <p>{errorText || 'Could not reach the Orbit bridge.'}</p>
@@ -224,7 +264,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {connectionState === 'connected' && (agyError || setupRunning || setupLogs) && (
         <div className="banner banner-error" role="alert">
           <div className="banner-row">
-            <AlertIcon size={16} />
+            <span className="banner-icon" aria-hidden="true">
+              <AlertIcon size={16} />
+            </span>
             <div className="banner-copy">
               <strong>
                 {setupRunning
@@ -282,7 +324,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {showStartupLoading ? (
         <div className="state-center" role="status" aria-live="polite">
-          <div className="spinner" aria-hidden="true" />
+          <OrbitScene small />
           <h2 className="state-title">
             {connectionState === 'starting_termux'
               ? `Starting Termux bridge…`
@@ -295,74 +337,123 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </p>
         </div>
       ) : messages.length === 0 ? (
-        <div className="state-center">
-          <h2 className="state-title">
-            Ready to run {activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}
+        <div className="state-center state-hero">
+          <OrbitScene />
+          <p className="state-eyebrow">
+            {activeTarget === 'phone' ? 'Termux on this phone' : 'Remote PC'}
+          </p>
+          <h2 className="state-title state-title-hero">
+            Ready to launch{' '}
+            <span className="agent-text">
+              {activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}
+            </span>
           </h2>
           <p className="state-body">
-            Send a prompt below to start working in your{' '}
-            {activeTarget === 'phone' ? 'local Termux' : 'remote PC'} workspace, or type{' '}
-            <code className="md-inline-code">/</code> for slash commands.
+            Pick a starter or write your own prompt below. Type{' '}
+            <code className="md-inline-code">/</code> for commands.
           </p>
-          <button type="button" className="btn-secondary" onClick={onNewSession}>
-            <PlusIcon size={16} />
+          <div className="suggest-grid">
+            {SUGGESTIONS.map((sg) => {
+              const Icon = TOOL_ICON[sg.tone];
+              return (
+                <button
+                  key={sg.title}
+                  type="button"
+                  className={`suggest-card tone-${sg.tone}`}
+                  onClick={() => (onSuggest ? onSuggest(sg.prompt) : onNewSession())}
+                >
+                  <span className="tool-icon" aria-hidden="true">
+                    <Icon size={16} />
+                  </span>
+                  <span className="suggest-title">{sg.title}</span>
+                  <span className="suggest-sub">{sg.sub}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" className="btn-ghost btn-sm" onClick={onNewSession}>
+            <PlusIcon size={14} />
             <span>Create new session</span>
           </button>
         </div>
       ) : (
         <div className="message-list">
-          {messages.map((msg) => (
-            <article key={msg.id} className={`msg msg-${msg.role}`}>
-              <div className="msg-meta">
-                <span className="msg-author">
-                  {msg.role === 'user'
-                    ? 'You'
-                    : msg.role === 'assistant'
-                      ? (msg.backend || activeBackend) === 'claude'
-                        ? 'Claude'
-                        : 'Antigravity'
-                      : 'System'}
-                </span>
-                <time className="tabular-meta">
-                  {new Date(msg.timestamp).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
-              </div>
-
-              {msg.thinking && <ThinkingBlock text={msg.thinking} />}
-
-              {msg.toolCalls && msg.toolCalls.length > 0 && (
-                <div className="tool-list">
-                  {msg.toolCalls.map((tc) => (
-                    <ToolCallRow key={tc.id} tc={tc} />
-                  ))}
+          {messages.map((msg) => {
+            const who = msg.backend || activeBackend;
+            const time = new Date(msg.timestamp).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            if (msg.role === 'user') {
+              return (
+                <article key={msg.id} className="msg msg-user">
+                  <div className="bubble">
+                    <span className="sr-only">You: </span>
+                    {msg.text}
+                  </div>
+                  <time className="tabular-meta">{time}</time>
+                </article>
+              );
+            }
+            return (
+              <article key={msg.id} className={`msg msg-${msg.role} agent-${who}`}>
+                <div className="msg-meta">
+                  <span className="avatar" aria-hidden="true">
+                    {msg.role === 'system' ? (
+                      <WrenchIcon size={14} />
+                    ) : who === 'claude' ? (
+                      <SparkIcon size={15} />
+                    ) : (
+                      <OrbitIcon size={15} />
+                    )}
+                  </span>
+                  <span className="msg-author">
+                    {msg.role === 'assistant' ? (who === 'claude' ? 'Claude' : 'Antigravity') : 'System'}
+                  </span>
+                  <time className="tabular-meta">{time}</time>
                 </div>
-              )}
 
-              {msg.text && <Markdown text={msg.text} />}
-              {msg.streaming && !msg.text && (
-                <div className="streaming-hint">
-                  <span className="dot-pulse" />
-                  <span>Thinking…</span>
+                <div className="msg-body">
+                  {msg.thinking && <ThinkingBlock text={msg.thinking} />}
+
+                  {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    <div className="tool-list">
+                      {msg.toolCalls.map((tc) => (
+                        <ToolCallRow key={tc.id} tc={tc} />
+                      ))}
+                    </div>
+                  )}
+
+                  {msg.text && <Markdown text={msg.text} />}
+                  {msg.streaming && !msg.text && (
+                    <div className="streaming-hint">
+                      <span className="typing-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                      <span>Thinking…</span>
+                    </div>
+                  )}
+                  {msg.error && (
+                    <div className="msg-error">
+                      <AlertIcon size={14} />
+                      <span>{msg.error}</span>
+                    </div>
+                  )}
                 </div>
-              )}
-              {msg.error && (
-                <div className="msg-error">
-                  <AlertIcon size={14} />
-                  <span>{msg.error}</span>
-                </div>
-              )}
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 
       {pendingPermission && (
         <section className="permission-card" role="dialog" aria-label="Tool approval required">
           <div className="permission-head">
-            <ShieldIcon size={16} />
+            <span className="permission-icon" aria-hidden="true">
+              <ShieldIcon size={18} />
+            </span>
             <span>Approval required</span>
           </div>
           <p className="permission-title">
@@ -388,7 +479,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       isReject
                         ? 'btn-danger btn-sm'
                         : isAllowOnce
-                          ? 'btn-success btn-sm'
+                          ? 'btn-primary btn-sm'
                           : 'btn-secondary btn-sm'
                     }
                     onClick={() =>
@@ -403,7 +494,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <>
                 <button
                   type="button"
-                  className="btn-success btn-sm"
+                  className="btn-primary btn-sm"
                   onClick={() => onRespondPermission(pendingPermission.rpcId, 'allow_once', false)}
                 >
                   Allow once
@@ -426,3 +517,43 @@ export const ChatView: React.FC<ChatViewProps> = ({
     </div>
   );
 };
+
+const SUGGESTIONS: Array<{ title: string; sub: string; prompt: string; tone: ToolTone }> = [
+  {
+    title: 'Map this repo',
+    sub: 'Modules, entry points, data flow',
+    prompt: 'Give me a quick map of this repository: main modules, entry points and how data flows between them.',
+    tone: 'read',
+  },
+  {
+    title: 'Run the tests',
+    sub: 'Find the suite, fix failures',
+    prompt: 'Find and run the test suite, then summarise any failures and propose fixes.',
+    tone: 'exec',
+  },
+  {
+    title: 'Review my changes',
+    sub: 'Bugs in the current diff',
+    prompt: 'Review the uncommitted git diff for bugs and risky changes.',
+    tone: 'search',
+  },
+  {
+    title: 'Plan a feature',
+    sub: 'Step by step, before editing',
+    prompt: 'Help me plan a new feature step by step before touching any code. Ask me what it should do first.',
+    tone: 'edit',
+  },
+];
+
+/** Decorative orbit illustration for the empty and loading states. */
+const OrbitScene: React.FC<{ small?: boolean }> = ({ small }) => (
+  <div className={`orbit-scene ${small ? 'orbit-scene-small' : ''}`} aria-hidden="true">
+    <span className="orbit-ring orbit-ring-1">
+      <span className="orbit-moon" />
+    </span>
+    <span className="orbit-ring orbit-ring-2">
+      <span className="orbit-moon orbit-moon-2" />
+    </span>
+    <span className="orbit-planet" />
+  </div>
+);

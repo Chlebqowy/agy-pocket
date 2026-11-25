@@ -4,9 +4,15 @@ import {
   CloseIcon,
   FolderIcon,
   LaptopIcon,
+  MoonIcon,
+  OrbitIcon,
+  OrbitMark,
   PhoneIcon,
   PlusIcon,
+  RefreshIcon,
   SettingsIcon,
+  SparkIcon,
+  SunIcon,
   TerminalIcon,
 } from './Icons';
 
@@ -27,6 +33,7 @@ interface DrawerProps {
   onNewSession: () => void;
   onOpenSettings: () => void;
   onStartTermux: () => void;
+  onRunTermuxSetup?: () => void;
 }
 
 function middleTruncate(path: string, max = 38): string {
@@ -34,6 +41,28 @@ function middleTruncate(path: string, max = 38): string {
   const keepEnd = Math.floor(max * 0.58);
   const keepStart = max - keepEnd - 1;
   return `${path.slice(0, keepStart)}…${path.slice(-keepEnd)}`;
+}
+
+/** Stable hue per session so each one gets its own colour badge. */
+function sessionHue(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
+  return h;
+}
+
+function sessionInitials(title: string): string {
+  const words = title.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] || '?') + (words[1]?.[0] || '')).toUpperCase();
+}
+
+function relativeTime(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const m = Math.round(diff / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h`;
+  return `${Math.round(h / 24)} d`;
 }
 
 export const Drawer: React.FC<DrawerProps> = ({
@@ -53,13 +82,20 @@ export const Drawer: React.FC<DrawerProps> = ({
   onNewSession,
   onOpenSettings,
   onStartTermux,
+  onRunTermuxSetup,
 }) => {
   return (
     <>
       {open && <div className="drawer-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside className={`drawer ${open ? 'drawer-open' : ''}`} aria-label="Sessions and targets">
         <div className="drawer-head">
-          <span className="brand-title">Orbit</span>
+          <span className="brand">
+            <OrbitMark size={32} />
+            <span className="brand-text">
+              <span className="brand-title">Orbit</span>
+              <span className="brand-sub">Pocket agent console</span>
+            </span>
+          </span>
           <button
             type="button"
             className="btn-ghost btn-icon drawer-close"
@@ -99,24 +135,32 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
 
           <div className="section-label">Agent CLI</div>
-          <div className="segmented" role="radiogroup" aria-label="Agent CLI">
+          <div className="agent-tiles" role="radiogroup" aria-label="Agent CLI">
             <button
               type="button"
               role="radio"
               aria-checked={activeBackend === 'agy'}
-              className={`seg-btn ${activeBackend === 'agy' ? 'seg-active' : ''}`}
+              className={`agent-tile tile-agy ${activeBackend === 'agy' ? 'agent-tile-active' : ''}`}
               onClick={() => onSelectBackend('agy')}
             >
-              Antigravity
+              <span className="agent-tile-icon" aria-hidden="true">
+                <OrbitIcon size={16} />
+              </span>
+              <span className="agent-tile-name">Antigravity</span>
+              <span className="agent-tile-sub">agy acp</span>
             </button>
             <button
               type="button"
               role="radio"
               aria-checked={activeBackend === 'claude'}
-              className={`seg-btn ${activeBackend === 'claude' ? 'seg-active' : ''}`}
+              className={`agent-tile tile-claude ${activeBackend === 'claude' ? 'agent-tile-active' : ''}`}
               onClick={() => onSelectBackend('claude')}
             >
-              Claude
+              <span className="agent-tile-icon" aria-hidden="true">
+                <SparkIcon size={16} />
+              </span>
+              <span className="agent-tile-name">Claude</span>
+              <span className="agent-tile-sub">claude -p</span>
             </button>
           </div>
         </div>
@@ -151,6 +195,7 @@ export const Drawer: React.FC<DrawerProps> = ({
             <ul className="session-list" role="listbox" aria-label="Sessions">
               {sessions.map((s) => {
                 const selected = s.id === activeSessionId;
+                const sb = s.backend || 'agy';
                 return (
                   <li key={s.id}>
                     <button
@@ -163,12 +208,25 @@ export const Drawer: React.FC<DrawerProps> = ({
                         onClose();
                       }}
                     >
-                      <span className="session-title" title={s.title}>
-                        {s.title}
+                      <span
+                        className="session-avatar"
+                        style={{ '--hue': sessionHue(s.id) } as React.CSSProperties}
+                        aria-hidden="true"
+                      >
+                        {sessionInitials(s.title)}
                       </span>
-                      <span className="session-path" title={s.cwd}>
-                        <FolderIcon size={12} />
-                        <span>{middleTruncate(s.cwd)}</span>
+                      <span className="session-text">
+                        <span className="session-title" title={s.title}>
+                          {s.title}
+                        </span>
+                        <span className="session-path" title={s.cwd}>
+                          <FolderIcon size={12} />
+                          <span>{middleTruncate(s.cwd, 30)}</span>
+                        </span>
+                      </span>
+                      <span className="session-side">
+                        <span className={`session-agent tag-${sb}`}>{sb === 'claude' ? 'Claude' : 'agy'}</span>
+                        <span className="tabular-meta">{relativeTime(s.updatedAt)}</span>
                       </span>
                     </button>
                   </li>
@@ -187,7 +245,8 @@ export const Drawer: React.FC<DrawerProps> = ({
               className={`seg-btn ${themeMode === 'dark' ? 'seg-active' : ''}`}
               onClick={() => onToggleTheme('dark')}
             >
-              Dark
+              <MoonIcon size={14} />
+              <span>Dark</span>
             </button>
             <button
               type="button"
@@ -196,7 +255,8 @@ export const Drawer: React.FC<DrawerProps> = ({
               className={`seg-btn ${themeMode === 'light' ? 'seg-active' : ''}`}
               onClick={() => onToggleTheme('light')}
             >
-              Light
+              <SunIcon size={14} />
+              <span>Light</span>
             </button>
           </div>
           {(activeTarget === 'phone' || connectionState === 'connected') && (
@@ -212,6 +272,20 @@ export const Drawer: React.FC<DrawerProps> = ({
               <span>
                 {connectionState === 'connected' ? 'Restart bridge' : 'Start Termux bridge'}
               </span>
+            </button>
+          )}
+          {activeTarget === 'phone' && connectionState === 'connected' && onRunTermuxSetup && (
+            <button
+              type="button"
+              className="btn-secondary btn-full"
+              onClick={() => {
+                onRunTermuxSetup();
+                onClose();
+              }}
+              title="Re-run termux-setup.sh to copy updated bridge scripts and restart"
+            >
+              <RefreshIcon size={15} />
+              <span>Run Termux setup</span>
             </button>
           )}
           <button

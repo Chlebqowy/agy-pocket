@@ -12,7 +12,7 @@ Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 ## Directory map
 
 - `bridge/` — Zero-native-dep Node.js HTTP + WebSocket bridge (`server.mjs`), Linux/Termux stdlib PTY helper (`pty-helper.py`), Termux setup script (`termux-setup.sh`), one-tap installers (`install-agy.sh`, `install-claude.sh`), and Windows PC launcher (`start-pc.ps1`).
-- `web/` — React + TypeScript + Vite mobile-first UI with compiled-in dark palette (matching chezmoi `blue` theme, no chezmoi needed on Android) plus a soft paper-slate Light mode (`[data-theme="light"]`).
+- `web/` — React + TypeScript + Vite mobile-first UI, "deep space" theme: nebula/starfield backdrop, glass surfaces, bundled Space Grotesk + JetBrains Mono (`@fontsource`). Tokens in `src/theme.css` (hues map to chezmoi `--c-*` with compiled-in fallbacks, so Android needs no chezmoi) plus a "dawn" Light mode (`[data-theme="light"]`). Demo states for screenshots: `#state=populated|empty|permission|tui|error|loading` plus `&agent=claude`, `&open=drawer|settings`, `&theme=light`.
 - `android/` — Native Kotlin WebView wrapper APK (`android:label="Orbit"`, `applicationId="com.agypocket.app"`, layered orbital adaptive vector icon) serving bundled `web/dist` via `WebViewAssetLoader` and triggering Termux via `com.termux.RUN_COMMAND` intent (with clipboard + open-Termux fallback).
 
 ## Data flow
@@ -31,7 +31,11 @@ Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 - **Keep `applicationId = "com.agypocket.app"`** after renaming app label to **Orbit** so `adb install -r` upgrades in place without losing `localStorage` settings.
 - **Per-agent usage isolation**: `usageByBackend` tracks token/context/cost usage separately for `agy` and `claude` so only the active agent's usage is shown.
 
+- **Per-agent colour identity**: `<html data-agent="agy|claude">` swaps the `--agent-*` ramp (agy = cyan→indigo, Claude = amber→orchid) so the whole UI shows which agent is active. Elements that must show a *specific* agent (drawer tiles, session tags, past messages) use `tile-*`/`agent-*`/`tag-*` classes that re-declare the ramp; derived vars (`--agent-grad`, `--fill-grad`, `--agent-soft`) must be re-declared in the same selector list or they resolve to the root agent's colours. Filled buttons use the darker `--fill-*` ramp for white-text contrast.
+
 ## Known gotchas
+
+- Never write `*/` inside a CSS comment (e.g. `.tile-*/`): it closes the comment and silently drops the token block.
 
 - **Google Play Termux** (`googleplay.*`) strips `RunCommandService` and uses dead/old mirrors without `glibc-repo`. Use **F-Droid or GitHub Releases Termux** for both `RUN_COMMAND` auto-start and `pkg install glibc-repo` (needed by `wallentx/antigravity-cli-termux` for the 39-bit VA / glibc loader).
 - **Do not use `pacman` on apt-based Termux** — it fails with `database is incorrect version`. Use `pkg install glibc-repo && pkg update && pkg install glibc glibc-runner`.

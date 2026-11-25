@@ -1,37 +1,51 @@
-/* agy-pocket design tokens
-   Palette maps onto chezmoi --c-* variables (theme.css) with compiled-in blue theme fallbacks.
-   Spacing scale: 4, 8, 12, 16, 24, 32, 48 px.
-   Radii: 6px (controls) and 10px (cards/panels). */
+/* Orbit design tokens — "deep space" theme.
+   Hues map onto the chezmoi --c-* palette (theme.css next to the app on the PC) with compiled-in
+   fallbacks, so the Android build (no chezmoi) looks the same.
+   The whole UI is tinted by the active agent: <html data-agent="agy|claude"> swaps the --agent-*
+   ramp. Antigravity = cyan -> blue -> indigo, Claude = amber -> coral -> orchid.
+   Elements that must show a specific agent regardless of the active one (agent tiles, session
+   tags, past messages) carry tile-, agent- and tag- prefixed classes that re-declare the ramp.
+   Spacing: 4, 8, 12, 16, 24, 32, 48 px. Radii: 8 (controls), 14 (cards), pill. */
 
 :root {
-  /* Color roles */
-  --bg: var(--c-bg, #1f2023);
-  --surface: #26282d;
-  --surface-raised: #2f3239;
-  --surface-hover: #363a42;
-  --border: rgba(153, 158, 171, 0.22);
-  --border-strong: var(--c-gray, #515561);
+  /* Backdrop + surfaces (translucent glass over the nebula) */
+  --bg: #0b0d1c;
+  --bg-deep: #070814;
+  --glass: rgba(18, 21, 44, 0.72);
+  --glass-strong: rgba(20, 23, 48, 0.9);
+  --surface: rgba(150, 165, 255, 0.055);
+  --surface-raised: rgba(150, 165, 255, 0.1);
+  --surface-hover: rgba(150, 165, 255, 0.16);
+  --code-bg: rgba(5, 6, 16, 0.6);
+  --border: rgba(150, 165, 255, 0.14);
+  --border-strong: rgba(150, 165, 255, 0.28);
+  --scrim: rgba(3, 4, 12, 0.62);
 
-  --text: var(--c-fg, #e2e9ff);
-  --text-secondary: #b7c0d8;
-  --text-muted: var(--c-light-gray, #999eab);
+  --text: var(--c-fg, #e6ebff);
+  --text-secondary: #bcc4e4;
+  --text-muted: #9099c0;
 
-  --accent: var(--c-primary2, #2887ed);
-  --accent-fill: #1e6fd9;
-  --accent-fill-hover: #2880f0;
-  --on-accent: #ffffff;
-  --selection: var(--c-primbg, #24236a);
-
+  /* Semantic */
   --info: var(--c-secondary, #36bdd8);
-  --success: var(--c-light-green, #4cb86a);
-  --warning: var(--c-light-yellow, #be9a2a);
-  --danger: var(--c-light-red, #ed7665);
-
+  --success: #5ad08a;
+  --warning: #f0b54a;
+  --danger: var(--c-light-red, #ef7b6b);
   --info-tint: rgba(54, 189, 216, 0.14);
-  --success-tint: rgba(76, 184, 106, 0.14);
-  --warning-tint: rgba(190, 154, 42, 0.16);
-  --danger-tint: rgba(237, 118, 101, 0.15);
-  --accent-tint: rgba(40, 135, 237, 0.16);
+  --success-tint: rgba(90, 208, 138, 0.14);
+  --warning-tint: rgba(240, 181, 74, 0.14);
+  --danger-tint: rgba(239, 123, 107, 0.15);
+
+  /* Tool / category tones (also used by suggestion tiles and settings headers) */
+  --tone-read: #4fc8e8;
+  --tone-edit: #f0b54a;
+  --tone-exec: #5ad08a;
+  --tone-search: #b08cff;
+  --tone-web: #6aa5ff;
+  --tone-other: #9aa6d8;
+
+  /* "You" bubble: fixed indigo -> violet so the user never looks like an agent */
+  --user-grad: linear-gradient(135deg, #3b36d9 0%, #5a3fd0 55%, #7d3fbf 100%);
+  --on-fill: #ffffff;
 
   /* Spacing scale (only these values) */
   --space-1: 4px;
@@ -42,55 +56,118 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  /* Radii (2 only) */
-  --radius-sm: 6px;
-  --radius-md: 10px;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-pill: 999px;
 
-  /* Control heights */
   --control-h: 44px;
   --control-h-compact: 36px;
 
-  /* Typography */
-  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: Roboto, "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Space Grotesk", var(--font-sans);
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
 
   --text-xs: 12px;
   --text-sm: 14px;
   --text-md: 16px;
   --text-lg: 20px;
+  --text-xl: 26px;
 
-  /* Motion */
-  --ease: 160ms ease-out;
+  --ease: 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
-/* Comfortable paper-slate light mode (no pure #ffffff glare) */
-:root[data-theme="light"] {
-  --bg: #e7ebf2;
-  --surface: #eff2f7;
-  --surface-raised: #dfe5ef;
-  --surface-hover: #d4dce9;
-  --border: rgba(34, 46, 70, 0.16);
-  --border-strong: rgba(34, 46, 70, 0.30);
+/* ---- Agent ramps ---------------------------------------------------- */
 
-  --text: #1a2130;
-  --text-secondary: #3b465c;
-  --text-muted: #556178;
+:root,
+.tile-agy,
+.agent-agy,
+.tag-agy {
+  --agent-1: var(--c-secondary, #36bdd8);
+  --agent-2: var(--c-primary2, #2887ed);
+  --agent-3: #6b5cff;
+  --agent-ink: #7fd6ee;
+  --fill-1: #17739f;
+  --fill-2: #1f5fcc;
+  --fill-3: #5240d6;
+}
 
-  --accent: #1d64c8;
-  --accent-fill: #1b5ec0;
-  --accent-fill-hover: #1752a8;
-  --on-accent: #f4f7fc;
-  --selection: #cddcf5;
+:root[data-agent='claude'],
+.tile-claude,
+.agent-claude,
+.tag-claude {
+  --agent-1: #f0a35e;
+  --agent-2: var(--c-light-red, #ed7665);
+  --agent-3: var(--c-light-purple, #d179ca);
+  --agent-ink: #f6a98f;
+  --fill-1: #ad5326;
+  --fill-2: #b63d4e;
+  --fill-3: #943d96;
+}
 
-  --info: #0f7690;
-  --success: #1f743e;
-  --warning: #8a6206;
+/* Derived values must be re-declared wherever the ramp changes */
+:root,
+.tile-agy,
+.tile-claude,
+.agent-agy,
+.agent-claude,
+.tag-agy,
+.tag-claude {
+  --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
+  --fill-grad: linear-gradient(120deg, var(--fill-1), var(--fill-2) 55%, var(--fill-3));
+  --agent-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
+  --agent-line: color-mix(in srgb, var(--agent-2) 45%, transparent);
+  --accent: var(--agent-2);
+}
+
+/* ---- Light ("dawn") ------------------------------------------------- */
+
+:root[data-theme='light'] {
+  --bg: #eceffb;
+  --bg-deep: #e2e6f7;
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-strong: rgba(250, 251, 255, 0.94);
+  --surface: rgba(255, 255, 255, 0.62);
+  --surface-raised: rgba(255, 255, 255, 0.88);
+  --surface-hover: rgba(225, 230, 250, 0.95);
+  --code-bg: rgba(232, 236, 250, 0.9);
+  --border: rgba(40, 50, 110, 0.13);
+  --border-strong: rgba(40, 50, 110, 0.26);
+  --scrim: rgba(30, 34, 70, 0.4);
+
+  --text: #161a33;
+  --text-secondary: #3c4366;
+  --text-muted: #5a6185;
+
+  --info: #0d7590;
+  --success: #1c7a45;
+  --warning: #8f6000;
   --danger: #bd382b;
+  --info-tint: rgba(13, 117, 144, 0.11);
+  --success-tint: rgba(28, 122, 69, 0.11);
+  --warning-tint: rgba(143, 96, 0, 0.12);
+  --danger-tint: rgba(189, 56, 43, 0.11);
 
-  --info-tint: rgba(15, 118, 144, 0.12);
-  --success-tint: rgba(31, 116, 62, 0.12);
-  --warning-tint: rgba(138, 98, 6, 0.13);
-  --danger-tint: rgba(189, 56, 43, 0.12);
-  --accent-tint: rgba(29, 100, 200, 0.13);
+  --tone-read: #0f7fa0;
+  --tone-edit: #a26a00;
+  --tone-exec: #1c8048;
+  --tone-search: #6d43d6;
+  --tone-web: #2160c8;
+  --tone-other: #4f5a8a;
+
+  --shadow-card: 0 8px 24px rgba(40, 50, 110, 0.1);
 }
 
+:root[data-theme='light'],
+[data-theme='light'] .tile-agy,
+[data-theme='light'] .agent-agy,
+[data-theme='light'] .tag-agy {
+  --agent-ink: #14639e;
+}
+
+:root[data-theme='light'][data-agent='claude'],
+[data-theme='light'] .tile-claude,
+[data-theme='light'] .agent-claude,
+[data-theme='light'] .tag-claude {
+  --agent-ink: #a8402c;
+}
