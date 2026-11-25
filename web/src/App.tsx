@@ -185,6 +185,11 @@ export const App: React.FC = () => {
     document.documentElement.dataset.agent = activeBackend;
   }, [activeBackend]);
 
+  // Phone <-> PC shifts the backdrop hue (animated in CSS)
+  useEffect(() => {
+    document.documentElement.dataset.target = activeTarget;
+  }, [activeTarget]);
+
   const [sessions, setSessions] = useState<SessionMeta[]>(demo?.sessions ?? []);
   const [activeSessionId, setActiveSessionId] = useState<string>(demo?.activeSessionId ?? '');
   const [messages, setMessages] = useState<ChatMessage[]>(demo?.messages ?? []);
@@ -1119,6 +1124,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
+      <div className="backdrop" aria-hidden="true" />
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

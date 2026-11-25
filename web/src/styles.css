@@ -2859,3 +2859,21 @@ button.chip:hover {
 .mode-tone-edit { --tone: var(--tone-edit); --tone-2: var(--tone-edit-2); }
 .mode-tone-search { --tone: var(--tone-search); --tone-2: var(--tone-search-2); }
 .mode-tone-read { --tone: var(--tone-read); --tone-2: var(--tone-read-2); }
+
+/* ---------- Phone <-> PC: the backdrop shifts hue, animated both ways ---------- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(80% 50% at 100% 0%, color-mix(in srgb, var(--agent-3) var(--glow-1), transparent), transparent 72%),
+    radial-gradient(75% 50% at 0% 100%, color-mix(in srgb, var(--agent-1) var(--glow-2), transparent), transparent 72%),
+    radial-gradient(60% 40% at 0% 30%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
+    radial-gradient(55% 35% at 100% 70%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
+    linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 52%, var(--bg-3) 100%);
+  transition: filter 900ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+:root[data-target='pc'] .backdrop {
+  filter: hue-rotate(26deg) saturate(1.12);
+}

@@ -128,10 +128,10 @@
   --fill-3: #943d96;
 }
 
-:root[data-agent='codex'],
-.tile-codex,
-.agent-codex,
-.tag-codex {
+:root[data-agent='local'],
+.tile-local,
+.agent-local,
+.tag-local {
   --agent-1: #5eead4;
   --agent-2: #10b981;
   --agent-3: #0ea5e9;
@@ -141,10 +141,10 @@
   --fill-3: #0369a1;
 }
 
-:root[data-agent='local'],
-.tile-local,
-.agent-local,
-.tag-local {
+:root[data-agent='codex'],
+.tile-codex,
+.agent-codex,
+.tag-codex {
   --agent-1: #c084fc;
   --agent-2: #d946ef;
   --agent-3: #f43f5e;
@@ -158,16 +158,16 @@
 :root,
 .tile-agy,
 .tile-claude,
-.tile-codex,
 .tile-local,
+.tile-codex,
 .agent-agy,
 .agent-claude,
-.agent-codex,
 .agent-local,
+.agent-codex,
 .tag-agy,
 .tag-claude,
-.tag-codex,
-.tag-local {
+.tag-local,
+.tag-codex {
   /* Two close stops (agent-1 -> agent-2); the wide 3-stop ramp is only for the planet */
   --agent-grad: linear-gradient(120deg, var(--agent-1), var(--agent-2));
   --agent-ramp: linear-gradient(120deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3));
@@ -253,17 +253,17 @@
   --agent-ink: #a8402c;
 }
 
-:root[data-theme='light'][data-agent='codex'],
-[data-theme='light'] .tile-codex,
-[data-theme='light'] .agent-codex,
-[data-theme='light'] .tag-codex {
-  --agent-ink: #0c6e52;
-}
-
 :root[data-theme='light'][data-agent='local'],
 [data-theme='light'] .tile-local,
 [data-theme='light'] .agent-local,
 [data-theme='light'] .tag-local {
+  --agent-ink: #0c6e52;
+}
+
+:root[data-theme='light'][data-agent='codex'],
+[data-theme='light'] .tile-codex,
+[data-theme='light'] .agent-codex,
+[data-theme='light'] .tag-codex {
   --agent-ink: #86198f;
 }
 
@@ -279,12 +279,12 @@
   --bg-2: #3d1024; /* wine */
   --bg-3: #1d1346; /* indigo */
 }
-:root[data-agent='codex'] {
+:root[data-agent='local'] {
   --bg-1: #062c2a;
   --bg-2: #08263f;
   --bg-3: #10204a;
 }
-:root[data-agent='local'] {
+:root[data-agent='codex'] {
   --bg-1: #261044;
   --bg-2: #3e0f35;
   --bg-3: #1b1036;
@@ -300,12 +300,12 @@
   --bg-2: #ffe3ea;
   --bg-3: #f1e4fb;
 }
-:root[data-theme='light'][data-agent='codex'] {
+:root[data-theme='light'][data-agent='local'] {
   --bg-1: #dcf6ec;
   --bg-2: #def0fb;
   --bg-3: #e8e9ff;
 }
-:root[data-theme='light'][data-agent='local'] {
+:root[data-theme='light'][data-agent='codex'] {
   --bg-1: #f1e3ff;
   --bg-2: #ffe3f2;
   --bg-3: #ffe6e8;
@@ -386,10 +386,10 @@
   --fill-3: var(--c-dark-purple, #982f93);
 }
 
-:root[data-theme='chezmoi'][data-agent='codex'],
-[data-theme='chezmoi'] .tile-codex,
-[data-theme='chezmoi'] .agent-codex,
-[data-theme='chezmoi'] .tag-codex {
+:root[data-theme='chezmoi'][data-agent='local'],
+[data-theme='chezmoi'] .tile-local,
+[data-theme='chezmoi'] .agent-local,
+[data-theme='chezmoi'] .tag-local {
   --agent-1: var(--c-light-green, #4cb86a);
   --agent-2: var(--c-light-cyan, #06b1ce);
   --agent-3: var(--c-secondary, #36bdd8);
@@ -399,10 +399,10 @@
   --fill-3: var(--c-dark-blue, #3e55c8);
 }
 
-:root[data-theme='chezmoi'][data-agent='local'],
-[data-theme='chezmoi'] .tile-local,
-[data-theme='chezmoi'] .agent-local,
-[data-theme='chezmoi'] .tag-local {
+:root[data-theme='chezmoi'][data-agent='codex'],
+[data-theme='chezmoi'] .tile-codex,
+[data-theme='chezmoi'] .agent-codex,
+[data-theme='chezmoi'] .tag-codex {
   --agent-1: var(--c-light-purple, #d179ca);
   --agent-2: var(--c-light-red, #ed7665);
   --agent-3: var(--c-light-blue, #7a97fb);
