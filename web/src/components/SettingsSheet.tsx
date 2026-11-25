@@ -5,11 +5,12 @@ import {
   BridgeTarget,
   ClaudeRcStatus,
   CloudConfig,
+  EditorInfo,
   PairingInfo,
   SyncConfig,
   TargetKind,
 } from '../types';
-import { BranchIcon, CloseIcon, GlobeIcon, OrbitIcon, PaletteIcon, PlusIcon, ShieldIcon } from './Icons';
+import { BranchIcon, CloseIcon, GlobeIcon, OrbitIcon, PaletteIcon, PlusIcon, ShieldIcon, TerminalIcon } from './Icons';
 import type { CustomPalette, ThemeMode } from '../App';
 
 interface SettingsSheetProps {
@@ -30,11 +31,14 @@ interface SettingsSheetProps {
   authLogs: string;
   pairingInfo: PairingInfo | null;
   claudeRc: ClaudeRcStatus | null;
+  editorPref: string;
+  editorInfo: EditorInfo | null;
   syncBusy: boolean;
   syncLog: string;
   cloudBusy: boolean;
   cloudLog: string;
   onSaveTargets: (next: BridgeTarget[], selectId?: string) => void;
+  onSaveEditorPref: (next: string) => void;
   onSaveSyncConfig: (next: SyncConfig) => void;
   onSaveCloudConfig: (next: CloudConfig) => void;
   onSelectTheme: (mode: ThemeMode) => void;
@@ -106,11 +110,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   authLogs,
   pairingInfo,
   claudeRc,
+  editorPref,
+  editorInfo,
   syncBusy,
   syncLog,
   cloudBusy,
   cloudLog,
   onSaveTargets,
+  onSaveEditorPref,
   onSaveSyncConfig,
   onSaveCloudConfig,
   onSelectTheme,
@@ -131,6 +138,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [syncDraft, setSyncDraft] = useState<SyncConfig>(syncConfig);
   const [cloudDraft, setCloudDraft] = useState<CloudConfig>(cloudConfig);
   const [paletteDraft, setPaletteDraft] = useState<CustomPalette>(customPalette);
+  const [editorDraft, setEditorDraft] = useState<string>(editorPref);
   const [pairInput, setPairInput] = useState('');
   const [authReply, setAuthReply] = useState('');
   const [urlError, setUrlError] = useState('');
@@ -141,11 +149,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setSyncDraft(syncConfig);
       setCloudDraft(cloudConfig);
       setPaletteDraft(customPalette);
+      setEditorDraft(editorPref);
       setEditingId(activeTargetId);
       setUrlError('');
       setPairInput('');
     }
-  }, [open, targets, syncConfig, cloudConfig, customPalette, activeTargetId]);
+  }, [open, targets, syncConfig, cloudConfig, customPalette, editorPref, activeTargetId]);
 
   if (!open) return null;
 
@@ -222,6 +231,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       branch: cloudDraft.branch.trim() || 'main',
     });
     onSaveCustomPalette(paletteDraft);
+    onSaveEditorPref(editorDraft);
     onClose();
   };
 
@@ -564,6 +574,54 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               {claudeRc.log && <pre className="tool-pre sync-log">{claudeRc.log}</pre>}
             </div>
           )}
+        </div>
+
+        <div className="sync-section">
+          <div className="settings-section-head tone-read">
+            <span className="tool-icon" aria-hidden="true">
+              <TerminalIcon size={16} />
+            </span>
+            <span>
+              <span className="settings-section-title">Terminal editor</span>
+              <span className="settings-section-sub">
+                {editorInfo
+                  ? `Auto resolves to: ${editorInfo.resolved} (${editorInfo.source})`
+                  : 'Used when tapping Edit on file cards'}
+              </span>
+            </span>
+          </div>
+          <div className="peer-pills" role="radiogroup" aria-label="Preferred terminal editor">
+            {['auto', ...(editorInfo?.detected?.length ? editorInfo.detected : ['micro', 'nano', 'nvim', 'vim'])].map(
+              (ed) => (
+                <button
+                  key={ed}
+                  type="button"
+                  role="radio"
+                  aria-checked={editorDraft === ed}
+                  className={`peer-pill-btn ${editorDraft === ed ? 'seg-active' : ''}`}
+                  onClick={() => {
+                    setEditorDraft(ed);
+                    onSaveEditorPref(ed);
+                  }}
+                >
+                  {ed === 'auto' ? 'Auto' : ed}
+                </button>
+              )
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="editor-cmd" className="field-label">
+              Custom command (leave as <code>auto</code> to follow Termux <code>$VISUAL</code> / <code>$EDITOR</code>)
+            </label>
+            <input
+              id="editor-cmd"
+              type="text"
+              className="text-input mono-input"
+              value={editorDraft}
+              onChange={(e) => setEditorDraft(e.target.value)}
+              placeholder="auto (or micro, nano, nvim, vim)"
+            />
+          </div>
         </div>
 
         <div className="sync-section">

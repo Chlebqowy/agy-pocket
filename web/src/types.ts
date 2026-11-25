@@ -160,6 +160,12 @@ export interface ClaudeRcStatus {
   log: string;
 }
 
+export interface EditorInfo {
+  resolved: string;
+  source: string;
+  detected: string[];
+}
+
 declare global {
   interface Window {
     AndroidBridge?: {

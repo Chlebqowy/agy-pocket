@@ -14,7 +14,7 @@ import {
   TerminalIcon,
 } from './components/Icons';
 import { SettingsSheet } from './components/SettingsSheet';
-import { TuiView } from './components/TuiView';
+import { TuiTerminalHandle, TuiView } from './components/TuiView';
 import {
   AgentBackend,
   AuthStatus,
@@ -24,6 +24,7 @@ import {
   CloudConfig,
   CloudConversationMeta,
   ConnectionState,
+  EditorInfo,
   PairingInfo,
   PermissionRequest,
   SessionMeta,
@@ -43,6 +44,7 @@ const STORAGE_CUSTOM_PALETTE = 'agy-pocket.customTheme.v1';
 const STORAGE_BACKEND = 'agy-pocket.backend.v1';
 const STORAGE_SYNC = 'agy-pocket.sync.v1';
 const STORAGE_CLOUD = 'agy-pocket.cloud.v1';
+const STORAGE_EDITOR = 'agy-pocket.editor.v1';
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
@@ -370,9 +372,43 @@ export const App: React.FC = () => {
     document.documentElement.dataset.phase = launching ? 'launching' : '';
   }, [launching]);
 
-  const [tuiLines, setTuiLines] = useState<string[]>(demo?.tuiLines ?? []);
   const [editingFile, setEditingFile] = useState<string | null>(null);
+  const [activeEditorName, setActiveEditorName] = useState<string | null>(null);
+  const [editorPref, setEditorPref] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_EDITOR) || 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [editorInfo, setEditorInfo] = useState<EditorInfo | null>(null);
   const [toast, setToast] = useState<string>('');
+
+  const tuiHandleRef = useRef<TuiTerminalHandle | null>(null);
+  const tuiBacklogRef = useRef<string[]>([]);
+  const tuiSizeRef = useRef<{ cols: number; rows: number }>({ cols: 64, rows: 26 });
+
+  const handleAttachTerminal = useCallback((handle: TuiTerminalHandle | null) => {
+    tuiHandleRef.current = handle;
+    if (handle && tuiBacklogRef.current.length > 0) {
+      const buffered = tuiBacklogRef.current.join('');
+      tuiBacklogRef.current = [];
+      handle.write(buffered);
+    }
+  }, []);
+
+  const handleResizeTui = useCallback((cols: number, rows: number) => {
+    tuiSizeRef.current = { cols, rows };
+    clientRef.current?.resizeTui(cols, rows);
+  }, []);
+
+  const handleSaveEditorPref = useCallback((next: string) => {
+    const clean = next.trim() || 'auto';
+    setEditorPref(clean);
+    try {
+      localStorage.setItem(STORAGE_EDITOR, clean);
+    } catch {}
+  }, []);
 
   const clientRef = useRef<BridgeClient | null>(null);
   const activeSession = useMemo(
@@ -568,6 +604,9 @@ export const App: React.FC = () => {
           }
           if (msg.claudeRc && typeof msg.claudeRc === 'object') {
             setClaudeRc(msg.claudeRc as ClaudeRcStatus);
+          }
+          if (msg.editorInfo && typeof msg.editorInfo === 'object') {
+            setEditorInfo(msg.editorInfo as EditorInfo);
           }
           if (msg.syncDefaults && typeof msg.syncDefaults === 'object') {
             const sd = msg.syncDefaults as Record<string, any>;
@@ -858,10 +897,17 @@ export const App: React.FC = () => {
       },
       handleBridgeEvent,
       (chunk) => {
-        setTuiLines((prev) => {
-          const combined = (prev.join('\n') + chunk).split('\n');
-          return combined.slice(-400);
-        });
+        if (tuiHandleRef.current) {
+          tuiHandleRef.current.write(chunk);
+        } else {
+          tuiBacklogRef.current.push(chunk);
+          if (tuiBacklogRef.current.length > 200) {
+            tuiBacklogRef.current = tuiBacklogRef.current.slice(-200);
+          }
+        }
+      },
+      (meta) => {
+        if (meta.editor) setActiveEditorName(meta.editor);
       }
     );
     clientRef.current = client;
@@ -876,18 +922,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (demo) return;
     if (tab === 'tui' && connectionState === 'connected') {
-      setTuiLines([]);
+      tuiBacklogRef.current = [];
+      tuiHandleRef.current?.reset();
+      if (!editingFile) setActiveEditorName(null);
+      const { cols, rows } = tuiSizeRef.current;
       clientRef.current?.connectTui(
         activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
         tuiBackend,
-        64,
-        26,
-        editingFile ? { cmd: 'editor', file: editingFile } : undefined
+        cols,
+        rows,
+        editingFile
+          ? { cmd: 'editor', file: editingFile, editor: editorPref !== 'auto' ? editorPref : undefined }
+          : undefined
       );
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, demo]);
+  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, editorPref, demo]);
 
   const handleSelectBackend = (next: AgentBackend) => {
     if (next === 'local' && activeTargetKind !== 'pc') {
@@ -1912,21 +1963,32 @@ export const App: React.FC = () => {
           </>
         ) : (
           <TuiView
-            lines={tuiLines}
+            demoLines={demo?.tuiLines}
             connected={connectionState === 'connected'}
             backend={activeBackend}
             editingFile={editingFile}
-            onCloseEditor={() => setEditingFile(null)}
+            activeEditorName={activeEditorName || (editorPref !== 'auto' ? editorPref : editorInfo?.resolved || null)}
+            onCloseEditor={() => {
+              setEditingFile(null);
+              setActiveEditorName(null);
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
             onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
+            onResize={handleResizeTui}
+            onAttachTerminal={handleAttachTerminal}
             onReconnect={() => {
-              setTuiLines([]);
+              tuiBacklogRef.current = [];
+              tuiHandleRef.current?.reset();
+              const { cols, rows } = tuiSizeRef.current;
               clientRef.current?.connectTui(
                 activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
                 tuiBackend,
-                64,
-                26,
-                editingFile ? { cmd: 'editor', file: editingFile } : undefined
+                cols,
+                rows,
+                editingFile
+                  ? { cmd: 'editor', file: editingFile, editor: editorPref !== 'auto' ? editorPref : undefined }
+                  : undefined
               );
             }}
           />
@@ -1951,11 +2013,14 @@ export const App: React.FC = () => {
         authLogs={authLogs}
         pairingInfo={pairingInfo}
         claudeRc={claudeRc}
+        editorPref={editorPref}
+        editorInfo={editorInfo}
         syncBusy={syncBusy}
         syncLog={syncLog}
         cloudBusy={cloudBusy}
         cloudLog={cloudLog}
         onSaveTargets={handleSaveTargets}
+        onSaveEditorPref={handleSaveEditorPref}
         onSaveSyncConfig={handleSaveSyncConfig}
         onSaveCloudConfig={handleSaveCloudConfig}
         onSelectTheme={setThemeMode}

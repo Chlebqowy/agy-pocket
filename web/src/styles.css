@@ -3177,3 +3177,52 @@ button.chip:hover {
   from { background-position: 0% 50%; }
   to { background-position: 100% 50%; }
 }
+
+/* ---------- xterm.js terminal host & editor badge ---------- */
+
+.tui-editor-badge {
+  --tone: var(--tone-edit);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tui-window {
+  position: relative;
+  background: #090b14;
+  border: 1px solid var(--border);
+}
+
+.tui-xterm-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: var(--space-2);
+  overflow: hidden;
+}
+
+.tui-xterm-host .xterm {
+  height: 100%;
+  width: 100%;
+}
+
+.tui-xterm-host .xterm-viewport {
+  background: transparent !important;
+  scrollbar-width: thin;
+}
+
+.tui-empty-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  text-align: center;
+  white-space: pre-line;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: rgba(216, 245, 228, 0.72);
+  pointer-events: none;
+}

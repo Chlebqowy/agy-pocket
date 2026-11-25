@@ -2735,6 +2735,79 @@ server.on('upgrade', (req, socket, head) => {
   }
 });
 
+let cachedEditorInfo = null;
+let cachedEditorAt = 0;
+
+function detectEditors(force = false) {
+  const now = Date.now();
+  if (!force && cachedEditorInfo && now - cachedEditorAt < 60_000) {
+    return cachedEditorInfo;
+  }
+  const candidates = ['micro', 'nano', 'nvim', 'vim', 'vi', 'hx', 'emacs'];
+  if (process.platform === 'win32') {
+    const detected = candidates.filter((c) => checkCliStatus(c, ['--version']).available);
+    const envEd = (process.env.VISUAL || process.env.EDITOR || '').trim();
+    const resolved = envEd || detected[0] || 'micro';
+    const source = process.env.VISUAL ? '$VISUAL' : process.env.EDITOR ? '$EDITOR' : 'fallback';
+    cachedEditorInfo = { resolved, source, detected };
+    cachedEditorAt = now;
+    return cachedEditorInfo;
+  }
+  const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+  const probeScript = [
+    '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
+    '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
+    'printf "VISUAL=%s\\n" "${VISUAL:-}"',
+    'printf "EDITOR=%s\\n" "${EDITOR:-}"',
+    'printf "GIT=%s\\n" "$(git config --global core.editor 2>/dev/null || true)"',
+    'FOUND=""',
+    `for c in ${candidates.join(' ')}; do if command -v "$c" >/dev/null 2>&1; then FOUND="$FOUND $c"; fi; done`,
+    'printf "FOUND=%s\\n" "$FOUND"',
+  ].join('; ');
+  const res = spawnSync(bashBin, ['-c', probeScript], {
+    encoding: 'utf8',
+    timeout: 4000,
+    env: { ...process.env, TERM: 'xterm-256color' },
+  });
+  const out = String(res.stdout || '');
+  const getField = (k) => {
+    const m = out.match(new RegExp(`^${k}=(.*)$`, 'm'));
+    return m ? m[1].trim() : '';
+  };
+  const visual = getField('VISUAL');
+  const editor = getField('EDITOR');
+  const gitEd = getField('GIT');
+  const detected = getField('FOUND').split(/\s+/).filter(Boolean);
+  let resolved = '';
+  let source = 'fallback';
+  if (visual) {
+    resolved = visual;
+    source = '$VISUAL';
+  } else if (editor) {
+    resolved = editor;
+    source = '$EDITOR';
+  } else if (gitEd) {
+    resolved = gitEd;
+    source = 'git core.editor';
+  } else if (detected.length > 0) {
+    resolved = detected[0];
+    source = 'fallback';
+  } else {
+    resolved = 'micro';
+    source = 'auto-install';
+  }
+  cachedEditorInfo = { resolved, source, detected };
+  cachedEditorAt = now;
+  return cachedEditorInfo;
+}
+
+function sanitizeEditorCmd(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.toLowerCase() === 'auto') return '';
+  if (!/^[a-zA-Z0-9._/+ -]{1,80}$/.test(s)) return '';
+  return s;
+}
+
 wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
   const agyStatus = checkCliStatus(config.agyBin, ['--help']);
@@ -2764,6 +2837,7 @@ wssAcp.on('connection', (ws) => {
     authStatus: checkAuthStatus(),
     pairing: getPairingInfo(),
     claudeRc: getClaudeRcStatus(),
+    editorInfo: detectEditors(),
     syncDefaults: getEffectiveSyncDefaults(),
     agyAvailable: currentAvailable,
     claudeAvailable,
@@ -3473,13 +3547,14 @@ wssTui.on('connection', (ws, req) => {
   const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : 'agy';
   const cmdKind = u.searchParams.get('cmd') || '';
   const fileParam = u.searchParams.get('file') || '';
+  const requestedEditor = sanitizeEditorCmd(u.searchParams.get('editor') || '');
   const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : config.agyBin;
 
   if (process.platform === 'win32') {
     ws.send(JSON.stringify({
       type: 'tui:output',
       data: Buffer.from(
-        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${cmdKind === 'micro' ? 'micro' : tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or open in the default app).\r\n`
+        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${cmdKind === 'editor' || cmdKind === 'micro' ? (requestedEditor || 'editor') : tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or open in the default app).\r\n`
       ).toString('base64'),
     }));
     return;
@@ -3490,16 +3565,34 @@ wssTui.on('connection', (ws, req) => {
   if ((cmdKind === 'editor' || cmdKind === 'micro') && fileParam) {
     const resolvedFile = resolveUserFilePath(fileParam, cwd);
     const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
-    const editorLaunch = [
+    const edInfo = detectEditors(false);
+    const chosenLabel = requestedEditor || edInfo.resolved || 'micro';
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify({
+        type: 'tui:meta',
+        editor: chosenLabel,
+        file: resolvedFile,
+      }));
+    }
+    const editorLaunchParts = [
       '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
       '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
-      'ED="${VISUAL:-${EDITOR:-}}"',
+    ];
+    if (requestedEditor) {
+      const binOnly = requestedEditor.split(/\s+/)[0];
+      editorLaunchParts.push(
+        `if command -v ${JSON.stringify(binOnly)} >/dev/null 2>&1; then ED=${JSON.stringify(requestedEditor)}; else ED=""; fi`
+      );
+    } else {
+      editorLaunchParts.push('ED="${VISUAL:-${EDITOR:-}}"');
+    }
+    editorLaunchParts.push(
       'if [ -z "$ED" ]; then ED="$(git config --global core.editor 2>/dev/null || true)"; fi',
-      'if [ -z "$ED" ]; then for cand in micro nano vim vi; do if command -v "$cand" >/dev/null 2>&1; then ED="$cand"; break; fi; done; fi',
+      'if [ -z "$ED" ]; then for cand in micro nano nvim vim vi; do if command -v "$cand" >/dev/null 2>&1; then ED="$cand"; break; fi; done; fi',
       'if [ -z "$ED" ]; then echo "Installing micro editor..."; pkg install -y micro || apt-get install -y micro; ED="micro"; fi',
-      'exec $ED "$1"',
-    ].join('; ');
-    ptyArgs = [helperPath, bashBin, '-c', editorLaunch, '--', resolvedFile];
+      'exec $ED "$1"'
+    );
+    ptyArgs = [helperPath, bashBin, '-c', editorLaunchParts.join('; '), '--', resolvedFile];
   } else {
     ptyArgs = [helperPath, tuiBin];
   }
@@ -3507,6 +3600,8 @@ wssTui.on('connection', (ws, req) => {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
       AGY_POCKET_CWD: cwd,
       AGY_POCKET_COLS: String(cols),
@@ -3526,7 +3621,7 @@ wssTui.on('connection', (ws, req) => {
       try {
         const parsed = JSON.parse(line);
         if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: `tui:${parsed.type}`, ...parsed }));
+          ws.send(JSON.stringify({ ...parsed, type: `tui:${parsed.type}` }));
         }
       } catch {}
     }

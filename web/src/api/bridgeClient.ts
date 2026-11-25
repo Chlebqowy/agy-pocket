@@ -9,6 +9,7 @@ export class BridgeClient {
   private onState: (state: ConnectionState, error?: string) => void;
   private onEvent: BridgeEventHandler;
   private onTuiData: (text: string) => void;
+  private onTuiMeta?: (meta: { editor?: string; file?: string }) => void;
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
   private reqCounter = 1;
@@ -18,12 +19,14 @@ export class BridgeClient {
     target: BridgeTarget,
     onState: (state: ConnectionState, error?: string) => void,
     onEvent: BridgeEventHandler,
-    onTuiData: (text: string) => void
+    onTuiData: (text: string) => void,
+    onTuiMeta?: (meta: { editor?: string; file?: string }) => void
   ) {
     this.target = target;
     this.onState = onState;
     this.onEvent = onEvent;
     this.onTuiData = onTuiData;
+    this.onTuiMeta = onTuiMeta;
   }
 
   private toWsUrl(path: string): string {
@@ -126,7 +129,7 @@ export class BridgeClient {
     backend: 'agy' | 'claude' | 'codex' = 'agy',
     cols = 64,
     rows = 26,
-    editorFile?: { cmd: 'editor'; file: string }
+    editorFile?: { cmd: 'editor'; file: string; editor?: string }
   ) {
     this.disconnectTui();
     const base = this.target.url.replace(/\/+$/, '');
@@ -140,6 +143,9 @@ export class BridgeClient {
     if (editorFile) {
       params.set('cmd', editorFile.cmd);
       params.set('file', editorFile.file);
+      if (editorFile.editor && editorFile.editor !== 'auto') {
+        params.set('editor', editorFile.editor);
+      }
     }
     if (this.target.token) params.set('token', this.target.token);
 
@@ -148,13 +154,18 @@ export class BridgeClient {
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
-        if (msg.type === 'tui:output' && msg.data) {
+        if (msg.type === 'tui:meta') {
+          this.onTuiMeta?.({
+            editor: typeof msg.editor === 'string' ? msg.editor : undefined,
+            file: typeof msg.file === 'string' ? msg.file : undefined,
+          });
+        } else if ((msg.type === 'tui:output' || msg.type === 'output') && msg.data) {
           const binary = atob(msg.data);
           const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
           const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
           this.onTuiData(decoded);
-        } else if (msg.type === 'tui:exit') {
-          this.onTuiData(`\r\n[agy exited with code ${msg.code ?? 0}]\r\n`);
+        } else if (msg.type === 'tui:exit' || msg.type === 'exit') {
+          this.onTuiData(`\r\n\x1b[33m[Process exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
         }
       } catch {}
     };

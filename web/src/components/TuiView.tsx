@@ -1,15 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
 import { AgentBackend } from '../types';
 import { SendIcon } from './Icons';
 
+export interface TuiTerminalHandle {
+  write: (data: string) => void;
+  reset: () => void;
+}
+
 interface TuiViewProps {
-  lines: string[];
+  demoLines?: string[];
   connected: boolean;
   backend: AgentBackend;
   editingFile?: string | null;
+  activeEditorName?: string | null;
   onCloseEditor?: () => void;
+  onOpenSettings?: () => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSendInput: (data: string) => void;
+  onResize: (cols: number, rows: number) => void;
+  onAttachTerminal: (handle: TuiTerminalHandle | null) => void;
   onReconnect: () => void;
 }
 
@@ -29,6 +41,7 @@ const TOUCH_KEYS: Array<{ label: string; seq: string; title: string; group: KeyG
 const EDITOR_KEYS: Array<{ label: string; seq: string; title: string; group: KeyGroup }> = [
   { label: 'Ctrl+S', seq: '\x13', title: 'Save (micro)', group: 'cmd' },
   { label: 'Ctrl+Q', seq: '\x11', title: 'Quit (micro)', group: 'ctrl' },
+  { label: 'Ctrl+Z', seq: '\x1a', title: 'Undo (micro)', group: 'cmd' },
   { label: 'Ctrl+O', seq: '\x0f', title: 'Save (nano)', group: 'cmd' },
   { label: 'Ctrl+X', seq: '\x18', title: 'Exit (nano)', group: 'ctrl' },
   { label: 'Esc', seq: '\x1b', title: 'Escape (vim/micro)', group: 'nav' },
@@ -38,15 +51,6 @@ const EDITOR_KEYS: Array<{ label: string; seq: string; title: string; group: Key
   { label: '→', seq: '\x1b[C', title: 'Right', group: 'nav' },
 ];
 
-function stripAnsi(raw: string): string {
-  // Strip CSI/OSC ANSI escape sequences cleanly for readable monospace rendering
-  return raw
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n');
-}
-
 function nextTuiCli(b: AgentBackend): AgentBackend {
   if (b === 'agy') return 'claude';
   if (b === 'claude') return 'codex';
@@ -54,33 +58,169 @@ function nextTuiCli(b: AgentBackend): AgentBackend {
 }
 
 export const TuiView: React.FC<TuiViewProps> = ({
-  lines,
+  demoLines,
   connected,
   backend,
   editingFile,
+  activeEditorName,
   onCloseEditor,
+  onOpenSettings,
   onSelectBackend,
   onSendInput,
+  onResize,
+  onAttachTerminal,
   onReconnect,
 }) => {
   const [cmd, setCmd] = useState('');
   const [keyboardOn, setKeyboardOn] = useState(false);
-  const outRef = useRef<HTMLPreElement>(null);
-  const directInputRef = useRef<HTMLInputElement>(null);
+  const [hasOutput, setHasOutput] = useState<boolean>(Boolean(demoLines && demoLines.length > 0));
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const keyboardOnRef = useRef(keyboardOn);
+  const connectedRef = useRef(connected);
+  const onSendInputRef = useRef(onSendInput);
+  const onResizeRef = useRef(onResize);
+  const onAttachRef = useRef(onAttachTerminal);
+  const lastSizeRef = useRef<{ cols: number; rows: number }>({ cols: 0, rows: 0 });
+
+  keyboardOnRef.current = keyboardOn;
+  connectedRef.current = connected;
+  onSendInputRef.current = onSendInput;
+  onResizeRef.current = onResize;
+  onAttachRef.current = onAttachTerminal;
+
   const activeKeys = editingFile ? EDITOR_KEYS : TOUCH_KEYS;
 
+  // Mount real xterm.js terminal for full-screen ANSI/truecolor editors & CLIs
   useEffect(() => {
-    if (outRef.current) {
-      outRef.current.scrollTop = outRef.current.scrollHeight;
-    }
-  }, [lines]);
+    const host = hostRef.current;
+    if (!host) return;
 
-  useEffect(() => {
-    if (keyboardOn) {
-      directInputRef.current?.focus();
-    } else {
-      directInputRef.current?.blur();
+    const term = new Terminal({
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: 13,
+      lineHeight: 1.25,
+      cursorBlink: true,
+      cursorStyle: 'bar',
+      scrollback: 1500,
+      convertEol: false,
+      allowProposedApi: false,
+      disableStdin: !keyboardOnRef.current,
+      theme: {
+        background: '#090b14',
+        foreground: '#e4ecfa',
+        cursor: '#75ff98',
+        cursorAccent: '#090b14',
+        selectionBackground: 'rgba(117, 255, 152, 0.25)',
+        black: '#1a1f2e',
+        red: '#ff6b7a',
+        green: '#75ff98',
+        yellow: '#ffd166',
+        blue: '#6cb6ff',
+        magenta: '#d29bff',
+        cyan: '#5ce1e6',
+        white: '#e4ecfa',
+        brightBlack: '#6b7694',
+        brightRed: '#ff8a96',
+        brightGreen: '#9dffb6',
+        brightYellow: '#ffe08a',
+        brightBlue: '#8cc9ff',
+        brightMagenta: '#e2bcff',
+        brightCyan: '#88eef2',
+        brightWhite: '#ffffff',
+      },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    termRef.current = term;
+    fitRef.current = fit;
+
+    const syncFit = () => {
+      try {
+        fit.fit();
+        const cols = Math.max(20, term.cols);
+        const rows = Math.max(8, term.rows);
+        if (cols !== lastSizeRef.current.cols || rows !== lastSizeRef.current.rows) {
+          lastSizeRef.current = { cols, rows };
+          onResizeRef.current(cols, rows);
+        }
+      } catch {}
+    };
+
+    const dataDisp = term.onData((data) => {
+      if (!connectedRef.current) return;
+      // Always allow terminal mouse reports & focus when Kbd is ON
+      if (keyboardOnRef.current || data.startsWith('\x1b[<') || data.startsWith('\x1b[M')) {
+        onSendInputRef.current(data);
+      }
+    });
+
+    const handle: TuiTerminalHandle = {
+      write: (chunk: string) => {
+        if (!chunk) return;
+        setHasOutput(true);
+        term.write(chunk);
+      },
+      reset: () => {
+        term.reset();
+        setHasOutput(false);
+      },
+    };
+    onAttachRef.current(handle);
+
+    // Initial fit after layout settles
+    const raf = requestAnimationFrame(syncFit);
+    const t1 = window.setTimeout(syncFit, 180);
+
+    let resizeTimer: number | null = null;
+    const ro = new ResizeObserver(() => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(syncFit, 60);
+    });
+    ro.observe(host);
+
+    if (demoLines && demoLines.length > 0) {
+      setHasOutput(true);
+      term.write(demoLines.join('\r\n'));
     }
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      ro.disconnect();
+      dataDisp.dispose();
+      onAttachRef.current(null);
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Toggle direct keyboard mode on xterm cleanly
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.disableStdin = !keyboardOn;
+    if (keyboardOn) {
+      term.focus();
+    } else {
+      term.blur();
+    }
+    // Refit because hiding/showing the bottom composer changes viewport height
+    const t = window.setTimeout(() => {
+      try {
+        fitRef.current?.fit();
+        if (term.cols && term.rows) {
+          lastSizeRef.current = { cols: term.cols, rows: term.rows };
+          onResizeRef.current(term.cols, term.rows);
+        }
+      } catch {}
+    }, 60);
+    return () => window.clearTimeout(t);
   }, [keyboardOn]);
 
   const submit = (e?: React.FormEvent) => {
@@ -102,67 +242,32 @@ export const TuiView: React.FC<TuiViewProps> = ({
     }
   };
 
-  const handleDirectKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!connected) return;
-    if (e.ctrlKey && e.key.length === 1) {
-      const code = e.key.toUpperCase().charCodeAt(0);
-      if (code >= 65 && code <= 90) {
-        e.preventDefault();
-        onSendInput(String.fromCharCode(code - 64));
-        return;
-      }
-    }
-    switch (e.key) {
-      case 'Enter':
-        e.preventDefault();
-        onSendInput('\r');
-        break;
-      case 'Backspace':
-        e.preventDefault();
-        onSendInput('\x7f');
-        break;
-      case 'Tab':
-        e.preventDefault();
-        onSendInput('\t');
-        break;
-      case 'Escape':
-        e.preventDefault();
-        onSendInput('\x1b');
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        onSendInput('\x1b[A');
-        break;
-      case 'ArrowDown':
-        e.preventDefault();
-        onSendInput('\x1b[B');
-        break;
-      case 'ArrowRight':
-        e.preventDefault();
-        onSendInput('\x1b[C');
-        break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        onSendInput('\x1b[D');
-        break;
-    }
-  };
-
   const cliLabel =
     backend === 'claude' ? 'Claude Code' : backend === 'codex' ? 'OpenAI Codex' : 'Antigravity';
+  const fileBase = editingFile ? editingFile.split(/[\\/]/).pop() || editingFile : '';
 
   return (
     <main className="tui-main" aria-label={editingFile ? 'Terminal text editor' : 'Raw CLI TUI'}>
       <div className="tui-toolbar" role="toolbar" aria-label="Terminal shortcut keys">
         {editingFile ? (
-          <button
-            type="button"
-            className="tui-key key-agent"
-            title="Exit editor and return to agent CLI"
-            onClick={() => onCloseEditor?.()}
-          >
-            ← Back to {backend}
-          </button>
+          <>
+            <button
+              type="button"
+              className="tui-key key-agent"
+              title="Exit editor and return to agent CLI"
+              onClick={() => onCloseEditor?.()}
+            >
+              ← Back to {backend}
+            </button>
+            <button
+              type="button"
+              className="tui-key tui-editor-badge"
+              title="Tap to change preferred terminal editor in Settings"
+              onClick={() => onOpenSettings?.()}
+            >
+              {activeEditorName || 'editor'} · {fileBase}
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -207,33 +312,17 @@ export const TuiView: React.FC<TuiViewProps> = ({
       <div
         className="tui-window"
         onClick={() => {
-          if (keyboardOn) directInputRef.current?.focus();
+          if (keyboardOn) termRef.current?.focus();
         }}
       >
-        <input
-          ref={directInputRef}
-          type="text"
-          className="sr-only"
-          aria-label="Direct terminal keyboard input"
-          value=""
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          disabled={!connected || !keyboardOn}
-          onKeyDown={handleDirectKeyDown}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val) onSendInput(val);
-          }}
-        />
-        <pre ref={outRef} className="tui-screen" aria-live="off">
-          {lines.length > 0
-            ? stripAnsi(lines.join('\n'))
-            : editingFile
-              ? `Opening ${editingFile} in terminal editor…\n(Type in the input bar below or tap Kbd for direct keystrokes.)`
+        <div ref={hostRef} className="tui-xterm-host" />
+        {!hasOutput && (
+          <div className="tui-empty-hint" aria-live="polite">
+            {editingFile
+              ? `Opening ${fileBase} in ${activeEditorName || 'terminal editor'}…\n(Tap Kbd for direct typing, or use the input bar below.)`
               : `Waiting for ${cliLabel} TUI output…\n(On Android, this attaches directly to your Termux PTY.)`}
-        </pre>
+          </div>
+        )}
       </div>
 
       {!keyboardOn && (
