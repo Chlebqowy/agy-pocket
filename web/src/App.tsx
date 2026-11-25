@@ -1097,19 +1097,18 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
-                className="chip chip-agent"
+                className={`chip chip-agent ${
+                  connectionState === 'connected' && !agentAvailable[activeBackend]
+                    ? 'chip-agent-unavailable'
+                    : ''
+                }`}
                 onClick={() => handleSelectBackend(activeBackend === 'claude' ? 'agy' : 'claude')}
                 title={`Agent: ${activeBackend === 'claude' ? 'Claude Code' : 'Antigravity'}${
                   connectionState === 'connected' && !agentAvailable[activeBackend] ? ' (Unavailable)' : ''
                 } (tap to switch)`}
               >
                 <span className="agent-dot" aria-hidden="true" />
-                <span>
-                  {activeBackend === 'claude' ? 'Claude' : 'agy'}
-                  {connectionState === 'connected' && !agentAvailable[activeBackend]
-                    ? ' · Unavailable'
-                    : ''}
-                </span>
+                <span>{activeBackend === 'claude' ? 'Claude' : 'agy'}</span>
               </button>
             </div>
           </div>

@@ -136,7 +136,11 @@ export const Drawer: React.FC<DrawerProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={activeBackend === 'agy'}
-                className={`agent-pick tile-agy ${activeBackend === 'agy' ? 'agent-pick-active' : ''}`}
+                className={`agent-pick tile-agy ${activeBackend === 'agy' ? 'agent-pick-active' : ''} ${
+                  connectionState === 'connected' && agentAvailable && !agentAvailable.agy
+                    ? 'agent-pick-unavailable'
+                    : ''
+                }`}
                 onClick={() => onSelectBackend('agy')}
                 title={
                   connectionState === 'connected' && agentAvailable && !agentAvailable.agy
@@ -145,17 +149,17 @@ export const Drawer: React.FC<DrawerProps> = ({
                 }
               >
                 <OrbitIcon size={14} />
-                <span>
-                  {connectionState === 'connected' && agentAvailable && !agentAvailable.agy
-                    ? 'agy · Unavailable'
-                    : 'agy'}
-                </span>
+                <span>agy</span>
               </button>
               <button
                 type="button"
                 role="radio"
                 aria-checked={activeBackend === 'claude'}
-                className={`agent-pick tile-claude ${activeBackend === 'claude' ? 'agent-pick-active' : ''}`}
+                className={`agent-pick tile-claude ${activeBackend === 'claude' ? 'agent-pick-active' : ''} ${
+                  connectionState === 'connected' && agentAvailable && !agentAvailable.claude
+                    ? 'agent-pick-unavailable'
+                    : ''
+                }`}
                 onClick={() => onSelectBackend('claude')}
                 title={
                   connectionState === 'connected' && agentAvailable && !agentAvailable.claude
@@ -164,14 +168,23 @@ export const Drawer: React.FC<DrawerProps> = ({
                 }
               >
                 <SparkIcon size={14} />
-                <span>
-                  {connectionState === 'connected' && agentAvailable && !agentAvailable.claude
-                    ? 'Claude · Unavailable'
-                    : 'Claude'}
-                </span>
+                <span>Claude</span>
               </button>
             </div>
           </div>
+          {connectionState === 'connected' &&
+            agentAvailable &&
+            (!agentAvailable.agy || !agentAvailable.claude) && (
+              <div className="agent-unavailable-note">
+                Unavailable:{' '}
+                {[
+                  !agentAvailable.agy ? 'Antigravity' : '',
+                  !agentAvailable.claude ? 'Claude' : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
+              </div>
+            )}
           <div className="target-url" title={targets[activeTarget].url}>
             {targets[activeTarget].url}
           </div>
