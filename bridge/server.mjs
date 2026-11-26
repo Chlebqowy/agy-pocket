@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '1.0.4';
+const BRIDGE_VERSION = '1.0.5';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -2677,7 +2677,9 @@ ${msg}`);
     if (session.codexThreadId) {
       args.push('resume', session.codexThreadId);
     }
-    args.push('--json', '--sandbox', sandboxMode);
+    // The folder was chosen in Orbit: don't make Codex refuse it as "untrusted" (not a git
+    // repo / not in its trusted-projects list). The sandbox mode still limits what it can do.
+    args.push('--json', '--skip-git-repo-check', '--sandbox', sandboxMode);
     if (session.model && session.model !== 'default') {
       args.push('-m', session.model);
     }

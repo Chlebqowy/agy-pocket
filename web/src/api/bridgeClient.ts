@@ -53,6 +53,21 @@ export class BridgeClient {
     return `${wsBase}${path}${qs}`;
   }
 
+  /** Quick /health check (≤600 ms) so a running bridge is connected to without delay. */
+  private async bridgeAnswers(): Promise<boolean> {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 600);
+    try {
+      // no-cors: an opaque reply is enough to know something is listening
+      await fetch(`${this.target.url.replace(/\/+$/, '')}/health`, { signal: ctrl.signal, cache: 'no-store', mode: 'no-cors' });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   async connect(autoStartTermux = true, silent = false): Promise<void> {
     this.intentionalClose = false;
     this.clearReconnect();
@@ -63,8 +78,12 @@ export class BridgeClient {
       this.target.kind === 'phone' &&
       this.target.id === 'phone' &&
       autoStartTermux &&
-      window.AndroidBridge?.startTermuxBridge
+      window.AndroidBridge?.startTermuxBridge &&
+      // Only wake Termux when the bridge isn't already answering: switching to the Phone used
+      // to wait ~1 s on every switch even with the bridge running.
+      !(await this.bridgeAnswers())
     ) {
+      if (this.disposed) return;
       this.onState('starting_termux');
       try {
         window.AndroidBridge.startTermuxBridge();

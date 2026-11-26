@@ -32,6 +32,7 @@ import {
 } from './Icons';
 import { AGENTS, AgentIcon, agentsFor, describeSelectedModel } from '../agents';
 import type { ThemeMode } from '../App';
+import type { SettingsTab } from './SettingsSheet';
 
 interface DrawerProps {
   open: boolean;
@@ -67,7 +68,7 @@ interface DrawerProps {
   onOpenCloudConversation?: (id: string, locationId?: string) => void;
   onSaveCloudConversation?: () => void;
   onSyncCloud?: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
   onStartTermux: () => void;
   onRunTermuxSetup?: () => void;
 }
@@ -532,7 +533,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                     type="button"
                     className="btn-secondary btn-xs"
                     onClick={() => {
-                      onOpenSettings();
+                      onOpenSettings('sync');
                       onClose();
                     }}
                     title="Configure private Git repo for global cloud sync"

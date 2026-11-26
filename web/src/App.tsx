@@ -22,7 +22,7 @@ import {
 } from './components/Icons';
 import { WorkspaceBar } from './components/WorkspaceBar';
 import { usePresentValue } from './hooks/usePresence';
-import { SettingsSheet } from './components/SettingsSheet';
+import { SettingsSheet, SettingsTab } from './components/SettingsSheet';
 import { TuiTerminalHandle, TuiView } from './components/TuiView';
 import { VisualEditorView } from './components/VisualEditorView';
 import {
@@ -56,7 +56,7 @@ import {
 
 export type { FontMode };
 
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.0.5';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
@@ -625,6 +625,12 @@ export const App: React.FC = () => {
   const [workspaceOpenNonce, setWorkspaceOpenNonce] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
+  /** Opens Settings on the tab that matches what the user tapped */
+  const openSettings = useCallback((t: SettingsTab = 'accounts') => {
+    setSettingsTab(t);
+    setSettingsOpen(true);
+  }, []);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -2109,7 +2115,7 @@ export const App: React.FC = () => {
         } else {
           if (!cloudConfig.enabled) {
             showToast('Enable Cloud Conversations in Settings first');
-            setSettingsOpen(true);
+            openSettings('sync');
             return;
           }
           await handleRunCloudSync(sub === 'status' ? 'status' : 'sync', cloudConfig, cloudConfig.activeLocationId, true);
@@ -2147,7 +2153,7 @@ export const App: React.FC = () => {
           handleStopClaudeRc();
         } else {
           handleStartClaudeRc();
-          setSettingsOpen(true);
+          openSettings('bridges');
         }
         return;
       }
@@ -2156,14 +2162,14 @@ export const App: React.FC = () => {
           showToast('Local LLM needs no login');
           return;
         }
-        setSettingsOpen(true);
+        openSettings('accounts');
         handleStartAuth(activeBackend);
         return;
       }
       case '/sync': {
         if (!syncConfig.enabled) {
           showToast('Enable Setup Sync in Settings first');
-          setSettingsOpen(true);
+          openSettings('sync');
           return;
         }
         const sub = (rest[0] || 'pull').toLowerCase();
@@ -2681,7 +2687,7 @@ export const App: React.FC = () => {
         chezmoiEnabled={chezmoiEnabled}
         onCycleTheme={() => setThemeMode((m) => nextTheme(m, chezmoiEnabled))}
         onSelectTarget={handleSelectTarget}
-        onOpenPhoneLink={() => setSettingsOpen(true)}
+        onOpenPhoneLink={() => openSettings('bridges')}
         onSelectBackend={handleSelectBackend}
         onSelectSession={(id) => {
           setActiveSessionId(id);
@@ -2701,7 +2707,7 @@ export const App: React.FC = () => {
         onOpenCloudConversation={handleOpenCloudConversation}
         onSaveCloudConversation={handleSaveCloudConversation}
         onSyncCloud={() => handleRunCloudSync('sync', cloudConfig, cloudConfig.activeLocationId, false)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={(t) => openSettings(t)}
         onStartTermux={handleStartTermux}
         onRunTermuxSetup={handleRunTermuxSetup}
       />
@@ -2788,7 +2794,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className={`chip ${statusChip.cls}`}
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => openSettings('bridges')}
                 title="Open settings"
               >
                 {activeTargetKind === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
@@ -3020,7 +3026,7 @@ export const App: React.FC = () => {
             activeEditorName={activeEditorName || (editorPref !== 'auto' ? editorPref : editorInfo?.resolved || null)}
             onCloseEditor={closeEditor}
             onSwitchToVisual={() => setEditorMode('visual')}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openSettings('editor')}
             onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
             onResize={handleResizeTui}
@@ -3032,6 +3038,7 @@ export const App: React.FC = () => {
 
       <SettingsSheet
         open={settingsOpen}
+        initialTab={settingsTab}
         onClose={() => setSettingsOpen(false)}
         targets={targets}
         activeTargetId={currentTarget.id}

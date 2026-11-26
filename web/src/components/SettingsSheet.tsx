@@ -33,7 +33,20 @@ import { describeSelectedModel } from '../agents';
 import { usePresence } from '../hooks/usePresence';
 import type { CustomPalette, ThemeMode } from '../App';
 
+export type SettingsTab = 'accounts' | 'bridges' | 'editor' | 'look' | 'sync' | 'about';
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
+  { id: 'accounts', label: 'Accounts' },
+  { id: 'bridges', label: 'Bridges' },
+  { id: 'editor', label: 'Editor' },
+  { id: 'look', label: 'Look' },
+  { id: 'sync', label: 'Sync' },
+  { id: 'about', label: 'About' },
+];
+
 interface SettingsSheetProps {
+  /** Tab to show when the sheet opens (links into Settings pick the relevant one) */
+  initialTab?: SettingsTab;
   open: boolean;
   onClose: () => void;
   targets: BridgeTarget[];
@@ -205,6 +218,7 @@ function parsePairingInput(raw: string): Partial<BridgeTarget> | null {
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   open,
+  initialTab = 'accounts',
   onClose,
   targets,
   activeTargetId,
@@ -267,6 +281,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [urlError, setUrlError] = useState('');
 
   const presence = usePresence(open);
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
   const [logs, setLogs] = useState<{ events: string; terminal: string; terminalEnabled: boolean } | null>(null);
   const [logView, setLogView] = useState<'events' | 'terminal' | null>(null);
   const [logBusy, setLogBusy] = useState(false);
@@ -540,9 +558,25 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               <CloseIcon size={18} />
             </button>
           </div>
+          <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+            {SETTINGS_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`settings-tab ${tab === t.id ? 'is-active' : ''}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="modal-sheet-body">
+        {tab === 'accounts' && (
+        <>
         {/* ---- 1. Agent CLI Auth (handled inside Orbit) ---- */}
         <div className="settings-section-head tone-edit">
           <span className="tool-icon" aria-hidden="true">
@@ -667,6 +701,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </div>
         )}
 
+        </>
+        )}
+
+        {tab === 'bridges' && (
+        <>
         {/* ---- 2. Bridge Peers & Pairing Auth ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-read">
@@ -896,6 +935,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           )}
         </div>
 
+        </>
+        )}
+
+        {tab === 'editor' && (
+        <>
         {/* ---- 3. Terminal Editor ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-read">
@@ -945,6 +989,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </div>
         </div>
 
+        </>
+        )}
+
+        {tab === 'look' && (
+        <>
         {/* ---- 4. Appearance, Custom Theme & Font ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-web">
@@ -1053,6 +1102,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           )}
         </div>
 
+        </>
+        )}
+
+        {tab === 'sync' && (
+        <>
         {/* ---- 5. Global Cloud Conversations (Multi-location + Init Repo) ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-exec">
@@ -1462,6 +1516,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           )}
         </div>
 
+        </>
+        )}
+
+        {tab !== 'accounts' && tab !== 'about' && (
         <div className="modal-actions">
           <button type="submit" className="btn-primary">
             Save settings
@@ -1471,6 +1529,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </button>
         </div>
 
+        )}
+
+        {tab === 'about' && (
+        <>
         {onReadLogs && (
           <div className="sync-section">
             <div className="settings-section-head tone-search">
@@ -1633,6 +1695,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               })}
             </div>
           </footer>
+        )}
+        </>
         )}
         </div>
       </form>
