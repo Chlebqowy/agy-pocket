@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DirBrowseResult } from '../types';
-import { ChevronRightIcon, FileIcon, FolderIcon } from './Icons';
+import { ChevronRightIcon, FileIcon, FolderIcon, PlusIcon } from './Icons';
 
 export interface PathBrowserProps {
   /** 'dir' picks a folder (workspace), 'file' picks a file (Editor tab) */
@@ -10,6 +10,8 @@ export interface PathBrowserProps {
   connected: boolean;
   onBrowse?: (path?: string, includeFiles?: boolean) => Promise<DirBrowseResult | null>;
   onPick: (path: string) => void;
+  /** Creates an empty file or a folder inside `dir`; resolves to the new path */
+  onCreate?: (dir: string, name: string, kind: 'file' | 'dir') => Promise<string>;
   onCancel?: () => void;
   pickLabel?: string;
   autoFocus?: boolean;
@@ -25,6 +27,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
   connected,
   onBrowse,
   onPick,
+  onCreate,
   onCancel,
   pickLabel,
   autoFocus = false,
@@ -33,6 +36,8 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
   const [listing, setListing] = useState<DirBrowseResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState<'file' | 'dir' | null>(null);
+  const [newName, setNewName] = useState('');
 
   const browseTo = async (target?: string) => {
     if (!onBrowse || !connected) return;
@@ -57,6 +62,20 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
     void browseTo(startPath || undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startPath, connected]);
+
+  const create = async () => {
+    const name = newName.trim();
+    if (!onCreate || !creating || !name || !listing) return;
+    try {
+      const created = await onCreate(listing.cwd, name, creating);
+      setCreating(null);
+      setNewName('');
+      if (creating === 'file') onPick(created);
+      else await browseTo(created);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create it');
+    }
+  };
 
   const submit = () => {
     const clean = input.trim();
@@ -134,6 +153,51 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
           </button>
         ))}
       </div>
+
+      {onCreate && connected && listing && (
+        creating ? (
+          <form
+            className="dir-picker-form path-create-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void create();
+            }}
+          >
+            <input
+              type="text"
+              className="text-input dir-picker-input"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setCreating(null);
+              }}
+              placeholder={creating === 'file' ? 'New file name, e.g. notes.md' : 'New folder name'}
+              aria-label={creating === 'file' ? 'New file name' : 'New folder name'}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              autoFocus
+            />
+            <button type="submit" className="btn-primary btn-xs" disabled={!newName.trim()}>
+              Create
+            </button>
+            <button type="button" className="btn-ghost btn-xs" onClick={() => setCreating(null)}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <div className="dir-picker-shortcuts path-create-actions">
+            {mode === 'file' && (
+              <button type="button" className="dir-shortcut-btn" onClick={() => setCreating('file')} title={`New file in ${listing.cwd}`}>
+                <PlusIcon size={11} /> File
+              </button>
+            )}
+            <button type="button" className="dir-shortcut-btn" onClick={() => setCreating('dir')} title={`New folder in ${listing.cwd}`}>
+              <PlusIcon size={11} /> Folder
+            </button>
+          </div>
+        )
+      )}
 
       {error && <p className="field-error">{error}</p>}
 

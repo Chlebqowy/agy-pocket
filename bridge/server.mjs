@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '1.0.0';
+const BRIDGE_VERSION = '1.0.1';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -112,6 +112,37 @@ function readBridgeLog(maxBytes = 60_000) {
   const stdoutLog = tail(path.join(os.homedir(), '.agy-pocket', 'bridge.log'), 12_000);
   const events = tail(LOG_FILE, maxBytes);
   return stdoutLog ? `${events}\n--- bridge stdout (current run) ---\n${stdoutLog}` : events;
+}
+
+// Optional terminal log (Settings -> Diagnostics toggle, off by default): what the TUI,
+// editor and shell PTYs printed, ANSI codes stripped, separate from the event log.
+const TERMINAL_LOG_FILE = path.join(LOG_DIR, 'terminal.log');
+let terminalLogFlag = null;
+function terminalLogEnabled() {
+  if (terminalLogFlag === null) terminalLogFlag = Boolean(readOrbitConfig().terminalLog);
+  return terminalLogFlag;
+}
+function terminalLog(text) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(TERMINAL_LOG_FILE).size > 2_000_000) fs.renameSync(TERMINAL_LOG_FILE, `${TERMINAL_LOG_FILE}.1`);
+    } catch {}
+    const clean = String(text)
+      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+      .replace(/\x1b[()][A-Za-z0-9]|\x1b[=>78DEHM]/g, '')
+      .replace(/\r(?!\n)/g, '\n');
+    if (clean) fs.appendFileSync(TERMINAL_LOG_FILE, clean);
+  } catch {}
+}
+function readTerminalLog(maxBytes = 60_000) {
+  try {
+    const data = fs.readFileSync(TERMINAL_LOG_FILE, 'utf8');
+    return data.length > maxBytes ? data.slice(-maxBytes) : data;
+  } catch {
+    return '';
+  }
 }
 
 /** Finds a binary on PATH without spawning it (cheap, never blocks on slow CLIs). */
@@ -244,12 +275,20 @@ let claudeModelsPromise = null;
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** "Opus 5.5" / "Sonnet 4.6 · Best for everyday tasks" -> { family: 'sonnet', version: '4.6' } */
+function claudeFamilyOf(m) {
+  const text = `${m.name || ''} ${m.description || ''}`;
+  const hit = text.match(/\b([A-Z][a-z]+)\s+(\d+(?:\.\d+)*)\b/);
+  return hit ? { family: hit[1].toLowerCase(), version: hit[2] } : null;
+}
+
 /**
  * Model menu for Claude, built only from what the installed Claude Code reports:
- *  1. "<Family> (latest)" for every bare family alias it lists (sonnet, opus, haiku, fable…),
- *     Sonnet first since it is the default;
- *  2. the pinned ID each alias currently points at, derived from its display name
- *     ("Opus 5.5" -> claude-opus-5-5), so the version stays selectable explicitly;
+ *  1. "<Family> (latest)" for every model family it mentions: its bare aliases (opus,
+ *     haiku, fable…) plus families only named in other entries (older builds describe
+ *     `default` as "Sonnet 4.6" without listing a `sonnet` alias). Sonnet first (default).
+ *  2. the pinned ID each family currently resolves to, from the version in its name or
+ *     description ("Opus 5.5" -> claude-opus-5-5), so the version stays selectable;
  *  3. everything else it lists (default, older pinned versions).
  * Nothing about specific models is hardcoded; new families/versions appear on their own.
  */
@@ -263,20 +302,35 @@ function claudeModelList() {
     seen.add(key);
     out.push(m);
   };
-  const aliases = liveClaudeModels
-    .filter((m) => /^[a-z]+$/.test(m.id) && m.id !== 'default')
-    .sort((a, b) => (a.id === CLAUDE_DEFAULT_MODEL ? -1 : b.id === CLAUDE_DEFAULT_MODEL ? 1 : 0));
-  for (const m of aliases) {
-    add({ id: m.id, name: `${capitalize(m.id)} (latest)`, description: m.name, efforts: m.efforts });
+  // family -> { version, label, efforts } from aliases first, then any other entry
+  const families = new Map();
+  for (const m of liveClaudeModels) {
+    const isAlias = /^[a-z]+$/.test(m.id) && m.id !== 'default';
+    const info = claudeFamilyOf(m);
+    const family = isAlias ? m.id : info?.family;
+    if (!family || (isAlias === false && /^claude-/.test(m.id))) continue;
+    const prev = families.get(family);
+    if (prev && prev.version) continue;
+    families.set(family, {
+      version: info && info.family === family ? info.version : prev?.version,
+      label: info && info.family === family ? `${capitalize(family)} ${info.version}` : capitalize(family),
+      efforts: m.efforts,
+    });
   }
-  for (const m of aliases) {
-    const ver = String(m.name || '').match(/(\d+(?:\.\d+)*)/);
+  const ordered = [...families.entries()].sort(([a], [b]) => (a === CLAUDE_DEFAULT_MODEL ? -1 : b === CLAUDE_DEFAULT_MODEL ? 1 : 0));
+  for (const [family, f] of ordered) {
+    add({ id: family, name: `${capitalize(family)} (latest)`, description: f.label, efforts: f.efforts });
+  }
+  for (const [family, f] of ordered) {
+    if (!f.version) continue;
     // Skip when Claude Code already lists that version under its own pinned ID
-    if (ver && !liveClaudeModels.some((x) => x.id !== m.id && x.name === m.name)) add({ id: `claude-${m.id}-${ver[1].replace(/\./g, '-')}`, name: m.name, description: 'pinned', efforts: m.efforts });
+    const listed = liveClaudeModels.some((x) => /^claude-/.test(x.id) && claudeFamilyOf(x)?.family === family && claudeFamilyOf(x)?.version === f.version);
+    if (!listed) add({ id: `claude-${family}-${f.version.replace(/\./g, '-')}`, name: f.label, description: 'pinned', efforts: f.efforts });
   }
   for (const m of liveClaudeModels) add(m);
   return out;
 }
+
 /**
  * Asks the installed Claude Code which models this account may use. Same mechanism the
  * Agent SDK uses (`supportedModels()`): a stream-json `initialize` control request. It is
@@ -4444,7 +4498,38 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'logs:read': {
-          reply({ type: 'logs:content', path: LOG_FILE, text: readBridgeLog(), versionInfo: cachedVersionInfo });
+          reply({
+            type: 'logs:content',
+            path: LOG_FILE,
+            text: readBridgeLog(),
+            terminal: readTerminalLog(),
+            terminalLogEnabled: terminalLogEnabled(),
+            versionInfo: cachedVersionInfo,
+          });
+          break;
+        }
+        case 'logs:set_terminal': {
+          writeOrbitConfig({ terminalLog: Boolean(msg.enabled) });
+          terminalLogFlag = Boolean(msg.enabled);
+          bridgeLog('settings', `terminal log ${msg.enabled ? 'on' : 'off'}`);
+          reply({ type: 'logs:terminal_state', terminalLogEnabled: terminalLogEnabled() });
+          break;
+        }
+        case 'fs:create': {
+          // New file or folder from the file browser: one plain name inside an existing folder.
+          const dir = resolveUserDirPath(msg.dir, msg.baseCwd || config.workspaceRoot);
+          const name = String(msg.name || '').trim();
+          if (!name || name === '.' || name === '..' || /[\\/\0]/.test(name)) {
+            throw new Error('Use a plain name without slashes');
+          }
+          if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+            throw new Error(`Folder not found: ${msg.dir}`);
+          }
+          const target = path.join(dir, name);
+          if (fs.existsSync(target)) throw new Error(`${name} already exists`);
+          if (msg.kind === 'dir') fs.mkdirSync(target);
+          else fs.writeFileSync(target, '', { flag: 'wx' });
+          reply({ type: 'fs:created', path: target, kind: msg.kind === 'dir' ? 'dir' : 'file' });
           break;
         }
         case 'session:set_cwd': {
@@ -5319,7 +5404,9 @@ function spawnPty(key, sig, spec, cols, rows) {
     exited: false,
     idleTimer: null,
   };
+  if (terminalLogEnabled()) terminalLog(`\n=== ${key} started (${launch.label}) ===\n`);
   const record = (buf) => {
+    if (terminalLogEnabled()) terminalLog(buf.toString('utf8'));
     pty.chunks.push(buf);
     pty.bytes += buf.length;
     while (pty.bytes > PTY_SCROLLBACK_BYTES && pty.chunks.length > 1) {

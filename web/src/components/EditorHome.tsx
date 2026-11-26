@@ -11,6 +11,7 @@ interface EditorHomeProps {
   canPickPhoneFile: boolean;
   onBrowse: (path?: string, includeFiles?: boolean) => Promise<DirBrowseResult | null>;
   onOpenPath: (path: string) => void;
+  onCreatePath?: (dir: string, name: string, kind: 'file' | 'dir') => Promise<string>;
   onPickPhoneFile: () => void;
 }
 
@@ -21,6 +22,7 @@ export const EditorHome: React.FC<EditorHomeProps> = ({
   recentFiles,
   canPickPhoneFile,
   onBrowse,
+  onCreatePath,
   onOpenPath,
   onPickPhoneFile,
 }) => (
@@ -45,6 +47,7 @@ export const EditorHome: React.FC<EditorHomeProps> = ({
           recent={recentFiles}
           connected={connected}
           onBrowse={onBrowse}
+          onCreate={onCreatePath}
           onPick={onOpenPath}
         />
       ) : (

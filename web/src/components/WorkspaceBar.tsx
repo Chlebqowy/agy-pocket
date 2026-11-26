@@ -12,6 +12,7 @@ export interface WorkspaceBarProps {
   openNonce?: number;
   onChangeDirectory: (dirPath: string) => void;
   onBrowseDirs?: (dirPath?: string, includeFiles?: boolean) => Promise<DirBrowseResult | null>;
+  onCreatePath?: (dir: string, name: string, kind: 'file' | 'dir') => Promise<string>;
 }
 
 function middleTruncate(path: string, max = 42): string {
@@ -29,6 +30,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   openNonce = 0,
   onChangeDirectory,
   onBrowseDirs,
+  onCreatePath,
 }) => {
   const [open, setOpen] = useState(false);
   const presence = usePresence(open);
@@ -91,6 +93,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
               recent={recentCwds}
               connected={connected}
               onBrowse={onBrowseDirs}
+              onCreate={onCreatePath}
               onPick={(p) => {
                 onChangeDirectory(p);
                 setOpen(false);

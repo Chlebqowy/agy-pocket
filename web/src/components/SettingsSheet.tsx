@@ -84,7 +84,8 @@ interface SettingsSheetProps {
   onSyncBranch?: (otherBranch: string, direction: BranchSyncDirection, cfg: SyncConfig) => void;
   onRunCloudSync: (action: 'sync' | 'status', cfg: CloudConfig, locationId?: string) => void;
   onInitCloudLocation?: (loc: CloudLocation) => void;
-  onReadLogs?: () => Promise<string>;
+  onReadLogs?: () => Promise<{ events: string; terminal: string; terminalEnabled: boolean }>;
+  onSetTerminalLog?: (enabled: boolean) => Promise<boolean>;
   onOpenUrl?: (url: string) => void;
 }
 
@@ -252,6 +253,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onRunCloudSync,
   onInitCloudLocation,
   onReadLogs,
+  onSetTerminalLog,
   onOpenUrl,
 }) => {
   const [editingId, setEditingId] = useState<string>(activeTargetId);
@@ -265,8 +267,27 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [urlError, setUrlError] = useState('');
 
   const presence = usePresence(open);
-  const [logText, setLogText] = useState('');
+  const [logs, setLogs] = useState<{ events: string; terminal: string; terminalEnabled: boolean } | null>(null);
+  const [logView, setLogView] = useState<'events' | 'terminal' | null>(null);
   const [logBusy, setLogBusy] = useState(false);
+
+  const loadLogs = async (view: 'events' | 'terminal') => {
+    if (!onReadLogs) return;
+    if (logView === view) {
+      setLogView(null);
+      return;
+    }
+    setLogBusy(true);
+    try {
+      setLogs(await onReadLogs());
+      setLogView(view);
+    } catch (err) {
+      setLogs({ events: err instanceof Error ? err.message : 'Could not read the log', terminal: '', terminalEnabled: false });
+      setLogView('events');
+    } finally {
+      setLogBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (open) {
@@ -1461,34 +1482,60 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </span>
             </div>
             <p className="field-hint">
-              The bridge logs agent CLI checks, installs, sign-ins and crashes. Copy it when an agent keeps asking to
-              be reinstalled.
+              The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log (off by
+              default) records what the TUI, editor and shell tabs printed.
             </p>
+            {onSetTerminalLog && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(logs?.terminalEnabled)}
+                  disabled={!connected}
+                  onChange={async (e) => {
+                    const enabled = await onSetTerminalLog(e.target.checked);
+                    setLogs((l) => ({ events: l?.events || '', terminal: l?.terminal || '', terminalEnabled: enabled }));
+                  }}
+                />
+                <span>Record terminal sessions to a separate log</span>
+              </label>
+            )}
             <div className="sync-actions">
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className={`btn-sm ${logView === 'events' ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={logView === 'events'}
                 disabled={!connected || logBusy}
-                onClick={async () => {
-                  setLogBusy(true);
-                  try {
-                    setLogText(await onReadLogs());
-                  } catch (err) {
-                    setLogText(err instanceof Error ? err.message : 'Could not read the log');
-                  } finally {
-                    setLogBusy(false);
-                  }
-                }}
+                onClick={() => void loadLogs('events')}
               >
-                {logBusy ? 'Reading…' : 'Show bridge log'}
+                Event log
               </button>
-              {logText && (
-                <button type="button" className="btn-ghost btn-sm" onClick={() => onCopyText(logText, 'bridge log')}>
-                  Copy log
+              <button
+                type="button"
+                className={`btn-sm ${logView === 'terminal' ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={logView === 'terminal'}
+                disabled={!connected || logBusy}
+                onClick={() => void loadLogs('terminal')}
+              >
+                Terminal log
+              </button>
+              {logView && logs && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => onCopyText(logView === 'events' ? logs.events : logs.terminal, `${logView === 'events' ? 'event' : 'terminal'} log`)}
+                >
+                  Copy
                 </button>
               )}
             </div>
-            {logText && <pre className="tool-pre sync-log diag-log">{logText}</pre>}
+            {logView && logs && (
+              <pre className="tool-pre sync-log diag-log">
+                {(logView === 'events' ? logs.events : logs.terminal) ||
+                  (logView === 'terminal' && !logs.terminalEnabled
+                    ? 'Terminal logging is off. Turn it on above, then use a terminal tab.'
+                    : '(empty)')}
+              </pre>
+            )}
           </div>
         )}
 

@@ -55,7 +55,7 @@ import {
 
 export type { FontMode };
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
@@ -1796,7 +1796,7 @@ export const App: React.FC = () => {
   };
 
   const handleBrowseDirs = useCallback(
-    async (dirPath?: string): Promise<DirBrowseResult | null> => {
+    async (dirPath?: string, includeFiles = false): Promise<DirBrowseResult | null> => {
       if (demo) {
         const base = (dirPath || currentCwd || '/data/data/com.termux/files/home/projects').replace(/\/+$/, '');
         const parts = base.split('/').filter(Boolean);
@@ -1811,12 +1811,19 @@ export const App: React.FC = () => {
             { name: 'dotfiles', path: `${base}/dotfiles` },
             { name: 'sandbox', path: `${base}/sandbox` },
           ],
+          files: includeFiles
+            ? [
+                { name: 'Cargo.toml', path: `${base}/Cargo.toml` },
+                { name: 'README.md', path: `${base}/README.md` },
+              ]
+            : undefined,
         };
       }
       try {
         const res = await clientRef.current?.send('fs:list_dirs', {
           path: dirPath ?? currentCwd,
           baseCwd: currentCwd || undefined,
+          includeFiles,
         });
         if (!res) return null;
         return {
@@ -1824,6 +1831,7 @@ export const App: React.FC = () => {
           parent: res.parent ? String(res.parent) : null,
           home: res.home ? String(res.home) : undefined,
           dirs: Array.isArray(res.dirs) ? res.dirs : [],
+          files: Array.isArray(res.files) ? res.files : undefined,
           error: res.error ? String(res.error) : undefined,
         };
       } catch (err) {
@@ -2177,10 +2185,33 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleReadLogs = async (): Promise<string> => {
-    if (demo) return '2026-11-26T15:18:56.706Z [cli] claude --version -> ok in 2140ms (demo)';
+  const handleCreatePath = async (dir: string, name: string, kind: 'file' | 'dir'): Promise<string> => {
+    if (demo) return `${dir.replace(/\/+$/, '')}/${name}`;
+    const res = await clientRef.current?.send('fs:create', { dir, name, kind, baseCwd: currentCwd || undefined });
+    showToast(`Created ${name}`);
+    return String(res?.path || '');
+  };
+
+  const handleReadLogs = async (): Promise<{ events: string; terminal: string; terminalEnabled: boolean }> => {
+    if (demo) {
+      return {
+        events: '2026-11-26T15:18:56.706Z [cli] claude --version -> ok in 2140ms (demo)',
+        terminal: '',
+        terminalEnabled: false,
+      };
+    }
     const res = await clientRef.current?.send('logs:read');
-    return String(res?.text || '(log is empty)');
+    return {
+      events: String(res?.text || ''),
+      terminal: String(res?.terminal || ''),
+      terminalEnabled: Boolean(res?.terminalLogEnabled),
+    };
+  };
+
+  const handleSetTerminalLog = async (enabled: boolean): Promise<boolean> => {
+    if (demo) return enabled;
+    const res = await clientRef.current?.send('logs:set_terminal', { enabled });
+    return Boolean(res?.terminalLogEnabled);
   };
 
   const openUrl = (url: string) => {
@@ -2793,6 +2824,7 @@ export const App: React.FC = () => {
               openNonce={workspaceOpenNonce}
               onChangeDirectory={handleChangeDirectory}
               onBrowseDirs={handleBrowseDirs}
+              onCreatePath={handleCreatePath}
             />
             <ChatView
               connectionState={connectionState}
@@ -2922,6 +2954,7 @@ export const App: React.FC = () => {
             recentFiles={recentFiles}
             canPickPhoneFile={Boolean(window.AndroidBridge?.pickFile)}
             onBrowse={handleBrowseDirs}
+            onCreatePath={handleCreatePath}
             onOpenPath={(p) => openInEditor(p)}
             onPickPhoneFile={() => window.AndroidBridge?.pickFile?.()}
           />
@@ -3003,6 +3036,7 @@ export const App: React.FC = () => {
         onRunCloudSync={(action, cfg, locationId) => handleRunCloudSync(action, cfg, locationId, false)}
         onInitCloudLocation={handleInitCloudLocation}
         onReadLogs={handleReadLogs}
+        onSetTerminalLog={handleSetTerminalLog}
         onOpenUrl={openUrl}
       />
 
