@@ -630,6 +630,7 @@ export const App: React.FC = () => {
   const [visualError, setVisualError] = useState<string | null>(null);
   const [activeEditorName, setActiveEditorName] = useState<string | null>(null);
   const autoUpdatedTagRef = useRef<string>('');
+  const autoUpdatedAtRef = useRef<number>(0);
   const [editorPref, setEditorPref] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_EDITOR) || 'auto';
@@ -917,7 +918,8 @@ export const App: React.FC = () => {
             if (
               appTag &&
               appTag !== runningTag &&
-              autoUpdatedTagRef.current !== appTag &&
+              // one push per tag, retried if the bridge still runs other code 90 s later
+              (autoUpdatedTagRef.current !== appTag || Date.now() - autoUpdatedAtRef.current > 90_000) &&
               window.AndroidBridge?.getBundledBridgeJson
             ) {
               const bundleJson = window.AndroidBridge.getBundledBridgeJson();
@@ -925,6 +927,7 @@ export const App: React.FC = () => {
                 const files = JSON.parse(bundleJson);
                 if (files && typeof files === 'object' && Object.keys(files).length > 0) {
                   autoUpdatedTagRef.current = appTag;
+                  autoUpdatedAtRef.current = Date.now();
                   showToast(`Updating Termux bridge (${appTag}) & restarting…`);
                   clientRef.current
                     ?.send('bridge:update_files', { files, buildTag: appTag })

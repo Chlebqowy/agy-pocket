@@ -172,22 +172,11 @@ class MainActivity : AppCompatActivity() {
         val lastTag = prefs.getString(KEY_LAST_SYNCED_BUILD, "") ?: ""
         if (currentTag.isNotBlank() && currentTag != lastTag) {
             prefs.edit().putString(KEY_LAST_SYNCED_BUILD, currentTag).apply()
-            // Best-effort copy bundled bridge assets to /sdcard/agy-pocket-bridge when storage allows
-            try {
-                val stage = File("/sdcard/agy-pocket-bridge")
-                if (stage.exists() && stage.canWrite()) {
-                    val list = assets.list("bridge") ?: emptyArray()
-                    for (name in list) {
-                        assets.open("bridge/$name").use { inp ->
-                            File(stage, name).outputStream().use { out -> inp.copyTo(out) }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Scoped storage may block direct /sdcard write; WebView WS bridge:update_files handles it automatically
-            }
-            // Automatically run Termux setup & restart bridge after APK update
-            bridge.runTermuxSetup()
+            // Only make sure the bridge is up. The web app compares build tags on connect and
+            // pushes the bundled bridge itself (bridge:update_files), which installs and restarts
+            // it. (A /sdcard staging copy used to win this race: scoped storage froze it at an old
+            // version, and running setup from it overwrote the freshly pushed bridge.)
+            bridge.startTermuxBridge()
         }
     }
 
@@ -280,12 +269,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun runTermuxSetup(): Boolean {
-            // Try /sdcard/agy-pocket-bridge/termux-setup.sh first (if present), else ~/.agy-pocket/bridge/termux-setup.sh
+            // The installed copy only; never a /sdcard staging copy (it can be stale)
             return runTermuxScript(
                 "/data/data/com.termux/files/usr/bin/bash",
                 arrayOf(
                     "-lc",
-                    "if [ -f /sdcard/agy-pocket-bridge/termux-setup.sh ]; then bash /sdcard/agy-pocket-bridge/termux-setup.sh; elif [ -f $TERMUX_SETUP_SCRIPT ]; then bash $TERMUX_SETUP_SCRIPT; else $TERMUX_BRIDGE_SCRIPT --restart; fi"
+                    "if [ -f $TERMUX_SETUP_SCRIPT ]; then bash $TERMUX_SETUP_SCRIPT; else $TERMUX_BRIDGE_SCRIPT --restart; fi"
                 )
             )
         }

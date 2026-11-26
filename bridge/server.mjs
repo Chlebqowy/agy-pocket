@@ -4151,6 +4151,13 @@ function sanitizeEditorCmd(raw) {
   return s;
 }
 
+/** Build tag of the code this process is running (read once: the file may be replaced). */
+let startupBuildTag = null;
+function runningBuildTag() {
+  if (startupBuildTag === null) startupBuildTag = getBridgeBuildTag();
+  return startupBuildTag;
+}
+
 function getBridgeBuildTag() {
   try {
     const p = path.join(__dirname, 'bridge-version.txt');
@@ -4217,7 +4224,7 @@ let versionProbePromise = null;
 function getBaselineVersionInfo(availHints = {}) {
   return {
     bridgeVersion: BRIDGE_VERSION,
-    bridgeBuildTag: getBridgeBuildTag(),
+    bridgeBuildTag: runningBuildTag(),
     hostKind: isTermuxEnv ? 'termux' : 'pc',
     nodeVersion: process.version,
     termuxVersion: process.env.TERMUX_VERSION || null,
@@ -4289,7 +4296,7 @@ function collectVersionInfo(force = false) {
 
     cachedVersionInfo = {
       bridgeVersion: BRIDGE_VERSION,
-      bridgeBuildTag: getBridgeBuildTag(),
+      bridgeBuildTag: runningBuildTag(),
       hostKind: isTermuxEnv ? 'termux' : 'pc',
       nodeVersion: process.version,
       termuxVersion: process.env.TERMUX_VERSION || null,
@@ -4366,7 +4373,7 @@ wssAcp.on('connection', (ws) => {
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     version: BRIDGE_VERSION,
-    bridgeBuildTag: getBridgeBuildTag(),
+    bridgeBuildTag: runningBuildTag(),
     versionInfo: cachedVersionInfo || getBaselineVersionInfo({
       agy: currentAvailable,
       claude: claudeAvailable,
@@ -4610,14 +4617,13 @@ wssAcp.on('connection', (ws) => {
             break;
           }
           const candidates = [
-            '/sdcard/agy-pocket-bridge/termux-setup.sh',
             path.join(__dirname, 'termux-setup.sh'),
           ];
           const setupScript = candidates.find((p) => fs.existsSync(p));
           if (!setupScript) {
             reply({
               type: 'bridge:error',
-              message: 'termux-setup.sh not found in /sdcard/agy-pocket-bridge/ or ~/.agy-pocket/bridge/. Run it once in Termux first.',
+              message: 'termux-setup.sh not found in ~/.agy-pocket/bridge/. Run it once in Termux first.',
             });
             break;
           }
@@ -5526,6 +5532,7 @@ wssTui.on('connection', (ws, req) => {
 });
 
 server.listen(config.port, config.host, () => {
+  runningBuildTag();
   console.log(`[agy-pocket] bridge listening on http://${config.host}:${config.port}`);
   console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
   console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
