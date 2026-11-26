@@ -86,6 +86,7 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
       { id: 'claude-opus-5-5', label: 'Opus (latest)' },
       { id: 'claude-haiku-5-5', label: 'Haiku (latest)' },
       { id: 'claude-fable-5-2', label: 'Fable (latest)' },
+      { id: 'claude-mythos-5-2', label: 'Mythos (latest, verified organizations only)' },
     ],
   },
   codex: {

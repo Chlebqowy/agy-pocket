@@ -5413,3 +5413,10 @@ textarea {
   color: var(--on-fill);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--agent-2) 35%, transparent);
 }
+
+.slash-desc.is-restricted {
+  color: var(--warning);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

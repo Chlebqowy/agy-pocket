@@ -9,6 +9,8 @@ export interface ModelEntry {
   desc?: string;
   /** Effort levels the agent CLI accepts for this model (e.g. Claude's supportedEffortLevels) */
   efforts?: string[];
+  /** Needs special access (e.g. Claude Mythos: verified organizations only) */
+  restricted?: boolean;
 }
 
 export interface EffortVariant {

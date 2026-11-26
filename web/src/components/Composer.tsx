@@ -12,6 +12,8 @@ interface ModelOption {
   /** Secondary text in the picker (id, or mode · runtime for local models) */
   desc?: string;
   efforts?: string[];
+  /** Needs special access (e.g. Claude Mythos: verified organizations only) */
+  restricted?: boolean;
 }
 
 interface ComposerProps {
@@ -138,6 +140,7 @@ export const Composer: React.FC<ComposerProps> = ({
         label: m.name || m.modelId || m.id || 'default',
         desc: (m as { description?: string }).description || undefined,
         efforts: (m as { efforts?: string[] }).efforts,
+        restricted: Boolean((m as { restricted?: boolean }).restricted) || /verified organizations only/i.test(m.name || ''),
       }));
       // A model picked by ID that the live list doesn't know stays selectable
       if (model && !list.some((m) => m.id === model) && !list.some((m) => m.id.startsWith(`${model}-`))) {
@@ -297,7 +300,9 @@ export const Composer: React.FC<ComposerProps> = ({
               }}
             >
               <span className="slash-name">{m.label}</span>
-              <span className="slash-desc">{m.desc || m.id}</span>
+              <span className={`slash-desc ${m.restricted ? 'is-restricted' : ''}`}>
+                {m.restricted && <AlertIcon size={11} />} {m.desc || m.id}
+              </span>
             </button>
           ))}
           <form
