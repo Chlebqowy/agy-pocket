@@ -3884,11 +3884,22 @@ button.chip:hover {
 .app-shell {
   --link-hue: 0deg;
   --link-sat: 1;
-  --agent-hue: 0deg;
-  filter: hue-rotate(calc(var(--link-hue) + var(--agent-hue))) saturate(var(--link-sat));
-  transition-property: --link-hue, --link-sat, --agent-hue;
-  transition-duration: 4000ms, 4000ms, 2400ms;
+  filter: hue-rotate(var(--link-hue)) saturate(var(--link-sat));
+  transition-property: --link-hue, --link-sat;
+  transition-duration: 4000ms, 4000ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Previous agent's backdrop fading out over the new one (App.tsx veils) */
+.agent-veil {
+  z-index: -1;
+  animation: veil-out 2400ms cubic-bezier(0.33, 0, 0.2, 1) forwards;
+  will-change: opacity;
+}
+@keyframes veil-out {
+  to {
+    opacity: 0;
+  }
 }
 
 :root[data-link='pc'] .app-shell,
@@ -3910,7 +3921,7 @@ button.chip:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell {
-    transition-duration: 0s, 0s, 0s;
+    transition-duration: 0s, 0s;
   }
 }
 

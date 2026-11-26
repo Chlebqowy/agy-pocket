@@ -340,23 +340,8 @@ export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   return list[(idx + 1) % list.length];
 }
 
-/** Hue (deg) of the active agent's mid ramp colour, read from the live CSS tokens. */
-function agentHue(): number | null {
-  const probe = document.createElement('span');
-  probe.style.color = 'var(--agent-2)';
-  probe.style.display = 'none';
-  document.body.appendChild(probe);
-  const m = getComputedStyle(probe).color.match(/(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/);
-  probe.remove();
-  if (!m) return null;
-  const [r, g, b] = [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  if (d === 0) return null;
-  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return (h * 60 + 360) % 360;
-}
+/** Tokens the backdrop paints with; a fading veil freezes the previous agent's values. */
+const VEIL_VARS = ['--agent-1', '--agent-2', '--agent-3', '--bg-1', '--bg-2', '--bg-3', '--glow-1', '--glow-2', '--glow-3'];
 
 const LIMIT_KEYS: AgentBackend[] = ['agy', 'claude', 'codex', 'local'];
 
@@ -575,31 +560,23 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
 
-  // Agent switch fade: colours change at once, then the shell's hue filter starts at the hue
-  // gap between the old and new agent and eases back to 0 (same GPU filter as the Phone<->PC
-  // shift). Starting from the in-flight value makes quick successive switches add up instead
-  // of snapping, and the link hue keeps transitioning independently.
-  const shellRef = useRef<HTMLDivElement | null>(null);
+  // Agent switch fade: the new colours apply at once, and a copy of the old backdrop (its
+  // colours baked in) fades out on top of it, so blue -> coral blends through purple. Each
+  // switch slides its veil *under* the veils still fading, so quick successive switches keep
+  // the current blend instead of snapping. Opacity-only, so the GPU does it cheaply.
+  const [veils, setVeils] = useState<Array<{ id: number; vars: Record<string, string> }>>([]);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const shell = shellRef.current;
-    if (!shell || !root.dataset.agent || root.dataset.agent === activeBackend) {
+    if (!root.dataset.agent || root.dataset.agent === activeBackend) {
       root.dataset.agent = activeBackend;
       return;
     }
-    const oldHue = agentHue();
+    const cs = getComputedStyle(root);
+    const vars: Record<string, string> = {};
+    for (const name of VEIL_VARS) vars[name] = cs.getPropertyValue(name).trim();
     root.dataset.agent = activeBackend;
-    const newHue = agentHue();
-    if (oldHue === null || newHue === null) return;
-    const delta = ((oldHue - newHue + 540) % 360) - 180;
-    const current = parseFloat(getComputedStyle(shell).getPropertyValue('--agent-hue')) || 0;
-    // Jump (duration 0 for --agent-hue only, so a running link shift isn't cancelled)…
-    shell.style.transitionDuration = '4000ms, 4000ms, 0s';
-    shell.style.setProperty('--agent-hue', `${current + delta}deg`);
-    void shell.offsetWidth;
-    // …then ease back to the new agent's own colours.
-    shell.style.transitionDuration = '';
-    shell.style.setProperty('--agent-hue', '0deg');
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    setVeils((prev) => [{ id: Date.now() + Math.random(), vars }, ...prev].slice(0, 6));
   }, [activeBackend]);
 
   // Phone <-> PC / Phone <-> Phone / PC <-> PC linked mode hue shift (smooth CSS hue transition)
@@ -1259,6 +1236,16 @@ export const App: React.FC = () => {
   // Connect whenever target changes (skip in demo hash mode)
   useEffect(() => {
     if (demo) return;
+    // Availability, errors, models and limits belong to one bridge: forget the previous
+    // target's answers so another host (or an unreachable PC) never shows its "needs setup".
+    setAgentAvailable({ agy: true, claude: true, codex: true, local: true });
+    setAgyError(null);
+    setClaudeError(null);
+    setCodexError(null);
+    setLocalError(null);
+    setModelsByBackend({ agy: [], claude: [], codex: [], local: [] });
+    setLimitsByBackend({ agy: null, claude: null, codex: null, local: null });
+    setUsageByBackend({ agy: null, claude: null, codex: null, local: null });
     const client = new BridgeClient(
       currentTarget,
       (st, err) => {
@@ -2607,8 +2594,17 @@ export const App: React.FC = () => {
           : agyError;
 
   return (
-    <div className="app-shell" ref={shellRef}>
+    <div className="app-shell">
       <div className="backdrop" aria-hidden="true" />
+      {veils.map((v) => (
+        <div
+          key={v.id}
+          className="backdrop agent-veil"
+          style={v.vars as React.CSSProperties}
+          aria-hidden="true"
+          onAnimationEnd={() => setVeils((prev) => prev.filter((x) => x.id !== v.id))}
+        />
+      ))}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

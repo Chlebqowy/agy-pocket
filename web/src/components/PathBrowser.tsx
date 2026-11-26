@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DirBrowseResult } from '../types';
 import { ChevronRightIcon, FileIcon, FolderIcon, PlusIcon } from './Icons';
 
@@ -39,6 +39,11 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
   const [creating, setCreating] = useState<'file' | 'dir' | null>(null);
   const [newName, setNewName] = useState('');
 
+  const go = (target?: string) => {
+    navigated.current = true;
+    void browseTo(target);
+  };
+
   const browseTo = async (target?: string) => {
     if (!onBrowse || !connected) return;
     setLoading(true);
@@ -57,11 +62,20 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
     }
   };
 
+  // Open at startPath once; after that stay where the user navigated. A reconnect (the
+  // socket can blip when the bridge restarts) re-lists the current folder instead of
+  // jumping back to the start.
+  const navigated = useRef(false);
   useEffect(() => {
+    if (navigated.current && listing) return;
     setInput(startPath);
     void browseTo(startPath || undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startPath, connected]);
+  }, [startPath]);
+  useEffect(() => {
+    if (connected && listing) void browseTo(listing.cwd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
 
   const create = async () => {
     const name = newName.trim();
@@ -71,7 +85,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
       setCreating(null);
       setNewName('');
       if (creating === 'file') onPick(created);
-      else await browseTo(created);
+      else go(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create it');
     }
@@ -81,7 +95,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
     const clean = input.trim();
     if (!clean) return;
     const isDir = clean === listing?.cwd || Boolean(listing?.dirs.some((d) => d.path === clean));
-    if (mode === 'file' && isDir) void browseTo(clean);
+    if (mode === 'file' && isDir) go(clean);
     else onPick(clean);
   };
 
@@ -114,7 +128,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
             type="button"
             className="btn-secondary btn-xs"
             disabled={!connected || loading}
-            onClick={() => void browseTo(input.trim() || undefined)}
+            onClick={() => go(input.trim() || undefined)}
             title="Browse this path"
           >
             Go
@@ -126,7 +140,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
         <button
           type="button"
           className="dir-shortcut-btn"
-          onClick={() => void browseTo(listing?.home || '~')}
+          onClick={() => go(listing?.home || '~')}
           disabled={!connected}
           title="Home folder"
         >
@@ -136,7 +150,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
           type="button"
           className="dir-shortcut-btn"
           disabled={!listing?.parent}
-          onClick={() => listing?.parent && void browseTo(listing.parent)}
+          onClick={() => listing?.parent && go(listing.parent)}
           title="Parent folder"
         >
           .. Up
@@ -147,7 +161,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
             type="button"
             className="dir-shortcut-btn"
             title={p}
-            onClick={() => (mode === 'file' ? onPick(p) : void browseTo(p))}
+            onClick={() => (mode === 'file' ? onPick(p) : go(p))}
           >
             {leafOf(p)}
           </button>
@@ -203,12 +217,12 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
 
       {onBrowse && connected && (
         <div className="dir-list" role="list" aria-label={mode === 'dir' ? 'Subfolders' : 'Folders and files'}>
-          {loading ? (
+          {loading && !listing ? (
             <div className="dir-empty">Loading…</div>
           ) : listing && (listing.dirs.length > 0 || (listing.files?.length || 0) > 0) ? (
             <>
               {listing.dirs.slice(0, 80).map((d) => (
-                <button key={d.path} type="button" className="dir-item" onClick={() => void browseTo(d.path)} title={d.path}>
+                <button key={d.path} type="button" className="dir-item" onClick={() => go(d.path)} title={d.path}>
                   <FolderIcon size={12} />
                   <span className="dir-item-name">{d.name}</span>
                   <ChevronRightIcon size={12} />

@@ -27,6 +27,8 @@ export class BridgeClient {
   private onTuiMeta?: (meta: TuiMeta) => void;
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
+  /** Set by dispose(): a late connect()/socket of a replaced client must not touch app state */
+  private disposed = false;
   private reqCounter = 1;
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
 
@@ -69,6 +71,7 @@ export class BridgeClient {
       } catch {}
       await new Promise((r) => setTimeout(r, 900));
     }
+    if (this.disposed) return;
 
     if (!silent) {
       this.onState('connecting');
@@ -79,11 +82,13 @@ export class BridgeClient {
       let opened = false;
 
       ws.onopen = () => {
+        if (this.disposed || this.ws !== ws) return;
         opened = true;
         this.onState('connected');
       };
 
       ws.onmessage = (ev) => {
+        if (this.disposed || this.ws !== ws) return;
         try {
           const msg = JSON.parse(String(ev.data));
           if (msg.reqId && this.pending.has(msg.reqId)) {
@@ -101,7 +106,7 @@ export class BridgeClient {
       };
 
       ws.onclose = (ev) => {
-        if (this.intentionalClose) return;
+        if (this.intentionalClose || this.disposed || this.ws !== ws) return;
         if (!silent || opened) {
           const reason =
             ev.code === 1006
@@ -168,6 +173,8 @@ export class BridgeClient {
     // Streaming decoder so multi-byte UTF-8 split across frames isn't mangled.
     const decoder = new TextDecoder('utf-8', { fatal: false });
     ws.onmessage = (ev) => {
+      // Output from a PTY socket we already left must not land in the next tab's terminal
+      if (this.tuiWs !== ws) return;
       try {
         const msg = JSON.parse(String(ev.data));
         if (msg.type === 'tui:meta') {
@@ -232,6 +239,7 @@ export class BridgeClient {
   }
 
   dispose() {
+    this.disposed = true;
     this.intentionalClose = true;
     this.clearReconnect();
     this.closeSocketOnly();

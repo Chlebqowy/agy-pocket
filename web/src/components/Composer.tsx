@@ -3,6 +3,7 @@ import { AgentBackend, SessionUsage, SlashCommand, WindowUsageLimits } from '../
 import { AlertIcon, BoltIcon, CloseIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
 import { AGENTS, agentMode, defaultModel } from '../agents';
 import { describeUsage } from '../usage';
+import { groupByEffort, pickVariant } from '../modelEffort';
 import { usePresence, usePresentValue } from '../hooks/usePresence';
 
 interface ModelOption {
@@ -10,6 +11,7 @@ interface ModelOption {
   label: string;
   /** Secondary text in the picker (id, or mode · runtime for local models) */
   desc?: string;
+  efforts?: string[];
 }
 
 interface ComposerProps {
@@ -126,18 +128,21 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const agent = AGENTS[backend];
   const currentMode = agentMode(agent, mode);
-  const efforts = agent.efforts;
 
-  const modelOptions: ModelOption[] = useMemo(() => {
+  // Raw model list (live from the bridge, else the registry fallback)
+  const rawModels: ModelOption[] = useMemo(() => {
     if (agentUnavailable) return [];
     if (availableModels && availableModels.length > 0) {
       const list: ModelOption[] = availableModels.map((m) => ({
         id: m.modelId || m.id || m.name || 'default',
         label: m.name || m.modelId || m.id || 'default',
         desc: (m as { description?: string }).description || undefined,
+        efforts: (m as { efforts?: string[] }).efforts,
       }));
       // A model picked by ID that the live list doesn't know stays selectable
-      if (model && !list.some((m) => m.id === model)) list.push({ id: model, label: model, desc: 'custom' });
+      if (model && !list.some((m) => m.id === model) && !list.some((m) => m.id.startsWith(`${model}-`))) {
+        list.push({ id: model, label: model, desc: 'custom' });
+      }
       return list;
     }
     return AGENTS[backend].models.map((m) => ({
@@ -146,6 +151,37 @@ export const Composer: React.FC<ComposerProps> = ({
       desc: m.mode ? `${m.mode}${m.via ? ` · ${m.via}` : ''}` : m.id,
     }));
   }, [availableModels, backend, agentUnavailable, model]);
+
+  // Agents like agy put effort in the model ID ("…-high"): show each model once and let the
+  // effort pill switch between its variants. Otherwise effort is a separate CLI setting,
+  // limited to what the selected model supports when the CLI says so (Claude).
+  const effortModel = useMemo(() => groupByEffort(rawModels), [rawModels]);
+  const modelOptions = effortModel.groups.size > 0 ? effortModel.options : rawModels;
+  const variant = effortModel.variantOf.get(model);
+  const group = effortModel.groups.get(variant ? variant.base : model);
+  const selectedRaw = rawModels.find((m) => m.id === model);
+  const efforts: string[] | null = group
+    ? group.variants.map((v) => v.effort)
+    : selectedRaw?.efforts && selectedRaw.efforts.length > 0
+      ? selectedRaw.efforts
+      : effortModel.groups.size > 0
+        ? null
+        : agent.efforts;
+  const currentEffort = variant ? variant.effort : effort;
+  const modelLabel = group ? group.label : selectedRaw?.label || model;
+  const selectedOptionId = group ? group.base : model;
+
+  const cycleEffort = () => {
+    if (!efforts || efforts.length === 0) return;
+    const next = efforts[(efforts.indexOf(currentEffort) + 1) % efforts.length];
+    if (group) onChangeModel(pickVariant(group, next));
+    else onChangeEffort(next);
+  };
+
+  const chooseModel = (id: string) => {
+    const g = effortModel.groups.get(id);
+    onChangeModel(g ? pickVariant(g, currentEffort) : id);
+  };
 
   const filteredCommands = useMemo(() => {
     if (!showSlash && !text.startsWith('/')) return [];
@@ -253,10 +289,10 @@ export const Composer: React.FC<ComposerProps> = ({
               key={m.id}
               type="button"
               role="option"
-              aria-selected={model === m.id}
+              aria-selected={selectedOptionId === m.id}
               className="slash-item"
               onClick={() => {
-                onChangeModel(m.id);
+                chooseModel(m.id);
                 setShowModels(false);
               }}
             >
@@ -329,21 +365,18 @@ export const Composer: React.FC<ComposerProps> = ({
             <button
               type="button"
               className="meta-pill pill-effort"
-              onClick={() => {
-                const idx = efforts.indexOf(effort);
-                onChangeEffort(efforts[(idx + 1) % efforts.length]);
-              }}
-              title={`Effort: ${efforts.join(' → ')}`}
+              onClick={cycleEffort}
+              title={`Effort: ${efforts.join(' → ')}${group ? ' (part of the model)' : ''}`}
             >
               <span className="effort-bars" aria-hidden="true">
                 {efforts.map((lvl, i) => (
                   <i
                     key={lvl}
-                    className={i <= Math.max(0, efforts.indexOf(effort || 'medium')) ? 'on' : ''}
+                    className={i <= Math.max(0, efforts.indexOf(currentEffort || 'medium')) ? 'on' : ''}
                   />
                 ))}
               </span>
-              <span>{efforts.includes(effort) ? effort : 'medium'}</span>
+              <span>{efforts.includes(currentEffort) ? currentEffort : efforts[Math.floor((efforts.length - 1) / 2)]}</span>
             </button>
           )}
           <button
@@ -366,7 +399,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <span>
               {agentUnavailable
                 ? 'Unavailable'
-                : model || defaultModel(agent, currentMode.id)}
+                : modelLabel || defaultModel(agent, currentMode.id)}
             </span>
           </button>
           <button

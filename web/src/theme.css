@@ -8,11 +8,10 @@
    Spacing: 4, 8, 12, 16, 24, 32, 48 px. Radii: 8 (controls), 14 (cards), pill. */
 
 /* ---- Shift fades ----------------------------------------------------------------------
-   Agent and Phone<->PC switches fade with one GPU filter on .app-shell (styles.css):
-   hue-rotate(--link-hue + --agent-hue). Colours switch instantly; App.tsx sets --agent-hue to
-   the hue gap between the old and new agent and lets it transition back to 0. Animating the
-   colour tokens themselves repainted the whole UI every frame and tore into tiles on phones. */
-@property --agent-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+   Phone<->PC: one GPU hue filter on .app-shell (--link-hue, styles.css). Agent switches:
+   colours change at once and the old backdrop fades out on top (App.tsx veils). Never
+   animate the colour tokens themselves: repainting the whole UI per frame tore into tiles
+   on phones, and a single hue rotation can't map one agent palette onto another. */
 @property --link-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 @property --link-sat { syntax: '<number>'; inherits: false; initial-value: 1; }
 

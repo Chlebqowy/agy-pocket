@@ -3038,7 +3038,16 @@ ${msg}`);
 
   async setEffort(sessionId, effort) {
     const s = this.sessions.get(sessionId);
-    if (s) s.effort = effort;
+    if (s && s.effort !== effort) {
+      s.effort = effort;
+      // Claude takes effort as a launch flag: restart its worker so the next turn resumes
+      // (--resume keeps the conversation) with the new --effort.
+      const client = this.claudeClients.get(sessionId);
+      if (client && !client.pendingTurn) {
+        try { client.proc?.kill('SIGTERM'); } catch {}
+        this.claudeClients.delete(sessionId);
+      }
+    }
     this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return { ok: true };
