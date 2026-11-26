@@ -294,6 +294,11 @@ const DEFAULT_TARGETS: BridgeTarget[] = [
   },
 ];
 
+/** Opened in a browser straight from a bridge (the installable web app), not the Android app. */
+function servedByBridge(): boolean {
+  return !window.AndroidBridge && /^https?:$/.test(location.protocol) && Boolean(location.host) && !/^(localhost|127\.0\.0\.1):5173$/.test(location.host);
+}
+
 function loadTargets(): BridgeTarget[] {
   try {
     const rawV2 = localStorage.getItem(STORAGE_TARGETS_V2);
@@ -311,7 +316,12 @@ function loadTargets(): BridgeTarget[] {
         }));
       }
     }
-    const rawV1 = localStorage.getItem(STORAGE_TARGETS_V1);
+    const rawV1Check = localStorage.getItem(STORAGE_TARGETS_V1);
+    if (!rawV1Check && servedByBridge()) {
+      // First start of the web app: the bridge that served it is the one to talk to
+      return DEFAULT_TARGETS.map((t) => (t.id === 'pc' ? { ...t, url: location.origin, defaultWorkspace: '' } : t));
+    }
+    const rawV1 = rawV1Check;
     if (rawV1) {
       const parsed = JSON.parse(rawV1);
       return [
@@ -328,7 +338,7 @@ function loadActiveTargetId(): string {
     const v = localStorage.getItem(STORAGE_ACTIVE);
     if (v && v.trim()) return v;
   } catch {}
-  return 'phone';
+  return servedByBridge() ? 'pc' : 'phone';
 }
 
 export type ThemeMode = 'dark' | 'black-hole' | 'light' | 'light-color' | 'slate' | 'custom' | 'chezmoi';

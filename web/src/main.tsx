@@ -14,3 +14,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>
 );
+
+// Installable web app: register the service worker in the built app served by a bridge (or
+// any https host). Not inside the Android app, which serves its own bundled copy, and not on
+// the Vite dev server. Browsers only allow it on https or localhost.
+const isBuilt = Boolean(document.querySelector('script[type="module"][src*="assets/"]'));
+if ('serviceWorker' in navigator && window.isSecureContext && isBuilt && !window.AndroidBridge) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

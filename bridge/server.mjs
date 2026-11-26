@@ -3261,6 +3261,7 @@ const MIME = {
   '.mp4': 'video/mp4',
   '.zip': 'application/zip',
   '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm',
 };
 
 function resolveUserFilePath(rawPath, cwd) {
@@ -4094,7 +4095,10 @@ const server = http.createServer((req, res) => {
       full = path.join(WEB_DIST, 'index.html');
     }
     const ext = path.extname(full);
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    // Hashed build assets never change; the page, service worker and manifest must always
+    // be revalidated so an updated web app reaches installed PWAs.
+    const cache = /[\\/]assets[\\/]/.test(full) ? 'public, max-age=31536000, immutable' : 'no-cache';
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache });
     fs.createReadStream(full).pipe(res);
     return;
   }
