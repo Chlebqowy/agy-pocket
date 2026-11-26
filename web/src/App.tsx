@@ -48,7 +48,7 @@ import {
 
 export type { FontMode };
 
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '0.4.0';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
