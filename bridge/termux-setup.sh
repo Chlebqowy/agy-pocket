@@ -30,8 +30,10 @@ for f in package.json server.mjs pty-helper.py install-agy.sh install-claude.sh 
   fi
 done
 chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/install-codex.sh" "$DEST/termux-setup.sh"
-if [ ! -d "$DEST/node_modules/ws" ]; then
-  (cd "$DEST" && npm install --omit=dev)
+# Reinstall dependencies whenever package.json changed (new optional deps arrive with updates)
+PKG_SUM="$(md5sum "$DEST/package.json" 2>/dev/null | cut -d' ' -f1)"
+if [ ! -d "$DEST/node_modules/ws" ] || [ "$PKG_SUM" != "$(cat "$DEST/.package.sum" 2>/dev/null)" ]; then
+  (cd "$DEST" && npm install --omit=dev) && echo "$PKG_SUM" > "$DEST/.package.sum"
 fi
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot

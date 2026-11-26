@@ -56,7 +56,7 @@ import {
 
 export type { FontMode };
 
-const APP_VERSION = '1.0.5';
+const APP_VERSION = '1.1.0';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
@@ -341,45 +341,6 @@ export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   return list[(idx + 1) % list.length];
 }
 
-
-type ModelLike = { modelId?: string; id?: string; name?: string; description?: string };
-const STORAGE_SEEN_CLAUDE = 'agy-pocket.seenClaudeModels.v1';
-
-/**
- * Pinned Claude model IDs reported by any bridge this app has talked to. An older Claude
- * Code (the Termux pin) only knows older versions, but accepts newer IDs it is handed, so
- * models seen on the PC are offered on the phone too. Learned, never hardcoded.
- */
-function rememberClaudeModels(list: ModelLike[]) {
-  try {
-    const seen: Record<string, string> = JSON.parse(localStorage.getItem(STORAGE_SEEN_CLAUDE) || '{}');
-    let changed = false;
-    for (const m of list) {
-      const id = m.id || m.modelId || '';
-      if (/^claude-[a-z]+-\d/.test(id) && m.name && seen[id] !== m.name) {
-        seen[id] = m.name;
-        changed = true;
-      }
-    }
-    if (changed) localStorage.setItem(STORAGE_SEEN_CLAUDE, JSON.stringify(seen));
-  } catch {}
-}
-
-function withSeenClaudeModels(list: ModelLike[]): ModelLike[] {
-  let seen: Record<string, string> = {};
-  try {
-    seen = JSON.parse(localStorage.getItem(STORAGE_SEEN_CLAUDE) || '{}');
-  } catch {}
-  const have = new Set(list.map((m) => (m.id || m.modelId || '').toLowerCase()));
-  const extra = Object.entries(seen)
-    .filter(([id]) => !have.has(id.toLowerCase()))
-    .map(([id, name]) => ({ id, name, description: 'seen on another device' }));
-  if (extra.length === 0) return list;
-  // after the "(latest)" entries, before the bridge's own pinned versions
-  const at = list.findIndex((m) => !/\(latest\)$/.test(m.name || ''));
-  const cut = at === -1 ? list.length : at;
-  return [...list.slice(0, cut), ...extra, ...list.slice(cut)];
-}
 
 const LIMIT_KEYS: AgentBackend[] = ['agy', 'claude', 'codex', 'local'];
 
@@ -1044,7 +1005,6 @@ export const App: React.FC = () => {
             | Partial<Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>>
             | undefined;
           if (byBackend) {
-            if (Array.isArray(byBackend.claude)) rememberClaudeModels(byBackend.claude);
             setModelsByBackend((prev) => ({
               ...prev,
               agy: Array.isArray(byBackend.agy) ? byBackend.agy : [],
@@ -1118,7 +1078,6 @@ export const App: React.FC = () => {
           const list = Array.isArray(msg.models)
             ? (msg.models as Array<{ modelId?: string; id?: string; name?: string }>)
             : [];
-          if (b === 'claude') rememberClaudeModels(list);
           setModelsByBackend((prev) => ({ ...prev, [b]: list }));
           break;
         }
@@ -1141,13 +1100,8 @@ export const App: React.FC = () => {
         }
         case 'setup:started': {
           setSetupRunning(true);
-          setSetupLogs(
-            msg.target === 'claude'
-              ? 'Installing Claude Code CLI…\n'
-              : msg.target === 'codex'
-                ? 'Installing OpenAI Codex CLI…\n'
-                : 'Starting Termux glibc + agy setup…\n'
-          );
+          const name = msg.target === 'claude' ? 'Claude Code' : msg.target === 'codex' ? 'OpenAI Codex CLI' : 'Antigravity CLI';
+          setSetupLogs(`${msg.update ? 'Updating' : 'Installing'} ${name}…\n`);
           break;
         }
         case 'setup:log': {
@@ -1160,6 +1114,8 @@ export const App: React.FC = () => {
             setAgentAvailable((prev) => ({ ...prev, claude: Boolean(msg.claudeAvailable) }));
           } else if (msg.target === 'codex' && typeof msg.codexAvailable === 'boolean') {
             setAgentAvailable((prev) => ({ ...prev, codex: Boolean(msg.codexAvailable) }));
+          } else if (msg.target === 'agy' && typeof msg.agyAvailable === 'boolean') {
+            setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
           } else if (typeof msg.agyAvailable === 'boolean') {
             setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
           }
@@ -2269,6 +2225,28 @@ export const App: React.FC = () => {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const SETUP_LABEL: Record<'agy' | 'claude' | 'codex', string> = {
+    agy: 'Antigravity CLI',
+    claude: 'Claude Code',
+    codex: 'OpenAI Codex CLI',
+  };
+
+  /** Installs (or updates) an agent CLI on the bridge; progress streams into setupLogs. */
+  const runAgentSetup = (target: 'agy' | 'claude' | 'codex', update = false) => {
+    if (demo) {
+      showToast(`${update ? 'Updating' : 'Installing'} ${SETUP_LABEL[target]} (demo)`);
+      return;
+    }
+    setSetupRunning(true);
+    setSetupLogs(`${update ? 'Updating' : 'Installing'} ${SETUP_LABEL[target]}…\n`);
+    clientRef.current
+      ?.send(update ? 'setup:update' : `setup:install_${target}`, update ? { target } : {})
+      .catch((err) => {
+        setSetupRunning(false);
+        showToast(err instanceof Error ? err.message : 'Failed to start setup');
+      });
+  };
+
   const handleStartAuth = (backend: 'agy' | 'claude' | 'codex') => {
     if (demo) {
       showToast(`Sign in (${backend}) (demo)`);
@@ -2631,11 +2609,7 @@ export const App: React.FC = () => {
   }, [modelPrefs, activeSession?.model, activeSession?.backend]);
 
   // agy reports models per ACP session; for the others the bridge's live list is authoritative
-  const modelsFor = (b: AgentBackend) => {
-    const list = modelsForRaw(b);
-    return b === 'claude' && list && list.length > 0 ? withSeenClaudeModels(list) : list;
-  };
-  const modelsForRaw = (b: AgentBackend) =>
+  const modelsFor = (b: AgentBackend) =>
     b === 'agy' &&
     activeSession &&
     (activeSession.backend || 'agy') === 'agy' &&
@@ -2905,28 +2879,7 @@ export const App: React.FC = () => {
                 setSetupLogs('');
               }}
               onRunAgySetup={() => {
-                setSetupRunning(true);
-                const isClaude = activeBackend === 'claude';
-                const isCodex = activeBackend === 'codex';
-                setSetupLogs(
-                  isClaude
-                    ? 'Installing Claude Code CLI…\n'
-                    : isCodex
-                      ? 'Installing OpenAI Codex CLI…\n'
-                      : 'Starting Termux glibc + agy setup…\n'
-                );
-                clientRef.current
-                  ?.send(
-                    isClaude
-                      ? 'setup:install_claude'
-                      : isCodex
-                        ? 'setup:install_codex'
-                        : 'setup:install_agy'
-                  )
-                  .catch((err) => {
-                    setSetupRunning(false);
-                    showToast(err instanceof Error ? err.message : 'Failed to start setup');
-                  });
+                if (activeBackend !== 'local') runAgentSetup(activeBackend);
               }}
               setupRunning={setupRunning}
               setupLogs={setupLogs}
@@ -3093,6 +3046,9 @@ export const App: React.FC = () => {
         onRunCloudSync={(action, cfg, locationId) => handleRunCloudSync(action, cfg, locationId, false)}
         onInitCloudLocation={handleInitCloudLocation}
         onReadLogs={handleReadLogs}
+        setupRunning={setupRunning}
+        setupLogs={setupLogs}
+        onRunAgentSetup={runAgentSetup}
         onSetTerminalLog={handleSetTerminalLog}
         onOpenUrl={openUrl}
       />

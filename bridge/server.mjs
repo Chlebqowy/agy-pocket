@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '1.0.5';
+const BRIDGE_VERSION = '1.1.0';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -261,39 +261,59 @@ function buildClaudeError(statusObj) {
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
 
-// Offline fallback only (before Claude Code has answered): its stable family aliases.
-const CLAUDE_DEFAULT_MODELS = [
-  { id: 'sonnet', name: 'Sonnet (latest)' },
-  { id: 'opus', name: 'Opus (latest)' },
-  { id: 'haiku', name: 'Haiku (latest)' },
+/// Current Claude models (the official model table, Nov 2026). Explicit IDs are passed straight
+// to the API, so they work on every Claude Code build, including the Termux 2.1.112 pin whose
+// own aliases still point at older versions. Update this list when a new generation ships.
+const CLAUDE_CURRENT_MODELS = [
+  { id: 'claude-sonnet-5-5', family: 'Sonnet', version: '5.5' },
+  { id: 'claude-opus-5-5', family: 'Opus', version: '5.5' },
+  { id: 'claude-haiku-5-5', family: 'Haiku', version: '5.5' },
+  { id: 'claude-fable-5-2', family: 'Fable', version: '5.2' },
 ];
-const CLAUDE_DEFAULT_MODEL = 'sonnet';
+const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-5-5';
+const CLAUDE_DEFAULT_MODELS = CLAUDE_CURRENT_MODELS.map((m) => ({
+  id: m.id,
+  name: `${m.family} (latest)`,
+  description: `${m.family} ${m.version}`,
+}));
 
-let liveClaudeModels = [];
+let liveClaudeModels = []; // reported by the installed Claude Code (initialize request)
 let liveClaudeModelsAt = 0;
 let claudeModelsPromise = null;
+let apiClaudeModels = []; // official Models API, only when ANTHROPIC_API_KEY is set
+let apiClaudeModelsAt = 0;
 
-const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** "Opus 5.5" / "Sonnet 4.6 · Best for everyday tasks" -> { family: 'sonnet', version: '4.6' } */
-function claudeFamilyOf(m) {
-  const text = `${m.name || ''} ${m.description || ''}`;
-  const hit = text.match(/\b([A-Z][a-z]+)\s+(\d+(?:\.\d+)*)\b/);
-  return hit ? { family: hit[1].toLowerCase(), version: hit[2] } : null;
+/**
+ * Lists the account's models with the official Models API (GET /v1/models) through the
+ * Anthropic SDK. Needs an API key: a Claude subscription login can't be used for it.
+ * The SDK is optional (loaded lazily), so the bridge still runs without it.
+ */
+async function refreshClaudeApiModels() {
+  if (!process.env.ANTHROPIC_API_KEY) return [];
+  if (apiClaudeModels.length > 0 && Date.now() - apiClaudeModelsAt < 6 * 3600_000) return apiClaudeModels;
+  try {
+    const { default: Anthropic } = await import('@anthropic-ai/sdk');
+    const client = new Anthropic();
+    const list = [];
+    for await (const m of client.models.list()) {
+      list.push({ id: m.id, name: m.display_name || m.id, description: 'Models API' });
+    }
+    if (list.length > 0) {
+      apiClaudeModels = list;
+      apiClaudeModelsAt = Date.now();
+    }
+  } catch (err) {
+    bridgeLog('models', 'Models API lookup failed', err?.message || String(err));
+  }
+  return apiClaudeModels;
 }
 
 /**
- * Model menu for Claude, built only from what the installed Claude Code reports:
- *  1. "<Family> (latest)" for every model family it mentions: its bare aliases (opus,
- *     haiku, fable…) plus families only named in other entries (older builds describe
- *     `default` as "Sonnet 4.6" without listing a `sonnet` alias). Sonnet first (default).
- *  2. the pinned ID each family currently resolves to, from the version in its name or
- *     description ("Opus 5.5" -> claude-opus-5-5), so the version stays selectable;
- *  3. everything else it lists (default, older pinned versions).
- * Nothing about specific models is hardcoded; new families/versions appear on their own.
+ * Claude model menu: the current models first ("Sonnet (latest)" = claude-sonnet-5-5 etc.,
+ * Sonnet first as the default), then the Models API list when available, then whatever the
+ * installed Claude Code reports (its default/aliases/older versions), deduped by ID.
  */
 function claudeModelList() {
-  if (liveClaudeModels.length === 0) return CLAUDE_DEFAULT_MODELS;
   const out = [];
   const seen = new Set();
   const add = (m) => {
@@ -302,32 +322,13 @@ function claudeModelList() {
     seen.add(key);
     out.push(m);
   };
-  // family -> { version, label, efforts } from aliases first, then any other entry
-  const families = new Map();
+  CLAUDE_DEFAULT_MODELS.forEach(add);
+  apiClaudeModels.forEach(add);
   for (const m of liveClaudeModels) {
-    const isAlias = /^[a-z]+$/.test(m.id) && m.id !== 'default';
-    const info = claudeFamilyOf(m);
-    const family = isAlias ? m.id : info?.family;
-    if (!family || (isAlias === false && /^claude-/.test(m.id))) continue;
-    const prev = families.get(family);
-    if (prev && prev.version) continue;
-    families.set(family, {
-      version: info && info.family === family ? info.version : prev?.version,
-      label: info && info.family === family ? `${capitalize(family)} ${info.version}` : capitalize(family),
-      efforts: m.efforts,
-    });
+    // Bare aliases resolve to whatever this Claude Code build knows; say so in the label
+    const alias = /^[a-z]+$/.test(m.id) && m.id !== 'default';
+    add(alias ? { ...m, name: `${m.name || m.id} (Claude Code alias)` } : m);
   }
-  const ordered = [...families.entries()].sort(([a], [b]) => (a === CLAUDE_DEFAULT_MODEL ? -1 : b === CLAUDE_DEFAULT_MODEL ? 1 : 0));
-  for (const [family, f] of ordered) {
-    add({ id: family, name: `${capitalize(family)} (latest)`, description: f.label, efforts: f.efforts });
-  }
-  for (const [family, f] of ordered) {
-    if (!f.version) continue;
-    // Skip when Claude Code already lists that version under its own pinned ID
-    const listed = liveClaudeModels.some((x) => /^claude-/.test(x.id) && claudeFamilyOf(x)?.family === family && claudeFamilyOf(x)?.version === f.version);
-    if (!listed) add({ id: `claude-${family}-${f.version.replace(/\./g, '-')}`, name: f.label, description: 'pinned', efforts: f.efforts });
-  }
-  for (const m of liveClaudeModels) add(m);
   return out;
 }
 
@@ -400,7 +401,9 @@ function refreshClaudeModels(force = false) {
     } catch {
       finish();
     }
-  }).then((list) => {
+  }).then(async () => {
+    await refreshClaudeApiModels();
+    const list = claudeModelList();
     claudeModelsPromise = null;
     if (acp) {
       for (const s of acp.sessions.values()) {
@@ -4689,6 +4692,47 @@ wssAcp.on('connection', (ws) => {
             child.unref();
             process.exit(0);
           }, 250);
+          break;
+        }
+        case 'setup:update': {
+          // Update an installed agent CLI. On Termux, re-run Orbit's installer instead of the
+          // CLI's own updater: the stock updates replace the Android-compatible builds
+          // (Claude's pure-JS pin, agy's patched build).
+          const target = ['agy', 'claude', 'codex'].includes(msg.target) ? msg.target : null;
+          if (!target) {
+            reply({ type: 'bridge:error', message: 'Unknown update target' });
+            break;
+          }
+          const bin = target === 'claude' ? config.claudeBin : target === 'codex' ? config.codexBin : config.agyBin;
+          const script = path.join(__dirname, `install-${target}.sh`);
+          const cmd = isTermuxEnv && fs.existsSync(script)
+            ? ['bash', [script]]
+            : target === 'codex'
+              ? ['npm', ['install', '-g', '@openai/codex@latest']]
+              : [bin, ['update']];
+          bridgeLog('setup', `update ${target}: ${cmd[0]} ${cmd[1].join(' ')}`);
+          acp.broadcast({ type: 'setup:started', target, update: true });
+          const proc = spawn(cmd[0], cmd[1], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, ...(target === 'claude' && isTermuxEnv ? { DISABLE_AUTOUPDATER: '1' } : {}) },
+            shell: process.platform === 'win32',
+          });
+          const emitChunk = (chunk) => {
+            const text = chunk.toString('utf8');
+            if (text) acp.broadcast({ type: 'setup:log', text });
+          };
+          proc.stdout.on('data', emitChunk);
+          proc.stderr.on('data', emitChunk);
+          proc.on('error', (err) => emitChunk(Buffer.from(`\nCould not run the update: ${err.message}\n`)));
+          proc.on('close', async (code) => {
+            bridgeLog('setup', `update ${target} exited ${code}`);
+            const st = await refreshAgentStatus(true).catch(() => null);
+            const available = Boolean(st?.[target]?.available);
+            acp.broadcast({ type: 'setup:done', target, ok: code === 0 && available, exitCode: code, [`${target}Available`]: available });
+            collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
+            if (target === 'claude' && available) refreshClaudeModels(true).catch(() => {});
+          });
+          reply({ type: 'setup:accepted' });
           break;
         }
         case 'setup:install_codex': {

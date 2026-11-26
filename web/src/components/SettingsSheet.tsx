@@ -97,6 +97,10 @@ interface SettingsSheetProps {
   onSyncBranch?: (otherBranch: string, direction: BranchSyncDirection, cfg: SyncConfig) => void;
   onRunCloudSync: (action: 'sync' | 'status', cfg: CloudConfig, locationId?: string) => void;
   onInitCloudLocation?: (loc: CloudLocation) => void;
+  setupRunning?: boolean;
+  setupLogs?: string;
+  /** Install (update=false) or update an agent CLI on the connected bridge */
+  onRunAgentSetup?: (target: 'agy' | 'claude' | 'codex', update?: boolean) => void;
   onReadLogs?: () => Promise<{ events: string; terminal: string; terminalEnabled: boolean }>;
   onSetTerminalLog?: (enabled: boolean) => Promise<boolean>;
   onOpenUrl?: (url: string) => void;
@@ -268,6 +272,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onInitCloudLocation,
   onReadLogs,
   onSetTerminalLog,
+  setupRunning = false,
+  setupLogs = '',
+  onRunAgentSetup,
   onOpenUrl,
 }) => {
   const [editingId, setEditingId] = useState<string>(activeTargetId);
@@ -592,6 +599,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             const signedIn = Boolean(authStatus[a.id]);
             const isThisRunning = authRunning && authBackend === a.id;
             const sel = describeSelectedModel(a.id, selectedModels?.[a.id]);
+            const installed = Boolean(versionInfo?.agents?.[a.id]?.installed);
+            const cliVersion = versionInfo?.agents?.[a.id]?.version || null;
             return (
               <div key={a.id} className="auth-row">
                 <div className="auth-row-meta">
@@ -601,8 +610,22 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     {' · '}
                     <span className="auth-row-model">{sel.shortModel}</span>
                   </span>
+                  <span className={`auth-row-status ${installed ? '' : 'is-missing'}`}>
+                    {installed ? `Installed${cliVersion ? ` · v${cliVersion}` : ''}` : 'Not installed'}
+                  </span>
                 </div>
                 <div className="cloud-actions-inline">
+                  {onRunAgentSetup && (
+                    <button
+                      type="button"
+                      className={installed ? 'btn-secondary btn-xs' : 'btn-primary btn-xs'}
+                      disabled={!connected || setupRunning}
+                      onClick={() => onRunAgentSetup(a.id, installed)}
+                      title={installed ? `Update ${a.name} on this bridge` : `Install ${a.name} on this bridge`}
+                    >
+                      {installed ? 'Update' : 'Install'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-primary btn-xs"
@@ -628,6 +651,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             );
           })}
         </div>
+
+        {(setupRunning || setupLogs) && (
+          <div className="pairing-box">
+            <span className="field-label">{setupRunning ? 'Installing / updating…' : 'Last install / update'}</span>
+            <pre className="tool-pre sync-log diag-log">{setupLogs}</pre>
+          </div>
+        )}
 
         {(authRunning || authUrl || authLogs) && (
           <div className="pairing-box">
