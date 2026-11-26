@@ -274,3 +274,47 @@ export const PaletteIcon: React.FC<IconProps> = ({ size = 14, className }) => (
     <circle cx="15" cy="7.6" r="1.1" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const TrashIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M4 7h16" />
+    <path d="M9 7V4.5h6V7" />
+    <path d="M6.5 7l1 12.5h9l1-12.5" />
+    <line x1="10" y1="11" x2="10" y2="16" />
+    <line x1="14" y1="11" x2="14" y2="16" />
+  </svg>
+);
+
+export const EyeIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+export const EyeOffIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M10.6 5.6A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.1 3.9" />
+    <path d="M6.3 7.3A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5a9.4 9.4 0 0 0 4.4-1.1" />
+    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    <line x1="3" y1="3" x2="21" y2="21" />
+  </svg>
+);
+
+/** Code brackets: the Editor tab */
+export const CodeIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <polyline points="8 6 2.5 12 8 18" />
+    <polyline points="16 6 21.5 12 16 18" />
+    <line x1="13.5" y1="4.5" x2="10.5" y2="19.5" />
+  </svg>
+);
+
+/** Shell prompt in a window: the Shell tab */
+export const ShellIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    <polyline points="7 10 9.5 12.5 7 15" />
+    <line x1="12" y1="15" x2="16.5" y2="15" />
+  </svg>
+);

@@ -34,6 +34,8 @@ export interface AgentInfo {
   /** Concise subtitle shown in empty state & tooltips */
   tagline?: string;
   implemented: boolean;
+  /** Maturity badge shown next to the agent where it is picked */
+  stage?: 'alpha' | 'beta';
   /** Only offered when the PC target is active */
   pcOnly?: boolean;
   modes: AgentMode[];
@@ -55,8 +57,7 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     name: 'Antigravity',
     author: 'Antigravity',
     short: 'agy',
-    poweredBy: 'Gemini',
-    tagline: 'Antigravity CLI · Powered by Gemini',
+    tagline: 'Antigravity CLI',
     implemented: true,
     modes: STD_MODES,
     efforts: ['low', 'medium', 'high', 'max'],
@@ -78,10 +79,15 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     implemented: true,
     modes: STD_MODES,
     efforts: ['low', 'medium', 'high', 'max'],
+    // Fallback only: the bridge asks Claude Code for the account's live list.
     models: [
       { id: 'opus', label: 'Claude Opus (latest)' },
       { id: 'sonnet', label: 'Claude Sonnet (latest)' },
       { id: 'haiku', label: 'Claude Haiku (latest)' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
     ],
   },
   codex: {
@@ -92,6 +98,7 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     poweredBy: 'OpenAI',
     tagline: 'OpenAI Codex CLI',
     implemented: true,
+    stage: 'alpha',
     modes: [
       { id: 'suggest', tone: 'search' },
       { id: 'auto-edit', tone: 'edit' },
@@ -153,6 +160,67 @@ export function agentMode(agent: AgentInfo, mode: string | undefined): AgentMode
 export function defaultModel(agent: AgentInfo, mode?: string): string {
   const m = agent.models.find((x) => !x.mode || x.mode === mode) || agent.models[0];
   return m.id;
+}
+
+export interface SelectedModelMeta {
+  modelId: string;
+  modelLabel: string;
+  /** Resolved provider/model family name (e.g. "Gemini", "Claude", "OpenAI", "DeepSeek", "Qwen", "Gemma"). */
+  provider: string;
+  /** Compact chip-friendly label for narrow headers and agent tiles. */
+  shortModel: string;
+  /** True when Antigravity (agy) is running a non-Gemini third-party model/agent. */
+  isThirdPartyAgy: boolean;
+}
+
+function inferProviderFromModel(raw: string, backend: AgentBackend): string {
+  const s = raw.toLowerCase();
+  if (s.includes('gemini')) return 'Gemini';
+  if (s.includes('claude') || /\b(opus|sonnet|haiku)\b/.test(s)) return 'Claude';
+  if (s.includes('gpt') || /\bo[134](?:-|$)/.test(s) || s.includes('codex')) return 'OpenAI';
+  if (s.includes('deepseek')) return 'DeepSeek';
+  if (s.includes('kimi') || s.includes('moonshot')) return 'Kimi';
+  if (s.includes('qwen')) return 'Qwen';
+  if (s.includes('gemma')) return 'Gemma';
+  if (s.includes('llama')) return 'Llama';
+  if (s.includes('mistral') || s.includes('devstral') || s.includes('codestral')) return 'Mistral';
+  if (s.includes('grok')) return 'Grok';
+  if (backend === 'agy') return 'Gemini';
+  if (backend === 'claude') return 'Claude';
+  if (backend === 'codex') return 'OpenAI';
+  return 'Local';
+}
+
+function shortenModelLabel(label: string, id: string): string {
+  const clean = label.replace(/\s*\(latest\)\s*/i, '').trim();
+  if (clean.length <= 20) return clean;
+  if (id.length <= 20) return id;
+  return clean.slice(0, 19) + '…';
+}
+
+/** Resolve human-readable label, provider, and 3rd-party status for any backend's active model. */
+export function describeSelectedModel(
+  backend: AgentBackend,
+  modelId?: string,
+  availableModels?: Array<{ modelId?: string; id?: string; name?: string }>
+): SelectedModelMeta {
+  const agent = AGENTS[backend];
+  const resolvedId = (modelId || '').trim() || defaultModel(agent);
+  const liveMatch = availableModels?.find(
+    (m) => (m.modelId || m.id || '').toLowerCase() === resolvedId.toLowerCase()
+  );
+  const staticMatch = agent.models.find((m) => m.id.toLowerCase() === resolvedId.toLowerCase());
+  const modelLabel =
+    liveMatch?.name || staticMatch?.label || liveMatch?.modelId || liveMatch?.id || resolvedId;
+  const provider = inferProviderFromModel(`${resolvedId} ${modelLabel}`, backend);
+  const isThirdPartyAgy = backend === 'agy' && provider !== 'Gemini';
+  return {
+    modelId: resolvedId,
+    modelLabel,
+    provider,
+    shortModel: shortenModelLabel(modelLabel, resolvedId),
+    isThirdPartyAgy,
+  };
 }
 
 export const AgentIcon: React.FC<{ agent: AgentBackend; size?: number }> = ({ agent, size = 14 }) => {

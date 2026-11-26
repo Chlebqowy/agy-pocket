@@ -29,6 +29,8 @@ import {
   ShieldIcon,
   TerminalIcon,
 } from './Icons';
+import { describeSelectedModel } from '../agents';
+import { usePresence } from '../hooks/usePresence';
 import type { CustomPalette, ThemeMode } from '../App';
 
 interface SettingsSheetProps {
@@ -44,9 +46,14 @@ interface SettingsSheetProps {
   customPalette: CustomPalette;
   connected: boolean;
   authStatus: AuthStatus;
+  selectedModels?: Partial<Record<AgentBackend, string>>;
   authRunning: boolean;
   authBackend: AgentBackend | null;
   authUrl: string;
+  /** Sign-in links by kind: 'auto' finishes via a localhost callback on the bridge host, 'manual' shows a code */
+  authUrls?: { auto?: string; manual?: string };
+  /** The bridge runs on this device, so the localhost-callback link works */
+  preferAutoAuthUrl?: boolean;
   authLogs: string;
   pairingInfo: PairingInfo | null;
   claudeRc: ClaudeRcStatus | null;
@@ -77,6 +84,8 @@ interface SettingsSheetProps {
   onSyncBranch?: (otherBranch: string, direction: BranchSyncDirection, cfg: SyncConfig) => void;
   onRunCloudSync: (action: 'sync' | 'status', cfg: CloudConfig, locationId?: string) => void;
   onInitCloudLocation?: (loc: CloudLocation) => void;
+  onReadLogs?: () => Promise<string>;
+  onOpenUrl?: (url: string) => void;
 }
 
 const THEME_LABELS: Record<ThemeMode, string> = {
@@ -96,7 +105,7 @@ const SYNC_AGENTS: Array<{ id: SetupSyncAgent; label: string; dir: string; defau
 ];
 
 const VERSION_AGENTS: Array<{ id: AgentBackend; label: string }> = [
-  { id: 'agy', label: 'Antigravity (agy · Gemini)' },
+  { id: 'agy', label: 'Antigravity (agy)' },
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'local', label: 'Local LLM' },
@@ -206,9 +215,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   customPalette,
   connected,
   authStatus,
+  selectedModels,
   authRunning,
   authBackend,
   authUrl,
+  authUrls = {},
+  preferAutoAuthUrl = false,
   authLogs,
   pairingInfo,
   claudeRc,
@@ -239,6 +251,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onSyncBranch,
   onRunCloudSync,
   onInitCloudLocation,
+  onReadLogs,
+  onOpenUrl,
 }) => {
   const [editingId, setEditingId] = useState<string>(activeTargetId);
   const [draft, setDraft] = useState<BridgeTarget[]>(targets);
@@ -249,6 +263,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [pairInput, setPairInput] = useState('');
   const [authReply, setAuthReply] = useState('');
   const [urlError, setUrlError] = useState('');
+
+  const presence = usePresence(open);
+  const [logText, setLogText] = useState('');
+  const [logBusy, setLogBusy] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -263,7 +281,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     }
   }, [open, targets, syncConfig, cloudConfig, customPalette, editorPref, activeTargetId]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const current = draft.find((t) => t.id === editingId) || draft[0];
   const currentKind: TargetKind = current.kind || (current.id === 'phone' ? 'phone' : 'pc');
@@ -469,7 +487,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     : ['dark', 'black-hole', 'light', 'light-color', 'slate', 'custom'];
 
   const authAgents: Array<{ id: 'agy' | 'claude' | 'codex'; name: string }> = [
-    { id: 'agy', name: 'Antigravity (agy · Gemini)' },
+    { id: 'agy', name: 'Antigravity (agy)' },
     { id: 'claude', name: 'Claude Code' },
     { id: 'codex', name: 'OpenAI Codex' },
   ];
@@ -477,21 +495,33 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const isTermuxHost = Boolean(versionInfo?.termuxVersion || versionInfo?.hostKind === 'termux');
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      data-presence={presence.state}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <form className="modal-sheet" onSubmit={handleSave}>
-        <span className="sheet-handle" aria-hidden="true" />
-        <div className="modal-head">
-          <h2 className="modal-title">Settings</h2>
-          <button
-            type="button"
-            className="btn-ghost btn-icon"
-            onClick={onClose}
-            aria-label="Close settings"
-          >
-            <CloseIcon size={18} />
-          </button>
+        <div className="modal-sheet-top">
+          <span className="sheet-handle" aria-hidden="true" />
+          <div className="modal-head">
+            <h2 className="modal-title">Settings</h2>
+            <button
+              type="button"
+              className="btn-ghost btn-icon"
+              onClick={onClose}
+              aria-label="Close settings"
+            >
+              <CloseIcon size={18} />
+            </button>
+          </div>
         </div>
 
+        <div className="modal-sheet-body">
         {/* ---- 1. Agent CLI Auth (handled inside Orbit) ---- */}
         <div className="settings-section-head tone-edit">
           <span className="tool-icon" aria-hidden="true">
@@ -506,12 +536,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           {authAgents.map((a) => {
             const signedIn = Boolean(authStatus[a.id]);
             const isThisRunning = authRunning && authBackend === a.id;
+            const sel = describeSelectedModel(a.id, selectedModels?.[a.id]);
             return (
               <div key={a.id} className="auth-row">
                 <div className="auth-row-meta">
                   <span className="auth-row-name">{a.name}</span>
                   <span className={`auth-row-status ${signedIn ? 'is-authed' : ''}`}>
                     {isThisRunning ? 'Signing in…' : signedIn ? 'Signed in' : 'Not signed in'}
+                    {' · '}
+                    <span className="auth-row-model">{sel.shortModel}</span>
                   </span>
                 </div>
                 <div className="cloud-actions-inline">
@@ -543,25 +576,42 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
         {(authRunning || authUrl || authLogs) && (
           <div className="pairing-box">
-            {authUrl && (
-              <div className="sync-actions">
-                <a
-                  href={authUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-primary btn-sm"
-                >
-                  Open sign-in page
-                </a>
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => onCopyText(authUrl, 'Sign-in link')}
-                >
-                  Copy URL
-                </button>
-              </div>
-            )}
+            {authUrl && (() => {
+              const primary =
+                (preferAutoAuthUrl ? authUrls.auto || authUrls.manual : authUrls.manual || authUrls.auto) || authUrl;
+              const secondary = primary === authUrls.auto ? authUrls.manual : authUrls.auto;
+              return (
+                <>
+                  <div className="sync-actions">
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => (onOpenUrl ? onOpenUrl(primary) : window.open(primary, '_blank', 'noopener'))}
+                    >
+                      Open sign-in page
+                    </button>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => onCopyText(primary, 'Sign-in link')}>
+                      Copy link
+                    </button>
+                    {secondary && (
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => (onOpenUrl ? onOpenUrl(secondary) : window.open(secondary, '_blank', 'noopener'))}
+                        title={secondary === authUrls.manual ? 'Shows a code to paste below' : 'Finishes automatically on the bridge device'}
+                      >
+                        {secondary === authUrls.manual ? 'Use a code instead' : 'Auto sign-in link'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="field-hint">
+                    {primary === authUrls.manual
+                      ? 'After signing in, copy the code the page shows and paste it below.'
+                      : 'Sign in in the browser; Orbit finishes the login automatically.'}
+                  </p>
+                </>
+              );
+            })()}
             {authLogs && <pre className="tool-pre sync-log">{authLogs}</pre>}
             {authRunning &&
               authBackend &&
@@ -759,6 +809,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               }
             />
           </div>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={Boolean(current.hideUrl)}
+              onChange={(e) => updateField('hideUrl', e.target.checked)}
+            />
+            <span>Hide this address in the sidebar (it may be a public IP)</span>
+          </label>
 
           {current.id === 'phone' && (
             <div className="termux-req-box">
@@ -1248,7 +1307,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       {cfg.enabled && (
                         <input
                           type="text"
-                          className="text-input mono-input sync-branch-input"
+                          className="text-input sync-branch-input"
                           value={cfg.branch}
                           onChange={(e) => updateSyncTarget(ag.id, { branch: e.target.value })}
                           placeholder={ag.defaultBranch}
@@ -1313,7 +1372,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     <input
                       id="sync-peer-branch"
                       type="text"
-                      className="text-input mono-input"
+                      className="text-input"
                       value={syncDraft.syncPeerBranch || ''}
                       onChange={(e) =>
                         setSyncDraft((s) => ({ ...s, syncPeerBranch: e.target.value }))
@@ -1390,6 +1449,48 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             Cancel
           </button>
         </div>
+
+        {onReadLogs && (
+          <div className="sync-section">
+            <div className="settings-section-head tone-search">
+              <span className="tool-icon" aria-hidden="true">
+                <TerminalIcon size={16} />
+              </span>
+              <span>
+                <span className="settings-section-title">Diagnostics</span>
+              </span>
+            </div>
+            <p className="field-hint">
+              The bridge logs agent CLI checks, installs, sign-ins and crashes. Copy it when an agent keeps asking to
+              be reinstalled.
+            </p>
+            <div className="sync-actions">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={!connected || logBusy}
+                onClick={async () => {
+                  setLogBusy(true);
+                  try {
+                    setLogText(await onReadLogs());
+                  } catch (err) {
+                    setLogText(err instanceof Error ? err.message : 'Could not read the log');
+                  } finally {
+                    setLogBusy(false);
+                  }
+                }}
+              >
+                {logBusy ? 'Reading…' : 'Show bridge log'}
+              </button>
+              {logText && (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => onCopyText(logText, 'bridge log')}>
+                  Copy log
+                </button>
+              )}
+            </div>
+            {logText && <pre className="tool-pre sync-log diag-log">{logText}</pre>}
+          </div>
+        )}
 
         {/* ---- 7. Version Info Footer ---- */}
         {versionInfo && (
@@ -1486,6 +1587,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </div>
           </footer>
         )}
+        </div>
       </form>
     </div>
   );

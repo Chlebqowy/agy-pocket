@@ -26,7 +26,7 @@ import {
   WrenchIcon,
 } from './Icons';
 import { Markdown } from './Markdown';
-import { AGENTS, AgentIcon } from '../agents';
+import { AGENTS, AgentIcon, describeSelectedModel } from '../agents';
 
 export interface AgyCliError {
   message: string;
@@ -41,6 +41,8 @@ interface ChatViewProps {
   activeTarget: TargetKind;
   targetLabel?: string;
   activeBackend?: AgentBackend;
+  selectedModel?: string;
+  availableModels?: Array<{ modelId?: string; id?: string; name?: string }>;
   agentUnavailable?: boolean;
   messages: ChatMessage[];
   steps: StepItem[];
@@ -333,6 +335,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   activeTarget,
   targetLabel,
   activeBackend = 'agy',
+  selectedModel,
+  availableModels,
   agentUnavailable = false,
   messages,
   steps,
@@ -495,17 +499,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="state-hero-heading">
             <h2 className="state-title state-title-hero">
               <span className="agent-text">{AGENTS[activeBackend].name}</span>
+              {AGENTS[activeBackend].stage && (
+                <span className="agent-alpha-tag">{AGENTS[activeBackend].stage}</span>
+              )}
             </h2>
-            {activeBackend === 'agy' ? (
-              <p className="state-agent-subtitle state-agent-gemini">
-                <SparkIcon size={12} />
-                <span>
-                  Powered by <strong>Gemini</strong>
-                </span>
-              </p>
-            ) : AGENTS[activeBackend].tagline ? (
-              <p className="state-agent-subtitle">{AGENTS[activeBackend].tagline}</p>
-            ) : null}
+            {(() => {
+              const meta = describeSelectedModel(activeBackend, selectedModel, availableModels);
+              const showProvider =
+                activeBackend === 'agy' &&
+                !meta.modelLabel.toLowerCase().includes(meta.provider.toLowerCase());
+              return (
+                <p
+                  className={`state-agent-subtitle state-agent-model ${
+                    meta.isThirdPartyAgy ? 'is-third-party' : ''
+                  }`}
+                >
+                  <BoltIcon size={11} />
+                  <span>
+                    {showProvider ? (
+                      <>
+                        {meta.provider} · <strong>{meta.modelLabel}</strong>
+                      </>
+                    ) : (
+                      <strong>{meta.modelLabel}</strong>
+                    )}
+                  </span>
+                </p>
+              );
+            })()}
           </div>
           {!AGENTS[activeBackend].implemented ? (
             <p className="preview-note">
@@ -523,9 +544,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <p className="unavailable-callout-body">
                 {activeBackend === 'local'
                   ? 'Make sure localcoder or Ollama is running on your PC bridge.'
-                  : activeBackend === 'agy'
-                    ? 'Install the Antigravity (Gemini) CLI on this bridge to start chatting.'
-                    : `Install the ${AGENTS[activeBackend].name} CLI on this bridge to start chatting.`}
+                  : `Install the ${AGENTS[activeBackend].name} CLI on this bridge to start chatting.`}
               </p>
               <div className="unavailable-callout-actions">
                 {onRunAgySetup &&

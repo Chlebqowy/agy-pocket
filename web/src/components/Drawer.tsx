@@ -5,15 +5,17 @@ import {
   CloudConversationMeta,
   CloudLocation,
   ConnectionState,
-  DirBrowseResult,
   SessionMeta,
   TargetKind,
 } from '../types';
+import { usePresence } from '../hooks/usePresence';
 import {
   AlertIcon,
   CheckIcon,
-  ChevronRightIcon,
   CloseIcon,
+  EyeIcon,
+  EyeOffIcon,
+  TrashIcon,
   FolderIcon,
   GlobeIcon,
   LaptopIcon,
@@ -28,7 +30,7 @@ import {
   SunIcon,
   TerminalIcon,
 } from './Icons';
-import { AGENTS, AgentIcon, agentsFor } from '../agents';
+import { AGENTS, AgentIcon, agentsFor, describeSelectedModel } from '../agents';
 import type { ThemeMode } from '../App';
 
 interface DrawerProps {
@@ -38,12 +40,12 @@ interface DrawerProps {
   activeTargetId: string;
   activeTargetKind: TargetKind;
   activeBackend: AgentBackend;
-  agentAvailable?: Record<AgentBackend, boolean>;
+  agentAvailable?: Record<AgentBackend, boolean> | null;
+  selectedModels?: Partial<Record<AgentBackend, string>>;
+  modelsByBackend?: Partial<Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>>;
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
-  currentCwd?: string;
-  recentCwds?: string[];
   cloudEnabled?: boolean;
   cloudLocations?: CloudLocation[];
   activeCloudLocationId?: string;
@@ -57,8 +59,9 @@ interface DrawerProps {
   onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
   onRenameSession?: (sessionId: string, nextTitle: string) => void;
-  onChangeDirectory?: (dirPath: string) => void;
-  onBrowseDirs?: (dirPath?: string) => Promise<DirBrowseResult | null>;
+  onDeleteSession?: (sessionId: string) => void;
+  /** Mask / show this target's address in the sidebar */
+  onToggleHideUrl?: (targetId: string) => void;
   onNewSession: () => void;
   onSelectCloudLocation?: (locationId: string) => void;
   onOpenCloudConversation?: (id: string, locationId?: string) => void;
@@ -74,6 +77,13 @@ function middleTruncate(path: string, max = 38): string {
   const keepEnd = Math.floor(max * 0.58);
   const keepStart = max - keepEnd - 1;
   return `${path.slice(0, keepStart)}…${path.slice(-keepEnd)}`;
+}
+
+/** Keeps the scheme and port, hides the host: "http://•••••:8787". */
+function maskUrl(url: string): string {
+  const m = url.match(/^(\w+:\/\/)?([^/:]+)(:\d+)?/);
+  if (!m) return '•••••';
+  return `${m[1] || ''}•••••${m[3] || ''}`;
 }
 
 const THEME_NAME: Record<ThemeMode, string> = {
@@ -116,11 +126,11 @@ export const Drawer: React.FC<DrawerProps> = ({
   activeTargetKind,
   activeBackend,
   agentAvailable,
+  selectedModels,
+  modelsByBackend,
   connectionState,
   sessions,
   activeSessionId,
-  currentCwd,
-  recentCwds = [],
   cloudEnabled = false,
   cloudLocations = [],
   activeCloudLocationId,
@@ -133,8 +143,8 @@ export const Drawer: React.FC<DrawerProps> = ({
   onSelectBackend,
   onSelectSession,
   onRenameSession,
-  onChangeDirectory,
-  onBrowseDirs,
+  onDeleteSession,
+  onToggleHideUrl,
   onNewSession,
   onSelectCloudLocation,
   onOpenCloudConversation,
@@ -147,59 +157,22 @@ export const Drawer: React.FC<DrawerProps> = ({
   const currentTarget = targets.find((t) => t.id === activeTargetId) || targets[0];
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
-
-  const [dirOpen, setDirOpen] = useState(false);
-  const [dirInput, setDirInput] = useState('');
-  const [dirBrowse, setDirBrowse] = useState<DirBrowseResult | null>(null);
-  const [dirLoading, setDirLoading] = useState(false);
-  const [dirError, setDirError] = useState('');
-
-  const resolvedCwd = currentCwd || currentTarget?.defaultWorkspace || '~';
+  /** Delete needs a second tap on the same row within a few seconds */
+  const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
+  const backdrop = usePresence(open);
 
   useEffect(() => {
     if (!open) {
       setRenamingId(null);
-      setDirOpen(false);
+      setArmedDeleteId(null);
     }
   }, [open]);
 
-  const browseTo = async (targetPath?: string) => {
-    if (!onBrowseDirs) return;
-    setDirLoading(true);
-    setDirError('');
-    try {
-      const res = await onBrowseDirs(targetPath);
-      if (res) {
-        setDirBrowse(res);
-        setDirInput(res.cwd);
-        if (res.error) setDirError(res.error);
-      }
-    } catch (err) {
-      setDirError(err instanceof Error ? err.message : 'Could not list folders');
-    } finally {
-      setDirLoading(false);
-    }
-  };
-
-  const toggleDirPicker = () => {
-    if (dirOpen) {
-      setDirOpen(false);
-      return;
-    }
-    setDirOpen(true);
-    setDirInput(resolvedCwd);
-    setDirError('');
-    if (connectionState === 'connected' && onBrowseDirs) {
-      void browseTo(currentCwd || undefined);
-    }
-  };
-
-  const applyDirectory = (nextPath: string) => {
-    const clean = nextPath.trim();
-    if (!clean || !onChangeDirectory) return;
-    onChangeDirectory(clean);
-    setDirOpen(false);
-  };
+  useEffect(() => {
+    if (!armedDeleteId) return;
+    const t = window.setTimeout(() => setArmedDeleteId(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [armedDeleteId]);
 
   const startRename = (e: React.MouseEvent, s: SessionMeta) => {
     e.stopPropagation();
@@ -224,7 +197,9 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return (
     <>
-      {open && <div className="drawer-backdrop" onClick={onClose} aria-hidden="true" />}
+      {backdrop.mounted && (
+        <div className="drawer-backdrop" data-presence={backdrop.state} onClick={onClose} aria-hidden="true" />
+      )}
       <aside className={`drawer ${open ? 'drawer-open' : ''}`} aria-label="Sessions and targets">
         <div className="drawer-head">
           <span className="brand">
@@ -300,8 +275,22 @@ export const Drawer: React.FC<DrawerProps> = ({
 
           <div className="agent-grid" role="radiogroup" aria-label="Agent">
             {agentsFor(activeTargetKind).map((a) => {
+              // Strictly gate [Setup] on live connected target availability so it never flashes during Phone<->PC switch
               const unavailable =
-                a.implemented && connectionState === 'connected' && !!agentAvailable && !agentAvailable[a.id];
+                a.implemented &&
+                connectionState === 'connected' &&
+                agentAvailable != null &&
+                agentAvailable[a.id] === false;
+              const modelMeta = describeSelectedModel(
+                a.id,
+                selectedModels?.[a.id],
+                modelsByBackend?.[a.id]
+              );
+              const subCaption = unavailable
+                ? 'Needs setup'
+                : !a.implemented
+                  ? 'Coming soon'
+                  : modelMeta.shortModel;
               return (
                 <button
                   key={a.id}
@@ -314,172 +303,55 @@ export const Drawer: React.FC<DrawerProps> = ({
                   onClick={() => onSelectBackend(a.id)}
                   title={
                     unavailable
-                      ? `${a.name}${a.poweredBy ? ` (${a.poweredBy})` : ''} — needs setup on this bridge`
-                      : a.tagline || a.name
+                      ? `${a.name} — needs setup on this bridge`
+                      : `${a.name} · ${modelMeta.modelLabel}`
                   }
                 >
-                  <AgentIcon agent={a.id} size={14} />
-                  <span className="agent-pick-name">{a.short}</span>
-                  {unavailable ? (
-                    <span className="agent-pick-status" aria-label="Needs setup">
-                      <AlertIcon size={10} />
-                      <span>Setup</span>
+                  <span className="agent-pick-top">
+                    <span className="agent-pick-id">
+                      <AgentIcon agent={a.id} size={13} />
+                      <span className="agent-pick-name">{a.short}</span>
                     </span>
-                  ) : !a.implemented ? (
-                    <span className="agent-pick-tag">soon</span>
-                  ) : a.id === 'agy' ? (
-                    <span className="agent-pick-sub">Gemini</span>
-                  ) : null}
+                    {unavailable ? (
+                      <span className="agent-pick-status" aria-label="Needs setup">
+                        <AlertIcon size={10} />
+                        <span>Setup</span>
+                      </span>
+                    ) : !a.implemented ? (
+                      <span className="agent-pick-tag">soon</span>
+                    ) : a.stage ? (
+                      <span className="agent-pick-tag is-alpha">{a.stage}</span>
+                    ) : null}
+                  </span>
+                  <span className="agent-pick-model" title={modelMeta.modelLabel}>
+                    {subCaption}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="drawer-cwd-card">
-            <div className="drawer-cwd-row">
-              <span className="drawer-cwd-info" title={resolvedCwd}>
-                <FolderIcon size={13} />
-                <span className="drawer-cwd-path">{middleTruncate(resolvedCwd, 26)}</span>
-              </span>
-              {onChangeDirectory && (
+          {currentTarget && (
+            <div className="target-url-row">
+              <div
+                className={`target-url ${currentTarget.hideUrl ? 'is-masked' : ''}`}
+                title={currentTarget.hideUrl ? 'Address hidden' : currentTarget.url}
+              >
+                {currentTarget.hideUrl ? maskUrl(currentTarget.url) : currentTarget.url}
+              </div>
+              {onToggleHideUrl && (
                 <button
                   type="button"
-                  className={`btn-ghost btn-xs drawer-cwd-btn ${dirOpen ? 'is-open' : ''}`}
-                  onClick={toggleDirPicker}
-                  aria-expanded={dirOpen}
-                  title="Change working directory (/cd)"
+                  className="btn-ghost btn-icon target-url-toggle"
+                  onClick={() => onToggleHideUrl(currentTarget.id)}
+                  aria-label={currentTarget.hideUrl ? `Show ${currentTarget.label} address` : `Hide ${currentTarget.label} address`}
+                  title={currentTarget.hideUrl ? 'Show address' : 'Hide address (it may be a public IP)'}
                 >
-                  <span>{dirOpen ? 'Close' : 'Change'}</span>
+                  {currentTarget.hideUrl ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />}
                 </button>
               )}
             </div>
-
-            {dirOpen && onChangeDirectory && (
-              <div className="dir-picker" role="region" aria-label="Change working directory">
-                <form
-                  className="dir-picker-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    applyDirectory(dirInput);
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="text-input mono-input dir-picker-input"
-                    value={dirInput}
-                    onChange={(e) => setDirInput(e.target.value)}
-                    placeholder="~/projects"
-                    aria-label="Working directory path"
-                  />
-                  {onBrowseDirs && (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-xs"
-                      disabled={connectionState !== 'connected' || dirLoading}
-                      onClick={() => void browseTo(dirInput.trim() || undefined)}
-                      title="Browse this path"
-                    >
-                      Go
-                    </button>
-                  )}
-                </form>
-
-                <div className="dir-picker-shortcuts">
-                  <button
-                    type="button"
-                    className="dir-shortcut-btn"
-                    onClick={() => {
-                      const home = dirBrowse?.home || '~';
-                      setDirInput(home);
-                      if (connectionState === 'connected' && onBrowseDirs) {
-                        void browseTo(home);
-                      }
-                    }}
-                    title="Go to home directory"
-                  >
-                    ~ Home
-                  </button>
-                  <button
-                    type="button"
-                    className="dir-shortcut-btn"
-                    disabled={!dirBrowse?.parent}
-                    onClick={() => {
-                      if (dirBrowse?.parent) {
-                        setDirInput(dirBrowse.parent);
-                        void browseTo(dirBrowse.parent);
-                      }
-                    }}
-                    title="Go to parent directory"
-                  >
-                    .. Up
-                  </button>
-                  {recentCwds.slice(0, 2).map((p) => {
-                    const leaf = p.split(/[\\/]/).filter(Boolean).pop() || p;
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        className="dir-shortcut-btn"
-                        title={p}
-                        onClick={() => {
-                          setDirInput(p);
-                          if (connectionState === 'connected' && onBrowseDirs) {
-                            void browseTo(p);
-                          }
-                        }}
-                      >
-                        {leaf}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {dirError && <p className="field-error">{dirError}</p>}
-
-                {onBrowseDirs && connectionState === 'connected' && (
-                  <div className="dir-list" role="list" aria-label="Subfolders">
-                    {dirLoading ? (
-                      <div className="dir-empty">Loading folders…</div>
-                    ) : dirBrowse && dirBrowse.dirs.length > 0 ? (
-                      dirBrowse.dirs.slice(0, 40).map((d) => (
-                        <button
-                          key={d.path}
-                          type="button"
-                          className="dir-item"
-                          onClick={() => void browseTo(d.path)}
-                          title={d.path}
-                        >
-                          <FolderIcon size={12} />
-                          <span className="dir-item-name">{d.name}</span>
-                          <ChevronRightIcon size={12} />
-                        </button>
-                      ))
-                    ) : (
-                      <div className="dir-empty">No subfolders here.</div>
-                    )}
-                  </div>
-                )}
-
-                <div className="dir-picker-actions">
-                  <button
-                    type="button"
-                    className="btn-primary btn-xs"
-                    disabled={!dirInput.trim()}
-                    onClick={() => applyDirectory(dirInput)}
-                  >
-                    Use folder
-                  </button>
-                  <button type="button" className="btn-ghost btn-xs" onClick={() => setDirOpen(false)}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="target-url" title={currentTarget?.url}>
-            {currentTarget?.url}
-          </div>
+          )}
         </div>
 
         <div className="drawer-section drawer-sessions">
@@ -589,7 +461,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                             <span className="tabular-meta">{relativeTime(s.updatedAt)}</span>
                           </span>
                         </button>
-                        {onRenameSession && (
+                        {onRenameSession && armedDeleteId !== s.id && (
                           <button
                             type="button"
                             className="session-rename-btn"
@@ -598,6 +470,25 @@ export const Drawer: React.FC<DrawerProps> = ({
                             title="Rename session"
                           >
                             <PencilIcon size={12} />
+                          </button>
+                        )}
+                        {onDeleteSession && (
+                          <button
+                            type="button"
+                            className={`session-rename-btn session-delete-btn ${armedDeleteId === s.id ? 'is-armed' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (armedDeleteId === s.id) {
+                                setArmedDeleteId(null);
+                                onDeleteSession(s.id);
+                              } else {
+                                setArmedDeleteId(s.id);
+                              }
+                            }}
+                            aria-label={armedDeleteId === s.id ? `Confirm deleting ${s.title}` : `Delete ${s.title}`}
+                            title={armedDeleteId === s.id ? 'Tap again to delete' : 'Delete session'}
+                          >
+                            {armedDeleteId === s.id ? 'Delete' : <TrashIcon size={12} />}
                           </button>
                         )}
                       </div>

@@ -171,7 +171,7 @@ pub fn flush_batch(conn: &mut Connection, rows: &[MetricRow]) -> Result<Duration
 
 export function getDemoSnapshotFromHash(): DemoSnapshot | null {
   const hash = window.location.hash || '';
-  const match = hash.match(/state=([a-z_]+)/i);
+  const match = hash.match(/state=([a-z_-]+)/i);
   if (!match) return null;
   const snap = buildSnapshot(match[1].toLowerCase());
   const agent = hash.match(/agent=(agy|claude|codex|local)/i)?.[1];
@@ -353,11 +353,98 @@ function buildSnapshot(state: string): DemoSnapshot {
     };
   }
 
+  if (state === 'shell') {
+    return {
+      connectionState: 'connected',
+      activeTarget: 'phone',
+      tab: 'shell',
+      sessions: sampleSessions,
+      activeSessionId: sampleSessions[0].id,
+      messages: sampleMessages,
+      steps: sampleSteps,
+      pendingPermission: null,
+      isStreaming: false,
+      tuiLines: [
+        '[32m~/projects/metrics-collector[0m $ git status -sb',
+        '## main...origin/main',
+        ' M src/db/writer.rs',
+        '[32m~/projects/metrics-collector[0m $ ls',
+        'Cargo.lock  Cargo.toml  README.md  src  tests',
+        '[32m~/projects/metrics-collector[0m $ _',
+      ],
+    };
+  }
+
+  if (state === 'editor-home') {
+    return {
+      connectionState: 'connected',
+      activeTarget: 'phone',
+      tab: 'editor',
+      sessions: sampleSessions,
+      activeSessionId: sampleSessions[0].id,
+      messages: sampleMessages,
+      steps: sampleSteps,
+      pendingPermission: null,
+      isStreaming: false,
+      tuiLines: [],
+    };
+  }
+
+  if (state === 'limit' || state === 'warn') {
+    const hit = state === 'limit';
+    return {
+      connectionState: 'connected',
+      activeTarget: 'phone',
+      tab: 'chat',
+      backend: 'claude',
+      sessions: sampleSessions.map((x, i) =>
+        i === 0
+          ? {
+              ...x,
+              backend: 'claude' as const,
+              model: 'claude-opus-5-5',
+              usage: {
+                inputTokens: 48210,
+                outputTokens: 2210,
+                cacheReadTokens: 40100,
+                contextWindow: 200000,
+                totalInputTokens: 61200,
+                totalOutputTokens: 9400,
+                totalCacheReadTokens: 310000,
+                turns: 7,
+              },
+            }
+          : x
+      ),
+      activeSessionId: sampleSessions[0].id,
+      messages: sampleMessages,
+      steps: sampleSteps,
+      pendingPermission: null,
+      isStreaming: false,
+      tuiLines: [],
+      limitsByBackend: {
+        agy: null,
+        claude: {
+          pct5h: hit ? 1 : 0.93,
+          pct7d: hit ? 0.71 : 0.64,
+          exact: true,
+          resets5hAt: now + (hit ? 72 : 95) * 60_000,
+          resets7dAt: now + 3 * 86_400_000,
+          limitHit: hit,
+          limitResetsAt: hit ? now + 72 * 60_000 : null,
+          limitMessage: hit ? 'Claude usage limit reached' : '',
+        },
+        codex: null,
+        local: null,
+      },
+    };
+  }
+
   if (state === 'visual') {
     return {
       connectionState: 'connected',
       activeTarget: 'phone',
-      tab: 'tui',
+      tab: 'editor',
       sessions: sampleSessions,
       activeSessionId: sampleSessions[0].id,
       messages: sampleMessages,

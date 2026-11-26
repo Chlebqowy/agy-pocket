@@ -1,140 +1,139 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBackend } from '../types';
+import { groupClass, loadMicro, MicroEngine, MicroFind, MicroState } from '../micro';
+import { CloseIcon, SearchIcon } from './Icons';
 
 interface VisualEditorViewProps {
   filePath: string;
+  /** Where the file lives, shown in the status bar ("Phone file", "PC bridge"…) */
+  locationLabel?: string;
   content: string;
   loading: boolean;
   saving: boolean;
   error?: string | null;
-  connected: boolean;
+  /** Saving is possible (bridge connected, or a writable Android file) */
+  canSave: boolean;
   backend: AgentBackend;
+  /** The file is on the bridge, so it can also be opened in the terminal editor */
+  canUseTui: boolean;
   onSave: (nextContent: string) => void;
   onReload: () => void;
   onSwitchToTui: () => void;
   onClose: () => void;
 }
 
-function detectLang(path: string): string {
-  const ext = (path.split('.').pop() || '').toLowerCase();
-  const map: Record<string, string> = {
-    ts: 'typescript',
-    tsx: 'tsx',
-    js: 'javascript',
-    jsx: 'jsx',
-    mjs: 'javascript',
-    cjs: 'javascript',
-    py: 'python',
-    rs: 'rust',
-    go: 'go',
-    kt: 'kotlin',
-    java: 'java',
-    sh: 'shell',
-    bash: 'shell',
-    ps1: 'powershell',
-    json: 'json',
-    toml: 'toml',
-    yaml: 'yaml',
-    yml: 'yaml',
-    md: 'markdown',
-    css: 'css',
-    html: 'html',
-    xml: 'xml',
-    sql: 'sql',
-    lua: 'lua',
-    luau: 'luau',
-  };
-  return map[ext] || 'text';
-}
+/** Above this the editor highlights only the first lines (keeps typing responsive). */
+const MAX_HIGHLIGHT_LINES = 6000;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-const KEYWORDS = new Set([
-  'import', 'export', 'from', 'default', 'const', 'let', 'var', 'function', 'return', 'if', 'else',
-  'for', 'while', 'switch', 'case', 'break', 'continue', 'try', 'catch', 'finally', 'throw', 'new',
-  'class', 'interface', 'type', 'enum', 'extends', 'implements', 'async', 'await', 'true', 'false',
-  'null', 'undefined', 'void', 'def', 'fn', 'pub', 'struct', 'impl', 'match', 'use', 'mod', 'mut',
-  'crate', 'self', 'super', 'func', 'package', 'defer', 'chan', 'select', 'range', 'in', 'not',
-  'and', 'or', 'None', 'True', 'False', 'elif', 'with', 'as', 'lambda', 'yield', 'local', 'then',
-  'end', 'do', 'fi', 'done', 'esac', 'fun', 'val', 'object', 'when',
-]);
-
-/** Lightweight single-pass tokenizer for visual highlighting without external heavy deps.
- *  Paired with the viewport-anchored `.ve-syntax-gradient` global overlay (Wave 2 micro engine plugs underneath). */
-function highlightCode(source: string, lang: string): string {
-  if (lang === 'text' || source.length > 180_000) return escapeHtml(source);
-  const re =
-    /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
-  let out = '';
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(source)) !== null) {
-    if (m.index > last) out += escapeHtml(source.slice(last, m.index));
-    const tok = m[0];
-    if (tok.startsWith('//') || tok.startsWith('/*') || (tok.startsWith('#') && !['css', 'html'].includes(lang))) {
-      out += `<span class="ve-tok-comment">${escapeHtml(tok)}</span>`;
-    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) {
-      out += `<span class="ve-tok-string">${escapeHtml(tok)}</span>`;
-    } else if (/^\d/.test(tok)) {
-      out += `<span class="ve-tok-number">${escapeHtml(tok)}</span>`;
-    } else if (KEYWORDS.has(tok)) {
-      out += `<span class="ve-tok-keyword">${escapeHtml(tok)}</span>`;
-    } else if (/^[A-Z]/.test(tok)) {
-      out += `<span class="ve-tok-type">${escapeHtml(tok)}</span>`;
-    } else if (source[re.lastIndex] === '(' || /^\s*\(/.test(source.slice(re.lastIndex, re.lastIndex + 8))) {
-      out += `<span class="ve-tok-fn">${escapeHtml(tok)}</span>`;
-    } else {
-      out += escapeHtml(tok);
-    }
-    last = re.lastIndex;
+function renderTokens(engine: MicroEngine, text: string, lineCount: number): string {
+  const n = Math.min(lineCount, MAX_HIGHLIGHT_LINES);
+  const lines = engine.tokenize(0, n);
+  let out = lines
+    .map((l) =>
+      l.tokens
+        .map((t) => {
+          const cls = groupClass(t.group);
+          return cls ? `<span class="${cls}">${escapeHtml(t.text)}</span>` : escapeHtml(t.text);
+        })
+        .join('')
+    )
+    .join('\n');
+  if (lineCount > n) {
+    const rest = text.split('\n').slice(n).join('\n');
+    out += '\n' + escapeHtml(rest);
   }
-  if (last < source.length) out += escapeHtml(source.slice(last));
-  return out + (source.endsWith('\n') ? ' ' : '');
+  return out + (text.endsWith('\n') ? ' ' : '');
+}
+
+function offsetOf(text: string, line: number, col: number): number {
+  let off = 0;
+  for (let i = 0; i < line; i++) {
+    const nl = text.indexOf('\n', off);
+    if (nl < 0) return text.length;
+    off = nl + 1;
+  }
+  // micro columns are code points
+  let c = 0;
+  while (c < col && off < text.length && text[off] !== '\n') {
+    const cp = text.codePointAt(off) || 0;
+    off += cp > 0xffff ? 2 : 1;
+    c++;
+  }
+  return off;
+}
+
+function cursorOf(text: string, offset: number): { line: number; col: number } {
+  const before = text.slice(0, offset);
+  const lines = before.split('\n');
+  return { line: lines.length - 1, col: Array.from(lines[lines.length - 1]).length };
 }
 
 export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
   filePath,
+  locationLabel,
   content,
   loading,
   saving,
   error,
-  connected,
+  canSave,
   backend,
+  canUseTui,
   onSave,
   onReload,
   onSwitchToTui,
   onClose,
 }) => {
+  const [engine, setEngine] = useState<MicroEngine | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
   const [draft, setDraft] = useState(content);
+  const [mstate, setMstate] = useState<MicroState | null>(null);
+  const [synced, setSynced] = useState(0);
   const [wrap, setWrap] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
-  const historyRef = useRef<string[]>([content]);
-  const histIdxRef = useRef<number>(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<MicroFind | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let alive = true;
+    loadMicro()
+      .then((e) => alive && setEngine(e))
+      .catch((err) => alive && setEngineError(err instanceof Error ? err.message : String(err)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // New file / reloaded content: reset the draft and micro's buffer together
+  useEffect(() => {
     setDraft(content);
-    historyRef.current = [content];
-    histIdxRef.current = 0;
-  }, [content, filePath]);
+    if (engine) setMstate(engine.open(filePath, content));
+    setSynced((n) => n + 1);
+    setFound(null);
+  }, [content, filePath, engine]);
 
   const dirty = draft !== content;
-  const lang = useMemo(() => detectLang(filePath), [filePath]);
   const fileName = useMemo(() => filePath.split(/[\\/]/).pop() || filePath, [filePath]);
   const lineCount = useMemo(() => draft.split('\n').length, [draft]);
-  const highlighted = useMemo(() => highlightCode(draft, lang), [draft, lang]);
+  const highlighted = useMemo(
+    () => (engine && mstate ? renderTokens(engine, draft, lineCount) : escapeHtml(draft) + (draft.endsWith('\n') ? ' ' : '')),
+    // `synced` marks that micro's buffer matches `draft`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draft, engine, mstate, synced, lineCount]
+  );
 
   const updateCursor = () => {
     const el = textareaRef.current;
     if (!el) return;
-    const pos = el.selectionStart || 0;
-    const before = el.value.slice(0, pos);
-    const lines = before.split('\n');
-    setCursor({ line: lines.length, col: lines[lines.length - 1].length + 1 });
+    const c = cursorOf(el.value, el.selectionStart || 0);
+    setCursor({ line: c.line + 1, col: c.col + 1 });
   };
 
   const syncScroll = () => {
@@ -144,102 +143,151 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
       preRef.current.scrollTop = el.scrollTop;
       preRef.current.scrollLeft = el.scrollLeft;
     }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = el.scrollTop;
-    }
+    if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop;
   };
 
-  const pushDraft = (next: string) => {
+  const setText = (next: string, caret?: number) => {
+    if (engine) setMstate(engine.applyEdit(next));
     setDraft(next);
-    const hist = historyRef.current.slice(0, histIdxRef.current + 1);
-    if (hist[hist.length - 1] !== next) {
-      hist.push(next);
-      if (hist.length > 80) hist.shift();
-      historyRef.current = hist;
-      histIdxRef.current = hist.length - 1;
-    }
-  };
-
-  const undo = () => {
-    if (histIdxRef.current <= 0) return;
-    histIdxRef.current -= 1;
-    setDraft(historyRef.current[histIdxRef.current]);
-  };
-
-  const redo = () => {
-    if (histIdxRef.current >= historyRef.current.length - 1) return;
-    histIdxRef.current += 1;
-    setDraft(historyRef.current[histIdxRef.current]);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      if (connected && !saving) onSave(draft);
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-      e.preventDefault();
-      undo();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
-      e.preventDefault();
-      redo();
-      return;
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const el = e.currentTarget;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const next = draft.slice(0, start) + '  ' + draft.slice(end);
-      pushDraft(next);
+    if (caret !== undefined) {
       requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = start + 2;
+        const el = textareaRef.current;
+        if (!el) return;
+        el.selectionStart = el.selectionEnd = caret;
         updateCursor();
       });
     }
   };
 
+  const applyHistory = (res: { changed: boolean; content: string; offset: number; state: MicroState } | null) => {
+    if (!res || !res.changed) return;
+    setMstate(res.state);
+    setDraft(res.content);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      const at = res.offset >= 0 ? Math.min(res.offset, res.content.length) : el.selectionStart;
+      el.selectionStart = el.selectionEnd = at;
+      updateCursor();
+    });
+  };
+
+  // Without the engine, fall back to a plain snapshot history
+  const fallbackHist = useRef<{ list: string[]; idx: number }>({ list: [content], idx: 0 });
+  useEffect(() => {
+    fallbackHist.current = { list: [content], idx: 0 };
+  }, [content, filePath]);
+  const pushFallback = (next: string) => {
+    const h = fallbackHist.current;
+    const list = h.list.slice(0, h.idx + 1);
+    list.push(next);
+    if (list.length > 100) list.shift();
+    fallbackHist.current = { list, idx: list.length - 1 };
+  };
+
+  const undo = () => {
+    if (engine) return applyHistory(engine.undo());
+    const h = fallbackHist.current;
+    if (h.idx > 0) setDraft(h.list[--h.idx]);
+  };
+  const redo = () => {
+    if (engine) return applyHistory(engine.redo());
+    const h = fallbackHist.current;
+    if (h.idx < h.list.length - 1) setDraft(h.list[++h.idx]);
+  };
+
+  const save = () => {
+    if (!canSave || saving || !dirty) return;
+    onSave(draft);
+    if (engine) setMstate(engine.markSaved());
+  };
+
+  const runFind = (backwards = false) => {
+    const el = textareaRef.current;
+    if (!engine || !el || !query) return;
+    const from = cursorOf(draft, backwards ? el.selectionStart : el.selectionEnd);
+    const res = engine.find(query, from.line, from.col, backwards);
+    setFound(res);
+    if (!res.found) return;
+    const a = offsetOf(draft, res.startLine, res.startCol);
+    const b = offsetOf(draft, res.endLine, res.endCol);
+    el.focus();
+    el.setSelectionRange(a, b);
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
+    el.scrollTop = Math.max(0, res.startLine * lh - el.clientHeight / 3);
+    syncScroll();
+    updateCursor();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 's') {
+      e.preventDefault();
+      save();
+    } else if (mod && k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      undo();
+    } else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) {
+      e.preventDefault();
+      redo();
+    } else if (mod && k === 'f') {
+      e.preventDefault();
+      setFindOpen(true);
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const start = el.selectionStart;
+      const next = draft.slice(0, start) + '  ' + draft.slice(el.selectionEnd);
+      setText(next, start + 2);
+      if (!engine) pushFallback(next);
+    }
+  };
+
+  const filetype = mstate?.filetype && mstate.filetype !== 'unknown' ? mstate.filetype : 'plain text';
+
   return (
-    <main className="tui-main visual-editor-main" aria-label={`Visual editor for ${fileName}`}>
-      <div className="tui-toolbar" role="toolbar" aria-label="Visual editor toolbar">
-        <button
-          type="button"
-          className="tui-key key-agent"
-          title={`Return to ${backend} chat`}
-          onClick={onClose}
-        >
-          ← Back
+    <main className="tui-main visual-editor-main" aria-label={`Editor for ${fileName}`}>
+      <div className="tui-toolbar" role="toolbar" aria-label="Editor toolbar">
+        <button type="button" className="tui-key key-agent" title={`Close ${fileName}`} onClick={onClose}>
+          <CloseIcon size={13} />
+          <span>Close</span>
         </button>
 
-        <div className="editor-mode-switch" role="tablist" aria-label="Editor mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={true}
-            className="editor-mode-btn is-active"
-          >
-            Visual
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={false}
-            className="editor-mode-btn"
-            onClick={onSwitchToTui}
-            title="Switch to Termux terminal editor (micro / $EDITOR)"
-          >
-            TUI
-          </button>
-        </div>
+        {canUseTui && (
+          <div className="segmented" role="tablist" aria-label="Editor mode">
+            <button type="button" role="tab" aria-selected={true} className="seg-btn seg-active">
+              Visual
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="seg-btn"
+              onClick={onSwitchToTui}
+              title="Open in the terminal editor (micro / $EDITOR)"
+            >
+              Terminal
+            </button>
+          </div>
+        )}
 
         <span className="tui-key tui-editor-badge" title={filePath}>
           {fileName}
           {dirty ? ' ●' : ''}
         </span>
 
+        <button
+          type="button"
+          className={`tui-key ${findOpen ? 'key-agent' : 'key-cmd'}`}
+          aria-pressed={findOpen}
+          onClick={() => setFindOpen((v) => !v)}
+          disabled={!engine || loading}
+          title="Find (Ctrl+F)"
+        >
+          <SearchIcon size={12} />
+          <span>Find</span>
+        </button>
         <button type="button" className="tui-key key-nav" onClick={undo} disabled={loading}>
           Undo
         </button>
@@ -254,18 +302,49 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
         >
           Wrap
         </button>
-        <button type="button" className="tui-key key-restart" onClick={onReload} disabled={!connected || loading}>
+        <button type="button" className="tui-key key-restart" onClick={onReload} disabled={loading}>
           Reload
         </button>
         <button
           type="button"
           className="tui-key key-agent tui-key-right"
-          disabled={!connected || loading || saving || !dirty}
-          onClick={() => onSave(draft)}
+          disabled={!canSave || loading || saving || !dirty}
+          onClick={save}
         >
           {saving ? 'Saving…' : dirty ? 'Save' : 'Saved'}
         </button>
       </div>
+
+      {findOpen && (
+        <form
+          className="ve-findbar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            runFind(false);
+          }}
+        >
+          <input
+            className="ve-find-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Find in file"
+            aria-label="Find in file"
+            autoFocus
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setFindOpen(false);
+            }}
+          />
+          <span className="ve-find-count" aria-live="polite">
+            {found ? (found.found ? `${found.matchIndex + 1}/${found.totalMatches}` : found.error ? 'bad pattern' : 'none') : ''}
+          </span>
+          <button type="button" className="ve-find-btn" onClick={() => runFind(true)} disabled={!query} aria-label="Previous match">
+            ↑
+          </button>
+          <button type="submit" className="ve-find-btn" disabled={!query} aria-label="Next match">
+            ↓
+          </button>
+        </form>
+      )}
 
       {error && (
         <div className="banner banner-error" role="alert">
@@ -277,9 +356,11 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
             <button type="button" className="btn-secondary btn-sm" onClick={onReload}>
               Retry
             </button>
-            <button type="button" className="btn-ghost btn-sm" onClick={onSwitchToTui}>
-              Open in TUI editor
-            </button>
+            {canUseTui && (
+              <button type="button" className="btn-ghost btn-sm" onClick={onSwitchToTui}>
+                Open in terminal editor
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -298,11 +379,7 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
             </div>
             <div className="ve-code-wrap">
               <div className="ve-highlight-stage" aria-hidden="true">
-                <pre
-                  ref={preRef}
-                  className="ve-highlight"
-                  dangerouslySetInnerHTML={{ __html: highlighted }}
-                />
+                <pre ref={preRef} className="ve-highlight" dangerouslySetInnerHTML={{ __html: highlighted }} />
                 <div className="ve-syntax-gradient" />
               </div>
               <textarea
@@ -310,7 +387,8 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
                 className="ve-textarea"
                 value={draft}
                 onChange={(e) => {
-                  pushDraft(e.target.value);
+                  setText(e.target.value);
+                  if (!engine) pushFallback(e.target.value);
                   updateCursor();
                 }}
                 onKeyDown={handleKeyDown}
@@ -330,12 +408,15 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
       </div>
 
       <footer className="ve-statusbar tabular-meta">
-        <span>{lang}</span>
+        <span className="ve-engine-badge" title={engineError || engine?.version || 'Loading micro engine…'}>
+          <span className="ve-engine-dot" aria-hidden="true" />
+          {engine ? filetype : engineError ? 'plain (engine unavailable)' : 'loading…'}
+        </span>
         <span>
           Ln {cursor.line}, Col {cursor.col}
         </span>
         <span>{lineCount} lines</span>
-        <span>{dirty ? 'Modified · Ctrl+S to save' : 'UTF-8 · Clean'}</span>
+        <span>{dirty ? 'Modified' : locationLabel || (backend === 'local' ? 'PC' : 'Saved')}</span>
       </footer>
     </main>
   );

@@ -29,6 +29,8 @@ export interface DirBrowseResult {
   parent: string | null;
   home?: string;
   dirs: Array<{ name: string; path: string }>;
+  /** Only when files were requested (Editor tab file browser) */
+  files?: Array<{ name: string; path: string }>;
   error?: string;
 }
 
@@ -39,6 +41,8 @@ export interface BridgeTarget {
   url: string;
   token: string;
   defaultWorkspace: string;
+  /** Mask this target's address in the sidebar (it can show a public IP). */
+  hideUrl?: boolean;
 }
 
 export type ConnectionState =
@@ -48,7 +52,15 @@ export type ConnectionState =
   | 'connected'
   | 'error';
 
-export type ViewTab = 'chat' | 'tui';
+export type ViewTab = 'chat' | 'tui' | 'editor' | 'shell';
+
+/** What a PTY tab runs on the bridge (one persistent PTY per kind). */
+export type PtyKind = 'agent' | 'editor' | 'shell';
+
+/** Where the file open in the Editor tab lives. */
+export type EditorSource =
+  | { kind: 'bridge'; path: string }
+  | { kind: 'android'; uri: string; name: string; writable: boolean };
 
 export interface SessionUsage {
   inputTokens: number;
@@ -58,6 +70,11 @@ export interface SessionUsage {
   contextWindow?: number | null;
   durationMs?: number | null;
   tokensPerSec?: number | null;
+  /** Running totals for the whole conversation (cache reads counted separately). */
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCacheReadTokens?: number;
+  turns?: number;
 }
 
 export interface WindowUsageLimits {
@@ -68,7 +85,15 @@ export interface WindowUsageLimits {
   turns5h?: number;
   turns7d?: number;
   tokensOnly?: boolean;
+  /** True when the % comes from the CLI itself (Claude rate-limit events, Codex rate_limits). */
   exact?: boolean;
+  resets5hAt?: number | null;
+  resets7dAt?: number | null;
+  limitHit?: boolean;
+  limitResetsAt?: number | null;
+  limitMessage?: string;
+  /** Local models: nothing to meter */
+  noLimits?: boolean;
 }
 
 export interface SessionMeta {
@@ -223,6 +248,15 @@ export interface EditorInfo {
   detected: string[];
 }
 
+export interface AndroidOpenedFile {
+  uri: string;
+  name: string;
+  mime?: string;
+  text?: string;
+  writable?: boolean;
+  error?: string;
+}
+
 declare global {
   interface Window {
     AndroidBridge?: {
@@ -235,6 +269,16 @@ declare global {
       openRemoteFile?: (downloadUrl: string, fileName: string, mimeType: string, authToken: string) => boolean;
       copyToClipboard: (text: string) => void;
       getPlatformInfo: () => string;
+      openUrl?: (url: string) => boolean;
+      /** Opens the system file picker; the result arrives via window.__orbitOpenFile. */
+      pickFile?: () => boolean;
+      /** Writes text back to a content:// URI the app was given; true on success. */
+      writeContentUri?: (uri: string, text: string) => boolean;
+      /** Returns a file shared to Orbit before the page loaded (JSON or ''). */
+      takePendingFile?: () => string;
     };
+    /** Called by the Android app when a file is opened/shared with Orbit. */
+    __orbitOpenFile?: (payload: AndroidOpenedFile) => void;
+    __orbitMicroReady?: () => void;
   }
 }

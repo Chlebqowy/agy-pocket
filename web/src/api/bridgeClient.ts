@@ -1,4 +1,19 @@
-import { BridgeTarget, ConnectionState } from '../types';
+import { AgentBackend, BridgeTarget, ConnectionState, PtyKind } from '../types';
+
+export interface PtySpec {
+  kind: PtyKind;
+  backend?: AgentBackend;
+  cwd?: string;
+  file?: string;
+  editor?: string;
+  fresh?: boolean;
+}
+
+export interface TuiMeta {
+  editor?: string;
+  file?: string;
+  reattached?: boolean;
+}
 
 export type BridgeEventHandler = (msg: Record<string, unknown>) => void;
 
@@ -9,7 +24,7 @@ export class BridgeClient {
   private onState: (state: ConnectionState, error?: string) => void;
   private onEvent: BridgeEventHandler;
   private onTuiData: (text: string) => void;
-  private onTuiMeta?: (meta: { editor?: string; file?: string }) => void;
+  private onTuiMeta?: (meta: TuiMeta) => void;
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
   private reqCounter = 1;
@@ -20,7 +35,7 @@ export class BridgeClient {
     onState: (state: ConnectionState, error?: string) => void,
     onEvent: BridgeEventHandler,
     onTuiData: (text: string) => void,
-    onTuiMeta?: (meta: { editor?: string; file?: string }) => void
+    onTuiMeta?: (meta: TuiMeta) => void
   ) {
     this.target = target;
     this.onState = onState;
@@ -124,33 +139,34 @@ export class BridgeClient {
     });
   }
 
-  connectTui(
-    cwd?: string,
-    backend: 'agy' | 'claude' | 'codex' = 'agy',
-    cols = 64,
-    rows = 26,
-    editorFile?: { cmd: 'editor'; file: string; editor?: string }
-  ) {
+  /**
+   * Attaches to one of the bridge's persistent PTYs (agent CLI TUI, terminal editor or
+   * shell). Only one PTY socket is open at a time; the bridge keeps the others running and
+   * replays their screen when re-attached. `fresh` restarts the process.
+   */
+  connectTui(spec: PtySpec, cols = 64, rows = 26) {
     this.disconnectTui();
     const base = this.target.url.replace(/\/+$/, '');
     const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
     const params = new URLSearchParams({
       cols: String(cols),
       rows: String(rows),
-      backend,
+      backend: spec.backend || 'agy',
     });
-    if (cwd) params.set('cwd', cwd);
-    if (editorFile) {
-      params.set('cmd', editorFile.cmd);
-      params.set('file', editorFile.file);
-      if (editorFile.editor && editorFile.editor !== 'auto') {
-        params.set('editor', editorFile.editor);
-      }
+    if (spec.cwd) params.set('cwd', spec.cwd);
+    if (spec.kind === 'shell') params.set('cmd', 'shell');
+    if (spec.kind === 'editor' && spec.file) {
+      params.set('cmd', 'editor');
+      params.set('file', spec.file);
+      if (spec.editor && spec.editor !== 'auto') params.set('editor', spec.editor);
     }
+    if (spec.fresh) params.set('fresh', '1');
     if (this.target.token) params.set('token', this.target.token);
 
     const ws = new WebSocket(`${wsBase}/ws/tui?${params.toString()}`);
     this.tuiWs = ws;
+    // Streaming decoder so multi-byte UTF-8 split across frames isn't mangled.
+    const decoder = new TextDecoder('utf-8', { fatal: false });
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
@@ -158,12 +174,12 @@ export class BridgeClient {
           this.onTuiMeta?.({
             editor: typeof msg.editor === 'string' ? msg.editor : undefined,
             file: typeof msg.file === 'string' ? msg.file : undefined,
+            reattached: Boolean(msg.reattached),
           });
         } else if ((msg.type === 'tui:output' || msg.type === 'output') && msg.data) {
           const binary = atob(msg.data);
           const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-          const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-          this.onTuiData(decoded);
+          this.onTuiData(decoder.decode(bytes, { stream: true }));
         } else if (msg.type === 'tui:exit' || msg.type === 'exit') {
           this.onTuiData(`\r\n\x1b[33m[Process exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
         }

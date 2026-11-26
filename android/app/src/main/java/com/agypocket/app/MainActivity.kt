@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -19,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -32,6 +34,113 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private var pageLoaded = false
+
+    /** A file opened/shared with Orbit before the page could take it (JSON for the web app). */
+    @Volatile
+    private var pendingFileJson: String = ""
+
+    private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            // Keep write access so Save works for picked files
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            deliverFile(readOpenedFile(uri, writable = true))
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        if (uri.scheme == "file") return uri.lastPathSegment ?: "file.txt"
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: (uri.lastPathSegment ?: "file.txt")
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "file.txt"
+        }
+    }
+
+    /** Reads a text file for the Editor tab; binary and huge files come back with an error. */
+    private fun readOpenedFile(uri: Uri, writable: Boolean): JSONObject {
+        val out = JSONObject()
+        out.put("uri", uri.toString())
+        out.put("name", displayName(uri))
+        out.put("mime", contentResolver.getType(uri) ?: "")
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                val buf = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(64 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(chunk)
+                    if (n < 0) break
+                    total += n
+                    if (total > 8 * 1024 * 1024) throw RuntimeException("file is larger than 8 MB")
+                    buf.write(chunk, 0, n)
+                }
+                buf.toByteArray()
+            } ?: throw RuntimeException("could not open it")
+            val head = bytes.copyOf(minOf(bytes.size, 8192))
+            if (head.any { it == 0.toByte() }) throw RuntimeException("it looks like a binary file")
+            out.put("text", String(bytes, Charsets.UTF_8))
+            val canWrite = writable || (uri.scheme == "file" && File(uri.path ?: "").canWrite())
+            out.put("writable", canWrite)
+        } catch (e: Exception) {
+            out.put("error", e.message ?: "could not read it")
+        }
+        return out
+    }
+
+    private fun deliverFile(obj: JSONObject) {
+        val json = obj.toString()
+        if (pageLoaded) {
+            webView.evaluateJavascript(
+                "window.__orbitOpenFile ? window.__orbitOpenFile($json) : 0",
+                null
+            )
+        } else {
+            pendingFileJson = json
+        }
+    }
+
+    /** VIEW / EDIT / SEND intents from other apps ("Open with Orbit", share sheet). */
+    private fun handleFileIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                val uri = intent.data ?: return
+                val writable = intent.action == Intent.ACTION_EDIT ||
+                    (intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0
+                deliverFile(readOpenedFile(uri, writable))
+            }
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (stream != null) {
+                    deliverFile(readOpenedFile(stream, writable = false))
+                } else {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+                    val obj = JSONObject()
+                    obj.put("uri", "orbit:shared-text")
+                    obj.put("name", (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: "Shared text") + ".txt")
+                    obj.put("text", text)
+                    obj.put("writable", false)
+                    deliverFile(obj)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleFileIntent(intent)
+    }
 
     companion object {
         private const val PERMISSION_TERMUX_RUN = "com.termux.permission.RUN_COMMAND"
@@ -115,6 +224,11 @@ class MainActivity : AppCompatActivity() {
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    pageLoaded = true
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest
@@ -138,6 +252,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(webView)
         webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+        handleFileIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -302,6 +417,44 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
             return true
+        }
+
+        @JavascriptInterface
+        fun openUrl(url: String): Boolean {
+            return try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun pickFile(): Boolean {
+            val act = ctx as? MainActivity ?: return false
+            act.runOnUiThread { act.pickDocument.launch(arrayOf("*/*")) }
+            return true
+        }
+
+        @JavascriptInterface
+        fun writeContentUri(uri: String, text: String): Boolean {
+            return try {
+                val u = Uri.parse(uri)
+                if (u.scheme == "orbit") return false
+                ctx.contentResolver.openOutputStream(u, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    ?: return false
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun takePendingFile(): String {
+            val act = ctx as? MainActivity ?: return ""
+            val json = act.pendingFileJson
+            act.pendingFileJson = ""
+            return json
         }
 
         @JavascriptInterface

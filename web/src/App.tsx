@@ -1,21 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BridgeClient } from './api/bridgeClient';
+import { BridgeClient, PtySpec } from './api/bridgeClient';
 import { getDemoSnapshotFromHash } from './api/demoStates';
 import { AGENTS, agentsFor, isAgentBackend, nextAgent } from './agents';
 import { AgyCliError, ChatView } from './components/ChatView';
 import { Composer } from './components/Composer';
 import { Drawer } from './components/Drawer';
+import { EditorHome } from './components/EditorHome';
 import {
   ChatIcon,
   CheckIcon,
   CloseIcon,
+  CodeIcon,
   LaptopIcon,
   MenuIcon,
   OrbitMark,
   PencilIcon,
   PhoneIcon,
+  ShellIcon,
   TerminalIcon,
 } from './components/Icons';
+import { WorkspaceBar } from './components/WorkspaceBar';
+import { usePresentValue } from './hooks/usePresence';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TuiTerminalHandle, TuiView } from './components/TuiView';
 import { VisualEditorView } from './components/VisualEditorView';
@@ -30,8 +35,10 @@ import {
   CloudConversationMeta,
   CloudLocation,
   ConnectionState,
+  AndroidOpenedFile,
   DirBrowseResult,
   EditorInfo,
+  EditorSource,
   FontMode,
   PairingInfo,
   PermissionRequest,
@@ -60,6 +67,8 @@ const STORAGE_SYNC = 'agy-pocket.sync.v1';
 const STORAGE_CLOUD = 'agy-pocket.cloud.v1';
 const STORAGE_EDITOR = 'agy-pocket.editor.v1';
 const STORAGE_RECENT_CWDS = 'agy-pocket.recentCwds.v1';
+const STORAGE_RECENT_FILES = 'agy-pocket.recentFiles.v1';
+const STORAGE_TAB = 'agy-pocket.tab.v1';
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
@@ -209,9 +218,9 @@ function loadCloudConfig(): CloudConfig {
   return DEFAULT_CLOUD_CONFIG;
 }
 
-function loadRecentCwds(): string[] {
+function loadRecentList(key: string): string[] {
   try {
-    const raw = localStorage.getItem(STORAGE_RECENT_CWDS);
+    const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -221,6 +230,27 @@ function loadRecentCwds(): string[] {
   } catch {}
   return [];
 }
+
+const loadRecentCwds = () => loadRecentList(STORAGE_RECENT_CWDS);
+const loadRecentFiles = () => loadRecentList(STORAGE_RECENT_FILES);
+
+function pushRecent(key: string, list: string[], item: string): string[] {
+  const next = [item, ...list.filter((p) => p !== item)].slice(0, 8);
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {}
+  return next;
+}
+
+function loadTab(): ViewTab {
+  try {
+    const t = localStorage.getItem(STORAGE_TAB);
+    if (t === 'chat' || t === 'tui' || t === 'editor' || t === 'shell') return t;
+  } catch {}
+  return 'chat';
+}
+
+const fileLeaf = (p: string) => p.split('#')[0].split(/[\\/]/).pop() || p;
 
 function makeInitialVersionInfo(): SystemVersionInfo {
   let appBuildTag: string | null = null;
@@ -276,6 +306,7 @@ function loadTargets(): BridgeTarget[] {
           url: String(t.url || 'http://127.0.0.1:8787'),
           token: String(t.token || ''),
           defaultWorkspace: String(t.defaultWorkspace || ''),
+          hideUrl: Boolean(t.hideUrl),
         }));
       }
     }
@@ -307,6 +338,20 @@ export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   const list: ThemeMode[] = chezmoiEnabled ? [...BASE_THEMES, 'chezmoi'] : BASE_THEMES;
   const idx = list.indexOf(m);
   return list[(idx + 1) % list.length];
+}
+
+const LIMIT_KEYS: AgentBackend[] = ['agy', 'claude', 'codex', 'local'];
+
+/** Same limits shape for every agent: take whatever backends the bridge reported. */
+function mergeLimits(
+  prev: Record<AgentBackend, WindowUsageLimits | null>,
+  next: Partial<Record<AgentBackend, WindowUsageLimits>>
+): Record<AgentBackend, WindowUsageLimits | null> {
+  const out = { ...prev };
+  for (const b of LIMIT_KEYS) {
+    if (b in next) out[b] = next[b] ?? null;
+  }
+  return out;
 }
 
 function backendFromSessionId(sid: string): AgentBackend | undefined {
@@ -472,6 +517,7 @@ export const App: React.FC = () => {
   const [authRunning, setAuthRunning] = useState(false);
   const [authBackend, setAuthBackend] = useState<AgentBackend | null>(null);
   const [authUrl, setAuthUrl] = useState('');
+  const [authUrls, setAuthUrls] = useState<{ auto?: string; manual?: string }>({});
   const [authLogs, setAuthLogs] = useState('');
   const [pairingInfo, setPairingInfo] = useState<PairingInfo | null>(null);
   const [claudeRc, setClaudeRc] = useState<ClaudeRcStatus | null>(null);
@@ -499,7 +545,14 @@ export const App: React.FC = () => {
       local: null,
     }
   );
-  const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
+  const [tab, setTabState] = useState<ViewTab>(demo?.tab ?? loadTab());
+  const setTab = useCallback((t: ViewTab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(STORAGE_TAB, t);
+    } catch {}
+  }, []);
+  const [workspaceOpenNonce, setWorkspaceOpenNonce] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
@@ -546,8 +599,13 @@ export const App: React.FC = () => {
     document.documentElement.dataset.phase = launching ? 'launching' : '';
   }, [launching]);
 
-  const [editingFile, setEditingFile] = useState<string | null>(demo?.editingFile ?? null);
-  const [editorMode, setEditorMode] = useState<'visual' | 'tui'>(demo?.editorMode ?? 'tui');
+  const [editorSource, setEditorSource] = useState<EditorSource | null>(
+    demo?.editingFile ? { kind: 'bridge', path: demo.editingFile } : null
+  );
+  /** Bridge path of the open file (null for none, or for a file that came from Android) */
+  const editingFile = editorSource?.kind === 'bridge' ? editorSource.path : null;
+  const [editorMode, setEditorMode] = useState<'visual' | 'tui'>(demo?.editorMode ?? 'visual');
+  const [recentFiles, setRecentFiles] = useState<string[]>(loadRecentFiles);
   const [visualContent, setVisualContent] = useState<string>(demo?.visualContent ?? '');
   const [visualLoading, setVisualLoading] = useState<boolean>(false);
   const [visualSaving, setVisualSaving] = useState<boolean>(false);
@@ -613,13 +671,7 @@ export const App: React.FC = () => {
   const recordRecentCwd = useCallback((dir: string) => {
     const clean = dir.trim();
     if (!clean) return;
-    setRecentCwds((prev) => {
-      const next = [clean, ...prev.filter((p) => p !== clean)].slice(0, 8);
-      try {
-        localStorage.setItem(STORAGE_RECENT_CWDS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    setRecentCwds((prev) => pushRecent(STORAGE_RECENT_CWDS, prev, clean));
   }, []);
 
   const showToast = useCallback((text: string) => {
@@ -921,17 +973,8 @@ export const App: React.FC = () => {
               local: Array.isArray(byBackend.local) ? byBackend.local : [],
             }));
           }
-          const limits = msg.usageLimits as
-            | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
-            | null
-            | undefined;
-          if (limits) {
-            setLimitsByBackend((prev) => ({
-              ...prev,
-              agy: limits.agy ?? null,
-              claude: limits.claude ?? null,
-            }));
-          }
+          const limits = msg.usageLimits as Partial<Record<AgentBackend, WindowUsageLimits>> | null | undefined;
+          if (limits) setLimitsByBackend((prev) => mergeLimits(prev, limits));
           void refreshCloudList();
           break;
         }
@@ -1005,16 +1048,13 @@ export const App: React.FC = () => {
           break;
         }
         case 'usage:limits': {
-          const limits = msg.limits as
-            | { agy?: WindowUsageLimits; claude?: WindowUsageLimits }
-            | null
-            | undefined;
-          if (limits) {
-            setLimitsByBackend((prev) => ({
-              ...prev,
-              agy: limits.agy ?? null,
-              claude: limits.claude ?? null,
-            }));
+          const limits = msg.limits as Partial<Record<AgentBackend, WindowUsageLimits>> | null | undefined;
+          if (limits) setLimitsByBackend((prev) => mergeLimits(prev, limits));
+          break;
+        }
+        case 'auth:status': {
+          if (msg.authStatus && typeof msg.authStatus === 'object') {
+            setAuthStatus((prev) => ({ ...prev, ...(msg.authStatus as Partial<AuthStatus>) }));
           }
           break;
         }
@@ -1050,6 +1090,7 @@ export const App: React.FC = () => {
           setAuthRunning(true);
           setAuthBackend(b);
           setAuthUrl('');
+          setAuthUrls({});
           setAuthLogs(`Running ${msg.command || 'auth'}…\n`);
           break;
         }
@@ -1060,8 +1101,10 @@ export const App: React.FC = () => {
         case 'auth:url': {
           const u = String(msg.url || '');
           if (u) {
+            const kind = msg.kind === 'auto' ? 'auto' : 'manual';
+            setAuthUrls((prev) => ({ ...prev, [kind]: u }));
             setAuthUrl(u);
-            showToast('Sign-in link ready — tap Open sign-in page');
+            showToast('Sign-in link ready: tap Open sign-in page');
           }
           break;
         }
@@ -1204,28 +1247,37 @@ export const App: React.FC = () => {
     };
   }, [currentTarget, demo, handleBridgeEvent]);
 
-  // Attach/detach TUI PTY when tab, agent backend, or editor file switches
-  useEffect(() => {
-    if (demo) return;
-    const needsPty = tab === 'tui' && connectionState === 'connected' && (!editingFile || editorMode === 'tui');
-    if (needsPty) {
+  // Which persistent bridge PTY the visible tab shows (agent TUI, terminal editor, shell)
+  const ptyCwd = activeSession?.cwd || currentTarget.defaultWorkspace || undefined;
+  const ptySpec = useMemo<PtySpec | null>(() => {
+    if (tab === 'tui') return { kind: 'agent', backend: tuiBackend, cwd: ptyCwd };
+    if (tab === 'shell') return { kind: 'shell', cwd: ptyCwd };
+    if (tab === 'editor' && editingFile && editorMode === 'tui') {
+      return { kind: 'editor', file: editingFile, editor: editorPref !== 'auto' ? editorPref : undefined, cwd: ptyCwd };
+    }
+    return null;
+  }, [tab, tuiBackend, ptyCwd, editingFile, editorMode, editorPref]);
+
+  const connectPty = useCallback(
+    (fresh = false) => {
+      if (!ptySpec) return;
       tuiBacklogRef.current = [];
       tuiHandleRef.current?.reset();
-      if (!editingFile) setActiveEditorName(null);
       const { cols, rows } = tuiSizeRef.current;
-      clientRef.current?.connectTui(
-        activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
-        tuiBackend,
-        cols,
-        rows,
-        editingFile
-          ? { cmd: 'editor', file: editingFile, editor: editorPref !== 'auto' ? editorPref : undefined }
-          : undefined
-      );
+      clientRef.current?.connectTui({ ...ptySpec, fresh }, cols, rows);
+    },
+    [ptySpec]
+  );
+
+  useEffect(() => {
+    if (demo) return;
+    if (ptySpec && connectionState === 'connected') {
+      if (ptySpec.kind !== 'editor') setActiveEditorName(null);
+      connectPty(false);
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, editorMode, editorPref, demo]);
+  }, [ptySpec, connectionState, demo, connectPty]);
 
   const loadVisualFile = useCallback(
     async (filePath: string) => {
@@ -1256,6 +1308,12 @@ export const App: React.FC = () => {
 
   const saveVisualFile = useCallback(
     async (nextContent: string) => {
+      if (editorSource?.kind === 'android') {
+        const ok = Boolean(window.AndroidBridge?.writeContentUri?.(editorSource.uri, nextContent));
+        if (ok) setVisualContent(nextContent);
+        showToast(ok ? `Saved ${editorSource.name}` : `Could not save ${editorSource.name} (the app that shared it may be read-only)`);
+        return;
+      }
       if (!editingFile) return;
       if (demo) {
         setVisualContent(nextContent);
@@ -1274,14 +1332,68 @@ export const App: React.FC = () => {
         setVisualSaving(false);
       }
     },
-    [activeSession?.cwd, currentTarget.defaultWorkspace, demo, editingFile, showToast]
+    [activeSession?.cwd, currentTarget.defaultWorkspace, demo, editingFile, editorSource, showToast]
   );
 
+  // Load a bridge file once per open (the editor stays mounted across tab switches, so
+  // unsaved edits survive looking at another tab).
+  const loadedFileRef = useRef<string>('');
   useEffect(() => {
-    if (tab === 'tui' && editingFile && editorMode === 'visual' && (connectionState === 'connected' || demo)) {
-      void loadVisualFile(editingFile);
+    if (!editingFile) {
+      loadedFileRef.current = '';
+      return;
     }
-  }, [tab, editingFile, editorMode, connectionState, demo, loadVisualFile]);
+    if (editorMode !== 'visual' || !(connectionState === 'connected' || demo)) return;
+    if (loadedFileRef.current === editingFile) return;
+    loadedFileRef.current = editingFile;
+    void loadVisualFile(editingFile);
+  }, [editingFile, editorMode, connectionState, demo, loadVisualFile]);
+
+  const openInEditor = useCallback(
+    (filePath: string, mode: 'visual' | 'tui' = 'visual') => {
+      const clean = filePath.trim();
+      if (!clean) return;
+      loadedFileRef.current = '';
+      setVisualContent('');
+      setVisualError(null);
+      setEditorSource({ kind: 'bridge', path: clean });
+      setEditorMode(mode);
+      setTab('editor');
+      setRecentFiles((prev) => pushRecent(STORAGE_RECENT_FILES, prev, clean));
+    },
+    [setTab]
+  );
+
+  const closeEditor = useCallback(() => {
+    setEditorSource(null);
+    setActiveEditorName(null);
+    loadedFileRef.current = '';
+  }, []);
+
+  // Files opened/shared with Orbit from other Android apps land in the Editor tab
+  useEffect(() => {
+    const receive = (f: AndroidOpenedFile) => {
+      if (!f || !f.uri) return;
+      if (f.error) {
+        showToast(`Could not open ${f.name || 'file'}: ${f.error}`);
+        return;
+      }
+      setEditorSource({ kind: 'android', uri: f.uri, name: f.name || 'file.txt', writable: f.writable !== false });
+      setVisualContent(f.text ?? '');
+      setVisualError(null);
+      setVisualLoading(false);
+      setEditorMode('visual');
+      setTab('editor');
+    };
+    window.__orbitOpenFile = receive;
+    try {
+      const pending = window.AndroidBridge?.takePendingFile?.();
+      if (pending) receive(JSON.parse(pending) as AndroidOpenedFile);
+    } catch {}
+    return () => {
+      if (window.__orbitOpenFile === receive) delete window.__orbitOpenFile;
+    };
+  }, [setTab, showToast]);
 
   const handleSelectBackend = (next: AgentBackend) => {
     if (next === 'local' && activeTargetKind !== 'pc') {
@@ -1821,8 +1933,8 @@ export const App: React.FC = () => {
       case '/cd':
       case '/workspace': {
         if (!restText) {
-          setDrawerOpen(true);
-          showToast(currentCwd ? `Current dir: ${currentCwd}` : 'Choose a working directory in the drawer');
+          setTab('chat');
+          setWorkspaceOpenNonce((n) => n + 1);
           return;
         }
         await handleChangeDirectory(restText);
@@ -1848,6 +1960,15 @@ export const App: React.FC = () => {
       case '/tui':
         setTab('tui');
         return;
+      case '/shell':
+        setTab('shell');
+        return;
+      case '/edit':
+      case '/open': {
+        if (restText) openInEditor(restText);
+        else setTab('editor');
+        return;
+      }
       case '/reconnect':
         handleStartTermux();
         return;
@@ -1983,6 +2104,49 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDeleteSession = async (sessionId: string) => {
+    const prevSessions = sessions;
+    const title = sessions.find((x) => x.id === sessionId)?.title || 'session';
+    setSessions((prev) => prev.filter((x) => x.id !== sessionId));
+    if (sessionId === activeSessionId) {
+      setActiveSessionId('');
+      setMessages([]);
+      setSteps([]);
+    }
+    if (demo) {
+      showToast(`Deleted "${title}"`);
+      return;
+    }
+    try {
+      await clientRef.current?.send('session:delete', { sessionId });
+      showToast(`Deleted "${title}"`);
+    } catch (err) {
+      setSessions(prevSessions);
+      showToast(err instanceof Error ? err.message : 'Could not delete session');
+    }
+  };
+
+  const handleToggleHideUrl = (targetId: string) => {
+    setTargets((prev) => {
+      const next = prev.map((t) => (t.id === targetId ? { ...t, hideUrl: !t.hideUrl } : t));
+      try {
+        localStorage.setItem(STORAGE_TARGETS_V2, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleReadLogs = async (): Promise<string> => {
+    if (demo) return '2026-11-26T15:18:56.706Z [cli] claude --version -> ok in 2140ms (demo)';
+    const res = await clientRef.current?.send('logs:read');
+    return String(res?.text || '(log is empty)');
+  };
+
+  const openUrl = (url: string) => {
+    if (window.AndroidBridge?.openUrl?.(url)) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   const handleStartAuth = (backend: 'agy' | 'claude' | 'codex') => {
     if (demo) {
       showToast(`Sign in (${backend}) (demo)`);
@@ -1991,6 +2155,7 @@ export const App: React.FC = () => {
     setAuthRunning(true);
     setAuthBackend(backend);
     setAuthUrl('');
+    setAuthUrls({});
     setAuthLogs(`Starting ${backend} sign-in…\n`);
     clientRef.current?.send('auth:start', { backend }).catch((err) => {
       setAuthRunning(false);
@@ -2000,7 +2165,6 @@ export const App: React.FC = () => {
 
   const handleOpenAuthTui = (backend: 'agy' | 'claude' | 'codex') => {
     setActiveBackend(backend);
-    setEditingFile(null);
     setTab('tui');
     if (backend === 'claude') {
       showToast('Opening Claude Code TUI to sign in…');
@@ -2227,18 +2391,8 @@ export const App: React.FC = () => {
   const handleOpenFile = useCallback(
     (filePath: string, mode: 'default' | 'editor' | 'visual') => {
       const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || '';
-      if (mode === 'visual') {
-        setEditingFile(filePath);
-        setEditorMode('visual');
-        setTab('tui');
-        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in Visual editor…`);
-        return;
-      }
-      if (mode === 'editor') {
-        setEditingFile(filePath);
-        setEditorMode('tui');
-        setTab('tui');
-        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in TUI editor…`);
+      if (mode === 'visual' || mode === 'editor') {
+        openInEditor(filePath, mode === 'visual' ? 'visual' : 'tui');
         return;
       }
       const base = currentTarget.url.replace(/\/+$/, '');
@@ -2256,7 +2410,7 @@ export const App: React.FC = () => {
         });
       }
     },
-    [activeSession?.cwd, currentTarget, showToast]
+    [activeSession?.cwd, currentTarget, showToast, openInEditor]
   );
 
   const handleStop = () => {
@@ -2346,6 +2500,31 @@ export const App: React.FC = () => {
     return { cls: 'chip-failed', state: 'Offline', target: targetName };
   })();
 
+  // The model each agent will use: the active session's (if it belongs to that agent) or the preference
+  const selectedModels = useMemo<Record<AgentBackend, string>>(() => {
+    const out = { ...modelPrefs };
+    if (activeSession?.model) out[(activeSession.backend || 'agy') as AgentBackend] = activeSession.model;
+    return out;
+  }, [modelPrefs, activeSession?.model, activeSession?.backend]);
+
+  // agy reports models per ACP session; for the others the bridge's live list is authoritative
+  const modelsFor = (b: AgentBackend) =>
+    b === 'agy' &&
+    activeSession &&
+    (activeSession.backend || 'agy') === 'agy' &&
+    activeSession.availableModels &&
+    activeSession.availableModels.length > 0
+      ? activeSession.availableModels
+      : modelsByBackend[b].length > 0
+        ? modelsByBackend[b]
+        : activeSession && (activeSession.backend || 'agy') === b
+          ? activeSession.availableModels
+          : undefined;
+
+  const toastPresence = usePresentValue(toast);
+  const editorLabel =
+    editorSource?.kind === 'android' ? editorSource.name : editorSource?.kind === 'bridge' ? editorSource.path : '';
+
   const activeBackendError: AgyCliError | null =
     activeBackend === 'claude'
       ? claudeError
@@ -2366,11 +2545,11 @@ export const App: React.FC = () => {
         activeTargetKind={activeTargetKind}
         activeBackend={activeBackend}
         agentAvailable={agentAvailable}
+        selectedModels={selectedModels}
+        modelsByBackend={modelsByBackend}
         connectionState={connectionState}
         sessions={sessions}
         activeSessionId={activeSessionId}
-        currentCwd={currentCwd}
-        recentCwds={recentCwds}
         cloudEnabled={cloudConfig.enabled}
         cloudLocations={cloudConfig.locations}
         activeCloudLocationId={cloudConfig.activeLocationId}
@@ -2393,9 +2572,9 @@ export const App: React.FC = () => {
           void loadSessionHistory(id, match?.backend);
         }}
         onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
+        onToggleHideUrl={handleToggleHideUrl}
         onNewSession={handleNewSession}
-        onChangeDirectory={handleChangeDirectory}
-        onBrowseDirs={handleBrowseDirs}
         onSelectCloudLocation={handleSelectCloudLocation}
         onOpenCloudConversation={handleOpenCloudConversation}
         onSaveCloudConversation={handleSaveCloudConversation}
@@ -2531,18 +2710,49 @@ export const App: React.FC = () => {
               type="button"
               role="tab"
               aria-selected={tab === 'tui'}
-              aria-label="Raw TUI"
+              aria-label="Agent TUI"
               className={`seg-btn ${tab === 'tui' ? 'seg-active' : ''}`}
               onClick={() => setTab('tui')}
             >
               <TerminalIcon size={14} />
               <span>TUI</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'editor'}
+              aria-label="Editor"
+              className={`seg-btn ${tab === 'editor' ? 'seg-active' : ''}`}
+              onClick={() => setTab('editor')}
+            >
+              <CodeIcon size={14} />
+              <span>Editor</span>
+              {editorSource && <span className="seg-dot" aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'shell'}
+              aria-label="Shell"
+              className={`seg-btn ${tab === 'shell' ? 'seg-active' : ''}`}
+              onClick={() => setTab('shell')}
+            >
+              <ShellIcon size={14} />
+              <span>Shell</span>
+            </button>
           </div>
         </header>
 
-        {tab === 'chat' ? (
+        {tab === 'chat' && (
           <>
+            <WorkspaceBar
+              currentCwd={currentCwd}
+              recentCwds={recentCwds}
+              connected={connectionState === 'connected' || Boolean(demo)}
+              openNonce={workspaceOpenNonce}
+              onChangeDirectory={handleChangeDirectory}
+              onBrowseDirs={handleBrowseDirs}
+            />
             <ChatView
               connectionState={connectionState}
               errorText={errorText}
@@ -2550,6 +2760,8 @@ export const App: React.FC = () => {
               activeTarget={activeTargetKind}
               targetLabel={currentTarget.label}
               activeBackend={activeBackend}
+              selectedModel={selectedModels[activeBackend]}
+              availableModels={modelsFor(activeBackend)}
               agentUnavailable={connectionState === 'connected' && !agentAvailable[activeBackend]}
               messages={messages}
               steps={steps}
@@ -2614,14 +2826,7 @@ export const App: React.FC = () => {
                   ? activeSession.model
                   : modelPrefs[activeBackend]
               }
-              availableModels={
-                activeSession &&
-                (activeSession.backend || 'agy') === activeBackend &&
-                activeSession.availableModels &&
-                activeSession.availableModels.length > 0
-                  ? activeSession.availableModels
-                  : modelsByBackend[activeBackend]
-              }
+              availableModels={modelsFor(activeBackend)}
               usage={
                 activeSession && (activeSession.backend || 'agy') === activeBackend
                   ? activeSession.usage || usageByBackend[activeBackend]
@@ -2640,55 +2845,63 @@ export const App: React.FC = () => {
               onChangeModel={handleChangeModel}
             />
           </>
-        ) : editingFile && editorMode === 'visual' ? (
-          <VisualEditorView
-            filePath={editingFile}
-            content={visualContent}
-            loading={visualLoading}
-            saving={visualSaving}
-            error={visualError}
+        )}
+
+        {/* The Visual editor stays mounted while a file is open so unsaved edits survive tab switches */}
+        {editorSource && editorMode === 'visual' && (
+          <div className="tab-keepalive" style={{ display: tab === 'editor' ? 'contents' : 'none' }}>
+            <VisualEditorView
+              filePath={editorLabel}
+              locationLabel={editorSource.kind === 'android' ? 'Phone file' : currentTarget.label}
+              content={visualContent}
+              loading={visualLoading}
+              saving={visualSaving}
+              error={visualError}
+              canSave={
+                editorSource.kind === 'android'
+                  ? editorSource.writable
+                  : connectionState === 'connected' || Boolean(demo)
+              }
+              backend={activeBackend}
+              canUseTui={editorSource.kind === 'bridge'}
+              onSave={(next) => void saveVisualFile(next)}
+              onReload={() => {
+                if (editingFile) void loadVisualFile(editingFile);
+              }}
+              onSwitchToTui={() => setEditorMode('tui')}
+              onClose={closeEditor}
+            />
+          </div>
+        )}
+
+        {tab === 'editor' && !editorSource && (
+          <EditorHome
             connected={connectionState === 'connected' || Boolean(demo)}
-            backend={activeBackend}
-            onSave={(next) => void saveVisualFile(next)}
-            onReload={() => void loadVisualFile(editingFile)}
-            onSwitchToTui={() => setEditorMode('tui')}
-            onClose={() => {
-              setEditingFile(null);
-              setActiveEditorName(null);
-              setTab('chat');
-            }}
+            cwd={currentCwd}
+            recentFiles={recentFiles}
+            canPickPhoneFile={Boolean(window.AndroidBridge?.pickFile)}
+            onBrowse={handleBrowseDirs}
+            onOpenPath={(p) => openInEditor(p)}
+            onPickPhoneFile={() => window.AndroidBridge?.pickFile?.()}
           />
-        ) : (
+        )}
+
+        {(tab === 'tui' || tab === 'shell' || (tab === 'editor' && editingFile && editorMode === 'tui')) && (
           <TuiView
             demoLines={demo?.tuiLines}
             connected={connectionState === 'connected'}
             backend={activeBackend}
-            editingFile={editingFile}
+            kind={tab === 'shell' ? 'shell' : tab === 'editor' ? 'editor' : 'agent'}
+            editingFile={tab === 'editor' ? editingFile : null}
             activeEditorName={activeEditorName || (editorPref !== 'auto' ? editorPref : editorInfo?.resolved || null)}
-            onCloseEditor={() => {
-              setEditingFile(null);
-              setActiveEditorName(null);
-            }}
-            onSwitchToVisual={editingFile ? () => setEditorMode('visual') : undefined}
+            onCloseEditor={closeEditor}
+            onSwitchToVisual={() => setEditorMode('visual')}
             onOpenSettings={() => setSettingsOpen(true)}
             onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}
             onResize={handleResizeTui}
             onAttachTerminal={handleAttachTerminal}
-            onReconnect={() => {
-              tuiBacklogRef.current = [];
-              tuiHandleRef.current?.reset();
-              const { cols, rows } = tuiSizeRef.current;
-              clientRef.current?.connectTui(
-                activeSession?.cwd || currentTarget.defaultWorkspace || undefined,
-                tuiBackend,
-                cols,
-                rows,
-                editingFile
-                  ? { cmd: 'editor', file: editingFile, editor: editorPref !== 'auto' ? editorPref : undefined }
-                  : undefined
-              );
-            }}
+            onReconnect={() => connectPty(true)}
           />
         )}
       </div>
@@ -2707,9 +2920,12 @@ export const App: React.FC = () => {
         versionInfo={versionInfo}
         connected={connectionState === 'connected'}
         authStatus={authStatus}
+        selectedModels={selectedModels}
         authRunning={authRunning}
         authBackend={authBackend}
         authUrl={authUrl}
+        authUrls={authUrls}
+        preferAutoAuthUrl={linkMode === 'local'}
         authLogs={authLogs}
         pairingInfo={pairingInfo}
         claudeRc={claudeRc}
@@ -2745,11 +2961,13 @@ export const App: React.FC = () => {
         onSyncBranch={handleSyncBranch}
         onRunCloudSync={(action, cfg, locationId) => handleRunCloudSync(action, cfg, locationId, false)}
         onInitCloudLocation={handleInitCloudLocation}
+        onReadLogs={handleReadLogs}
+        onOpenUrl={openUrl}
       />
 
-      {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
+      {toastPresence.mounted && (
+        <div className="toast" role="status" aria-live="polite" data-presence={toastPresence.state}>
+          {toastPresence.value}
         </div>
       )}
     </div>

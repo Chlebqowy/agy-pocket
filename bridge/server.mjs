@@ -82,10 +82,142 @@ function checkAgyAvailable(bin) {
   return checkCliStatus(bin, ['--help']).available;
 }
 
+// ---------------------------------------------------------------------------
+// Diagnostics log (~/.agy-pocket/logs/bridge.log, rotated at ~1 MB). Settings ->
+// Diagnostics can read it back so users can share what happened (e.g. why an agent
+// CLI was reported as missing).
+// ---------------------------------------------------------------------------
+const LOG_DIR = path.join(os.homedir(), '.agy-pocket', 'logs');
+const LOG_FILE = path.join(LOG_DIR, 'bridge.log');
+function bridgeLog(category, message, extra) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(LOG_FILE).size > 1_000_000) fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+    } catch {}
+    const tail = extra === undefined ? '' : ` ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`;
+    fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} [${category}] ${message}${tail}\n`);
+  } catch {}
+}
+function readBridgeLog(maxBytes = 60_000) {
+  const tail = (file, n) => {
+    try {
+      const data = fs.readFileSync(file, 'utf8');
+      return data.length > n ? data.slice(-n) : data;
+    } catch {
+      return '';
+    }
+  };
+  // The Termux launcher also captures this run's stdout/stderr in ~/.agy-pocket/bridge.log.
+  const stdoutLog = tail(path.join(os.homedir(), '.agy-pocket', 'bridge.log'), 12_000);
+  const events = tail(LOG_FILE, maxBytes);
+  return stdoutLog ? `${events}\n--- bridge stdout (current run) ---\n${stdoutLog}` : events;
+}
+
+/** Finds a binary on PATH without spawning it (cheap, never blocks on slow CLIs). */
+function whichBin(bin) {
+  if (!bin) return null;
+  if (bin.includes('/') || bin.includes('\\')) return fs.existsSync(bin) ? bin : null;
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').concat(['']) : [''];
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = path.join(dir, bin + ext.toLowerCase());
+      try {
+        if (fs.statSync(p).isFile()) return p;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/**
+ * Async CLI health probe. Distinguishes "missing" (not on PATH / ENOENT) from "broken"
+ * (runs but exits non-zero) and "slow" (still starting when the timeout hit). A slow
+ * start counts as available: phones can take well over 5s to cold-start a big Node CLI,
+ * and treating that as "not installed" made Orbit ask for needless reinstalls.
+ */
+const cliProbeCache = new Map(); // bin -> { at, result }
+function probeAgentCli(bin, args = ['--version'], { timeoutMs = 25000, maxAgeMs = 300_000, force = false } = {}) {
+  const cached = cliProbeCache.get(bin);
+  if (!force && cached && Date.now() - cached.at < maxAgeMs) {
+    return cached.promise || Promise.resolve(cached.result);
+  }
+  const startedAt = Date.now();
+  const promise = new Promise((resolve) => {
+    const resolved = whichBin(bin);
+    if (!resolved) {
+      resolve({ available: false, state: 'missing', status: null, stdout: '', stderr: '', errorMessage: `'${bin}' was not found on PATH (ENOENT)` });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let proc;
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ stdout: stdout.trim(), stderr: stderr.trim(), ...r });
+    };
+    try {
+      proc = spawn(bin, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved),
+        windowsHide: true,
+      });
+    } catch (err) {
+      resolve({ available: false, state: 'broken', status: null, stdout: '', stderr: '', errorMessage: err?.message || String(err) });
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      done({ available: true, state: 'slow', status: null, errorMessage: '' });
+    }, timeoutMs);
+    proc.stdout?.setEncoding('utf8');
+    proc.stderr?.setEncoding('utf8');
+    proc.stdout?.on('data', (c) => { stdout += c; });
+    proc.stderr?.on('data', (c) => { stderr += c; });
+    proc.on('error', (err) => done({
+      available: false,
+      state: err?.code === 'ENOENT' ? 'missing' : 'broken',
+      status: null,
+      errorMessage: err?.message || String(err),
+    }));
+    proc.on('close', (code) => done(code === 0
+      ? { available: true, state: 'ok', status: 0, errorMessage: '' }
+      : { available: false, state: 'broken', status: code, errorMessage: (stderr || stdout).trim().slice(-400) || `'${bin}' exited with code ${code}` }));
+  }).then((result) => {
+    const prev = cliProbeCache.get(bin)?.result;
+    // A slow start after a known-good run is still good; keep its version text.
+    if (result.state === 'slow' && prev?.state === 'ok') result = { ...prev, state: 'ok' };
+    cliProbeCache.set(bin, { at: Date.now(), result });
+    if (!prev || prev.state !== result.state) {
+      bridgeLog('cli', `${bin} ${args.join(' ')} -> ${result.state} in ${Date.now() - startedAt}ms`, result.errorMessage || undefined);
+    }
+    return result;
+  });
+  cliProbeCache.set(bin, { at: Date.now(), result: cached?.result, promise });
+  return promise;
+}
+
+/** Last probe result without waiting (falls back to a PATH lookup). */
+function cachedCliStatus(bin) {
+  const r = cliProbeCache.get(bin)?.result;
+  if (r) return r;
+  return whichBin(bin)
+    ? { available: true, state: 'unknown', errorMessage: '' }
+    : { available: false, state: 'missing', errorMessage: `'${bin}' was not found on PATH (ENOENT)` };
+}
+
 function buildClaudeError(statusObj) {
   if (!statusObj || statusObj.available) return null;
   const combined = `${statusObj.errorMessage || ''}\n${statusObj.stderr || ''}`.toLowerCase();
   let hint = 'Tap "Install Claude Code" below to install the Termux-compatible Claude Code CLI.';
+  if (statusObj.state === 'broken' && !combined.includes('native binary')) {
+    hint = 'Claude Code is installed but failed to start. Open Settings -> Diagnostics and copy the bridge log; reinstalling is usually not needed.';
+  }
   if (combined.includes('native binary')) {
     hint = 'Latest @anthropic-ai/claude-code requires a Linux native binary unsupported on Termux. Tap "Install Claude Code" to install the compatible pure-JS version (2.1.112).';
   }
@@ -103,6 +235,114 @@ const CLAUDE_DEFAULT_MODELS = [
   { id: 'sonnet', name: 'Claude Sonnet (latest)' },
   { id: 'haiku', name: 'Claude Haiku (latest)' },
 ];
+
+// Explicit model IDs are passed straight to the API, so they work even on older pinned
+// Claude Code builds (e.g. the Termux pure-JS 2.1.112) whose aliases predate them.
+const CLAUDE_EXTRA_MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
+];
+
+let liveClaudeModels = [];
+let liveClaudeModelsAt = 0;
+let claudeModelsPromise = null;
+
+/** Live list from Claude Code (initialize control request) + aliases + explicit extras, deduped. */
+function claudeModelList() {
+  const seen = new Set();
+  const out = [];
+  for (const m of [...liveClaudeModels, ...CLAUDE_DEFAULT_MODELS, ...CLAUDE_EXTRA_MODELS]) {
+    const key = String(m.id || '').toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(m);
+  }
+  return out;
+}
+
+/**
+ * Asks the installed Claude Code which models this account may use. Same mechanism the
+ * Agent SDK uses (`supportedModels()`): a stream-json `initialize` control request. It is
+ * answered locally, so it costs no tokens.
+ */
+function refreshClaudeModels(force = false) {
+  if (!force && liveClaudeModels.length > 0 && Date.now() - liveClaudeModelsAt < 30 * 60_000) {
+    return Promise.resolve(claudeModelList());
+  }
+  if (claudeModelsPromise) return claudeModelsPromise;
+  claudeModelsPromise = new Promise((resolve) => {
+    let proc;
+    try {
+      proc = spawn(config.claudeBin, ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json'], {
+        cwd: config.workspaceRoot,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+    } catch {
+      resolve(claudeModelList());
+      return;
+    }
+    let buf = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { proc.kill('SIGTERM'); } catch {}
+      resolve(claudeModelList());
+    };
+    const timer = setTimeout(finish, 45_000);
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => {
+      buf += chunk;
+      let idx;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith('{')) continue;
+        try {
+          const ev = JSON.parse(line);
+          if (ev.type === 'control_response' && ev.response?.request_id === 'orbit-models') {
+            const models = ev.response?.response?.models;
+            if (Array.isArray(models) && models.length > 0) {
+              liveClaudeModels = models
+                .filter((m) => m && typeof m.value === 'string')
+                .map((m) => ({
+                  id: m.value,
+                  name: m.displayName || m.value,
+                  description: m.description || '',
+                  efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : undefined,
+                }));
+              liveClaudeModelsAt = Date.now();
+            }
+            finish();
+          }
+        } catch {}
+      }
+    });
+    proc.on('error', finish);
+    proc.on('close', finish);
+    try {
+      proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'orbit-models', request: { subtype: 'initialize' } }) + '\n');
+    } catch {
+      finish();
+    }
+  }).then((list) => {
+    claudeModelsPromise = null;
+    if (acp) {
+      for (const s of acp.sessions.values()) {
+        if (s.backend === 'claude') s.availableModels = list;
+      }
+      acp.broadcast({ type: 'models:list', backend: 'claude', models: list });
+    }
+    return list;
+  });
+  return claudeModelsPromise;
+}
 
 const CODEX_DEFAULT_MODELS = [
   { id: 'o4-mini', name: 'o4-mini' },
@@ -430,6 +670,133 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
   return { tokens5h: sum5h, tokens7d: sum7d, turns5h, turns7d };
 }
 
+// ---------------------------------------------------------------------------
+// Unified per-agent usage windows + limit state (same shape for every agent):
+//   { pct5h, pct7d, tokens5h, tokens7d, exact, resets5hAt, resets7dAt,
+//     limitHit, limitResetsAt, limitMessage, noLimits }
+// Exact numbers come from what each CLI itself reports locally:
+//   claude: stream-json `rate_limit_event` (utilization 0..1, resetsAt epoch s)
+//   codex:  ~/.codex/sessions rollout `token_count.rate_limits` (used_percent)
+// agy exposes no quota, so its % is an estimate from local transcripts (exact: false).
+// ---------------------------------------------------------------------------
+const rateWindows = { agy: {}, claude: {}, codex: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt} }
+const limitState = { agy: null, claude: null, codex: null, local: null }; // backend -> { resetsAt, message, at } | null
+
+function noteRateWindow(backend, kind, pct, resetsAt) {
+  if (!rateWindows[backend]) return;
+  const prev = rateWindows[backend][kind] || {};
+  rateWindows[backend][kind] = {
+    pct: Number.isFinite(pct) ? Math.max(0, Math.min(1, pct)) : prev.pct,
+    resetsAt: Number.isFinite(resetsAt) && resetsAt > 0 ? resetsAt : prev.resetsAt,
+    at: Date.now(),
+  };
+}
+
+/** Claude Code `rate_limit_event.rate_limit_info`. */
+function noteClaudeRateLimit(info) {
+  if (!info || typeof info !== 'object') return;
+  const type = String(info.rateLimitType || '');
+  const kind = type.startsWith('seven_day') ? 'seven_day' : type === 'five_hour' ? 'five_hour' : null;
+  const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : NaN;
+  if (kind) {
+    const pct = typeof info.utilization === 'number' ? info.utilization : info.status === 'rejected' ? 1 : NaN;
+    noteRateWindow('claude', kind, pct, resetsAt);
+  }
+  if (info.status === 'rejected' && !info.isUsingOverage) {
+    limitState.claude = { resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, message: 'Claude usage limit reached', at: Date.now() };
+  } else if (info.status === 'allowed' && limitState.claude) {
+    limitState.claude = null;
+  }
+}
+
+const UNIT_MS = { s: 1000, sec: 1000, second: 1000, m: 60_000, min: 60_000, minute: 60_000, h: 3_600_000, hr: 3_600_000, hour: 3_600_000, d: 86_400_000, day: 86_400_000 };
+
+/** Best-effort reset time from a CLI's limit error text. Returns epoch ms or null. */
+function parseResetTime(text, now = Date.now()) {
+  const t = String(text || '');
+  const epoch = t.match(/\|(\d{10,13})\b/);
+  if (epoch) return epoch[1].length === 13 ? Number(epoch[1]) : Number(epoch[1]) * 1000;
+  const iso = t.match(/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/);
+  if (iso && Number.isFinite(Date.parse(iso[1]))) return Date.parse(iso[1]);
+  const retry = t.match(/retry(?:Delay)?["']?\s*[:=]?\s*["']?(\d+(?:\.\d+)?)s\b/i) || t.match(/retry after (\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\b/i);
+  if (retry) return now + Number(retry[1]) * 1000;
+  const rel = t.match(/(?:resets?|try again|available again|retry)\s+in\s+((?:\d+\s*(?:d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)[\s,]*(?:and\s+)?)+)/i);
+  if (rel) {
+    let ms = 0;
+    for (const m of rel[1].matchAll(/(\d+)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)/gi)) {
+      const unit = m[2].toLowerCase();
+      const key = unit.startsWith('d') ? 'd' : unit.startsWith('h') ? 'h' : unit.startsWith('m') ? 'm' : 's';
+      ms += Number(m[1]) * UNIT_MS[key];
+    }
+    if (ms > 0) return now + ms;
+  }
+  const clock = t.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (clock) {
+    let h = Number(clock[1]) % 24;
+    const min = Number(clock[2] || 0);
+    if (clock[3]) h = (h % 12) + (clock[3].toLowerCase() === 'pm' ? 12 : 0);
+    const d = new Date(now);
+    d.setHours(h, min, 0, 0);
+    if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  return null;
+}
+
+const LIMIT_ERROR_RE = /usage limit|limit reached|hit your (?:usage )?limit|rate.?limit(?:ed)?|quota|resource.?exhausted|too many requests|\b429\b|out of credits/i;
+
+/** Marks an agent as limited when an error looks like a quota/rate-limit error. */
+function noteLimitError(backend, text) {
+  if (!Object.prototype.hasOwnProperty.call(limitState, backend) || !LIMIT_ERROR_RE.test(String(text || ''))) return false;
+  const resetsAt = parseResetTime(text);
+  limitState[backend] = {
+    resetsAt,
+    message: String(text).replace(/\|\d{10,13}\b/, '').trim().split('\n')[0].slice(0, 200),
+    at: Date.now(),
+  };
+  bridgeLog('limit', `${backend} limit hit`, { resetsAt, text: String(text).slice(0, 300) });
+  return true;
+}
+
+/** Latest Codex rate-limit snapshot from its local rollout logs (written by the CLI itself). */
+function scanCodexRateLimits() {
+  const root = path.join(os.homedir(), '.codex', 'sessions');
+  const files = [];
+  collectRecentJsonl(root, files, 8 * 86400 * 1000);
+  const mtime = (f) => {
+    try { return fs.statSync(f).mtimeMs; } catch { return 0; }
+  };
+  files.sort((a, b) => mtime(b) - mtime(a));
+  for (const file of files.slice(0, 6)) {
+    let lines;
+    try {
+      lines = fs.readFileSync(file, 'utf8').split('\n');
+    } catch {
+      continue;
+    }
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line.includes('rate_limits')) continue;
+      let v;
+      try { v = JSON.parse(line); } catch { continue; }
+      const rl = v?.payload?.rate_limits || v?.rate_limits || v?.msg?.rate_limits;
+      if (!rl || typeof rl !== 'object') continue;
+      const lineTs = Date.parse(v.timestamp || '') || Date.now();
+      for (const w of [rl.primary, rl.secondary]) {
+        if (!w || typeof w.used_percent !== 'number') continue;
+        const minutes = Number(w.window_minutes || 0);
+        const kind = minutes && minutes <= 24 * 60 ? 'five_hour' : 'seven_day';
+        const resetsAt = typeof w.resets_at === 'number'
+          ? (w.resets_at > 1e12 ? w.resets_at : w.resets_at * 1000)
+          : typeof w.resets_in_seconds === 'number' ? lineTs + w.resets_in_seconds * 1000 : NaN;
+        noteRateWindow('codex', kind, w.used_percent / 100, resetsAt);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 let lastLimitsSnapshot = null;
 async function scanUsageLimits() {
   const now = Date.now();
@@ -439,30 +806,127 @@ async function scanUsageLimits() {
 
   const agyTok = scanAgyTranscripts(cutoff5h, cutoff7d);
   const claudeTok = scanClaudeTranscripts(cutoff5h, cutoff7d);
+  scanCodexRateLimits();
+
+  const build = (backend, estimate) => {
+    const w = rateWindows[backend] || {};
+    // A window whose reset time has passed is stale: fall back to the estimate.
+    const fresh = (x) => x && Number.isFinite(x.pct) && (!x.resetsAt || x.resetsAt > now);
+    const f5 = fresh(w.five_hour) ? w.five_hour : null;
+    const f7 = fresh(w.seven_day) ? w.seven_day : null;
+    let lim = limitState[backend];
+    if (lim && lim.resetsAt && lim.resetsAt <= now) lim = limitState[backend] = null;
+    if (lim && !lim.resetsAt && now - lim.at > 5 * 3600 * 1000) lim = limitState[backend] = null;
+    return {
+      pct5h: f5 ? f5.pct : estimate.pct5h,
+      pct7d: f7 ? f7.pct : estimate.pct7d,
+      tokens5h: estimate.tokens5h || 0,
+      tokens7d: estimate.tokens7d || 0,
+      exact: Boolean(f5 || f7),
+      resets5hAt: f5?.resetsAt || null,
+      resets7dAt: f7?.resetsAt || null,
+      limitHit: Boolean(lim),
+      limitResetsAt: lim?.resetsAt || null,
+      limitMessage: lim?.message || '',
+    };
+  };
 
   const snapshot = {
     agy: {
-      pct5h: 0,
-      pct7d: 0,
-      tokens5h: agyTok.tokens5h,
-      tokens7d: agyTok.tokens7d,
+      ...build('agy', {
+        pct5h: clamp01(agyTok.tokens5h / AGY_CAP_5H),
+        pct7d: clamp01(agyTok.tokens7d / AGY_CAP_7D),
+        tokens5h: agyTok.tokens5h,
+        tokens7d: agyTok.tokens7d,
+      }),
       turns5h: agyTok.turns5h,
       turns7d: agyTok.turns7d,
-      tokensOnly: true,
-      exact: false,
     },
-    claude: {
+    claude: build('claude', {
       pct5h: clamp01(claudeTok.tokens5h / CLAUDE_CAP_5H),
       pct7d: clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
       tokens5h: claudeTok.tokens5h,
       tokens7d: claudeTok.tokens7d,
-      tokensOnly: false,
-      exact: false,
-    },
+    }),
+    codex: build('codex', { pct5h: 0, pct7d: 0 }),
+    local: { pct5h: 0, pct7d: 0, exact: true, noLimits: true, limitHit: false },
     updatedAt: now,
   };
   lastLimitsSnapshot = snapshot;
   return snapshot;
+}
+
+function broadcastUsageLimits() {
+  return scanUsageLimits()
+    .then((limits) => {
+      acp.broadcast({ type: 'usage:limits', limits });
+      return limits;
+    })
+    .catch(() => null);
+}
+
+/** Adds one turn's usage to the session's running conversation totals. */
+function addTurnUsage(session, usage) {
+  const t = session.totals || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0 };
+  const cacheRead = Number(usage.cacheReadTokens || 0);
+  t.inputTokens += Math.max(0, Number(usage.inputTokens || 0) - cacheRead);
+  t.outputTokens += Number(usage.outputTokens || 0);
+  t.cacheReadTokens += cacheRead;
+  t.turns += 1;
+  session.totals = t;
+  return {
+    ...usage,
+    totalInputTokens: t.inputTokens,
+    totalOutputTokens: t.outputTokens,
+    totalCacheReadTokens: t.cacheReadTokens,
+    turns: t.turns,
+  };
+}
+
+/** agy writes per-conversation transcripts; sum this session's tokens from them. */
+function agySessionUsage(sessionId) {
+  const p = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', String(sessionId), '.system_generated', 'logs', 'transcript.jsonl');
+  let raw;
+  try {
+    raw = fs.readFileSync(p, 'utf8');
+  } catch {
+    return null;
+  }
+  let inp = 0;
+  let out = 0;
+  let cache = 0;
+  let turns = 0;
+  let last = null;
+  const seen = new Set();
+  for (const line of raw.split('\n')) {
+    if (!line.includes('output_tokens')) continue;
+    let v;
+    try { v = JSON.parse(line); } catch { continue; }
+    if (typeof v.step_index === 'number') {
+      if (seen.has(v.step_index)) continue;
+      seen.add(v.step_index);
+    }
+    const i = typeof v.input_tokens === 'number' ? v.input_tokens : findNumberDeep(v, 'input_tokens');
+    const o = typeof v.output_tokens === 'number' ? v.output_tokens : findNumberDeep(v, 'output_tokens');
+    const c = typeof v.cache_read_tokens === 'number' ? v.cache_read_tokens : findNumberDeep(v, 'cache_read_tokens');
+    if (i + o <= 0) continue;
+    inp += i;
+    out += o;
+    cache += c;
+    turns++;
+    last = { i, o, c };
+  }
+  if (!last) return null;
+  return {
+    inputTokens: last.i + last.c,
+    outputTokens: last.o,
+    cacheReadTokens: last.c,
+    contextWindow: null,
+    totalInputTokens: inp,
+    totalOutputTokens: out,
+    totalCacheReadTokens: cache,
+    turns,
+  };
 }
 
 // Run a shell command or agy CLI subcommand and capture stdout/stderr
@@ -1315,6 +1779,7 @@ class AcpManager {
           model: s.model || '',
           availableModels: Array.isArray(s.availableModels) ? s.availableModels : [],
           usage: s.usage || null,
+          totals: s.totals && typeof s.totals === 'object' ? s.totals : null,
           createdAt: Number(s.createdAt) || Date.now(),
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
@@ -1598,12 +2063,8 @@ class AcpManager {
           { id: 'accept-edits', name: 'Accept edits' },
           { id: 'plan', name: 'Plan' },
         ],
-        model: model || 'sonnet',
-        availableModels: [
-          { id: 'sonnet', name: 'Claude Sonnet' },
-          { id: 'opus', name: 'Claude Opus' },
-          { id: 'haiku', name: 'Claude Haiku' },
-        ],
+        model: model || 'opus',
+        availableModels: claudeModelList(),
         usage: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -1785,6 +2246,12 @@ class AcpManager {
           this._saveSessionsNow();
         }
 
+        if (ev.type === 'rate_limit_event') {
+          noteClaudeRateLimit(ev.rate_limit_info);
+          broadcastUsageLimits();
+          continue;
+        }
+
         if (ev.type === 'system' && ev.subtype === 'init') {
           if (ev.model) session.model = ev.model;
           if (ev.permissionMode) session.mode = ev.permissionMode;
@@ -1890,12 +2357,10 @@ class AcpManager {
             contextWindow: firstModel.contextWindow || null,
             durationMs: ev.duration_ms || null,
           };
-          session.usage = usage;
+          session.usage = addTurnUsage(session, usage);
           this._saveSessionsNow();
-          this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
-          scanUsageLimits(true)
-            .then((limits) => this.broadcast({ type: 'usage:limits', limits }))
-            .catch(() => {});
+          this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
+          broadcastUsageLimits();
 
           const isErr = Boolean(ev.is_error);
           this.broadcast({
@@ -1950,6 +2415,7 @@ class AcpManager {
         this.claudeClients.delete(session.id);
       }
       const stderrText = client.stderrTail.join('\n').trim();
+      if (code) bridgeLog('claude', `session worker exited ${code}`, stderrText.slice(-600));
       if (client.pendingTurn) {
         const turn = client.pendingTurn;
         client.pendingTurn = null;
@@ -2025,6 +2491,27 @@ class AcpManager {
     this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
 
+    const backendId = session.backend || 'agy';
+    try {
+      return await this._dispatchPrompt(session, text);
+    } catch (err) {
+      const msg = err?.message || String(err);
+      if (noteLimitError(backendId, msg)) {
+        const lim = limitState[backendId];
+        broadcastUsageLimits();
+        const when = lim?.resetsAt ? ` It resets at ${new Date(lim.resetsAt).toLocaleString()}.` : '';
+        throw new Error(`Usage limit reached for ${backendId}.${when}
+
+${msg}`);
+      }
+      throw err;
+    } finally {
+      if (backendId === 'codex') broadcastUsageLimits();
+    }
+  }
+
+  async _dispatchPrompt(session, text) {
+    let sessionId = session.id;
     if (session.backend === 'claude') {
       return this._sendClaudePrompt(session, text);
     }
@@ -2060,11 +2547,14 @@ class AcpManager {
       sessionId,
       prompt: [{ type: 'text', text: acpPromptText }],
     }, 600000);
+    const agyUsage = agySessionUsage(sessionId);
+    if (agyUsage) {
+      session.usage = agyUsage;
+      this.broadcast({ type: 'session:usage', sessionId, usage: agyUsage });
+    }
     this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
-    scanUsageLimits(false)
-      .then((limits) => this.broadcast({ type: 'usage:limits', limits }))
-      .catch(() => {});
+    broadcastUsageLimits();
     return res;
   }
 
@@ -2179,9 +2669,9 @@ class AcpManager {
               contextWindow: 200_000,
               durationMs: Date.now() - startedAt,
             };
-            session.usage = usage;
+            session.usage = addTurnUsage(session, usage);
             this._saveSessionsNow();
-            this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+            this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
           } else if (ev.type === 'error' || ev.type === 'turn.failed') {
             turnError = ev.message || ev.error?.message || 'Codex turn failed';
           }
@@ -2285,9 +2775,9 @@ class AcpManager {
               durationMs,
               contextWindow: 32768,
             };
-            session.usage = usage;
+            session.usage = addTurnUsage(session, usage);
             this._saveSessionsNow();
-            this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+            this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
             this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'end_turn' });
             resolve({ stopReason: 'end_turn' });
           } else {
@@ -2378,9 +2868,9 @@ class AcpManager {
         durationMs,
         contextWindow: 32768,
       };
-      session.usage = usage;
+      session.usage = addTurnUsage(session, usage);
       this._saveSessionsNow();
-      this.broadcast({ type: 'session:usage', sessionId: session.id, usage });
+      this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
       this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'end_turn' });
       return { stopReason: 'end_turn' };
     } catch (err) {
@@ -2542,6 +3032,25 @@ class AcpManager {
     return this._sessionMeta(session);
   }
 
+  /** Removes a session from Orbit (stops its worker; the agent CLI's own history is left alone). */
+  async deleteSession(sessionId) {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error(`Session '${sessionId}' not found`);
+    try { await this.cancelPrompt(sessionId); } catch {}
+    const claudeClient = this.claudeClients.get(sessionId);
+    if (claudeClient) {
+      try { claudeClient.proc?.kill('SIGTERM'); } catch {}
+      this.claudeClients.delete(sessionId);
+    }
+    for (const [rpcId, perm] of this.pendingPermissions) {
+      if (perm.sessionId === sessionId) this.pendingPermissions.delete(rpcId);
+    }
+    this.sessions.delete(sessionId);
+    this._saveSessionsNow();
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return true;
+  }
+
   async setCwd(sessionId, rawPath, { createNew = false, backend = 'agy' } = {}) {
     const existing = sessionId ? this.sessions.get(sessionId) : null;
     const baseCwd = existing?.cwd || config.workspaceRoot;
@@ -2663,7 +3172,7 @@ function resolveUserDirPath(rawPath, baseCwd) {
   return path.resolve(baseCwd || config.workspaceRoot || os.homedir(), s);
 }
 
-function listDirectories(rawPath, baseCwd) {
+function listDirectories(rawPath, baseCwd, includeFiles = false) {
   const cwd = resolveUserDirPath(rawPath, baseCwd);
   const home = os.homedir();
   try {
@@ -2691,7 +3200,14 @@ function listDirectories(rawPath, baseCwd) {
       })
       .slice(0, 120)
       .map((d) => ({ name: d.name, path: path.join(cwd, d.name) }));
-    return { cwd, path: cwd, parent, home, dirs };
+    const files = includeFiles
+      ? entries
+          .filter((d) => d.isFile() || d.isSymbolicLink())
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+          .slice(0, 300)
+          .map((d) => ({ name: d.name, path: path.join(cwd, d.name) }))
+      : undefined;
+    return { cwd, path: cwd, parent, home, dirs, files };
   } catch (err) {
     return { cwd, path: cwd, parent: null, home, dirs: [], error: err?.message || 'Could not list directory' };
   }
@@ -3241,6 +3757,42 @@ function loadCloudConversation(id, locationOpt = null) {
   return null;
 }
 
+let claudeAuthCache = null;
+/** Full auth check incl. `claude auth status` (covers keychain logins on PC). */
+function refreshAuthStatus() {
+  return new Promise((resolve) => {
+    let out = '';
+    let proc;
+    let timer = null;
+    const done = () => {
+      clearTimeout(timer);
+      try {
+        const parsed = JSON.parse(out.trim() || '{}');
+        if (typeof parsed?.loggedIn === 'boolean') claudeAuthCache = parsed.loggedIn;
+      } catch {}
+      resolve(checkAuthStatus());
+    };
+    try {
+      proc = spawn(config.claudeBin, ['auth', 'status'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+    } catch {
+      resolve(checkAuthStatus());
+      return;
+    }
+    timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+    }, 25_000);
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (c) => { out += c; });
+    proc.on('error', done);
+    proc.on('close', done);
+  });
+}
+
 function checkAuthStatus() {
   const home = os.homedir();
   const hasFile = (...segs) => {
@@ -3250,21 +3802,12 @@ function checkAuthStatus() {
       return false;
     }
   };
-  let claudeAuthed = Boolean(process.env.ANTHROPIC_API_KEY) || hasFile('.claude', '.credentials.json');
-  if (!claudeAuthed) {
-    try {
-      const r = spawnSync(config.claudeBin, ['auth', 'status'], {
-        timeout: 4000,
-        encoding: 'utf8',
-        stdio: 'pipe',
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
-      });
-      if (r.status === 0 && r.stdout) {
-        const parsed = JSON.parse(r.stdout);
-        claudeAuthed = Boolean(parsed?.loggedIn);
-      }
-    } catch {}
-  }
+  // File checks only (never blocks): `claude auth status` is slow on phones and runs async
+  // in refreshAuthStatus(), whose answer is cached here.
+  const claudeAuthed =
+    Boolean(process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN) ||
+    hasFile('.claude', '.credentials.json') ||
+    claudeAuthCache === true;
   return {
     agy: Boolean(process.env.GEMINI_API_KEY) || hasFile('.gemini', 'antigravity-cli'),
     claude: claudeAuthed,
@@ -3635,16 +4178,17 @@ function collectVersionInfo(force = false) {
   if (versionProbePromise && !force) return versionProbePromise;
 
   const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+  const asVersionRes = (r) => ({ ok: r.state === 'ok', stdout: r.stdout || '', stderr: r.stderr || '', state: r.state });
   const task = Promise.all([
-    probeCliVersionAsync(config.agyBin, ['--version']),
-    probeCliVersionAsync(config.claudeBin, ['--version']),
-    probeCliVersionAsync(config.codexBin, ['--version']),
-    probeCliVersionAsync('micro', ['--version']),
+    probeCliVersionAsync(config.agyBin, ['--version'], 10000),
+    probeAgentCli(config.claudeBin, ['--version'], { force }).then(asVersionRes),
+    probeAgentCli(config.codexBin, ['--version'], { force }).then(asVersionRes),
+    probeCliVersionAsync('micro', ['--version'], 8000),
     isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync('ollama', ['--version']),
     isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync(coderBin, ['--version']),
   ]).then(([agyRes, claudeRes, codexRes, microRes, ollamaRes, coderRes]) => {
     const agyVer = agyRes.ok ? extractVersionString(agyRes.stdout || agyRes.stderr) : (acp.agentInfo?.version || null);
-    const agyInstalled = agyRes.ok || checkAgyAvailable(config.agyBin);
+    const agyInstalled = agyRes.ok || cachedCliStatus(config.agyBin).available;
     const claudeVer = claudeRes.ok ? extractVersionString(claudeRes.stdout || claudeRes.stderr) : null;
     const codexVer = codexRes.ok ? extractVersionString(codexRes.stdout || codexRes.stderr) : null;
     const microVer = microRes.ok ? extractVersionString(microRes.stdout || microRes.stderr) : null;
@@ -3674,8 +4218,8 @@ function collectVersionInfo(force = false) {
       termuxSetupVersion: isTermuxEnv ? getBridgeBuildTag() : `${process.platform}/${process.arch}`,
       agents: {
         agy: { installed: agyInstalled, version: agyVer },
-        claude: { installed: claudeRes.ok, version: claudeVer },
-        codex: { installed: codexRes.ok, version: codexVer },
+        claude: { installed: claudeRes.ok || claudeRes.state === 'slow', version: claudeVer },
+        codex: { installed: codexRes.ok || codexRes.state === 'slow', version: codexVer },
         local: { installed: localInstalled, version: localVer },
       },
       editors: {
@@ -3692,27 +4236,55 @@ function collectVersionInfo(force = false) {
   return task;
 }
 
+function buildCodexError(st) {
+  if (!st || st.available) return null;
+  return {
+    message: st.errorMessage || `'${config.codexBin}' was not found on PATH (ENOENT)`,
+    stderr: (st.stderr || '').slice(-400),
+    hint: 'Tap "Install Codex CLI" below (or run `npm install -g @openai/codex`), then sign in with `/login` (`codex login`).',
+  };
+}
+
+function agentErrorsFrom(statuses) {
+  return {
+    agy: acp.lastAgyError || (!statuses.agy.available
+      ? acp._classifyAgyError(statuses.agy.errorMessage || `'${config.agyBin}' was not found on PATH (ENOENT)`, statuses.agy.stderr || '')
+      : null),
+    claude: buildClaudeError(statuses.claude),
+    codex: buildCodexError(statuses.codex),
+  };
+}
+
+/** Re-probes agent CLIs in the background and pushes availability changes to clients. */
+function refreshAgentStatus(force = false) {
+  return Promise.all([
+    probeAgentCli(config.agyBin, ['--help'], { force }),
+    probeAgentCli(config.claudeBin, ['--version'], { force }),
+    probeAgentCli(config.codexBin, ['--version'], { force }),
+  ]).then(([agy, claude, codex]) => {
+    const errs = agentErrorsFrom({ agy, claude, codex });
+    acp.broadcast({ type: 'bridge:agy_error', error: errs.agy });
+    acp.broadcast({ type: 'bridge:claude_error', error: errs.claude });
+    acp.broadcast({ type: 'bridge:codex_error', error: errs.codex });
+    if (claude.available) refreshClaudeModels(false).catch(() => {});
+    return { agy, claude, codex };
+  });
+}
+
 wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
-  const agyStatus = checkCliStatus(config.agyBin, ['--help']);
-  const claudeStatus = checkCliStatus(config.claudeBin, ['--version']);
-  const codexStatus = checkCliStatus(config.codexBin, ['--version']);
+  // Never spawn CLIs synchronously here: a slow phone start used to block the event loop
+  // and mark agents as "not installed". Use the last probe (or a PATH lookup) and refresh async.
+  const agyStatus = cachedCliStatus(config.agyBin);
+  const claudeStatus = cachedCliStatus(config.claudeBin);
+  const codexStatus = cachedCliStatus(config.codexBin);
   const currentAvailable = agyStatus.available;
   const claudeAvailable = claudeStatus.available;
   const codexAvailable = codexStatus.available;
-  const initialAgyError =
-    acp.lastAgyError ||
-    (!currentAvailable
-      ? acp._classifyAgyError(agyStatus.errorMessage || `'${config.agyBin}' was not found on PATH (ENOENT)`, agyStatus.stderr)
-      : null);
-  const initialClaudeError = buildClaudeError(claudeStatus);
-  const initialCodexError = !codexAvailable
-    ? {
-        message: codexStatus.errorMessage || `'${config.codexBin}' was not found on PATH (ENOENT)`,
-        stderr: (codexStatus.stderr || '').slice(-400),
-        hint: 'Tap "Install Codex CLI" below (or run `npm install -g @openai/codex`), then sign in with `/login` (`codex login`).',
-      }
-    : null;
+  const initialErrors = agentErrorsFrom({ agy: agyStatus, claude: claudeStatus, codex: codexStatus });
+  const initialAgyError = initialErrors.agy;
+  const initialClaudeError = initialErrors.claude;
+  const initialCodexError = initialErrors.codex;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     version: BRIDGE_VERSION,
@@ -3745,7 +4317,7 @@ wssAcp.on('connection', (ws) => {
     usageLimits: lastLimitsSnapshot,
     availableModelsByBackend: {
       agy: currentAvailable ? cachedAgyModels : [],
-      claude: claudeAvailable ? CLAUDE_DEFAULT_MODELS : [],
+      claude: claudeAvailable ? claudeModelList() : [],
       codex: codexAvailable ? CODEX_DEFAULT_MODELS : [],
       local: !isTermuxEnv ? cachedLocalModels : [],
     },
@@ -3783,6 +4355,12 @@ wssAcp.on('connection', (ws) => {
   collectVersionInfo(false)
     .then((versionInfo) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'bridge:versions', versionInfo }));
+    })
+    .catch(() => {});
+  refreshAgentStatus(false).catch(() => {});
+  refreshAuthStatus()
+    .then((authStatus) => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'auth:status', authStatus }));
     })
     .catch(() => {});
 
@@ -3842,6 +4420,18 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'session:renamed', session });
           break;
         }
+        case 'session:delete': {
+          const ids = Array.isArray(msg.sessionIds) ? msg.sessionIds.map(String) : [String(msg.sessionId || '')];
+          for (const id of ids) {
+            if (id) await acp.deleteSession(id);
+          }
+          reply({ type: 'session:deleted', sessionIds: ids });
+          break;
+        }
+        case 'logs:read': {
+          reply({ type: 'logs:content', path: LOG_FILE, text: readBridgeLog(), versionInfo: cachedVersionInfo });
+          break;
+        }
         case 'session:set_cwd': {
           const res = await acp.setCwd(msg.sessionId, msg.cwd, {
             createNew: Boolean(msg.createNew),
@@ -3851,7 +4441,7 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'fs:list_dirs': {
-          const listing = listDirectories(msg.path, msg.baseCwd || config.workspaceRoot);
+          const listing = listDirectories(msg.path, msg.baseCwd || config.workspaceRoot, Boolean(msg.includeFiles));
           reply({ type: 'fs:dirs', ...listing });
           break;
         }
@@ -3966,9 +4556,10 @@ wssAcp.on('connection', (ws) => {
           };
           proc.stdout.on('data', emitChunk);
           proc.stderr.on('data', emitChunk);
-          proc.on('close', (code) => {
+          proc.on('close', async (code) => {
             const ok = code === 0;
-            const codexStatus = checkCliStatus(config.codexBin, ['--version']);
+            bridgeLog('setup', `install codex exited ${code}`);
+            const codexStatus = await probeAgentCli(config.codexBin, ['--version'], { force: true });
             const nowAvailable = codexStatus.available;
             acp.broadcast({
               type: 'bridge:codex_error',
@@ -4014,10 +4605,12 @@ wssAcp.on('connection', (ws) => {
           };
           proc.stdout.on('data', emitChunk);
           proc.stderr.on('data', emitChunk);
-          proc.on('close', (code) => {
+          proc.on('close', async (code) => {
             const ok = code === 0;
-            const claudeStatus = checkCliStatus(config.claudeBin, ['--version']);
+            bridgeLog('setup', `install claude exited ${code}`);
+            const claudeStatus = await probeAgentCli(config.claudeBin, ['--version'], { force: true });
             const nowAvailable = claudeStatus.available;
+            if (nowAvailable) refreshClaudeModels(true).catch(() => {});
             acp.broadcast({
               type: 'bridge:claude_error',
               error: ok && nowAvailable ? null : buildClaudeError(
@@ -4336,19 +4929,31 @@ wssAcp.on('connection', (ws) => {
 
           acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
           const seenUrls = new Set();
+          let urlScan = '';
+          const emitUrl = (raw) => {
+            const trimmedUrl = raw.replace(/[.,;:]+$/, '');
+            if (!/^https?:\/\/[^/\s]+\.[^/\s]+/.test(trimmedUrl) || seenUrls.has(trimmedUrl)) return;
+            seenUrls.add(trimmedUrl);
+            // "auto" URLs redirect to a localhost callback on the bridge host (only works when the
+            // browser runs on that same device); "manual" ones show a code to paste back.
+            const kind = /redirect_uri=https?%3A%2F%2F(?:localhost|127\.0\.0\.1)/i.test(trimmedUrl) ? 'auto' : 'manual';
+            acp.broadcast({ type: 'auth:url', backend: b, url: trimmedUrl, kind });
+          };
           const emitCleanText = (rawText) => {
+            // OSC 8 hyperlinks carry the full, unwrapped URL: take those first.
+            for (const m of rawText.matchAll(/\x1b\]8;[^;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g)) emitUrl(m[1]);
             const clean = rawText
               .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
               .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
             if (clean) acp.broadcast({ type: 'auth:log', backend: b, text: clean });
-            const matches = clean.match(/https?:\/\/[^\s"'<>)\]]+/g) || [];
-            for (const u of matches) {
-              const trimmedUrl = u.replace(/[.,;:]+$/, '');
-              if (!seenUrls.has(trimmedUrl)) {
-                seenUrls.add(trimmedUrl);
-                acp.broadcast({ type: 'auth:url', backend: b, url: trimmedUrl });
-              }
+            // URLs can arrive split across output chunks: only take ones that have ended.
+            urlScan = (urlScan + clean).slice(-8000);
+            let lastEnd = 0;
+            for (const m of urlScan.matchAll(/https?:\/\/[^\s"'<>)\]]+(?=[\s"'<>)\]])/g)) {
+              emitUrl(m[0]);
+              lastEnd = m.index + m[0].length;
             }
+            if (lastEnd > 0) urlScan = urlScan.slice(lastEnd);
           };
 
           const helperPath = path.join(__dirname, 'pty-helper.py');
@@ -4363,7 +4968,8 @@ wssAcp.on('connection', (ws) => {
                 DISABLE_AUTOUPDATER: '1',
                 BROWSER: 'echo',
                 AGY_POCKET_CWD: config.workspaceRoot,
-                AGY_POCKET_COLS: '400',
+                // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
+                AGY_POCKET_COLS: '4000',
                 AGY_POCKET_ROWS: '28',
               },
             });
@@ -4371,7 +4977,12 @@ wssAcp.on('connection', (ws) => {
               kill: () => { try { proc.kill('SIGTERM'); } catch {} },
               sendInput: (txt) => {
                 if (proc.stdin && proc.stdin.writable) {
-                  proc.stdin.write(JSON.stringify({ type: 'input', data: `${txt}\r` }) + '\n');
+                  // Text and Enter go separately: TUIs treat one chunk as a paste and would
+                  // swallow a trailing \r instead of submitting it.
+                  proc.stdin.write(JSON.stringify({ type: 'input', data: String(txt) }) + '\n');
+                  setTimeout(() => {
+                    if (proc.stdin.writable) proc.stdin.write(JSON.stringify({ type: 'input', data: '\r' }) + '\n');
+                  }, 250);
                   return true;
                 }
                 return false;
@@ -4383,7 +4994,8 @@ wssAcp.on('connection', (ws) => {
               if (finished) return;
               finished = true;
               activeAuthProcs.delete(b);
-              acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
+              bridgeLog('auth', `${b} login finished`);
+              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
             };
             proc.stdout.setEncoding('utf8');
             proc.stdout.on('data', (chunk) => {
@@ -4431,11 +5043,13 @@ wssAcp.on('connection', (ws) => {
             proc.on('error', (err) => {
               activeAuthProcs.delete(b);
               emitCleanText(`\nFailed to start auth: ${err.message}\n`);
-              acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus: checkAuthStatus() });
+              bridgeLog('auth', `${b} login finished`);
+              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus }));
             });
             proc.on('close', (code) => {
               activeAuthProcs.delete(b);
-              acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus: checkAuthStatus() });
+              bridgeLog('auth', `${b} login finished`);
+              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
             });
           }
           reply({ type: 'auth:accepted', backend: b });
@@ -4604,114 +5218,199 @@ wssAcp.on('connection', (ws) => {
   });
 });
 
-// Raw TUI PTY WebSocket
-wssTui.on('connection', (ws, req) => {
-  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
-  const cols = u.searchParams.get('cols') || '80';
-  const rows = u.searchParams.get('rows') || '28';
-  const rawBackend = u.searchParams.get('backend');
-  const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : 'agy';
-  const cmdKind = u.searchParams.get('cmd') || '';
-  const fileParam = u.searchParams.get('file') || '';
-  const requestedEditor = sanitizeEditorCmd(u.searchParams.get('editor') || '');
-  const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : config.agyBin;
+/// Raw PTY WebSocket (/ws/tui). One persistent PTY per channel key:
+//   tui:<backend>      agent CLI TUI (agy / claude / codex)
+//   editor             terminal editor for one file (cmd=editor&file=...)
+//   shell              full login shell (cmd=shell)
+// PTYs survive WebSocket closes (tab switches, app backgrounding) and replay their recent
+// output on re-attach; they are reaped after PTY_IDLE_MS with nobody attached.
+const PTY_SCROLLBACK_BYTES = 256 * 1024;
+const PTY_IDLE_MS = 30 * 60_000;
+const ptySessions = new Map(); // key -> { key, sig, proc, chunks: Buffer[], bytes, clients: Set<ws>, meta, exited, idleTimer }
 
-  if (process.platform === 'win32') {
-    ws.send(JSON.stringify({
-      type: 'tui:output',
-      data: Buffer.from(
-        `\r\n\x1b[33m[Orbit]\x1b[0m Raw PTY TUI (${cmdKind === 'editor' || cmdKind === 'micro' ? (requestedEditor || 'editor') : tuiBin}) on Windows requires ConPTY (use Termux/Linux for native PTY, or open in the default app).\r\n`
-      ).toString('base64'),
-    }));
-    return;
-  }
+function ptySend(ws, payload) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(payload));
+}
 
+function ptyBroadcast(pty, payload) {
+  for (const ws of pty.clients) ptySend(ws, payload);
+}
+
+function killPty(pty) {
+  if (!pty) return;
+  clearTimeout(pty.idleTimer);
+  try { pty.proc.kill('SIGTERM'); } catch {}
+  if (ptySessions.get(pty.key) === pty) ptySessions.delete(pty.key);
+}
+
+function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
   const helperPath = path.join(__dirname, 'pty-helper.py');
-  let ptyArgs;
-  if ((cmdKind === 'editor' || cmdKind === 'micro') && fileParam) {
-    const resolvedFile = resolveUserFilePath(fileParam, cwd);
-    const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+  const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+  const profile = [
+    '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
+    '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
+  ];
+  if (kind === 'shell') {
+    const shellBin = process.env.PREFIX
+      ? bashBin
+      : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : bashBin);
+    return { args: [helperPath, shellBin, '-l'], label: path.basename(shellBin) };
+  }
+  if (kind === 'editor') {
+    const resolvedFile = resolveUserFilePath(file, cwd);
     const edInfo = detectEditors(false);
-    const chosenLabel = requestedEditor || edInfo.resolved || 'micro';
-    if (ws.readyState === 1) {
-      ws.send(JSON.stringify({
-        type: 'tui:meta',
-        editor: chosenLabel,
-        file: resolvedFile,
-      }));
-    }
-    const editorLaunchParts = [
-      '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
-      '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
-    ];
-    if (requestedEditor) {
-      const binOnly = requestedEditor.split(/\s+/)[0];
-      editorLaunchParts.push(
-        `if command -v ${JSON.stringify(binOnly)} >/dev/null 2>&1; then ED=${JSON.stringify(requestedEditor)}; else ED=""; fi`
-      );
+    const label = editor || edInfo.resolved || 'micro';
+    const parts = [...profile];
+    if (editor) {
+      const binOnly = editor.split(/\s+/)[0];
+      parts.push(`if command -v ${JSON.stringify(binOnly)} >/dev/null 2>&1; then ED=${JSON.stringify(editor)}; else ED=""; fi`);
     } else {
-      editorLaunchParts.push('ED="${VISUAL:-${EDITOR:-}}"');
+      parts.push('ED="${VISUAL:-${EDITOR:-}}"');
     }
-    editorLaunchParts.push(
+    parts.push(
       'if [ -z "$ED" ]; then ED="$(git config --global core.editor 2>/dev/null || true)"; fi',
       'if [ -z "$ED" ]; then for cand in micro nano nvim vim vi; do if command -v "$cand" >/dev/null 2>&1; then ED="$cand"; break; fi; done; fi',
       'if [ -z "$ED" ]; then echo "Installing micro editor..."; pkg install -y micro || apt-get install -y micro; ED="micro"; fi',
       'exec $ED "$1"'
     );
-    ptyArgs = [helperPath, bashBin, '-c', editorLaunchParts.join('; '), '--', resolvedFile];
-  } else {
-    ptyArgs = [helperPath, tuiBin];
+    return { args: [helperPath, bashBin, '-c', parts.join('; '), '--', resolvedFile], label, file: resolvedFile };
   }
-  const ptyProc = spawn('python3', ptyArgs, {
+  const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : config.agyBin;
+  return { args: [helperPath, tuiBin], label: tuiBin };
+}
+
+function spawnPty(key, sig, spec, cols, rows) {
+  const launch = buildPtyLaunch(spec);
+  const proc = spawn('python3', launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
-      AGY_POCKET_CWD: cwd,
+      AGY_POCKET_CWD: spec.cwd,
       AGY_POCKET_COLS: String(cols),
       AGY_POCKET_ROWS: String(rows),
     },
   });
-
-  let buf = '';
-  ptyProc.stdout.setEncoding('utf8');
-  ptyProc.stdout.on('data', (chunk) => {
-    buf += chunk;
+  const pty = {
+    key,
+    sig,
+    proc,
+    chunks: [],
+    bytes: 0,
+    clients: new Set(),
+    meta: { kind: spec.kind, editor: spec.kind === 'editor' ? launch.label : undefined, file: launch.file, label: launch.label },
+    exited: false,
+    idleTimer: null,
+  };
+  const record = (buf) => {
+    pty.chunks.push(buf);
+    pty.bytes += buf.length;
+    while (pty.bytes > PTY_SCROLLBACK_BYTES && pty.chunks.length > 1) {
+      pty.bytes -= pty.chunks.shift().length;
+    }
+  };
+  let lineBuf = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    lineBuf += chunk;
     let idx;
-    while ((idx = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
+    while ((idx = lineBuf.indexOf('\n')) !== -1) {
+      const line = lineBuf.slice(0, idx).trim();
+      lineBuf = lineBuf.slice(idx + 1);
       if (!line) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ ...parsed, type: `tui:${parsed.type}` }));
-        }
-      } catch {}
+      let parsed;
+      try { parsed = JSON.parse(line); } catch { continue; }
+      if (parsed.type === 'output' && parsed.data) record(Buffer.from(parsed.data, 'base64'));
+      if (parsed.type === 'exit') {
+        pty.exited = true;
+        bridgeLog('pty', `${key} exited ${parsed.code}`);
+      }
+      ptyBroadcast(pty, { ...parsed, type: `tui:${parsed.type}` });
     }
   });
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => {
+    const buf = Buffer.from(chunk);
+    record(buf);
+    ptyBroadcast(pty, { type: 'tui:output', data: buf.toString('base64') });
+  });
+  proc.on('error', (err) => {
+    bridgeLog('pty', `${key} failed to start`, err.message);
+    ptyBroadcast(pty, { type: 'tui:output', data: Buffer.from(`\r\n[Orbit] Could not start PTY: ${err.message}\r\n`).toString('base64') });
+  });
+  proc.on('close', () => {
+    pty.exited = true;
+    if (ptySessions.get(key) === pty && pty.clients.size === 0) ptySessions.delete(key);
+  });
+  ptySessions.set(key, pty);
+  return pty;
+}
 
-  ptyProc.stderr.setEncoding('utf8');
-  ptyProc.stderr.on('data', (chunk) => {
-    if (ws.readyState === 1) {
-      ws.send(JSON.stringify({ type: 'tui:output', data: Buffer.from(chunk).toString('base64') }));
-    }
-  });
+wssTui.on('connection', (ws, req) => {
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
+  const cols = Number(u.searchParams.get('cols') || 80);
+  const rows = Number(u.searchParams.get('rows') || 28);
+  const rawBackend = u.searchParams.get('backend');
+  const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : 'agy';
+  const cmdKind = u.searchParams.get('cmd') || '';
+  const file = u.searchParams.get('file') || '';
+  const editor = sanitizeEditorCmd(u.searchParams.get('editor') || '');
+  const kind = cmdKind === 'shell' ? 'shell' : (cmdKind === 'editor' || cmdKind === 'micro') && file ? 'editor' : 'agent';
+  const fresh = u.searchParams.get('fresh') === '1';
+  const key = kind === 'shell' ? 'shell' : kind === 'editor' ? 'editor' : `tui:${backend}`;
+  // The working directory only matters for the agent TUI; a shell keeps running when the chat
+  // session (and its folder) changes, and the editor is keyed by its file.
+  const sig = JSON.stringify({ kind, backend: kind === 'agent' ? backend : '', file, editor, cwd: kind === 'agent' ? cwd : '' });
+
+  if (process.platform === 'win32') {
+    const what = kind === 'shell' ? 'shell' : kind === 'editor' ? editor || 'editor' : backend;
+    ptySend(ws, {
+      type: 'tui:output',
+      data: Buffer.from(`\r\n\x1b[33m[Orbit]\x1b[0m PTY tabs (${what}) need a Linux/Termux bridge; Windows ConPTY isn't supported yet.\r\n`).toString('base64'),
+    });
+    return;
+  }
+
+  let pty = ptySessions.get(key);
+  if (pty && (fresh || pty.exited || pty.sig !== sig)) {
+    killPty(pty);
+    pty = null;
+  }
+  const reattached = Boolean(pty);
+  if (!pty) pty = spawnPty(key, sig, { kind, backend, file, editor, cwd }, cols, rows);
+  clearTimeout(pty.idleTimer);
+  pty.clients.add(ws);
+
+  ptySend(ws, { type: 'tui:meta', key, reattached, ...pty.meta });
+  if (reattached && pty.chunks.length > 0) {
+    ptySend(ws, { type: 'tui:output', data: Buffer.concat(pty.chunks).toString('base64') });
+  }
+  // Size to this client; the helper always sends SIGWINCH so full-screen apps redraw.
+  try { pty.proc.stdin.write(JSON.stringify({ type: 'resize', cols, rows }) + '\n'); } catch {}
 
   ws.on('message', (raw) => {
-    try {
-      const msg = JSON.parse(raw.toString('utf8'));
-      if (ptyProc.stdin.writable) {
-        ptyProc.stdin.write(JSON.stringify(msg) + '\n');
-      }
-    } catch {}
+    let msg;
+    try { msg = JSON.parse(raw.toString('utf8')); } catch { return; }
+    if (msg.type === 'kill') {
+      killPty(pty);
+      return;
+    }
+    if (pty.proc.stdin.writable) pty.proc.stdin.write(JSON.stringify(msg) + '\n');
   });
 
   ws.on('close', () => {
-    try { ptyProc.kill('SIGTERM'); } catch {}
+    pty.clients.delete(ws);
+    if (pty.clients.size === 0) {
+      if (pty.exited) {
+        killPty(pty);
+      } else {
+        pty.idleTimer = setTimeout(() => killPty(pty), PTY_IDLE_MS);
+        pty.idleTimer.unref?.();
+      }
+    }
   });
 });
 

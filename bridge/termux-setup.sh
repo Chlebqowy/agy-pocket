@@ -40,6 +40,7 @@ LAUNCHER="$HOME/.agy-pocket/start-bridge.sh"
 cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+export DISABLE_AUTOUPDATER=1
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
 TOKENFILE="$HOME/.agy-pocket/lan.token"
@@ -93,7 +94,12 @@ chmod +x "$LAUNCHER"
 mkdir -p "$HOME/.termux/boot"
 ln -sf "$LAUNCHER" "$HOME/.termux/boot/agy-pocket-bridge.sh"
 
-# 6. Check if `agy` is installed
+# 6. Keep an existing Termux Claude Code install from auto-updating into a build that can't run here
+if command -v claude >/dev/null 2>&1; then
+  bash "$DEST/install-claude.sh" --harden || true
+fi
+
+# 7. Check if `agy` is installed
 if ! command -v agy >/dev/null 2>&1; then
   echo ""
   echo "NOTE: 'agy' was not found on PATH yet."

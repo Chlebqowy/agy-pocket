@@ -9,6 +9,11 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 - **Fontsource Inter, JetBrains Mono, Space Grotesk** (`@fontsource/*`) — SIL Open Font License 1.1 (fonts) / MIT License (packaging).
 - **Vite, TypeScript, @vitejs/plugin-react** (build-time devDependencies) — MIT / Apache-2.0.
 
+## micro editor engine (`micro-wasm/`, shipped as `web/public/micro/micro.wasm`)
+- **micro** (`github.com/zyedidia/micro` v2.0.15: `pkg/highlight` and `runtime/syntax/*.yaml`) — MIT License — Copyright (c) 2016-2020 Zachary Yedidia, et al. Full text: `micro-wasm/UPSTREAM_MICRO_LICENSE.txt`.
+- **go-yaml v2** (`gopkg.in/yaml.v2`) — Apache License 2.0 / MIT — Copyright (c) 2011-2016 Canonical Ltd.
+- **Go runtime & `wasm_exec.js`** — BSD 3-Clause License — Copyright (c) 2009 The Go Authors.
+
 ## Bridge (`bridge/package.json`)
 - **ws** (`ws`) — MIT License — Copyright (c) Einar Otto Stangvik.
 

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBackend, SessionUsage, SlashCommand, WindowUsageLimits } from '../types';
-import { BoltIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
+import { AlertIcon, BoltIcon, CloseIcon, SendIcon, SlashIcon, StopIcon } from './Icons';
 import { AGENTS, agentMode, defaultModel } from '../agents';
+import { describeUsage } from '../usage';
+import { usePresence, usePresentValue } from '../hooks/usePresence';
 
 interface ModelOption {
   id: string;
@@ -59,7 +61,9 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },
   { name: '/sync', description: 'Sync .claude & .gemini git setup (pull|push|status)', hint: '/sync pull' },
   { name: '/login', description: 'Sign in to the active agent (opens TUI)' },
-  { name: '/tui', description: 'Open the raw CLI TUI tab' },
+  { name: '/tui', description: 'Open the agent TUI tab' },
+  { name: '/edit', description: 'Open a file in the Editor tab', hint: '/edit src/main.rs' },
+  { name: '/shell', description: 'Open the Shell tab (full terminal)' },
   { name: '/reconnect', description: 'Restart / reconnect bridge' },
   { name: '/update-bridge', description: 'Re-run termux-setup.sh and restart Termux bridge' },
   // Agent slash commands (forwarded to active backend)
@@ -77,13 +81,6 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/pickup', description: 'Pick up a handoff from another session' },
 ];
 
-
-
-function formatTokens(n: number): string {
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
 
 export const Composer: React.FC<ComposerProps> = ({
   disabled,
@@ -109,7 +106,16 @@ export const Composer: React.FC<ComposerProps> = ({
   const [text, setText] = useState('');
   const [showSlash, setShowSlash] = useState(false);
   const [showModels, setShowModels] = useState(false);
+  const [customModel, setCustomModel] = useState('');
+  const [dismissedNotice, setDismissedNotice] = useState('');
+  const [now, setNow] = useState(() => Date.now());
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // Keep reset countdowns current
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   useEffect(() => {
     if (!prefill) return;
@@ -125,17 +131,21 @@ export const Composer: React.FC<ComposerProps> = ({
   const modelOptions: ModelOption[] = useMemo(() => {
     if (agentUnavailable) return [];
     if (availableModels && availableModels.length > 0) {
-      return availableModels.map((m) => ({
+      const list: ModelOption[] = availableModels.map((m) => ({
         id: m.modelId || m.id || m.name || 'default',
         label: m.name || m.modelId || m.id || 'default',
+        desc: (m as { description?: string }).description || undefined,
       }));
+      // A model picked by ID that the live list doesn't know stays selectable
+      if (model && !list.some((m) => m.id === model)) list.push({ id: model, label: model, desc: 'custom' });
+      return list;
     }
     return AGENTS[backend].models.map((m) => ({
       id: m.id,
       label: m.label,
       desc: m.mode ? `${m.mode}${m.via ? ` · ${m.via}` : ''}` : m.id,
     }));
-  }, [availableModels, backend, agentUnavailable]);
+  }, [availableModels, backend, agentUnavailable, model]);
 
   const filteredCommands = useMemo(() => {
     if (!showSlash && !text.startsWith('/')) return [];
@@ -186,64 +196,58 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
-  const usageSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (usageLimits) {
-      if (usageLimits.exact) {
-        const p5 = Math.round((usageLimits.pct5h || 0) * 100);
-        const p7 = Math.round((usageLimits.pct7d || 0) * 100);
-        parts.push(`5h ${p5}% · 7d ${p7}%`);
-      } else if (usageLimits.tokensOnly || backend === 'agy') {
-        const t5 = usageLimits.tokens5h || 0;
-        const t7 = usageLimits.tokens7d || 0;
-        if (t5 > 0 || t7 > 0) {
-          parts.push(`5h ${formatTokens(t5)} · 7d ${formatTokens(t7)} tok`);
-        }
-      } else {
-        const t5 = usageLimits.tokens5h || 0;
-        const t7 = usageLimits.tokens7d || 0;
-        if (t5 > 0 || t7 > 0) {
-          const p5 = Math.round((usageLimits.pct5h || 0) * 100);
-          const p7 = Math.round((usageLimits.pct7d || 0) * 100);
-          parts.push(`~5h ${p5}% · 7d ${p7}%`);
-        }
-      }
-    }
-    if (typeof usage?.tokensPerSec === 'number' && usage.tokensPerSec > 0) {
-      parts.push(`⚡ ${usage.tokensPerSec.toFixed(1)} tok/s`);
-    }
-    if (usage?.contextWindow && usage.inputTokens) {
-      const pct = Math.min(100, Math.round((usage.inputTokens / usage.contextWindow) * 100));
-      parts.push(`ctx ${pct}%`);
-    } else if (parts.length === 0 && usage) {
-      if (usage.inputTokens || usage.outputTokens) {
-        parts.push(`${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out`);
-      }
-      if (typeof usage.costUsd === 'number') {
-        parts.push(`$${usage.costUsd.toFixed(3)}`);
-      }
-    }
-    return parts.length > 0 ? parts.join(' · ') : null;
-  }, [usage, usageLimits, backend]);
+  const usageView = useMemo(
+    () => describeUsage(agent.name, usageLimits, usage, now),
+    [agent.name, usageLimits, usage, now]
+  );
+  const noticeShown =
+    usageView.notice && (usageView.notice.level === 'limit' || usageView.notice.key !== dismissedNotice)
+      ? usageView.notice
+      : null;
+  const notice = usePresentValue(noticeShown);
+  const modelMenu = usePresence(showModels && modelOptions.length > 0);
+  const slashMenu = usePresence(!showModels && filteredCommands.length > 0);
+  const lastCommands = useRef(filteredCommands);
+  if (filteredCommands.length > 0) lastCommands.current = filteredCommands;
 
-  const usageTooltip = useMemo(() => {
-    if (usageLimits?.tokensOnly || backend === 'agy') {
-      const t5 = formatTokens(usageLimits?.tokens5h || 0);
-      const t7 = formatTokens(usageLimits?.tokens7d || 0);
-      return `Local Antigravity tokens on this device (5h: ${t5}, 7d: ${t7}). Exact Google quota % is not exposed by agy CLI — tap to refresh.`;
-    }
-    if (usageLimits && !usageLimits.exact) {
-      const t5 = formatTokens(usageLimits.tokens5h || 0);
-      const t7 = formatTokens(usageLimits.tokens7d || 0);
-      return `Estimated from local transcripts on this device (5h: ${t5}, 7d: ${t7} weighted tokens). Tap to refresh.`;
-    }
-    return 'Usage summary (tap to refresh)';
-  }, [usageLimits, backend]);
+  const applyCustomModel = () => {
+    const id = customModel.trim();
+    if (!id) return;
+    onChangeModel(id);
+    setCustomModel('');
+    setShowModels(false);
+  };
 
   return (
     <div className="composer-wrap">
-      {showModels && modelOptions.length > 0 && (
-        <div className="slash-menu" role="listbox" aria-label="Select model">
+      {notice.mounted && notice.value && (
+        <div
+          className={`usage-notice ${notice.value.level === 'limit' ? 'is-limit' : ''}`}
+          role={notice.value.level === 'limit' ? 'alert' : 'status'}
+          data-presence={notice.state}
+        >
+          <span className="usage-notice-icon" aria-hidden="true">
+            <AlertIcon size={15} />
+          </span>
+          <span className="usage-notice-body">
+            <span className="usage-notice-title">{notice.value.title}</span>
+            <span>{notice.value.body}</span>
+          </span>
+          {notice.value.level === 'warn' && (
+            <button
+              type="button"
+              className="btn-ghost btn-icon usage-notice-close"
+              onClick={() => setDismissedNotice(notice.value?.key || '')}
+              aria-label="Dismiss usage warning"
+            >
+              <CloseIcon size={13} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {modelMenu.mounted && (
+        <div className="slash-menu" role="listbox" aria-label="Select model" data-presence={modelMenu.state}>
           {modelOptions.map((m) => (
             <button
               key={m.id}
@@ -260,12 +264,34 @@ export const Composer: React.FC<ComposerProps> = ({
               <span className="slash-desc">{m.desc || m.id}</span>
             </button>
           ))}
+          <form
+            className="model-custom-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyCustomModel();
+            }}
+          >
+            <input
+              type="text"
+              className="text-input mono-input"
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              placeholder="Other model ID…"
+              aria-label="Custom model ID"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="btn-secondary btn-xs" disabled={!customModel.trim()}>
+              Use
+            </button>
+          </form>
         </div>
       )}
 
-      {!showModels && filteredCommands.length > 0 && (
-        <div className="slash-menu" role="listbox" aria-label="Slash commands">
-          {filteredCommands.map((cmd) => (
+      {slashMenu.mounted && (
+        <div className="slash-menu" role="listbox" aria-label="Slash commands" data-presence={slashMenu.state}>
+          {lastCommands.current.map((cmd) => (
             <button
               key={cmd.name}
               type="button"
@@ -356,14 +382,14 @@ export const Composer: React.FC<ComposerProps> = ({
           >
             <SlashIcon size={13} />
           </button>
-          {usageSummary && (
+          {usageView.pill && (
             <button
               type="button"
-              className="meta-pill usage-meta"
+              className={`meta-pill usage-meta ${usageView.level === 'limit' ? 'is-limit' : usageView.level === 'warn' ? 'is-warn' : ''}`}
               onClick={() => onRefreshUsage?.()}
-              title={usageTooltip}
+              title={usageView.tooltip}
             >
-              <span className="tabular-meta">{usageSummary}</span>
+              <span className="tabular-meta">{usageView.pill}</span>
             </button>
           )}
         </div>

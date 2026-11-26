@@ -258,6 +258,26 @@ body {
   background: var(--agent-soft);
   color: var(--agent-ink);
   border-color: var(--agent-line);
+  max-width: 190px;
+  overflow: hidden;
+}
+
+.chip-agent-name {
+  flex-shrink: 0;
+}
+
+.chip-agent-model {
+  font-weight: 500;
+  opacity: 0.84;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chip-agent-model::before {
+  content: '· ';
+  opacity: 0.7;
 }
 
 .agent-dot {
@@ -266,6 +286,153 @@ body {
   border-radius: 50%;
   background: var(--agent-grad);
   box-shadow: 0 0 6px var(--agent-2);
+  flex-shrink: 0;
+}
+
+/* ---------- Main-UI Workspace Bar & Floating Folder Picker ---------- */
+
+.workspace-bar-wrap {
+  position: relative;
+  flex-shrink: 0;
+  z-index: 12;
+}
+
+.workspace-bar {
+  padding: 5px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--glass) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.workspace-bar-trigger {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+
+.workspace-bar-trigger:hover {
+  background: var(--surface-raised);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.workspace-bar-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--agent-ink);
+  flex-shrink: 0;
+}
+
+.workspace-bar-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.workspace-bar-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-bar-action {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--agent-soft);
+  color: var(--agent-ink);
+  border: 1px solid var(--agent-line);
+  white-space: nowrap;
+}
+
+.workspace-popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  background: color-mix(in srgb, var(--scrim) 55%, transparent);
+}
+
+.workspace-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: var(--space-3);
+  right: var(--space-3);
+  max-width: 480px;
+  margin: 0 auto;
+  z-index: 26;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--glass-strong);
+  background-image: var(--menu-blobs);
+  background-size: 170% 170%, 175% 175%, 160% 160%;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 16px 46px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 28px color-mix(in srgb, var(--agent-1) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow: hidden;
+  animation:
+    prism-pop 220ms cubic-bezier(0.22, 1.15, 0.36, 1) forwards,
+    menu-blob-drift 13s ease-in-out infinite alternate;
+}
+
+.workspace-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.workspace-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.workspace-popover-close {
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+@media (max-width: 420px) {
+  .workspace-bar-label {
+    display: none;
+  }
+  .chip-agent-model {
+    max-width: 82px;
+  }
 }
 
 /* ---------- Drawer ---------- */
@@ -1486,7 +1653,7 @@ button.chip:hover {
   color: var(--text-muted);
 }
 
-.state-agent-gemini {
+.state-agent-model {
   padding: 3px var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--agent-soft);
@@ -1495,9 +1662,21 @@ button.chip:hover {
   font-weight: 500;
 }
 
-.state-agent-gemini strong {
+.state-agent-model strong {
   color: var(--text);
   font-weight: 700;
+}
+
+.state-agent-model.is-third-party {
+  background: color-mix(in srgb, var(--tone-search) 14%, var(--glass));
+  border-color: color-mix(in srgb, var(--tone-search) 42%, transparent);
+  color: var(--tone-search);
+}
+
+.auth-row-model {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
 .unavailable-callout {
@@ -2653,32 +2832,52 @@ button.chip:hover {
   inset: 0;
   background: var(--scrim);
   backdrop-filter: blur(3px);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
   z-index: 50;
+  /* The backdrop scrolls, not the sheet: the sheet's frame and background then run the
+     full length of the menu instead of stopping at the bottom of the screen. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-sheet {
   position: relative;
   width: 100%;
   max-width: 520px;
-  max-height: 92dvh;
-  overflow-y: auto;
-  background:
-    radial-gradient(100% 220px at 100% 0%, color-mix(in srgb, var(--agent-2) 16%, transparent), transparent 70%),
-    var(--glass-strong);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid var(--border-strong);
+  /* Offset is a margin (not backdrop padding) so the sticky header pins to the very top */
+  min-height: calc(100dvh - max(8dvh, env(safe-area-inset-top)));
+  margin: max(8dvh, env(safe-area-inset-top)) auto 0;
   border-bottom: none;
   border-radius: 22px 22px 0 0;
-  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.modal-sheet-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  border-radius: 22px 22px 0 0;
+  background: color-mix(in srgb, var(--glass-strong) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.modal-sheet-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  padding: var(--space-3) var(--space-4) max(var(--space-6, 32px), env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.4);
-  animation: sheet-up 220ms ease-out;
 }
 
 .sheet-handle {
@@ -2966,18 +3165,21 @@ button.chip:hover {
   .mobile-menu-btn {
     display: none;
   }
-  .modal-backdrop {
-    align-items: center;
-  }
   .modal-sheet {
+    margin: 6dvh auto;
+    min-height: 0;
     border-radius: 22px;
     border-bottom: 1px solid var(--border-strong);
   }
 }
 
 @media (max-width: 520px) {
+  .segmented-compact {
+    padding: 2px;
+    gap: 1px;
+  }
   .segmented-compact .seg-btn {
-    width: 40px;
+    width: 34px;
     padding: 0;
   }
   .segmented-compact .seg-btn span {
@@ -3211,11 +3413,6 @@ button.chip:hover {
 .steps-card {
   background: var(--glass-grad);
 }
-.modal-sheet {
-  background:
-    radial-gradient(100% 220px at 100% 0%, color-mix(in srgb, var(--agent-2) 16%, transparent), transparent 70%),
-    var(--glass-strong-grad);
-}
 .drawer::before {
   background: radial-gradient(
     90% 100% at 0% 0%,
@@ -3365,8 +3562,7 @@ button.chip:hover {
   isolation: isolate;
   border-color: transparent;
 }
-.composer::before,
-.modal-sheet::before {
+.composer::before {
   content: '';
   position: absolute;
   inset: -1px;
@@ -3380,8 +3576,7 @@ button.chip:hover {
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   opacity: 0.75;
 }
-.composer::after,
-.modal-sheet::after {
+.composer::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -3394,11 +3589,6 @@ button.chip:hover {
 }
 .composer:focus-within::before {
   opacity: 1;
-}
-
-/* Settings sheet sits above its own pseudo layers */
-.modal-sheet {
-  isolation: isolate;
 }
 
 /* Drawer: flowing vertical edge on the right + the existing top glow */
@@ -3421,8 +3611,7 @@ button.chip:hover {
 
 /* ---- Busy: everything flows ---- */
 [data-busy='true'] .topbar::after,
-[data-busy='true'] .composer::before,
-[data-busy='true'] .modal-sheet::before {
+[data-busy='true'] .composer::before {
   animation: edge-flow 2.4s linear infinite;
 }
 [data-busy='true'] .drawer::after {
@@ -3430,7 +3619,6 @@ button.chip:hover {
 }
 [data-busy='true'] .topbar::before,
 [data-busy='true'] .composer::after,
-[data-busy='true'] .modal-sheet::after,
 [data-busy='true'] .drawer::before {
   animation: sheen-drift 5s ease-in-out infinite alternate;
 }
@@ -3464,25 +3652,44 @@ button.chip:hover {
 }
 .agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
-  gap: var(--space-1);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 .agent-grid .agent-pick {
   min-width: 0;
-  min-height: var(--control-h-compact);
-  justify-content: flex-start;
-  gap: 5px;
-  padding: 0 var(--space-2);
+  min-height: 48px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: linear-gradient(
     120deg,
     color-mix(in srgb, var(--agent-1) 10%, transparent),
     color-mix(in srgb, var(--agent-2) 6%, transparent)
   );
+  text-align: left;
 }
 .agent-grid .agent-pick-active {
   border-color: transparent;
   background: var(--fill-grad);
+}
+.agent-pick-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.agent-pick-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
 }
 .agent-pick-name {
   min-width: 0;
@@ -3490,11 +3697,31 @@ button.chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.agent-pick-model {
+  width: 100%;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-pick-active .agent-pick-model {
+  color: var(--on-fill);
+  opacity: 0.86;
+}
+.agent-pick-status {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .agent-pick-tag {
   margin-left: auto;
   font-size: 0.6875rem;
   font-weight: 600;
   color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .agent-pick-active .agent-pick-tag {
   color: var(--on-fill);
@@ -3538,7 +3765,6 @@ button.chip:hover {
 /* While launching, the aurora edges pulse instead of flowing */
 [data-phase='launching'] .topbar::after,
 [data-phase='launching'] .composer::before,
-[data-phase='launching'] .modal-sheet::before,
 [data-phase='launching'] .drawer::after {
   animation: edge-breathe 1.4s ease-in-out infinite;
 }
@@ -3588,8 +3814,7 @@ button.chip:hover {
 }
 
 .topbar::before,
-.composer::after,
-.modal-sheet::after {
+.composer::after {
   background: var(--sheen);
   background-size: var(--sheen-size);
   background-position: var(--sheen-pos);
@@ -3605,9 +3830,8 @@ button.chip:hover {
   background-position: var(--sheen-pos), 0 0;
 }
 
-/* Ring glint: a bright spot riding on the composer / settings edge */
-.composer::before,
-.modal-sheet::before {
+/* Ring glint: a bright spot riding on the composer edge */
+.composer::before {
   background:
     radial-gradient(18% 70% at 18% 0%, rgba(255, 255, 255, 0.95), transparent 70%),
     radial-gradient(14% 60% at 86% 100%, color-mix(in srgb, var(--agent-1) 90%, white), transparent 70%),
@@ -3617,12 +3841,10 @@ button.chip:hover {
 
 [data-busy='true'] .topbar::before,
 [data-busy='true'] .composer::after,
-[data-busy='true'] .modal-sheet::after,
 [data-busy='true'] .drawer::before {
   animation: ribbon-drift 7s ease-in-out infinite alternate;
 }
-[data-busy='true'] .composer::before,
-[data-busy='true'] .modal-sheet::before {
+[data-busy='true'] .composer::before {
   animation: ring-flow 2.4s linear infinite;
 }
 
@@ -3636,8 +3858,7 @@ button.chip:hover {
 }
 
 /* Launching keeps its pulse (declared after busy so it wins) */
-[data-phase='launching'] .composer::before,
-[data-phase='launching'] .modal-sheet::before {
+[data-phase='launching'] .composer::before {
   animation: edge-breathe 1.4s ease-in-out infinite;
 }
 
@@ -3830,24 +4051,13 @@ button.chip:hover {
 
 /* ---------- Non-pane floating UIs (Settings, Commands/Model menu, Effort/Mode pills,
    Permission card, Toast): crystalline prism sheen + spring pop-in ---------- */
-.modal-sheet {
-  box-shadow:
-    0 -14px 48px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 0 36px color-mix(in srgb, var(--agent-2) 18%, transparent);
-  animation: prism-sheet-in 320ms cubic-bezier(0.22, 1.12, 0.36, 1);
-}
 
 .slash-menu {
   overflow-x: hidden;
-  box-shadow:
-    0 16px 46px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 0 28px color-mix(in srgb, var(--agent-1) 20%, transparent);
-  animation: prism-pop 240ms cubic-bezier(0.22, 1.15, 0.36, 1);
 }
 
-.slash-menu::before {
+.slash-menu::before,
+.modal-sheet-top::after {
   content: '';
   position: sticky;
   display: block;
@@ -4185,6 +4395,145 @@ button.chip:hover {
 .ve-tok-type    { color: var(--ve-tok-type); }
 .ve-tok-fn      { color: var(--ve-tok-fn); }
 
+/* Real upstream micro (pkg/highlight) semantic token groups mapped to Orbit themes */
+.ve-m-comment             { color: var(--ve-tok-comment); font-style: italic; }
+.ve-m-comment-doc         { color: var(--ve-tok-comment); font-style: italic; opacity: 0.96; }
+.ve-m-comment-shebang     { color: var(--ve-tok-preproc); font-style: italic; }
+.ve-m-constant            { color: var(--ve-tok-const); }
+.ve-m-constant-string     { color: var(--ve-tok-string); }
+.ve-m-constant-string-char { color: var(--ve-tok-string); }
+.ve-m-constant-string-url { color: var(--ve-tok-string); text-decoration: underline; }
+.ve-m-constant-number     { color: var(--ve-tok-number); }
+.ve-m-constant-bool       { color: var(--ve-tok-bool); font-weight: 600; }
+.ve-m-constant-specialchar { color: var(--ve-tok-special); font-weight: 600; }
+.ve-m-statement           { color: var(--ve-tok-keyword); font-weight: 600; }
+.ve-m-type                { color: var(--ve-tok-type); }
+.ve-m-type-keyword        { color: var(--ve-tok-keyword); font-weight: 600; }
+.ve-m-type-storage        { color: var(--ve-tok-type); font-style: italic; }
+.ve-m-type-extended       { color: var(--ve-tok-type); font-style: italic; }
+.ve-m-identifier          { color: var(--ve-tok-fn); }
+.ve-m-identifier-function { color: var(--ve-tok-fn); }
+.ve-m-identifier-class    { color: var(--ve-tok-type); font-weight: 600; }
+.ve-m-identifier-var      { color: var(--ve-tok-var); }
+.ve-m-identifier-macro    { color: var(--ve-tok-preproc); font-weight: 600; }
+.ve-m-special             { color: var(--ve-tok-special); }
+.ve-m-preproc             { color: var(--ve-tok-preproc); font-weight: 600; }
+.ve-m-symbol              { color: var(--ve-tok-symbol); }
+.ve-m-symbol-operator     { color: var(--ve-tok-operator); }
+.ve-m-symbol-brackets     { color: var(--ve-tok-bracket); }
+.ve-m-symbol-tag          { color: var(--ve-tok-tag); font-weight: 600; }
+.ve-m-symbol-attribute    { color: var(--ve-tok-const); }
+.ve-m-error               { color: var(--ve-tok-error); text-decoration: wavy underline var(--ve-tok-error); }
+.ve-m-todo                { color: var(--ve-tok-todo); font-weight: 700; }
+.ve-m-underlined          { text-decoration: underline; }
+.ve-m-diff-added          { color: var(--success); }
+.ve-m-diff-modified       { color: var(--warning); }
+.ve-m-diff-deleted        { color: var(--danger); }
+
+/* Micro bracket matching & Find highlights (rendered inside .ve-highlight lines) */
+.ve-bracket-match {
+  background: var(--ve-bracket-bg);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--ve-bracket-border);
+}
+
+.ve-find-match {
+  background: var(--ve-match-bg);
+  border-radius: 2px;
+}
+
+.ve-find-match-active {
+  background: var(--ve-match-active-bg);
+  box-shadow: inset 0 0 0 1px var(--ve-match-active-border);
+}
+
+/* Inline Find bar for Visual Editor (glass + subtle moving blob background) */
+.ve-findbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--glass-strong);
+  background-image: var(--menu-blobs);
+  background-size: 170% 170%, 175% 175%, 160% 160%;
+  background-repeat: no-repeat;
+  animation: menu-blob-drift 13s ease-in-out infinite alternate;
+  flex-shrink: 0;
+}
+
+.ve-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.ve-find-input:focus-visible {
+  outline: none;
+  border-color: var(--agent-1);
+  box-shadow: 0 0 0 2px var(--agent-soft);
+}
+
+.ve-find-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 44px;
+  text-align: right;
+}
+
+.ve-find-btn {
+  flex-shrink: 0;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--ease), color var(--ease), border-color var(--ease);
+}
+
+.ve-find-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.ve-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--agent-ink);
+}
+
+.ve-engine-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent-1);
+  box-shadow: 0 0 6px var(--agent-1);
+}
+
 /* ---------- Settings: Font switch, Config Sync targets & Version Info footer ---------- */
 
 .font-switch {
@@ -4417,11 +4766,6 @@ button.chip:hover {
   background: #000000;
 }
 
-[data-theme='black-hole'] .modal-sheet {
-  background-color: #050508;
-  background-image: var(--menu-blobs);
-  background-size: 170% 170%, 175% 175%, 160% 160%;
-}
 
 /* ---------- Subtle organic moving blob effect for menus, popups & overlays ----------
    Soft multi-stop radial blobs tinted by the active agent drift organically behind
@@ -4472,23 +4816,7 @@ button.chip:hover {
   background-color: var(--glass);
 }
 
-.slash-menu {
-  background-color: var(--glass-strong);
-  background-image: var(--menu-blobs);
-  background-size: 170% 170%, 175% 175%, 160% 160%;
-  background-repeat: no-repeat;
-  animation:
-    prism-pop 240ms cubic-bezier(0.22, 1.15, 0.36, 1) forwards,
-    menu-blob-drift 12s ease-in-out infinite alternate;
-}
 
-.modal-sheet {
-  background-color: var(--glass-strong);
-  background-image: var(--menu-blobs), var(--glass-strong-grad);
-  background-size: 170% 170%, 175% 175%, 160% 160%, 100% 100%;
-  background-repeat: no-repeat;
-  animation: menu-blob-drift-4 14s ease-in-out infinite alternate;
-}
 
 .permission-card {
   background-image:
@@ -4579,4 +4907,375 @@ button.chip:hover {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text);
+}
+
+/* =====================================================================================
+   Floating surfaces: one look and one motion for every popup
+   (command/model menus, Settings, workspace picker, permission card, toast, usage notice).
+   Look: glass + drifting agent blobs + prism highlight. Motion: rise + fade in on mount
+   (fill-mode backwards, so it never pins opacity), sink + fade out on data-presence="exit"
+   (usePresence keeps the node mounted for the transition).
+   ===================================================================================== */
+.slash-menu,
+.modal-sheet,
+.workspace-popover {
+  background-color: var(--glass-strong);
+  background-image: var(--menu-blobs);
+  background-size: 170% 170%, 175% 175%, 160% 160%;
+  background-repeat: no-repeat;
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 16px 46px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 28px color-mix(in srgb, var(--agent-1) 20%, transparent);
+  animation:
+    float-in 260ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards,
+    menu-blob-drift 12s ease-in-out infinite alternate;
+}
+
+/* Settings is as tall as its content, so tile the blobs down its whole length */
+.modal-sheet {
+  border-bottom: none;
+  background-size: 170% 900px, 175% 1040px, 160% 820px;
+  background-repeat: repeat-y;
+  box-shadow:
+    0 -14px 48px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 36px color-mix(in srgb, var(--agent-2) 18%, transparent);
+}
+[data-theme="black-hole"] .modal-sheet,
+[data-theme="black-hole"] .modal-sheet-top {
+  background-color: #050508;
+}
+[data-theme="light"] .modal-sheet,
+[data-theme="light-color"] .modal-sheet {
+  box-shadow: 0 -4px 30px rgba(40, 50, 110, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+@media (min-width: 900px) {
+  .modal-sheet {
+    border-bottom: 1px solid var(--border-strong);
+  }
+}
+
+/* Prism scan line along the top edge, same as the command menu */
+.modal-sheet-top::after {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 18px;
+  margin: 0;
+}
+
+.toast {
+  animation:
+    float-in 260ms cubic-bezier(0.22, 1.18, 0.36, 1) backwards,
+    menu-blob-drift-4 11s ease-in-out infinite alternate;
+}
+.permission-card {
+  animation:
+    float-in 260ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards,
+    menu-blob-drift-4 13s ease-in-out infinite alternate;
+}
+.modal-backdrop,
+.drawer-backdrop,
+.workspace-popover-scrim {
+  animation: scrim-in 220ms ease-out backwards;
+}
+
+[data-presence="exit"] {
+  opacity: 0 !important;
+  translate: 0 18px;
+  scale: 0.985;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-in,
+    translate 220ms cubic-bezier(0.5, 0, 0.75, 0),
+    scale 220ms ease-in;
+}
+.modal-backdrop[data-presence="exit"],
+.drawer-backdrop[data-presence="exit"],
+.workspace-popover-scrim[data-presence="exit"] {
+  translate: none;
+  scale: none;
+}
+.modal-backdrop[data-presence="exit"] .modal-sheet {
+  translate: 0 36px;
+  transition: translate 220ms cubic-bezier(0.5, 0, 0.75, 0);
+}
+
+@keyframes float-in {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+    scale: 0.97;
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slash-menu,
+  .modal-sheet,
+  .workspace-popover,
+  .toast,
+  .permission-card {
+    animation: none;
+  }
+  [data-presence="exit"] {
+    transition: opacity 120ms linear;
+    translate: none;
+  }
+}
+
+/* Every text field uses the app font unless it is explicitly monospace */
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* =====================================================================================
+   TUI / editor / shell toolbars: same buttons as the rest of the app (pills, sans text),
+   tone shown as a tint instead of keycaps.
+   ===================================================================================== */
+.tui-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--tone) 34%, var(--border));
+  border-bottom-width: 1px;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: color-mix(in srgb, var(--tone) 70%, var(--text));
+  transition: background var(--ease), border-color var(--ease), transform var(--ease), filter var(--ease);
+}
+.tui-key:active:not(:disabled) {
+  transform: scale(0.96);
+  border-bottom-width: 1px;
+}
+.tui-key.key-agent {
+  color: var(--on-fill);
+  border-color: transparent;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--agent-2) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.tui-key-mono {
+  font-family: var(--font-mono);
+}
+.tui-toolbar .segmented {
+  flex-shrink: 0;
+}
+
+/* =====================================================================================
+   Usage: pill states + notice above the composer
+   ===================================================================================== */
+.usage-meta.is-warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--warning) 16%, transparent), color-mix(in srgb, var(--tone-edit-2) 12%, transparent));
+}
+.usage-meta.is-limit {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--danger) 18%, transparent), color-mix(in srgb, var(--tone-edit-2) 12%, transparent));
+}
+.usage-notice {
+  --tone: var(--warning);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0 auto var(--space-2);
+  max-width: 720px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--border));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--tone) 18%, transparent), color-mix(in srgb, var(--tone-edit-2) 10%, transparent)),
+    var(--glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--text);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  animation: float-in 260ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
+}
+.usage-notice.is-limit {
+  --tone: var(--danger);
+}
+.usage-notice-icon {
+  flex-shrink: 0;
+  color: var(--tone);
+  margin-top: 1px;
+}
+.usage-notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.usage-notice-title {
+  display: block;
+  font-weight: 700;
+  color: var(--tone);
+}
+.usage-notice-close {
+  flex-shrink: 0;
+  width: 26px;
+  min-width: 26px;
+  min-height: 26px;
+}
+
+/* =====================================================================================
+   Sidebar: masked address, session delete, alpha tag
+   ===================================================================================== */
+.target-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.target-url-row .target-url {
+  flex: 1;
+  min-width: 0;
+}
+.target-url.is-masked {
+  letter-spacing: 0.12em;
+}
+.target-url-toggle {
+  flex-shrink: 0;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+}
+.session-item-wrap .session-delete-btn:hover {
+  color: var(--danger);
+}
+.session-delete-btn.is-armed {
+  width: auto;
+  padding: 0 var(--space-2);
+  color: var(--danger);
+  background: var(--danger-tint);
+  font-size: 11px;
+  font-weight: 700;
+}
+.agent-pick-tag.is-alpha,
+.agent-alpha-tag {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+.agent-alpha-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+/* Model menu: free-form model ID row */
+.model-custom-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-top: 1px solid var(--border);
+}
+.model-custom-row .text-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+
+/* Tab bar: dot on Editor while a file is open */
+.seg-btn {
+  position: relative;
+}
+.seg-dot {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent-1);
+  box-shadow: 0 0 6px var(--agent-1);
+}
+.seg-active .seg-dot {
+  background: var(--on-fill);
+}
+
+/* Editor tab, nothing open: file browser card */
+.editor-home {
+  overflow-y: auto;
+}
+.editor-home-card {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--glass-strong);
+  background-image: var(--menu-blobs);
+  background-size: 170% 170%, 175% 175%, 160% 160%;
+  background-repeat: no-repeat;
+  animation: menu-blob-drift 14s ease-in-out infinite alternate;
+}
+.editor-home-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.editor-home-title {
+  font-family: var(--font-display);
+  font-size: var(--text-md, 1rem);
+  font-weight: 700;
+  color: var(--text);
+}
+.editor-home-phone {
+  margin-left: auto;
+}
+.path-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.editor-home .dir-list {
+  max-height: none;
+}
+.dir-item-file {
+  color: var(--text-secondary);
+}
+
+.diag-log {
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 11px;
+}
+
+@media (max-width: 520px) {
+  .seg-dot {
+    top: 4px;
+    right: 6px;
+  }
 }

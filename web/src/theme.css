@@ -7,6 +7,44 @@
    tags, past messages) carry tile-, agent- and tag- prefixed classes that re-declare the ramp.
    Spacing: 4, 8, 12, 16, 24, 32, 48 px. Radii: 8 (controls), 14 (cards), pill. */
 
+/* ---- Shift fades ----------------------------------------------------------------------
+   Switching agent fades the whole ramp + backdrop the same way the Phone<->PC hue shift
+   does (styles.css .app-shell filter). Registering the tokens as <color> makes them
+   transitionable; derived values (gradients, color-mix) follow along. Because these are
+   transitions, a second switch mid-fade (agent or target, in any order) retargets from the
+   current colour instead of snapping, and the two kinds run concurrently. */
+@property --agent-1 { syntax: '<color>'; inherits: true; initial-value: #36bdd8; }
+@property --agent-2 { syntax: '<color>'; inherits: true; initial-value: #2887ed; }
+@property --agent-3 { syntax: '<color>'; inherits: true; initial-value: #6b5cff; }
+@property --agent-ink { syntax: '<color>'; inherits: true; initial-value: #7fd6ee; }
+@property --fill-1 { syntax: '<color>'; inherits: true; initial-value: #17739f; }
+@property --fill-2 { syntax: '<color>'; inherits: true; initial-value: #1f5fcc; }
+@property --fill-3 { syntax: '<color>'; inherits: true; initial-value: #5240d6; }
+@property --bg-1 { syntax: '<color>'; inherits: true; initial-value: #0c1a3e; }
+@property --bg-2 { syntax: '<color>'; inherits: true; initial-value: #07303f; }
+@property --bg-3 { syntax: '<color>'; inherits: true; initial-value: #221358; }
+
+:root {
+  --shift-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --agent-fade-ms: 2400ms;
+  transition:
+    --agent-1 var(--agent-fade-ms) var(--shift-ease),
+    --agent-2 var(--agent-fade-ms) var(--shift-ease),
+    --agent-3 var(--agent-fade-ms) var(--shift-ease),
+    --agent-ink var(--agent-fade-ms) var(--shift-ease),
+    --fill-1 var(--agent-fade-ms) var(--shift-ease),
+    --fill-2 var(--agent-fade-ms) var(--shift-ease),
+    --fill-3 var(--agent-fade-ms) var(--shift-ease),
+    --bg-1 var(--agent-fade-ms) var(--shift-ease),
+    --bg-2 var(--agent-fade-ms) var(--shift-ease),
+    --bg-3 var(--agent-fade-ms) var(--shift-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --agent-fade-ms: 0ms;
+  }
+}
+
 :root {
   /* Backdrop + surfaces (translucent glass over the nebula) */
   --bg: #0b0d1c;
@@ -99,7 +137,7 @@
   --ease: 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
 
-  /* Visual Editor (micro clone) theme-aware surface, gutter, syntax & global gradient */
+  /* Visual Editor (micro Go-WASM) theme-aware surface, gutter, syntax & global gradient */
   --ve-bg: #090b14;
   --ve-gutter-bg: rgba(255, 255, 255, 0.025);
   --ve-gutter-text: rgba(180, 195, 224, 0.48);
@@ -108,11 +146,27 @@
   --ve-caret: var(--agent-1);
   --ve-selection: color-mix(in srgb, var(--agent-2) 30%, transparent);
   --ve-tok-comment: #8c9ec0;
-  --ve-tok-string: #b8f2b4;
-  --ve-tok-number: #ffd099;
-  --ve-tok-keyword: #e2beff;
-  --ve-tok-type: #96e7ff;
-  --ve-tok-fn: #a9c7ff;
+  --ve-tok-const: #f8c684;
+  --ve-tok-string: #b4f0b0;
+  --ve-tok-number: #ffc88e;
+  --ve-tok-bool: #ff9eb5;
+  --ve-tok-keyword: #dfb8ff;
+  --ve-tok-type: #8ce4ff;
+  --ve-tok-fn: #a4c6ff;
+  --ve-tok-var: #e6eeff;
+  --ve-tok-special: #ff9ed2;
+  --ve-tok-preproc: #f59ae8;
+  --ve-tok-symbol: #b9c7e4;
+  --ve-tok-operator: #7ce2f5;
+  --ve-tok-bracket: #e9d08c;
+  --ve-tok-tag: #ff9c8e;
+  --ve-tok-error: var(--danger);
+  --ve-tok-todo: var(--warning);
+  --ve-bracket-bg: color-mix(in srgb, var(--agent-1) 24%, transparent);
+  --ve-bracket-border: color-mix(in srgb, var(--agent-1) 68%, transparent);
+  --ve-match-bg: rgba(240, 181, 74, 0.24);
+  --ve-match-active-bg: rgba(240, 181, 74, 0.46);
+  --ve-match-active-border: #f0b54a;
   --ve-grad: linear-gradient(
     138deg,
     rgba(92, 232, 255, 1) 0%,
@@ -278,12 +332,28 @@
   --ve-text: #161a33;
   --ve-caret: var(--agent-ink);
   --ve-selection: color-mix(in srgb, var(--agent-2) 22%, transparent);
-  --ve-tok-comment: #5b6485;
-  --ve-tok-string: #146c3e;
-  --ve-tok-number: #9c4a00;
-  --ve-tok-keyword: #6d28d9;
-  --ve-tok-type: #0c5f8a;
-  --ve-tok-fn: #2448b5;
+  --ve-tok-comment: #555f80;
+  --ve-tok-const: #8a4b00;
+  --ve-tok-string: #116b3b;
+  --ve-tok-number: #9e4700;
+  --ve-tok-bool: #b02a4a;
+  --ve-tok-keyword: #6924d6;
+  --ve-tok-type: #0a5c88;
+  --ve-tok-fn: #2145b2;
+  --ve-tok-var: #1a2140;
+  --ve-tok-special: #a31c6c;
+  --ve-tok-preproc: #8c1f8a;
+  --ve-tok-symbol: #444f75;
+  --ve-tok-operator: #0b667a;
+  --ve-tok-bracket: #7d5300;
+  --ve-tok-tag: #b52d25;
+  --ve-tok-error: var(--danger);
+  --ve-tok-todo: var(--warning);
+  --ve-bracket-bg: color-mix(in srgb, var(--agent-2) 18%, transparent);
+  --ve-bracket-border: color-mix(in srgb, var(--agent-2) 62%, transparent);
+  --ve-match-bg: rgba(217, 119, 6, 0.18);
+  --ve-match-active-bg: rgba(217, 119, 6, 0.36);
+  --ve-match-active-border: #b45309;
   --ve-grad: linear-gradient(
     138deg,
     #0284c7 0%,
@@ -431,11 +501,27 @@
   --ve-caret: var(--agent-ink);
   --ve-selection: color-mix(in srgb, var(--agent-2) 24%, transparent);
   --ve-tok-comment: #505982;
+  --ve-tok-const: #864700;
   --ve-tok-string: #0f683a;
   --ve-tok-number: #964500;
+  --ve-tok-bool: #a82444;
   --ve-tok-keyword: #6520cf;
   --ve-tok-type: #095985;
   --ve-tok-fn: #1e40af;
+  --ve-tok-var: #151c3d;
+  --ve-tok-special: #9e1968;
+  --ve-tok-preproc: #871c85;
+  --ve-tok-symbol: #3f4a73;
+  --ve-tok-operator: #086377;
+  --ve-tok-bracket: #784f00;
+  --ve-tok-tag: #b02820;
+  --ve-tok-error: var(--danger);
+  --ve-tok-todo: var(--warning);
+  --ve-bracket-bg: color-mix(in srgb, var(--agent-2) 20%, transparent);
+  --ve-bracket-border: color-mix(in srgb, var(--agent-2) 64%, transparent);
+  --ve-match-bg: rgba(217, 119, 6, 0.2);
+  --ve-match-active-bg: rgba(217, 119, 6, 0.38);
+  --ve-match-active-border: #b45309;
   --ve-grad: linear-gradient(
     138deg,
     #0284c7 0%,
@@ -444,9 +530,9 @@
     #ea580c 100%
   );
   --ve-grad-blend: screen;
-  --ve-grad-opacity: 0.34;
-  --ve-ambient-1: color-mix(in srgb, var(--agent-1) 14%, transparent);
-  --ve-ambient-2: color-mix(in srgb, var(--agent-3) 14%, transparent);
+  --ve-grad-opacity: 0.42;
+  --ve-ambient-1: transparent;
+  --ve-ambient-2: transparent;
 }
 
 :root[data-theme='light-color'] {
@@ -684,11 +770,20 @@
   --ve-gutter-text: var(--c-light-gray, #999eab);
   --ve-text: var(--c-fg, #e2e9ff);
   --ve-tok-comment: var(--c-light-gray, #999eab);
+  --ve-tok-const: var(--c-light-yellow, #be9a2a);
   --ve-tok-string: var(--c-light-green, #4cb86a);
   --ve-tok-number: var(--c-light-yellow, #be9a2a);
+  --ve-tok-bool: var(--c-light-red, #ed7665);
   --ve-tok-keyword: var(--c-light-purple, #d179ca);
   --ve-tok-type: var(--c-light-cyan, #06b1ce);
   --ve-tok-fn: var(--c-light-blue, #7a97fb);
+  --ve-tok-var: var(--c-fg, #e2e9ff);
+  --ve-tok-special: var(--c-light-red, #ed7665);
+  --ve-tok-preproc: var(--c-light-purple, #d179ca);
+  --ve-tok-symbol: var(--c-light-gray, #999eab);
+  --ve-tok-operator: var(--c-secondary, #36bdd8);
+  --ve-tok-bracket: var(--c-light-yellow, #be9a2a);
+  --ve-tok-tag: var(--c-light-red, #ed7665);
 }
 
 :root[data-theme='chezmoi'],
