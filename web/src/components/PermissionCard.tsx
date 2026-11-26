@@ -134,10 +134,10 @@ export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onRe
         ) : (
           <>
             <button type="button" className="btn-primary btn-sm" onClick={() => onRespond(perm.rpcId, 'allow_once', false)}>
-              Allow once
+              Approve
             </button>
             <button type="button" className="btn-danger btn-sm" onClick={() => onRespond(perm.rpcId, 'reject_once', true)}>
-              Deny
+              Disapprove
             </button>
           </>
         )}

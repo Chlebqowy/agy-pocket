@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '1.0.3';
+const BRIDGE_VERSION = '1.0.4';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -583,12 +583,16 @@ function detectClaudeAppendPromptArgs() {
   return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', ORBIT_RUNTIME_NOTE] : [];
 }
 
+// Orbit's "auto" runs Claude in default mode and the bridge approves every request itself
+// (works on any Claude Code version); questions still go to the user.
 function mapClaudePermissionMode(mode) {
   if (mode === 'plan') return 'plan';
   if (mode === 'accept-edits' || mode === 'acceptEdits') return 'acceptEdits';
-  if (mode === 'auto') return 'auto';
   return 'default';
 }
+
+/** Orbit mode in which tool requests are approved without asking. */
+const isAutoApproveMode = (session) => !session?.mode || session.mode === 'auto';
 
 // ---------------------------------------------------------------------------
 // Rolling 5h / 7d local transcript usage estimator (100% local, zero OAuth scraping)
@@ -1835,7 +1839,10 @@ class AcpManager {
           title: s.title || 'Session',
           customTitle: Boolean(s.customTitle),
           cwd: s.cwd || config.workspaceRoot,
-          mode: s.mode || 'auto',
+          // Older saves stored Claude's own mode names; map them onto Orbit's modes
+          mode: s.backend === 'claude'
+            ? ({ acceptEdits: 'accept-edits', 'accept-edits': 'accept-edits', plan: 'plan' }[s.mode] || 'auto')
+            : s.mode || 'auto',
           effort: s.effort || 'medium',
           availableModes: Array.isArray(s.availableModes) ? s.availableModes : [],
           model: s.model || '',
@@ -2036,6 +2043,14 @@ class AcpManager {
           options: msg.params?.options || [],
           createdAt: Date.now(),
         };
+        // Orbit "auto": pick the agent's own one-time allow option without asking
+        const session = this.sessions.get(perm.sessionId);
+        const allowOpt =
+          perm.options.find((o) => o.kind === 'allow_once') || perm.options.find((o) => String(o.kind || '').startsWith('allow'));
+        if (session && isAutoApproveMode(session) && allowOpt) {
+          this._sendRaw({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } });
+          return;
+        }
         this.pendingPermissions.set(String(msg.id), perm);
         this.broadcast({ type: 'acp:permission_request', permission: perm });
         return;
@@ -2316,7 +2331,7 @@ class AcpManager {
 
         if (ev.type === 'system' && ev.subtype === 'init') {
           if (ev.model) session.model = ev.model;
-          if (ev.permissionMode) session.mode = ev.permissionMode;
+          // Orbit's mode is the source of truth ("auto" runs Claude as "default")
           this._saveSessionsNow();
           continue;
         }
@@ -2407,13 +2422,22 @@ class AcpManager {
                   { optionId: 'reject_once', name: 'Skip', kind: 'reject_once' },
                 ]
               : [
-                  { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+                  { optionId: 'allow_once', name: 'Approve', kind: 'allow_once' },
                   // "Always" saves the rule Claude suggests (e.g. allow this command prefix)
-                  ...(suggestions.length > 0 ? [{ optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' }] : []),
-                  { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+                  ...(suggestions.length > 0 ? [{ optionId: 'allow_always', name: 'Always approve', kind: 'allow_always' }] : []),
+                  { optionId: 'reject_once', name: 'Disapprove', kind: 'reject_once' },
                 ],
             createdAt: Date.now(),
           };
+          if (!questions && isAutoApproveMode(session)) {
+            try {
+              this._sendClaudeJson(client, {
+                type: 'control_response',
+                response: { subtype: 'success', request_id: String(reqId), response: { behavior: 'allow', updatedInput: inputVal } },
+              });
+            } catch {}
+            continue;
+          }
           this.pendingPermissions.set(String(reqId), perm);
           this.broadcast({ type: 'acp:permission_request', permission: perm });
           continue;

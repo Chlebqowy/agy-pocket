@@ -159,9 +159,9 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             try {
                 val pInfo = packageManager.getPackageInfo(packageName, 0)
-                pInfo.versionName ?: "1.0.3"
+                pInfo.versionName ?: "1.0.4"
             } catch (_: Exception) {
-                "1.0.3"
+                "1.0.4"
             }
         }
     }
