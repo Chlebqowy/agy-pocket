@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '0.4.0';
+const BRIDGE_VERSION = '1.0.0';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 

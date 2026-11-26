@@ -38,7 +38,7 @@ foreach ($bf in $bridgeFiles) {
   }
 }
 $gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
-$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "0.4.0" }
+$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "1.0.0" }
 $buildTag = "$pkgVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
 [System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan
