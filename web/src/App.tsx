@@ -7,9 +7,12 @@ import { Composer } from './components/Composer';
 import { Drawer } from './components/Drawer';
 import {
   ChatIcon,
+  CheckIcon,
+  CloseIcon,
   LaptopIcon,
   MenuIcon,
   OrbitMark,
+  PencilIcon,
   PhoneIcon,
   TerminalIcon,
 } from './components/Icons';
@@ -19,33 +22,44 @@ import { VisualEditorView } from './components/VisualEditorView';
 import {
   AgentBackend,
   AuthStatus,
+  BranchSyncDirection,
   BridgeTarget,
   ChatMessage,
   ClaudeRcStatus,
   CloudConfig,
   CloudConversationMeta,
+  CloudLocation,
   ConnectionState,
+  DirBrowseResult,
   EditorInfo,
+  FontMode,
   PairingInfo,
   PermissionRequest,
   SessionMeta,
   SessionUsage,
+  SetupSyncAgent,
   StepItem,
   SyncConfig,
+  SystemVersionInfo,
   TargetKind,
   ViewTab,
   WindowUsageLimits,
 } from './types';
 
+export type { FontMode };
+
+const APP_VERSION = '0.3.1';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
 const STORAGE_THEME = 'agy-pocket.theme.v1';
+const STORAGE_FONT = 'agy-pocket.font.v1';
 const STORAGE_CUSTOM_PALETTE = 'agy-pocket.customTheme.v1';
 const STORAGE_BACKEND = 'agy-pocket.backend.v1';
 const STORAGE_SYNC = 'agy-pocket.sync.v1';
 const STORAGE_CLOUD = 'agy-pocket.cloud.v1';
 const STORAGE_EDITOR = 'agy-pocket.editor.v1';
+const STORAGE_RECENT_CWDS = 'agy-pocket.recentCwds.v1';
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
@@ -54,6 +68,22 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
   geminiBranch: 'gemini',
   syncGemini: true,
   autoSync: false,
+  baseAgent: 'claude',
+  targets: {
+    claude: { enabled: true, branch: 'main' },
+    gemini: { enabled: true, branch: 'gemini' },
+    codex: { enabled: false, branch: 'codex' },
+  },
+  syncPeerBranch: '',
+};
+
+const DEFAULT_CLOUD_LOCATION: CloudLocation = {
+  id: 'primary',
+  name: 'Primary',
+  repoUrl: '',
+  branch: 'main',
+  enabled: true,
+  autoSync: false,
 };
 
 const DEFAULT_CLOUD_CONFIG: CloudConfig = {
@@ -61,6 +91,8 @@ const DEFAULT_CLOUD_CONFIG: CloudConfig = {
   repoUrl: '',
   branch: 'main',
   autoSync: false,
+  activeLocationId: 'primary',
+  locations: [DEFAULT_CLOUD_LOCATION],
 };
 
 export interface CustomPalette {
@@ -71,10 +103,10 @@ export interface CustomPalette {
 }
 
 const DEFAULT_CUSTOM_PALETTE: CustomPalette = {
-  bg: '#1c1f26',
-  surface: '#262b36',
-  accent: '#38bdf8',
-  text: '#e8eefc',
+  bg: '#32303c',
+  surface: '#423f50',
+  accent: '#a855f7',
+  text: '#f3effa',
 };
 
 function loadCustomPalette(): CustomPalette {
@@ -85,20 +117,131 @@ function loadCustomPalette(): CustomPalette {
   return DEFAULT_CUSTOM_PALETTE;
 }
 
+function normalizeSyncConfig(raw: Partial<SyncConfig> | null | undefined): SyncConfig {
+  const merged = { ...DEFAULT_SYNC_CONFIG, ...(raw || {}) };
+  const baseAgent: SetupSyncAgent =
+    merged.baseAgent === 'gemini' || merged.baseAgent === 'codex' ? merged.baseAgent : 'claude';
+  const prevTargets = merged.targets;
+  const claudeTarget = {
+    enabled: typeof prevTargets?.claude?.enabled === 'boolean' ? prevTargets.claude.enabled : true,
+    branch: String(prevTargets?.claude?.branch || merged.branch || 'main').trim() || 'main',
+  };
+  const geminiTarget = {
+    enabled:
+      typeof prevTargets?.gemini?.enabled === 'boolean'
+        ? prevTargets.gemini.enabled
+        : merged.syncGemini !== false,
+    branch: String(prevTargets?.gemini?.branch || merged.geminiBranch || 'gemini').trim() || 'gemini',
+  };
+  const codexTarget = {
+    enabled: typeof prevTargets?.codex?.enabled === 'boolean' ? prevTargets.codex.enabled : false,
+    branch: String(prevTargets?.codex?.branch || 'codex').trim() || 'codex',
+  };
+  return {
+    ...merged,
+    repoUrl: String(merged.repoUrl || '').trim(),
+    branch: claudeTarget.branch,
+    geminiBranch: geminiTarget.branch,
+    syncGemini: geminiTarget.enabled,
+    baseAgent,
+    targets: {
+      claude: claudeTarget,
+      gemini: geminiTarget,
+      codex: codexTarget,
+    },
+    syncPeerBranch: String(merged.syncPeerBranch || '').trim(),
+  };
+}
+
 function loadSyncConfig(): SyncConfig {
   try {
     const raw = localStorage.getItem(STORAGE_SYNC);
-    if (raw) return { ...DEFAULT_SYNC_CONFIG, ...JSON.parse(raw) };
+    if (raw) return normalizeSyncConfig(JSON.parse(raw));
   } catch {}
   return DEFAULT_SYNC_CONFIG;
+}
+
+function normalizeCloudConfig(raw: Partial<CloudConfig> | null | undefined): CloudConfig {
+  const base = { ...DEFAULT_CLOUD_CONFIG, ...(raw || {}) };
+  let locations: CloudLocation[] = [];
+  if (Array.isArray(base.locations) && base.locations.length > 0) {
+    locations = base.locations.map((l: any, idx: number) => ({
+      id: String(l?.id || (idx === 0 ? 'primary' : `loc-${idx + 1}`)).trim() || `loc-${idx + 1}`,
+      name: String(l?.name || (idx === 0 ? 'Primary' : `Location ${idx + 1}`)).trim() || `Location ${idx + 1}`,
+      repoUrl: String(l?.repoUrl || '').trim(),
+      branch: String(l?.branch || 'main').trim() || 'main',
+      localPath: l?.localPath ? String(l.localPath).trim() : undefined,
+      enabled: l?.enabled !== false,
+      autoSync: typeof l?.autoSync === 'boolean' ? l.autoSync : Boolean(base.autoSync),
+    }));
+  } else {
+    locations = [
+      {
+        id: 'primary',
+        name: 'Primary',
+        repoUrl: String(base.repoUrl || '').trim(),
+        branch: String(base.branch || 'main').trim() || 'main',
+        enabled: true,
+        autoSync: Boolean(base.autoSync),
+      },
+    ];
+  }
+  const activeId =
+    base.activeLocationId && locations.some((l) => l.id === base.activeLocationId)
+      ? base.activeLocationId
+      : locations[0].id;
+  const activeLoc = locations.find((l) => l.id === activeId) || locations[0];
+  return {
+    enabled: Boolean(base.enabled),
+    repoUrl: activeLoc.repoUrl,
+    branch: activeLoc.branch,
+    autoSync: typeof base.autoSync === 'boolean' ? base.autoSync : Boolean(activeLoc.autoSync),
+    activeLocationId: activeId,
+    locations,
+  };
 }
 
 function loadCloudConfig(): CloudConfig {
   try {
     const raw = localStorage.getItem(STORAGE_CLOUD);
-    if (raw) return { ...DEFAULT_CLOUD_CONFIG, ...JSON.parse(raw) };
+    if (raw) return normalizeCloudConfig(JSON.parse(raw));
   } catch {}
   return DEFAULT_CLOUD_CONFIG;
+}
+
+function loadRecentCwds(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_RECENT_CWDS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 8);
+      }
+    }
+  } catch {}
+  return [];
+}
+
+function makeInitialVersionInfo(): SystemVersionInfo {
+  let appBuildTag: string | null = null;
+  try {
+    appBuildTag = window.AndroidBridge?.getAppBuildTag?.() || null;
+  } catch {}
+  return {
+    appVersion: APP_VERSION,
+    appBuildTag,
+    bridgeVersion: '',
+    bridgeBuildTag: null,
+    termuxVersion: null,
+    termuxSetupVersion: null,
+    agents: {
+      agy: { installed: false, version: null },
+      claude: { installed: false, version: null },
+      codex: { installed: false, version: null },
+      local: { installed: false, version: null },
+    },
+    editors: { micro: null },
+  };
 }
 
 const DEFAULT_TARGETS: BridgeTarget[] = [
@@ -156,9 +299,9 @@ function loadActiveTargetId(): string {
   return 'phone';
 }
 
-export type ThemeMode = 'dark' | 'light' | 'light-color' | 'slate' | 'custom' | 'chezmoi';
+export type ThemeMode = 'dark' | 'black-hole' | 'light' | 'light-color' | 'slate' | 'custom' | 'chezmoi';
 
-const BASE_THEMES: ThemeMode[] = ['dark', 'light', 'light-color', 'slate', 'custom'];
+const BASE_THEMES: ThemeMode[] = ['dark', 'black-hole', 'light', 'light-color', 'slate', 'custom'];
 
 export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   const list: ThemeMode[] = chezmoiEnabled ? [...BASE_THEMES, 'chezmoi'] : BASE_THEMES;
@@ -189,12 +332,13 @@ export const App: React.FC = () => {
   );
   const [customPalette, setCustomPalette] = useState<CustomPalette>(loadCustomPalette);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    const fromHash = window.location.hash.match(/theme=(light-color|light|slate|custom|chezmoi|dark)/)?.[1];
+    const fromHash = window.location.hash.match(/theme=(black-hole|light-color|light|slate|custom|chezmoi|dark)/)?.[1];
     if (fromHash) return fromHash as ThemeMode;
     try {
       const saved = localStorage.getItem(STORAGE_THEME);
       if (
         saved === 'dark' ||
+        saved === 'black-hole' ||
         saved === 'light' ||
         saved === 'light-color' ||
         saved === 'slate' ||
@@ -207,6 +351,16 @@ export const App: React.FC = () => {
     return 'dark';
   });
 
+  const [fontMode, setFontMode] = useState<FontMode>(() => {
+    const fromHash = window.location.hash.match(/font=(system|default)/i)?.[1]?.toLowerCase();
+    if (fromHash === 'system' || fromHash === 'default') return fromHash;
+    try {
+      const saved = localStorage.getItem(STORAGE_FONT);
+      if (saved === 'system' || saved === 'default') return saved;
+    } catch {}
+    return 'default';
+  });
+
   useEffect(() => {
     const effective = themeMode === 'chezmoi' && !chezmoiEnabled ? 'dark' : themeMode;
     document.documentElement.dataset.theme = effective;
@@ -214,6 +368,13 @@ export const App: React.FC = () => {
       localStorage.setItem(STORAGE_THEME, effective);
     } catch {}
   }, [themeMode, chezmoiEnabled]);
+
+  useEffect(() => {
+    document.documentElement.dataset.font = fontMode;
+    try {
+      localStorage.setItem(STORAGE_FONT, fontMode);
+    } catch {}
+  }, [fontMode]);
 
   useEffect(() => {
     const root = document.documentElement.style;
@@ -276,12 +437,22 @@ export const App: React.FC = () => {
   const [claudeError, setClaudeError] = useState<AgyCliError | null>(null);
   const [codexError, setCodexError] = useState<AgyCliError | null>(null);
   const [localError, setLocalError] = useState<AgyCliError | null>(null);
-  const [agentAvailable, setAgentAvailable] = useState<Record<AgentBackend, boolean>>({
-    agy: true,
-    claude: true,
-    codex: true,
-    local: true,
-  });
+  const [agentAvailable, setAgentAvailable] = useState<Record<AgentBackend, boolean>>(
+    demo?.agentAvailable ?? {
+      agy: true,
+      claude: true,
+      codex: true,
+      local: true,
+    }
+  );
+  const [versionInfo, setVersionInfo] = useState<SystemVersionInfo>(
+    demo?.versionInfo ?? makeInitialVersionInfo()
+  );
+  const [bridgeWorkspaceRoot, setBridgeWorkspaceRoot] = useState<string>('');
+  const [recentCwds, setRecentCwds] = useState<string[]>(loadRecentCwds);
+  const [renamingTopbar, setRenamingTopbar] = useState<boolean>(false);
+  const [topbarRenameDraft, setTopbarRenameDraft] = useState<string>('');
+  const topbarRenameInputRef = useRef<HTMLInputElement | null>(null);
   const [modelsByBackend, setModelsByBackend] = useState<
     Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>
   >({
@@ -424,6 +595,32 @@ export const App: React.FC = () => {
     () => sessions.find((s) => s.id === activeSessionId) || null,
     [sessions, activeSessionId]
   );
+  const currentCwd = activeSession?.cwd || currentTarget.defaultWorkspace || bridgeWorkspaceRoot || '';
+
+  useEffect(() => {
+    setRenamingTopbar(false);
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    if (renamingTopbar) {
+      window.setTimeout(() => {
+        topbarRenameInputRef.current?.focus();
+        topbarRenameInputRef.current?.select();
+      }, 0);
+    }
+  }, [renamingTopbar]);
+
+  const recordRecentCwd = useCallback((dir: string) => {
+    const clean = dir.trim();
+    if (!clean) return;
+    setRecentCwds((prev) => {
+      const next = [clean, ...prev.filter((p) => p !== clean)].slice(0, 8);
+      try {
+        localStorage.setItem(STORAGE_RECENT_CWDS, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -617,6 +814,32 @@ export const App: React.FC = () => {
           if (msg.editorInfo && typeof msg.editorInfo === 'object') {
             setEditorInfo(msg.editorInfo as EditorInfo);
           }
+          if (typeof msg.workspaceRoot === 'string' && msg.workspaceRoot.trim()) {
+            setBridgeWorkspaceRoot(msg.workspaceRoot.trim());
+          }
+          if (msg.versionInfo && typeof msg.versionInfo === 'object') {
+            let appBuildTag: string | null = null;
+            try {
+              appBuildTag = window.AndroidBridge?.getAppBuildTag?.() || null;
+            } catch {}
+            const vi = msg.versionInfo as Partial<SystemVersionInfo>;
+            setVersionInfo((prev) => ({
+              ...prev,
+              ...vi,
+              appVersion: APP_VERSION,
+              appBuildTag,
+              bridgeVersion: String(vi.bridgeVersion || msg.version || prev.bridgeVersion || ''),
+              bridgeBuildTag: vi.bridgeBuildTag ?? String(msg.bridgeBuildTag || '') ?? prev.bridgeBuildTag,
+              agents: {
+                ...prev.agents,
+                ...(vi.agents || {}),
+              },
+              editors: {
+                ...(prev.editors || {}),
+                ...(vi.editors || {}),
+              },
+            }));
+          }
           // Auto-sync & restart Termux bridge whenever Orbit APK has a newer bundled bridge build
           try {
             const appTag = window.AndroidBridge?.getAppBuildTag?.() || '';
@@ -645,30 +868,34 @@ export const App: React.FC = () => {
           } catch {}
           if (msg.syncDefaults && typeof msg.syncDefaults === 'object') {
             const sd = msg.syncDefaults as Record<string, any>;
-            if (sd.cloudRepoUrl) {
-              setCloudConfig((prev) =>
-                prev.repoUrl
-                  ? prev
-                  : {
-                      enabled: true,
-                      repoUrl: String(sd.cloudRepoUrl),
-                      branch: String(sd.cloudBranch || 'main'),
-                      autoSync: Boolean(sd.autoSyncCloud),
-                    }
-              );
+            if (sd.cloudRepoUrl || (Array.isArray(sd.cloudLocations) && sd.cloudLocations.length > 0)) {
+              setCloudConfig((prev) => {
+                const hasUserLoc = Boolean(prev.repoUrl || prev.locations?.some((l) => l.repoUrl));
+                if (hasUserLoc) return prev;
+                return normalizeCloudConfig({
+                  enabled: Boolean(sd.cloudRepoUrl || (Array.isArray(sd.cloudLocations) && sd.cloudLocations.some((l: any) => l?.repoUrl))),
+                  repoUrl: String(sd.cloudRepoUrl || ''),
+                  branch: String(sd.cloudBranch || 'main'),
+                  autoSync: Boolean(sd.autoSyncCloud),
+                  locations: Array.isArray(sd.cloudLocations) && sd.cloudLocations.length > 0 ? sd.cloudLocations : undefined,
+                  activeLocationId: sd.activeCloudLocationId || 'primary',
+                });
+              });
             }
             if (sd.setupRepoUrl) {
               setSyncConfig((prev) =>
                 prev.repoUrl
                   ? prev
-                  : {
+                  : normalizeSyncConfig({
                       enabled: true,
                       repoUrl: String(sd.setupRepoUrl),
                       branch: String(sd.claudeBranch || 'main'),
                       geminiBranch: String(sd.geminiBranch || 'gemini'),
-                      syncGemini: true,
+                      syncGemini: sd.setupTargets?.gemini?.enabled ?? true,
                       autoSync: Boolean(sd.autoSyncAgentSetup),
-                    }
+                      baseAgent: sd.setupBaseAgent || 'claude',
+                      targets: sd.setupTargets,
+                    })
               );
             }
           }
@@ -706,6 +933,30 @@ export const App: React.FC = () => {
             }));
           }
           void refreshCloudList();
+          break;
+        }
+        case 'bridge:versions': {
+          if (msg.versionInfo && typeof msg.versionInfo === 'object') {
+            let appBuildTag: string | null = null;
+            try {
+              appBuildTag = window.AndroidBridge?.getAppBuildTag?.() || null;
+            } catch {}
+            const vi = msg.versionInfo as Partial<SystemVersionInfo>;
+            setVersionInfo((prev) => ({
+              ...prev,
+              ...vi,
+              appVersion: APP_VERSION,
+              appBuildTag,
+              agents: {
+                ...prev.agents,
+                ...(vi.agents || {}),
+              },
+              editors: {
+                ...(prev.editors || {}),
+                ...(vi.editors || {}),
+              },
+            }));
+          }
           break;
         }
         case 'local:status': {
@@ -1074,33 +1325,57 @@ export const App: React.FC = () => {
     showToast('Saved settings');
   };
 
+  const getActiveCloudLocation = (cfg: CloudConfig, locationId?: string): CloudLocation => {
+    const locs = cfg.locations && cfg.locations.length > 0 ? cfg.locations : [DEFAULT_CLOUD_LOCATION];
+    if (locationId) {
+      const found = locs.find((l) => l.id === locationId);
+      if (found) return found;
+    }
+    const active = locs.find((l) => l.id === cfg.activeLocationId);
+    return active || locs[0];
+  };
+
   const handleSaveSyncConfig = (next: SyncConfig) => {
-    setSyncConfig(next);
+    const norm = normalizeSyncConfig(next);
+    setSyncConfig(norm);
     try {
-      localStorage.setItem(STORAGE_SYNC, JSON.stringify(next));
+      localStorage.setItem(STORAGE_SYNC, JSON.stringify(norm));
     } catch {}
     clientRef.current
       ?.send('sync:configure', {
-        autoSyncAgentSetup: Boolean(next.enabled && next.autoSync),
-        setupRepoUrl: next.repoUrl,
-        claudeBranch: next.branch || 'main',
-        geminiBranch: next.geminiBranch || 'gemini',
+        autoSyncAgentSetup: Boolean(norm.enabled && norm.autoSync),
+        setupRepoUrl: norm.repoUrl,
+        claudeBranch: norm.targets?.claude.branch || norm.branch || 'main',
+        geminiBranch: norm.targets?.gemini.branch || norm.geminiBranch || 'gemini',
+        syncGemini: norm.targets?.gemini.enabled ?? norm.syncGemini,
+        setupBaseAgent: norm.baseAgent || 'claude',
+        setupTargets: norm.targets,
       })
       .catch(() => {});
   };
 
   const handleSaveCloudConfig = (next: CloudConfig) => {
-    setCloudConfig(next);
+    const norm = normalizeCloudConfig(next);
+    setCloudConfig(norm);
     try {
-      localStorage.setItem(STORAGE_CLOUD, JSON.stringify(next));
+      localStorage.setItem(STORAGE_CLOUD, JSON.stringify(norm));
     } catch {}
+    const activeLoc = getActiveCloudLocation(norm);
     clientRef.current
       ?.send('sync:configure', {
-        autoSyncCloud: Boolean(next.enabled && next.autoSync),
-        cloudRepoUrl: next.repoUrl,
-        cloudBranch: next.branch || 'main',
+        autoSyncCloud: Boolean(norm.enabled && (norm.autoSync || activeLoc.autoSync)),
+        cloudRepoUrl: activeLoc.repoUrl,
+        cloudBranch: activeLoc.branch || 'main',
+        cloudLocations: norm.locations,
+        activeCloudLocationId: norm.activeLocationId || activeLoc.id,
       })
       .catch(() => {});
+  };
+
+  const handleSelectCloudLocation = (locationId: string) => {
+    const next = normalizeCloudConfig({ ...cloudConfig, activeLocationId: locationId });
+    handleSaveCloudConfig(next);
+    void refreshCloudList();
   };
 
   const handleSaveCustomPalette = (next: CustomPalette) => {
@@ -1115,18 +1390,22 @@ export const App: React.FC = () => {
     cfg: SyncConfig = syncConfig,
     echoToChat = false
   ) => {
+    const norm = normalizeSyncConfig(cfg);
     if (demo) {
       showToast(`Sync ${action} (demo)`);
       return;
     }
     setSyncBusy(true);
-    setSyncLog(`Running git ${action} (${cfg.branch || 'main'})…`);
+    const baseBranch = norm.targets?.[norm.baseAgent || 'claude']?.branch || norm.branch || 'main';
+    setSyncLog(`Running git ${action} (${norm.baseAgent || 'claude'} · ${baseBranch})…`);
     try {
       const res = await clientRef.current?.send(`sync:${action}`, {
-        repoUrl: cfg.repoUrl,
-        branch: cfg.branch || 'main',
-        geminiBranch: cfg.geminiBranch || 'gemini',
-        syncGemini: cfg.syncGemini,
+        repoUrl: norm.repoUrl,
+        branch: norm.targets?.claude.branch || norm.branch || 'main',
+        geminiBranch: norm.targets?.gemini.branch || norm.geminiBranch || 'gemini',
+        syncGemini: norm.targets?.gemini.enabled ?? norm.syncGemini,
+        baseAgent: norm.baseAgent || 'claude',
+        targets: norm.targets,
       });
       const out = String(res?.log || (res?.ok ? 'Done.' : 'Sync failed.'));
       setSyncLog(out);
@@ -1158,28 +1437,82 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSyncBranch = async (
+    otherBranch: string,
+    direction: BranchSyncDirection = 'bidirectional',
+    cfg: SyncConfig = syncConfig
+  ) => {
+    const norm = normalizeSyncConfig({ ...cfg, syncPeerBranch: otherBranch });
+    const cleanOther = otherBranch.trim();
+    if (!cleanOther) {
+      showToast('Enter a branch name to sync with');
+      return;
+    }
+    if (demo) {
+      showToast(`Branch sync (${cleanOther}, ${direction}) (demo)`);
+      return;
+    }
+    setSyncBusy(true);
+    const baseAgent = norm.baseAgent || 'claude';
+    const baseBranch = norm.targets?.[baseAgent]?.branch || norm.branch || 'main';
+    setSyncLog(`Syncing ${baseBranch} ↔ ${cleanOther} (${direction})…`);
+    try {
+      const res = await clientRef.current?.send('sync:merge_branch', {
+        repoUrl: norm.repoUrl,
+        baseAgent,
+        baseBranch,
+        otherBranch: cleanOther,
+        direction,
+        targets: norm.targets,
+      });
+      const out = String(res?.log || (res?.ok ? 'Branch sync complete.' : 'Branch sync failed.'));
+      setSyncLog(out);
+      showToast(res?.ok ? `Synced ${baseBranch} ↔ ${cleanOther}` : `Branch sync failed (${cleanOther})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Branch sync failed';
+      setSyncLog(msg);
+      showToast(msg);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   const handleRunCloudSync = async (
-    action: 'sync' | 'status',
+    action: 'sync' | 'status' | 'init',
     cfg: CloudConfig = cloudConfig,
+    locationId?: string,
     echoToChat = false
   ) => {
+    const norm = normalizeCloudConfig(cfg);
+    const loc = getActiveCloudLocation(norm, locationId);
     if (demo) {
-      showToast(`Cloud ${action} (demo)`);
+      showToast(`Cloud ${action} (${loc.name}) (demo)`);
       return;
     }
     setCloudBusy(true);
-    setCloudLog(`Running cloud ${action} (${cfg.branch || 'main'})…`);
+    setCloudLog(`Running cloud ${action} (${loc.name} · ${loc.branch || 'main'})…`);
     try {
       const res = await clientRef.current?.send(`cloud:${action}`, {
-        repoUrl: cfg.repoUrl,
-        branch: cfg.branch || 'main',
+        locationId: loc.id,
+        name: loc.name,
+        localPath: loc.localPath || '',
+        repoUrl: loc.repoUrl,
+        branch: loc.branch || 'main',
       });
       if (Array.isArray(res?.conversations)) {
         setCloudConversations(res.conversations);
       }
-      const out = String(res?.log || (res?.ok ? 'Synced.' : 'Cloud sync failed.'));
+      const out = String(
+        res?.log || (res?.ok ? (action === 'init' ? 'Repository initialized.' : 'Synced.') : `Cloud ${action} failed.`)
+      );
       setCloudLog(out);
-      showToast(res?.ok ? `Cloud ${action} complete` : `Cloud ${action} failed`);
+      showToast(
+        res?.ok
+          ? action === 'init'
+            ? `Initialized cloud repo (${loc.name})`
+            : `Cloud ${action} complete (${loc.name})`
+          : `Cloud ${action} failed (${loc.name})`
+      );
       if (echoToChat) {
         setMessages((prev) => [
           ...prev,
@@ -1193,7 +1526,7 @@ export const App: React.FC = () => {
         ]);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Cloud sync failed';
+      const msg = err instanceof Error ? err.message : `Cloud ${action} failed`;
       setCloudLog(msg);
       showToast(msg);
     } finally {
@@ -1201,11 +1534,22 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleInitCloudLocation = (loc: CloudLocation) => {
+    const locs = cloudConfig.locations && cloudConfig.locations.length > 0 ? cloudConfig.locations : [DEFAULT_CLOUD_LOCATION];
+    const nextLocs = locs.some((l) => l.id === loc.id)
+      ? locs.map((l) => (l.id === loc.id ? loc : l))
+      : [...locs, loc];
+    const nextCfg = normalizeCloudConfig({ ...cloudConfig, locations: nextLocs, activeLocationId: loc.id });
+    handleSaveCloudConfig(nextCfg);
+    void handleRunCloudSync('init', nextCfg, loc.id, false);
+  };
+
   const handleSaveCloudConversation = async () => {
     if (demo || messages.length === 0) {
       showToast(messages.length === 0 ? 'Nothing to save yet' : 'Saved to cloud (demo)');
       return;
     }
+    const loc = getActiveCloudLocation(cloudConfig);
     setCloudBusy(true);
     try {
       const res = await clientRef.current?.send('cloud:save', {
@@ -1214,12 +1558,15 @@ export const App: React.FC = () => {
         backend: activeBackend,
         cwd: activeSession?.cwd || currentTarget.defaultWorkspace || '',
         messages,
-        repoUrl: cloudConfig.enabled ? cloudConfig.repoUrl : '',
-        branch: cloudConfig.branch || 'main',
-        autoPush: Boolean(cloudConfig.enabled && cloudConfig.repoUrl),
+        locationId: loc.id,
+        name: loc.name,
+        localPath: loc.localPath || '',
+        repoUrl: cloudConfig.enabled && loc.enabled ? loc.repoUrl : '',
+        branch: loc.branch || 'main',
+        autoPush: Boolean(cloudConfig.enabled && loc.enabled && loc.repoUrl),
       });
       if (Array.isArray(res?.conversations)) setCloudConversations(res.conversations);
-      showToast(res?.ok ? 'Saved conversation to global cloud' : 'Saved locally (push failed)');
+      showToast(res?.ok ? `Saved conversation to cloud (${loc.name})` : 'Saved locally (push failed)');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Cloud save failed');
     } finally {
@@ -1227,10 +1574,15 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleOpenCloudConversation = async (id: string) => {
+  const handleOpenCloudConversation = async (id: string, locationId?: string) => {
     if (demo) return;
+    const loc = locationId ? cloudConfig.locations?.find((l) => l.id === locationId) : undefined;
     try {
-      const res = await clientRef.current?.send('cloud:load', { id });
+      const res = await clientRef.current?.send('cloud:load', {
+        id,
+        locationId: loc?.id || locationId || '',
+        localPath: loc?.localPath || '',
+      });
       const conv = res?.conversation;
       if (!conv) return;
       const loaded: ChatMessage[] = (Array.isArray(conv.messages) ? conv.messages : []).map(
@@ -1248,6 +1600,118 @@ export const App: React.FC = () => {
       showToast(`Opened cloud conversation: ${conv.title}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load cloud conversation');
+    }
+  };
+
+  const handleRenameSession = async (sessionId: string, nextTitle: string) => {
+    const clean = nextTitle.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean) {
+      showToast('Session title cannot be empty');
+      return;
+    }
+    const prevSnapshot = sessions;
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId ? { ...s, title: clean, customTitle: true, updatedAt: Date.now() } : s
+      )
+    );
+    if (demo) {
+      showToast(`Renamed session to "${clean}"`);
+      return;
+    }
+    try {
+      await clientRef.current?.send('session:rename', { sessionId, title: clean });
+      showToast(`Renamed session to "${clean}"`);
+    } catch (err) {
+      setSessions(prevSnapshot);
+      showToast(err instanceof Error ? err.message : 'Failed to rename session');
+    }
+  };
+
+  const startTopbarRename = () => {
+    if (!activeSession) return;
+    setTopbarRenameDraft(activeSession.title || '');
+    setRenamingTopbar(true);
+  };
+
+  const commitTopbarRename = async () => {
+    setRenamingTopbar(false);
+    if (!activeSession) return;
+    const clean = topbarRenameDraft.replace(/\s+/g, ' ').trim();
+    if (!clean || clean === activeSession.title) return;
+    await handleRenameSession(activeSession.id, clean);
+  };
+
+  const handleBrowseDirs = useCallback(
+    async (dirPath?: string): Promise<DirBrowseResult | null> => {
+      if (demo) {
+        const base = (dirPath || currentCwd || '/data/data/com.termux/files/home/projects').replace(/\/+$/, '');
+        const parts = base.split('/').filter(Boolean);
+        const parent = parts.length > 1 ? `/${parts.slice(0, -1).join('/')}` : '/';
+        return {
+          cwd: base || '/',
+          parent: base === '/' ? null : parent,
+          home: '/data/data/com.termux/files/home',
+          dirs: [
+            { name: 'metrics-collector-service', path: `${base}/metrics-collector-service` },
+            { name: 'audio-dsp-engine', path: `${base}/audio-dsp-engine` },
+            { name: 'dotfiles', path: `${base}/dotfiles` },
+            { name: 'sandbox', path: `${base}/sandbox` },
+          ],
+        };
+      }
+      try {
+        const res = await clientRef.current?.send('fs:list_dirs', {
+          path: dirPath ?? currentCwd,
+          baseCwd: currentCwd || undefined,
+        });
+        if (!res) return null;
+        return {
+          cwd: String(res.cwd || res.path || dirPath || currentCwd || ''),
+          parent: res.parent ? String(res.parent) : null,
+          home: res.home ? String(res.home) : undefined,
+          dirs: Array.isArray(res.dirs) ? res.dirs : [],
+          error: res.error ? String(res.error) : undefined,
+        };
+      } catch (err) {
+        return {
+          cwd: dirPath || currentCwd || '',
+          parent: null,
+          dirs: [],
+          error: err instanceof Error ? err.message : 'Could not list directory',
+        };
+      }
+    },
+    [currentCwd, demo]
+  );
+
+  const handleChangeDirectory = async (nextPath: string) => {
+    const clean = nextPath.trim();
+    if (!clean) return;
+    if (demo) {
+      if (activeSessionId) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === activeSessionId ? { ...s, cwd: clean, updatedAt: Date.now() } : s))
+        );
+      }
+      recordRecentCwd(clean);
+      showToast(`Working directory: ${clean}`);
+      return;
+    }
+    try {
+      const res = await clientRef.current?.send('session:set_cwd', {
+        sessionId: activeSessionId || undefined,
+        cwd: clean,
+        backend: activeBackend,
+      });
+      const resolvedCwd = String(res?.cwd || clean);
+      if (res?.session?.id) {
+        setActiveSessionId(res.session.id);
+      }
+      recordRecentCwd(resolvedCwd);
+      showToast(`Changed directory to ${resolvedCwd}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not change directory');
     }
   };
 
@@ -1341,6 +1805,33 @@ export const App: React.FC = () => {
       case '/new':
         await handleNewSession();
         return;
+      case '/rename': {
+        if (!restText) {
+          if (activeSession) startTopbarRename();
+          else showToast('Usage: /rename <new session title>');
+          return;
+        }
+        if (!activeSessionId) {
+          showToast('Start or select a session first');
+          return;
+        }
+        await handleRenameSession(activeSessionId, restText);
+        return;
+      }
+      case '/cd':
+      case '/workspace': {
+        if (!restText) {
+          setDrawerOpen(true);
+          showToast(currentCwd ? `Current dir: ${currentCwd}` : 'Choose a working directory in the drawer');
+          return;
+        }
+        await handleChangeDirectory(restText);
+        return;
+      }
+      case '/pwd': {
+        showToast(currentCwd || '(default workspace)');
+        return;
+      }
       case '/clear':
         setMessages([]);
         setSteps([]);
@@ -1399,13 +1890,15 @@ export const App: React.FC = () => {
         } else if (sub === 'list') {
           await refreshCloudList();
           setDrawerOpen(true);
+        } else if (sub === 'init') {
+          await handleRunCloudSync('init', cloudConfig, cloudConfig.activeLocationId, true);
         } else {
           if (!cloudConfig.enabled) {
             showToast('Enable Cloud Conversations in Settings first');
             setSettingsOpen(true);
             return;
           }
-          await handleRunCloudSync(sub === 'status' ? 'status' : 'sync', cloudConfig, true);
+          await handleRunCloudSync(sub === 'status' ? 'status' : 'sync', cloudConfig, cloudConfig.activeLocationId, true);
         }
         return;
       }
@@ -1460,6 +1953,22 @@ export const App: React.FC = () => {
           return;
         }
         const sub = (rest[0] || 'pull').toLowerCase();
+        if (sub === 'branch') {
+          const targetBranch = rest[1] || syncConfig.syncPeerBranch || '';
+          const rawDir = (rest[2] || 'both').toLowerCase();
+          const dir: BranchSyncDirection =
+            rawDir === 'pull' || rawDir === 'pull-into-base'
+              ? 'pull-into-base'
+              : rawDir === 'push' || rawDir === 'push-to-other'
+                ? 'push-to-other'
+                : 'bidirectional';
+          if (!targetBranch) {
+            showToast('Usage: /sync branch <branch-name> [pull|push|both]');
+            return;
+          }
+          await handleSyncBranch(targetBranch, dir, syncConfig);
+          return;
+        }
         const action: 'pull' | 'push' | 'status' =
           sub === 'push' ? 'push' : sub === 'status' ? 'status' : 'pull';
         setMessages((prev) => [
@@ -1860,7 +2369,11 @@ export const App: React.FC = () => {
         connectionState={connectionState}
         sessions={sessions}
         activeSessionId={activeSessionId}
+        currentCwd={currentCwd}
+        recentCwds={recentCwds}
         cloudEnabled={cloudConfig.enabled}
+        cloudLocations={cloudConfig.locations}
+        activeCloudLocationId={cloudConfig.activeLocationId}
         cloudConversations={cloudConversations}
         cloudBusy={cloudBusy}
         themeMode={themeMode}
@@ -1879,10 +2392,14 @@ export const App: React.FC = () => {
           setSteps([]);
           void loadSessionHistory(id, match?.backend);
         }}
+        onRenameSession={handleRenameSession}
         onNewSession={handleNewSession}
+        onChangeDirectory={handleChangeDirectory}
+        onBrowseDirs={handleBrowseDirs}
+        onSelectCloudLocation={handleSelectCloudLocation}
         onOpenCloudConversation={handleOpenCloudConversation}
         onSaveCloudConversation={handleSaveCloudConversation}
-        onSyncCloud={() => handleRunCloudSync('sync', cloudConfig, false)}
+        onSyncCloud={() => handleRunCloudSync('sync', cloudConfig, cloudConfig.activeLocationId, false)}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartTermux={handleStartTermux}
         onRunTermuxSetup={handleRunTermuxSetup}
@@ -1902,9 +2419,70 @@ export const App: React.FC = () => {
           <OrbitMark size={30} className="topbar-mark" />
 
           <div className="topbar-title-group">
-            <h1 className="topbar-title" title={activeSession?.title || 'New session'}>
-              {activeSession?.title || 'New session'}
-            </h1>
+            {renamingTopbar && activeSession ? (
+              <form
+                className="topbar-rename-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void commitTopbarRename();
+                }}
+              >
+                <input
+                  ref={topbarRenameInputRef}
+                  type="text"
+                  className="topbar-rename-input"
+                  value={topbarRenameDraft}
+                  maxLength={80}
+                  onChange={(e) => setTopbarRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setRenamingTopbar(false);
+                    }
+                  }}
+                  aria-label="Session name"
+                  placeholder="Session title"
+                />
+                <button
+                  type="submit"
+                  className="topbar-rename-action is-save"
+                  aria-label="Save session name"
+                  title="Save"
+                >
+                  <CheckIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="topbar-rename-action"
+                  onClick={() => setRenamingTopbar(false)}
+                  aria-label="Cancel rename"
+                  title="Cancel"
+                >
+                  <CloseIcon size={13} />
+                </button>
+              </form>
+            ) : (
+              <div className="topbar-title-row">
+                <h1
+                  className="topbar-title"
+                  title={activeSession ? `${activeSession.title} (tap to rename)` : 'New session'}
+                  onClick={activeSession ? startTopbarRename : undefined}
+                >
+                  {activeSession?.title || 'New session'}
+                </h1>
+                {activeSession && (
+                  <button
+                    type="button"
+                    className="topbar-rename-btn"
+                    onClick={startTopbarRename}
+                    aria-label="Rename session"
+                    title="Rename session"
+                  >
+                    <PencilIcon size={13} />
+                  </button>
+                )}
+              </div>
+            )}
             <div className="topbar-chips">
               <button
                 type="button"
@@ -1972,6 +2550,7 @@ export const App: React.FC = () => {
               activeTarget={activeTargetKind}
               targetLabel={currentTarget.label}
               activeBackend={activeBackend}
+              agentUnavailable={connectionState === 'connected' && !agentAvailable[activeBackend]}
               messages={messages}
               steps={steps}
               pendingPermission={pendingPermission}
@@ -2122,8 +2701,10 @@ export const App: React.FC = () => {
         syncConfig={syncConfig}
         cloudConfig={cloudConfig}
         themeMode={themeMode}
+        fontMode={fontMode}
         chezmoiEnabled={chezmoiEnabled}
         customPalette={customPalette}
+        versionInfo={versionInfo}
         connected={connectionState === 'connected'}
         authStatus={authStatus}
         authRunning={authRunning}
@@ -2143,7 +2724,15 @@ export const App: React.FC = () => {
         onSaveSyncConfig={handleSaveSyncConfig}
         onSaveCloudConfig={handleSaveCloudConfig}
         onSelectTheme={setThemeMode}
+        onSelectFont={setFontMode}
         onSaveCustomPalette={handleSaveCustomPalette}
+        onRefreshVersions={() => {
+          if (demo) {
+            showToast('Versions up to date (demo)');
+            return;
+          }
+          clientRef.current?.send('versions:refresh').catch(() => {});
+        }}
         onStartAuth={handleStartAuth}
         onOpenAuthTui={handleOpenAuthTui}
         onSendAuthInput={handleSendAuthInput}
@@ -2153,7 +2742,9 @@ export const App: React.FC = () => {
         onStopClaudeRc={handleStopClaudeRc}
         onCopyText={handleCopyText}
         onRunSync={(action, cfg) => handleRunSync(action, cfg, false)}
-        onRunCloudSync={(action, cfg) => handleRunCloudSync(action, cfg, false)}
+        onSyncBranch={handleSyncBranch}
+        onRunCloudSync={(action, cfg, locationId) => handleRunCloudSync(action, cfg, locationId, false)}
+        onInitCloudLocation={handleInitCloudLocation}
       />
 
       {toast && (

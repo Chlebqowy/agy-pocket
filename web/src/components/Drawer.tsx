@@ -1,13 +1,18 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AgentBackend,
   BridgeTarget,
   CloudConversationMeta,
+  CloudLocation,
   ConnectionState,
+  DirBrowseResult,
   SessionMeta,
   TargetKind,
 } from '../types';
 import {
+  AlertIcon,
+  CheckIcon,
+  ChevronRightIcon,
   CloseIcon,
   FolderIcon,
   GlobeIcon,
@@ -15,6 +20,7 @@ import {
   MoonIcon,
   OrbitMark,
   PaletteIcon,
+  PencilIcon,
   PhoneIcon,
   PlusIcon,
   RefreshIcon,
@@ -36,7 +42,11 @@ interface DrawerProps {
   connectionState: ConnectionState;
   sessions: SessionMeta[];
   activeSessionId: string;
+  currentCwd?: string;
+  recentCwds?: string[];
   cloudEnabled?: boolean;
+  cloudLocations?: CloudLocation[];
+  activeCloudLocationId?: string;
   cloudConversations?: CloudConversationMeta[];
   cloudBusy?: boolean;
   themeMode: ThemeMode;
@@ -46,8 +56,12 @@ interface DrawerProps {
   onOpenPhoneLink?: () => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSelectSession: (id: string) => void;
+  onRenameSession?: (sessionId: string, nextTitle: string) => void;
+  onChangeDirectory?: (dirPath: string) => void;
+  onBrowseDirs?: (dirPath?: string) => Promise<DirBrowseResult | null>;
   onNewSession: () => void;
-  onOpenCloudConversation?: (id: string) => void;
+  onSelectCloudLocation?: (locationId: string) => void;
+  onOpenCloudConversation?: (id: string, locationId?: string) => void;
   onSaveCloudConversation?: () => void;
   onSyncCloud?: () => void;
   onOpenSettings: () => void;
@@ -64,7 +78,8 @@ function middleTruncate(path: string, max = 38): string {
 
 const THEME_NAME: Record<ThemeMode, string> = {
   dark: 'Orbit',
-  light: 'Light',
+  'black-hole': 'Black Hole',
+  light: 'Starlight',
   'light-color': 'Aurora Light',
   slate: 'Slate',
   custom: 'Custom',
@@ -104,7 +119,11 @@ export const Drawer: React.FC<DrawerProps> = ({
   connectionState,
   sessions,
   activeSessionId,
+  currentCwd,
+  recentCwds = [],
   cloudEnabled = false,
+  cloudLocations = [],
+  activeCloudLocationId,
   cloudConversations = [],
   cloudBusy = false,
   themeMode,
@@ -113,7 +132,11 @@ export const Drawer: React.FC<DrawerProps> = ({
   onOpenPhoneLink,
   onSelectBackend,
   onSelectSession,
+  onRenameSession,
+  onChangeDirectory,
+  onBrowseDirs,
   onNewSession,
+  onSelectCloudLocation,
   onOpenCloudConversation,
   onSaveCloudConversation,
   onSyncCloud,
@@ -122,6 +145,82 @@ export const Drawer: React.FC<DrawerProps> = ({
   onRunTermuxSetup,
 }) => {
   const currentTarget = targets.find((t) => t.id === activeTargetId) || targets[0];
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+
+  const [dirOpen, setDirOpen] = useState(false);
+  const [dirInput, setDirInput] = useState('');
+  const [dirBrowse, setDirBrowse] = useState<DirBrowseResult | null>(null);
+  const [dirLoading, setDirLoading] = useState(false);
+  const [dirError, setDirError] = useState('');
+
+  const resolvedCwd = currentCwd || currentTarget?.defaultWorkspace || '~';
+
+  useEffect(() => {
+    if (!open) {
+      setRenamingId(null);
+      setDirOpen(false);
+    }
+  }, [open]);
+
+  const browseTo = async (targetPath?: string) => {
+    if (!onBrowseDirs) return;
+    setDirLoading(true);
+    setDirError('');
+    try {
+      const res = await onBrowseDirs(targetPath);
+      if (res) {
+        setDirBrowse(res);
+        setDirInput(res.cwd);
+        if (res.error) setDirError(res.error);
+      }
+    } catch (err) {
+      setDirError(err instanceof Error ? err.message : 'Could not list folders');
+    } finally {
+      setDirLoading(false);
+    }
+  };
+
+  const toggleDirPicker = () => {
+    if (dirOpen) {
+      setDirOpen(false);
+      return;
+    }
+    setDirOpen(true);
+    setDirInput(resolvedCwd);
+    setDirError('');
+    if (connectionState === 'connected' && onBrowseDirs) {
+      void browseTo(currentCwd || undefined);
+    }
+  };
+
+  const applyDirectory = (nextPath: string) => {
+    const clean = nextPath.trim();
+    if (!clean || !onChangeDirectory) return;
+    onChangeDirectory(clean);
+    setDirOpen(false);
+  };
+
+  const startRename = (e: React.MouseEvent, s: SessionMeta) => {
+    e.stopPropagation();
+    setRenamingId(s.id);
+    setRenameText(s.title);
+  };
+
+  const submitRename = (e: React.FormEvent, sessionId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const clean = renameText.trim();
+    if (clean && onRenameSession) {
+      onRenameSession(sessionId, clean);
+    }
+    setRenamingId(null);
+  };
+
+  const visibleCloudConversations =
+    activeCloudLocationId && cloudLocations.length > 1
+      ? cloudConversations.filter((c) => !c.locationId || c.locationId === activeCloudLocationId)
+      : cloudConversations;
 
   return (
     <>
@@ -215,30 +314,169 @@ export const Drawer: React.FC<DrawerProps> = ({
                   onClick={() => onSelectBackend(a.id)}
                   title={
                     unavailable
-                      ? `${a.name} (unavailable: set it up first)`
-                      : a.implemented
-                        ? a.name
-                        : `${a.name} (preview, not connected yet)`
+                      ? `${a.name}${a.poweredBy ? ` (${a.poweredBy})` : ''} — needs setup on this bridge`
+                      : a.tagline || a.name
                   }
                 >
                   <AgentIcon agent={a.id} size={14} />
                   <span className="agent-pick-name">{a.short}</span>
-                  {!a.implemented && <span className="agent-pick-tag">soon</span>}
+                  {unavailable ? (
+                    <span className="agent-pick-status" aria-label="Needs setup">
+                      <AlertIcon size={10} />
+                      <span>Setup</span>
+                    </span>
+                  ) : !a.implemented ? (
+                    <span className="agent-pick-tag">soon</span>
+                  ) : a.id === 'agy' ? (
+                    <span className="agent-pick-sub">Gemini</span>
+                  ) : null}
                 </button>
               );
             })}
           </div>
-          {connectionState === 'connected' &&
-            agentAvailable &&
-            agentsFor(activeTargetKind).some((a) => a.implemented && !agentAvailable[a.id]) && (
-              <div className="agent-unavailable-note">
-                Unavailable:{' '}
-                {agentsFor(activeTargetKind)
-                  .filter((a) => a.implemented && !agentAvailable[a.id])
-                  .map((a) => a.short)
-                  .join(', ')}
+
+          <div className="drawer-cwd-card">
+            <div className="drawer-cwd-row">
+              <span className="drawer-cwd-info" title={resolvedCwd}>
+                <FolderIcon size={13} />
+                <span className="drawer-cwd-path">{middleTruncate(resolvedCwd, 26)}</span>
+              </span>
+              {onChangeDirectory && (
+                <button
+                  type="button"
+                  className={`btn-ghost btn-xs drawer-cwd-btn ${dirOpen ? 'is-open' : ''}`}
+                  onClick={toggleDirPicker}
+                  aria-expanded={dirOpen}
+                  title="Change working directory (/cd)"
+                >
+                  <span>{dirOpen ? 'Close' : 'Change'}</span>
+                </button>
+              )}
+            </div>
+
+            {dirOpen && onChangeDirectory && (
+              <div className="dir-picker" role="region" aria-label="Change working directory">
+                <form
+                  className="dir-picker-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    applyDirectory(dirInput);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="text-input mono-input dir-picker-input"
+                    value={dirInput}
+                    onChange={(e) => setDirInput(e.target.value)}
+                    placeholder="~/projects"
+                    aria-label="Working directory path"
+                  />
+                  {onBrowseDirs && (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={connectionState !== 'connected' || dirLoading}
+                      onClick={() => void browseTo(dirInput.trim() || undefined)}
+                      title="Browse this path"
+                    >
+                      Go
+                    </button>
+                  )}
+                </form>
+
+                <div className="dir-picker-shortcuts">
+                  <button
+                    type="button"
+                    className="dir-shortcut-btn"
+                    onClick={() => {
+                      const home = dirBrowse?.home || '~';
+                      setDirInput(home);
+                      if (connectionState === 'connected' && onBrowseDirs) {
+                        void browseTo(home);
+                      }
+                    }}
+                    title="Go to home directory"
+                  >
+                    ~ Home
+                  </button>
+                  <button
+                    type="button"
+                    className="dir-shortcut-btn"
+                    disabled={!dirBrowse?.parent}
+                    onClick={() => {
+                      if (dirBrowse?.parent) {
+                        setDirInput(dirBrowse.parent);
+                        void browseTo(dirBrowse.parent);
+                      }
+                    }}
+                    title="Go to parent directory"
+                  >
+                    .. Up
+                  </button>
+                  {recentCwds.slice(0, 2).map((p) => {
+                    const leaf = p.split(/[\\/]/).filter(Boolean).pop() || p;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        className="dir-shortcut-btn"
+                        title={p}
+                        onClick={() => {
+                          setDirInput(p);
+                          if (connectionState === 'connected' && onBrowseDirs) {
+                            void browseTo(p);
+                          }
+                        }}
+                      >
+                        {leaf}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {dirError && <p className="field-error">{dirError}</p>}
+
+                {onBrowseDirs && connectionState === 'connected' && (
+                  <div className="dir-list" role="list" aria-label="Subfolders">
+                    {dirLoading ? (
+                      <div className="dir-empty">Loading folders…</div>
+                    ) : dirBrowse && dirBrowse.dirs.length > 0 ? (
+                      dirBrowse.dirs.slice(0, 40).map((d) => (
+                        <button
+                          key={d.path}
+                          type="button"
+                          className="dir-item"
+                          onClick={() => void browseTo(d.path)}
+                          title={d.path}
+                        >
+                          <FolderIcon size={12} />
+                          <span className="dir-item-name">{d.name}</span>
+                          <ChevronRightIcon size={12} />
+                        </button>
+                      ))
+                    ) : (
+                      <div className="dir-empty">No subfolders here.</div>
+                    )}
+                  </div>
+                )}
+
+                <div className="dir-picker-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={!dirInput.trim()}
+                    onClick={() => applyDirectory(dirInput)}
+                  >
+                    Use folder
+                  </button>
+                  <button type="button" className="btn-ghost btn-xs" onClick={() => setDirOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
               </div>
             )}
+          </div>
+
           <div className="target-url" title={currentTarget?.url}>
             {currentTarget?.url}
           </div>
@@ -273,39 +511,97 @@ export const Drawer: React.FC<DrawerProps> = ({
               {sessions.map((s) => {
                 const selected = s.id === activeSessionId;
                 const sb = s.backend || 'agy';
+                const isRenaming = renamingId === s.id;
                 return (
                   <li key={s.id}>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      className={`session-row ${selected ? 'session-selected' : ''}`}
-                      onClick={() => {
-                        onSelectSession(s.id);
-                        onClose();
-                      }}
-                    >
-                      <span
-                        className="session-avatar"
-                        style={{ '--hue': sessionHue(s.id) } as React.CSSProperties}
-                        aria-hidden="true"
+                    {isRenaming ? (
+                      <form
+                        className={`session-row session-rename-form ${selected ? 'session-selected' : ''}`}
+                        onSubmit={(e) => submitRename(e, s.id)}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {sessionInitials(s.title)}
-                      </span>
-                      <span className="session-text">
-                        <span className="session-title" title={s.title}>
-                          {s.title}
-                        </span>
-                        <span className="session-path" title={s.cwd}>
-                          <FolderIcon size={12} />
-                          <span>{middleTruncate(s.cwd, 30)}</span>
-                        </span>
-                      </span>
-                      <span className="session-side">
-                        <span className={`session-agent tag-${sb}`}>{AGENTS[sb].short}</span>
-                        <span className="tabular-meta">{relativeTime(s.updatedAt)}</span>
-                      </span>
-                    </button>
+                        <input
+                          type="text"
+                          className="session-rename-input"
+                          value={renameText}
+                          maxLength={80}
+                          autoFocus
+                          aria-label="New session title"
+                          onChange={(e) => setRenameText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setRenamingId(null);
+                            }
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="session-rename-action is-save"
+                          aria-label="Save session name"
+                          title="Save"
+                        >
+                          <CheckIcon size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="session-rename-action"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenamingId(null);
+                          }}
+                          aria-label="Cancel rename"
+                          title="Cancel"
+                        >
+                          <CloseIcon size={13} />
+                        </button>
+                      </form>
+                    ) : (
+                      <div className={`session-item-wrap ${selected ? 'session-selected' : ''}`}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          className="session-row"
+                          onClick={() => {
+                            onSelectSession(s.id);
+                            onClose();
+                          }}
+                        >
+                          <span
+                            className="session-avatar"
+                            style={{ '--hue': sessionHue(s.id) } as React.CSSProperties}
+                            aria-hidden="true"
+                          >
+                            {sessionInitials(s.title)}
+                          </span>
+                          <span className="session-text">
+                            <span className="session-title" title={s.title}>
+                              {s.title}
+                            </span>
+                            <span className="session-path" title={s.cwd}>
+                              <FolderIcon size={12} />
+                              <span>{middleTruncate(s.cwd, 26)}</span>
+                            </span>
+                          </span>
+                          <span className="session-side">
+                            <span className={`session-agent tag-${sb}`}>{AGENTS[sb].short}</span>
+                            <span className="tabular-meta">{relativeTime(s.updatedAt)}</span>
+                          </span>
+                        </button>
+                        {onRenameSession && (
+                          <button
+                            type="button"
+                            className="session-rename-btn"
+                            onClick={(e) => startRename(e, s)}
+                            aria-label={`Rename ${s.title}`}
+                            title="Rename session"
+                          >
+                            <PencilIcon size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -315,7 +611,7 @@ export const Drawer: React.FC<DrawerProps> = ({
           <div className="drawer-cloud">
             <div className="section-row">
               <span className="section-label">
-                <GlobeIcon size={12} /> Cloud ({cloudConversations.length})
+                <GlobeIcon size={12} /> Cloud ({visibleCloudConversations.length})
               </span>
               <span className="cloud-actions-inline">
                 {onSaveCloudConversation && (
@@ -355,7 +651,25 @@ export const Drawer: React.FC<DrawerProps> = ({
                 )}
               </span>
             </div>
-            {cloudConversations.length === 0 ? (
+
+            {cloudLocations.length > 1 && onSelectCloudLocation && (
+              <div className="cloud-loc-pills" role="tablist" aria-label="Cloud locations">
+                {cloudLocations.map((loc) => (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCloudLocationId === loc.id}
+                    className={`cloud-loc-pill ${activeCloudLocationId === loc.id ? 'is-active' : ''}`}
+                    onClick={() => onSelectCloudLocation(loc.id)}
+                  >
+                    {loc.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {visibleCloudConversations.length === 0 ? (
               <p className="drawer-empty">
                 {cloudEnabled
                   ? 'Tap Save to upload this chat, or Sync to pull.'
@@ -363,13 +677,13 @@ export const Drawer: React.FC<DrawerProps> = ({
               </p>
             ) : (
               <ul className="session-list" role="listbox" aria-label="Cloud conversations">
-                {cloudConversations.slice(0, 15).map((c) => (
-                  <li key={c.id}>
+                {visibleCloudConversations.slice(0, 15).map((c) => (
+                  <li key={`${c.locationId || 'default'}-${c.id}`}>
                     <button
                       type="button"
                       className="session-row"
                       onClick={() => {
-                        onOpenCloudConversation?.(c.id);
+                        onOpenCloudConversation?.(c.id, c.locationId);
                         onClose();
                       }}
                     >
@@ -386,6 +700,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                         </span>
                         <span className="session-path">
                           <span>
+                            {c.locationName ? `${c.locationName} · ` : ''}
                             {c.sourceHost || 'cloud'} · {c.messageCount} msgs
                           </span>
                         </span>
@@ -412,7 +727,7 @@ export const Drawer: React.FC<DrawerProps> = ({
             aria-label={`Theme: ${THEME_NAME[themeMode]}`}
             title={`Theme: ${THEME_NAME[themeMode]} (tap to cycle)`}
           >
-            {themeMode === 'dark' || themeMode === 'slate' ? (
+            {themeMode === 'dark' || themeMode === 'slate' || themeMode === 'black-hole' ? (
               <MoonIcon size={17} />
             ) : themeMode === 'light' || themeMode === 'light-color' ? (
               <SunIcon size={17} />

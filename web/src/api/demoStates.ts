@@ -5,6 +5,7 @@ import {
   PermissionRequest,
   SessionMeta,
   StepItem,
+  SystemVersionInfo,
   TargetKind,
   ViewTab,
   WindowUsageLimits,
@@ -28,24 +29,46 @@ export interface DemoSnapshot {
   editorMode?: 'visual' | 'tui';
   visualContent?: string;
   limitsByBackend?: Record<AgentBackend, WindowUsageLimits | null>;
+  versionInfo?: SystemVersionInfo;
+  agentAvailable?: Record<AgentBackend, boolean>;
 }
 
 const now = Date.now();
 
+const sampleVersionInfo: SystemVersionInfo = {
+  appVersion: '0.3.1',
+  appBuildTag: '0.3.1-demo',
+  bridgeVersion: '0.3.1',
+  bridgeBuildTag: '0.3.1-demo',
+  hostKind: 'termux',
+  nodeVersion: 'v22.14.0',
+  termuxVersion: '0.118.1',
+  termuxSetupVersion: '0.3.1',
+  agents: {
+    agy: { installed: true, version: '2.4.1' },
+    claude: { installed: true, version: '2.1.112' },
+    codex: { installed: true, version: '0.25.0' },
+    local: { installed: false, version: null },
+  },
+  editors: {
+    micro: '2.0.14',
+  },
+};
+
 const sampleSessions: SessionMeta[] = [
   {
-    id: 'sess-telemetry',
-    title: 'Fix SQLite lock contention in telemetry-ui collector',
-    cwd: '/data/data/com.termux/files/home/projects/telemetry-ui-v2-analytics-collector',
+    id: 'sess-metrics',
+    title: 'Fix SQLite lock contention in metrics collector',
+    cwd: '/data/data/com.termux/files/home/projects/metrics-collector-service',
     mode: 'auto',
     model: 'gemini-4-neon',
     createdAt: now - 1000 * 60 * 42,
     updatedAt: now - 1000 * 18,
   },
   {
-    id: 'sess-bytebeat',
-    title: 'Add SIMD filter pass to BytebeatSynth DSP loop',
-    cwd: '/data/data/com.termux/files/home/projects/BytebeatSynth',
+    id: 'sess-dsp',
+    title: 'Add SIMD filter pass to audio DSP loop',
+    cwd: '/data/data/com.termux/files/home/projects/audio-dsp-engine',
     mode: 'plan',
     model: 'opus',
     backend: 'claude',
@@ -54,7 +77,7 @@ const sampleSessions: SessionMeta[] = [
   },
   {
     id: 'sess-dotfiles',
-    title: 'Sync GlazeWM workspace keybindings across monitors',
+    title: 'Sync workspace keybindings across monitors',
     cwd: '/data/data/com.termux/files/home/projects/dotfiles',
     mode: 'accept-edits',
     model: 'gemini-3-flash',
@@ -65,7 +88,7 @@ const sampleSessions: SessionMeta[] = [
 
 const sampleSteps: StepItem[] = [
   { id: '1', title: 'Inspect SQLite WAL pragma and busy timeout', status: 'completed' },
-  { id: '2', title: 'Batch telemetry inserts inside a single transaction', status: 'in_progress' },
+  { id: '2', title: 'Batch metric inserts inside a single transaction', status: 'in_progress' },
   { id: '3', title: 'Run concurrency stress test with 1,234,567 rows', status: 'pending' },
 ];
 
@@ -73,7 +96,7 @@ const sampleMessages: ChatMessage[] = [
   {
     id: 'm1',
     role: 'user',
-    text: 'The telemetry-ui collector drops writes when two subagents finish together. Can you switch it to WAL mode and batch inserts?',
+    text: 'The metrics collector drops writes when two workers finish together. Can you switch it to WAL mode and batch inserts?',
     timestamp: now - 1000 * 95,
   },
   {
@@ -104,6 +127,48 @@ const sampleMessages: ChatMessage[] = [
   },
 ];
 
+const sampleVisualRust = `// SQLite WAL batch writer for metrics-collector
+use rusqlite::{params, Connection, Result};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_BUSY_TIMEOUT_MS: u64 = 5000;
+pub const MAX_BATCH_ROWS: usize = 2048;
+
+#[derive(Debug, Clone)]
+pub struct MetricRow {
+  pub session_id: String,
+  pub timestamp_ms: i64,
+  pub input_tokens: u64,
+  pub output_tokens: u64,
+}
+
+pub fn open_writer(path: &str) -> Result<Connection> {
+  let conn = Connection::open(path)?;
+  conn.execute_batch("
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA temp_store = MEMORY;
+  ")?;
+  Ok(conn)
+}
+
+pub fn flush_batch(conn: &mut Connection, rows: &[MetricRow]) -> Result<Duration> {
+  let started = Instant::now();
+  let tx = conn.transaction()?;
+  {
+    let mut stmt = tx.prepare_cached(
+      "INSERT INTO metrics (session_id, ts, in_tok, out_tok) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for row in rows.iter().take(MAX_BATCH_ROWS) {
+      stmt.execute(params![row.session_id, row.timestamp_ms, row.input_tokens, row.output_tokens])?;
+    }
+  }
+  tx.commit()?;
+  Ok(started.elapsed())
+}
+`;
+
 export function getDemoSnapshotFromHash(): DemoSnapshot | null {
   const hash = window.location.hash || '';
   const match = hash.match(/state=([a-z_]+)/i);
@@ -117,6 +182,38 @@ export function getDemoSnapshotFromHash(): DemoSnapshot | null {
   if (target) snap.activeTarget = target.toLowerCase() as TargetKind;
   // Local LLM only runs on the PC
   if (snap.backend === 'local') snap.activeTarget = 'pc';
+
+  const unavailMatch = hash.match(/unavailable=([a-z,]+)/i)?.[1];
+  if (unavailMatch) {
+    const avail: Record<AgentBackend, boolean> = {
+      agy: true,
+      claude: true,
+      codex: true,
+      local: true,
+    };
+    for (const part of unavailMatch.toLowerCase().split(',')) {
+      if (part === 'agy' || part === 'claude' || part === 'codex' || part === 'local') {
+        avail[part] = false;
+      }
+    }
+    snap.agentAvailable = avail;
+  }
+
+  if (!snap.versionInfo) {
+    snap.versionInfo =
+      snap.activeTarget === 'pc'
+        ? {
+            ...sampleVersionInfo,
+            hostKind: 'pc',
+            termuxVersion: null,
+            termuxSetupVersion: 'win32/x64',
+            agents: {
+              ...sampleVersionInfo.agents,
+              local: { installed: true, version: 'ollama 0.6.2 · coder 0.2.0' },
+            },
+          }
+        : sampleVersionInfo;
+  }
   return snap;
 }
 
@@ -210,11 +307,11 @@ function buildSnapshot(state: string): DemoSnapshot {
       pendingPermission: null,
       isStreaming: false,
       tuiLines: [
-        'agy v2.4.1  ·  workspace: ~/projects/telemetry-ui  ·  model: gemini-4-neon',
+        'agy v2.4.1  ·  workspace: ~/projects/metrics-collector  ·  model: gemini-4-neon',
         '────────────────────────────────────────────────────────────────────────',
         '● Connected to Antigravity ACP session (Termux arm64)',
         '> cargo test --release --test sqlite_concurrency',
-        '   Compiling telemetry-ui v0.4.2',
+        '   Compiling metrics-collector v0.4.2',
         '    Finished `release` profile in 3.41s',
         '     Running tests/sqlite_concurrency.rs',
         'test concurrent_wal_writers ... ok (1,234,567 rows in 1.84s)',
@@ -236,7 +333,7 @@ function buildSnapshot(state: string): DemoSnapshot {
         {
           id: 'l1',
           role: 'user',
-          text: 'Write a function that dedupes the telemetry rows by (session, ts).',
+          text: 'Write a function that dedupes metric rows by (session, ts).',
           timestamp: now - 1000 * 4,
         },
         {
@@ -268,9 +365,9 @@ function buildSnapshot(state: string): DemoSnapshot {
       pendingPermission: null,
       isStreaming: false,
       tuiLines: [],
-      editingFile: '/data/data/com.termux/files/home/projects/telemetry-ui/src/db/writer.rs',
+      editingFile: '/data/data/com.termux/files/home/projects/metrics-collector/src/db/writer.rs',
       editorMode: 'visual',
-      visualContent: `// SQLite WAL batch writer for telemetry-ui\nuse rusqlite::{Connection, Result};\n\npub fn open_writer(path: &str) -> Result<Connection> {\n  let conn = Connection::open(path)?;\n  conn.execute_batch("\n    PRAGMA journal_mode = WAL;\n    PRAGMA synchronous = NORMAL;\n    PRAGMA busy_timeout = 5000;\n  ")?;\n  Ok(conn)\n}\n`,
+      visualContent: sampleVisualRust,
     };
   }
 

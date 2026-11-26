@@ -16,7 +16,8 @@ $AndroidDir = Join-Path $RootDir "android"
 $AssetsWeb = Join-Path $AndroidDir "app\src\main\assets\web"
 $AssetsBridge = Join-Path $AndroidDir "app\src\main\assets\bridge"
 
-$env:Path = "C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default;$env:Path"
+$FnmDefault = Join-Path $env:APPDATA "fnm\aliases\default"
+if (Test-Path $FnmDefault) { $env:Path = "$FnmDefault;$env:Path" }
 
 Write-Host "=== 1. Building web UI & bundling bridge assets ===" -ForegroundColor Cyan
 Push-Location $WebDir
@@ -37,7 +38,7 @@ foreach ($bf in $bridgeFiles) {
   }
 }
 $gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
-$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "0.3.0" }
+$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "0.3.1" }
 $buildTag = "$pkgVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
 [System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan

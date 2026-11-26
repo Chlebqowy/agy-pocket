@@ -20,6 +20,9 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
+const BRIDGE_VERSION = '0.3.1';
+const ORBIT_RUNTIME_NOTE =
+  '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
 // CLI / env configuration
 function parseArgs(argv) {
@@ -243,8 +246,9 @@ function fetchAgyModels(force = false) {
 }
 
 let cachedClaudePermFlag = null;
-function detectClaudePermArgs() {
-  if (cachedClaudePermFlag !== null) return cachedClaudePermFlag;
+let cachedClaudeSupportsAppendPrompt = null;
+function detectClaudeHelpFlags() {
+  if (cachedClaudePermFlag !== null && cachedClaudeSupportsAppendPrompt !== null) return;
   try {
     const res = spawnSync(config.claudeBin, ['--help'], {
       timeout: 5000,
@@ -260,10 +264,21 @@ function detectClaudePermArgs() {
     } else {
       cachedClaudePermFlag = [];
     }
+    cachedClaudeSupportsAppendPrompt = out.includes('--append-system-prompt');
   } catch {
     cachedClaudePermFlag = [];
+    cachedClaudeSupportsAppendPrompt = false;
   }
+}
+
+function detectClaudePermArgs() {
+  detectClaudeHelpFlags();
   return cachedClaudePermFlag;
+}
+
+function detectClaudeAppendPromptArgs() {
+  detectClaudeHelpFlags();
+  return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', ORBIT_RUNTIME_NOTE] : [];
 }
 
 function mapClaudePermissionMode(mode) {
@@ -566,6 +581,11 @@ function mirrorClaudeToGemini() {
   if (fs.existsSync(claudeMd)) {
     const header = '<!-- Auto-synced from ~/.claude/CLAUDE.md by Orbit bridge -->\n\n';
     const content = header + rewrite(fs.readFileSync(claudeMd, 'utf8'));
+    fs.writeFileSync(path.join(geminiDir, 'GEMINI.md'), content, 'utf8');
+    const strayClaude = path.join(geminiDir, 'CLAUDE.md');
+    if (fs.existsSync(strayClaude)) {
+      try { fs.unlinkSync(strayClaude); } catch {}
+    }
     const rulesDir = path.join(pluginDir, 'rules');
     fs.mkdirSync(rulesDir, { recursive: true });
     fs.writeFileSync(path.join(rulesDir, 'AGENTS.md'), content, 'utf8');
@@ -601,10 +621,39 @@ function runGit(args, cwd) {
   });
 }
 
-const GEMINI_ALLOWLIST_GITIGNORE = `# Allow-list for Gemini / Antigravity setup branch (forked from Claude main).
+const SETUP_AGENTS = ['claude', 'gemini', 'codex'];
+
+function getSetupAgentDir(agentKey) {
+  const home = os.homedir();
+  if (agentKey === 'gemini') return path.join(home, '.gemini');
+  if (agentKey === 'codex') return path.join(home, '.codex');
+  return path.join(home, '.claude');
+}
+
+function normalizeSetupTargets({ baseAgent, targets, branch = 'main', geminiBranch = 'gemini', syncGemini = true } = {}) {
+  const validBase = SETUP_AGENTS.includes(baseAgent) ? baseAgent : 'claude';
+  const raw = targets && typeof targets === 'object' ? targets : {};
+  const defaults = {
+    claude: { enabled: true, branch: String(branch || 'main').trim() || 'main' },
+    gemini: { enabled: syncGemini !== false, branch: String(geminiBranch || 'gemini').trim() || 'gemini' },
+    codex: { enabled: false, branch: 'codex' },
+  };
+  const out = {};
+  for (const k of SETUP_AGENTS) {
+    const t = raw[k];
+    out[k] = {
+      enabled: typeof t?.enabled === 'boolean' ? t.enabled : defaults[k].enabled,
+      branch: String(t?.branch || defaults[k].branch).trim() || defaults[k].branch,
+    };
+  }
+  return { baseAgent: validBase, targets: out };
+}
+
+const GEMINI_ALLOWLIST_GITIGNORE = `# Allow-list for Gemini / Antigravity setup branch.
 # Never tracked: antigravity-cli/brain transcripts, installation_id, logs, sandbox, handoffs, caches.
 /*
 !/.gitignore
+!/GEMINI.md
 !/sync-from-claude.ps1
 !/installed-tools.md
 !/projects-index.md
@@ -615,6 +664,36 @@ const GEMINI_ALLOWLIST_GITIGNORE = `# Allow-list for Gemini / Antigravity setup 
 /config/plugins/*
 !/config/plugins/claude-setup/
 `;
+
+const CODEX_ALLOWLIST_GITIGNORE = `# Allow-list for OpenAI Codex setup branch.
+# Never tracked: auth.json, sessions, history, logs, caches.
+/*
+!/.gitignore
+!/AGENTS.md
+!/instructions.md
+!/config.toml
+!/rules/
+!/skills/
+`;
+
+const CLAUDE_ALLOWLIST_GITIGNORE = `# Allow-list for Claude Code setup branch.
+# Never tracked: credentials, history, projects, sessions, caches.
+.credentials.json
+history.jsonl
+projects/
+sessions/
+todos/
+debug/
+cache/
+file-history/
+shell-snapshots/
+`;
+
+function getAllowlistGitignore(agentKey) {
+  if (agentKey === 'gemini') return GEMINI_ALLOWLIST_GITIGNORE;
+  if (agentKey === 'codex') return CODEX_ALLOWLIST_GITIGNORE;
+  return CLAUDE_ALLOWLIST_GITIGNORE;
+}
 
 function runGeminiTransform(geminiDir) {
   const ps1 = path.join(geminiDir, 'sync-from-claude.ps1');
@@ -631,138 +710,249 @@ function runGeminiTransform(geminiDir) {
   return { via: 'js-mirror', ok: true, copied: m.copied };
 }
 
-function syncGeminiBranch({ repoUrl = '', claudeBranch = 'main', geminiBranch = 'gemini' }) {
-  const home = os.homedir();
-  const geminiDir = path.join(home, '.gemini');
-  const claudeDir = path.join(home, '.claude');
-  fs.mkdirSync(geminiDir, { recursive: true });
+function getCanonicalInstructionsFilename(agentKey) {
+  if (agentKey === 'gemini') return 'GEMINI.md';
+  if (agentKey === 'codex') return 'AGENTS.md';
+  return 'CLAUDE.md';
+}
 
-  const cBranch = String(claudeBranch || 'main').trim() || 'main';
-  const gBranch = String(geminiBranch || 'gemini').trim() || 'gemini';
-  let remote = String(repoUrl || '').trim();
-  if (!remote && fs.existsSync(path.join(claudeDir, '.git'))) {
-    remote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
+function rewriteAgentDirPaths(text, fromAgent, toAgent) {
+  if (fromAgent === toAgent) return text;
+  const home = os.homedir();
+  const homeFwd = home.replace(/\\/g, '/');
+  return String(text || '')
+    .replaceAll(`${home}\\.${fromAgent}`, `${home}\\.${toAgent}`)
+    .replaceAll(`${homeFwd}/.${fromAgent}`, `${homeFwd}/.${toAgent}`)
+    .replaceAll(`~/.${fromAgent}`, `~/.${toAgent}`);
+}
+
+function mirrorBaseInstructionsToTarget(baseAgent, targetAgent) {
+  const baseDir = getSetupAgentDir(baseAgent);
+  const targetDir = getSetupAgentDir(targetAgent);
+  if (!fs.existsSync(baseDir) || !fs.existsSync(targetDir)) return { copied: 0 };
+
+  const baseCanonical = getCanonicalInstructionsFilename(baseAgent);
+  const targetCanonical = getCanonicalInstructionsFilename(targetAgent);
+
+  if (baseAgent === 'claude' && targetAgent === 'gemini') {
+    const res = runGeminiTransform(targetDir);
+    // Ensure canonical ~/.gemini/GEMINI.md exists even if an external sync script only wrote rules/AGENTS.md
+    const claudeMd = path.join(baseDir, 'CLAUDE.md');
+    const geminiMd = path.join(targetDir, 'GEMINI.md');
+    if (fs.existsSync(claudeMd)) {
+      const header = '<!-- Auto-synced from ~/.claude/CLAUDE.md by Orbit bridge -->\n\n';
+      const cleaned = fs.readFileSync(claudeMd, 'utf8').replace(/^<!-- Auto-synced from .*?-->\s*/s, '');
+      fs.writeFileSync(geminiMd, header + rewriteAgentDirPaths(cleaned, 'claude', 'gemini'), 'utf8');
+    }
+    const strayBase = path.join(targetDir, 'CLAUDE.md');
+    if (fs.existsSync(strayBase)) {
+      try { fs.unlinkSync(strayBase); } catch {}
+    }
+    return res;
   }
-  if (!remote && fs.existsSync(path.join(geminiDir, '.git'))) {
-    remote = (runGit(['remote', 'get-url', 'origin'], geminiDir).stdout || '').trim();
+
+  const readBaseInstructions = () => {
+    const candidates =
+      baseAgent === 'claude'
+        ? [path.join(baseDir, 'CLAUDE.md')]
+        : baseAgent === 'codex'
+          ? [path.join(baseDir, 'AGENTS.md'), path.join(baseDir, 'instructions.md')]
+          : [
+              path.join(baseDir, 'GEMINI.md'),
+              path.join(baseDir, 'config', 'plugins', 'claude-setup', 'rules', 'AGENTS.md'),
+              path.join(baseDir, 'AGENTS.md'),
+            ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        try { return fs.readFileSync(p, 'utf8'); } catch {}
+      }
+    }
+    return '';
+  };
+
+  const body = readBaseInstructions();
+  if (!body.trim()) return { copied: 0 };
+  const dstPath = path.join(targetDir, targetCanonical);
+  try {
+    fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+    const header = `<!-- Auto-synced from ~/.${baseAgent}/${baseCanonical} by Orbit bridge -->\n\n`;
+    const cleaned = body.replace(/^<!-- Auto-synced from .*?-->\s*/s, '');
+    const rewritten = rewriteAgentDirPaths(cleaned, baseAgent, targetAgent);
+    fs.writeFileSync(dstPath, header + rewritten, 'utf8');
+    // Remove duplicate base-named instruction file inherited from git branch fork/merge
+    if (baseCanonical !== targetCanonical) {
+      const strayBase = path.join(targetDir, baseCanonical);
+      if (fs.existsSync(strayBase)) {
+        try { fs.unlinkSync(strayBase); } catch {}
+      }
+    }
+    return { copied: 1 };
+  } catch {
+    return { copied: 0 };
+  }
+}
+
+function syncForkedTargetBranch({
+  targetAgent,
+  baseAgent = 'claude',
+  repoUrl = '',
+  baseBranch = 'main',
+  targetBranch = 'gemini',
+  allowCreateDir = false,
+}) {
+  const targetDir = getSetupAgentDir(targetAgent);
+  const baseDir = getSetupAgentDir(baseAgent);
+  if (!fs.existsSync(targetDir)) {
+    if (!allowCreateDir) {
+      return { ok: true, skipped: true, log: `skipped (~/.${targetAgent} not present on this host)` };
+    }
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+
+  const bBranch = String(baseBranch || 'main').trim() || 'main';
+  const tBranch = String(targetBranch || targetAgent).trim() || targetAgent;
+  let remote = String(repoUrl || '').trim();
+  if (!remote && fs.existsSync(path.join(baseDir, '.git'))) {
+    remote = (runGit(['remote', 'get-url', 'origin'], baseDir).stdout || '').trim();
+  }
+  if (!remote && fs.existsSync(path.join(targetDir, '.git'))) {
+    remote = (runGit(['remote', 'get-url', 'origin'], targetDir).stdout || '').trim();
   }
 
   const logs = [];
-  if (!fs.existsSync(path.join(geminiDir, '.git'))) {
-    if (!remote) return { ok: true, skipped: true, log: 'No setup repo URL configured for ~/.gemini.' };
-    runGit(['init', '-b', gBranch], geminiDir);
-    runGit(['remote', 'add', 'origin', remote], geminiDir);
-    runGit(['fetch', 'origin'], geminiDir);
-    const hasGem = runGit(['rev-parse', '--verify', `origin/${gBranch}`], geminiDir).status === 0;
-    const hasCl = runGit(['rev-parse', '--verify', `origin/${cBranch}`], geminiDir).status === 0;
-    if (hasGem) {
-      runGit(['reset', '--soft', `origin/${gBranch}`], geminiDir);
-      runGit(['reset'], geminiDir);
-    } else if (hasCl) {
-      runGit(['reset', '--soft', `origin/${cBranch}`], geminiDir);
-      runGit(['reset'], geminiDir);
+  if (!fs.existsSync(path.join(targetDir, '.git'))) {
+    if (!remote) return { ok: true, skipped: true, log: `No setup repo URL configured for ~/.${targetAgent}.` };
+    runGit(['init', '-b', tBranch], targetDir);
+    runGit(['remote', 'add', 'origin', remote], targetDir);
+    runGit(['fetch', 'origin'], targetDir);
+    const hasTarget = runGit(['rev-parse', '--verify', `origin/${tBranch}`], targetDir).status === 0;
+    const hasBase = runGit(['rev-parse', '--verify', `origin/${bBranch}`], targetDir).status === 0;
+    if (hasTarget) {
+      runGit(['reset', '--soft', `origin/${tBranch}`], targetDir);
+      runGit(['reset'], targetDir);
+    } else if (hasBase) {
+      runGit(['reset', '--soft', `origin/${bBranch}`], targetDir);
+      runGit(['reset'], targetDir);
     }
-    const giPath = path.join(geminiDir, '.gitignore');
+    const giPath = path.join(targetDir, '.gitignore');
     if (!fs.existsSync(giPath)) {
-      fs.writeFileSync(giPath, GEMINI_ALLOWLIST_GITIGNORE, 'utf8');
+      fs.writeFileSync(giPath, getAllowlistGitignore(targetAgent), 'utf8');
     }
-    logs.push(`Bootstrapped ~/.gemini on branch ${gBranch}`);
+    logs.push(`Bootstrapped ~/.${targetAgent} on branch ${tBranch}`);
   } else if (remote) {
-    const cur = (runGit(['remote', 'get-url', 'origin'], geminiDir).stdout || '').trim();
-    if (!cur) runGit(['remote', 'add', 'origin', remote], geminiDir);
-    else if (cur !== remote) runGit(['remote', 'set-url', 'origin', remote], geminiDir);
+    const cur = (runGit(['remote', 'get-url', 'origin'], targetDir).stdout || '').trim();
+    if (!cur) runGit(['remote', 'add', 'origin', remote], targetDir);
+    else if (cur !== remote) runGit(['remote', 'set-url', 'origin', remote], targetDir);
   }
 
-  // 1. Run Claude -> Gemini transform
-  runGeminiTransform(geminiDir);
+  // 1. Run cross-agent transform from base -> target (if base exists locally)
+  mirrorBaseInstructionsToTarget(baseAgent, targetAgent);
 
-  // 2. Fetch origin (both Claude main and Gemini branch)
-  runGit(['fetch', 'origin'], geminiDir);
+  // 2. Fetch origin (both base and target branch)
+  runGit(['fetch', 'origin'], targetDir);
 
-  // 3. Pull any Gemini-branch edits from other machines
-  runGit(['pull', '--rebase', '--autostash', 'origin', gBranch], geminiDir);
+  // 3. Pull any target-branch edits from other machines
+  runGit(['pull', '--rebase', '--autostash', 'origin', tBranch], targetDir);
 
-  // 4. Auto-update forked gemini branch from Claude's main branch (-X ours keeps Gemini .gitignore/edits)
-  const behind = runGit(['rev-list', '--count', `HEAD..origin/${cBranch}`], geminiDir);
+  // 4. Auto-update forked branch from base branch (-X ours keeps target .gitignore/edits)
+  const behind = runGit(['rev-list', '--count', `HEAD..origin/${bBranch}`], targetDir);
   let merged = false;
   if (behind.status === 0 && Number((behind.stdout || '').trim()) > 0) {
     const m = runGit(
-      ['merge', '--no-edit', '-X', 'ours', '-m', `Auto-update ${gBranch} from Claude ${cBranch}`, `origin/${cBranch}`],
-      geminiDir
+      ['merge', '--no-edit', '-X', 'ours', '-m', `Auto-update ${tBranch} from ${baseAgent} (${bBranch})`, `origin/${bBranch}`],
+      targetDir
     );
     if (m.status === 0) {
       merged = true;
-      runGeminiTransform(geminiDir);
+      mirrorBaseInstructionsToTarget(baseAgent, targetAgent);
     } else {
-      runGit(['merge', '--abort'], geminiDir);
+      runGit(['merge', '--abort'], targetDir);
     }
   }
 
-  // 5. Commit & push Gemini allow-listed files
-  runGit(['add', '-A'], geminiDir);
-  const diff = runGit(['diff', '--cached', '--quiet'], geminiDir);
+  // 5. Commit & push target allow-listed files
+  runGit(['add', '-A'], targetDir);
+  const diff = runGit(['diff', '--cached', '--quiet'], targetDir);
   let committed = false;
   if (diff.status !== 0) {
-    const cm = runGit(['commit', '-m', `Auto-sync Gemini setup (${os.hostname()})`], geminiDir);
+    const cm = runGit(['commit', '-m', `Auto-sync ${targetAgent} setup (${os.hostname()})`], targetDir);
     if (cm.status !== 0) {
-      return { ok: false, log: `Gemini commit failed: ${(cm.stderr || cm.stdout || '').trim()}` };
+      return { ok: false, log: `${targetAgent} commit failed: ${(cm.stderr || cm.stdout || '').trim()}` };
     }
     committed = true;
   }
-  const ps = runGit(['push', '-u', 'origin', `HEAD:${gBranch}`], geminiDir);
+  const ps = runGit(['push', '-u', 'origin', `HEAD:${tBranch}`], targetDir);
   if (ps.status !== 0) {
-    return { ok: false, log: `Gemini push failed: ${(ps.stderr || ps.stdout || '').trim()}` };
+    return { ok: false, log: `${targetAgent} push failed: ${(ps.stderr || ps.stdout || '').trim()}` };
   }
   logs.push(
     merged && committed
-      ? `merged ${cBranch} + pushed to origin/${gBranch}`
+      ? `merged ${bBranch} + pushed to origin/${tBranch}`
       : merged
-        ? `merged ${cBranch} into origin/${gBranch}`
+        ? `merged ${bBranch} into origin/${tBranch}`
         : committed
-          ? `pushed new changes to origin/${gBranch}`
-          : `up to date with origin/${gBranch}`
+          ? `pushed new changes to origin/${tBranch}`
+          : `up to date with origin/${tBranch}`
   );
   return { ok: true, log: logs.join(' · ') };
 }
 
-function syncSetupRepo({ action, repoUrl, branch = 'main', geminiBranch = 'gemini', syncGemini = true, message = '' }) {
+function syncSetupRepo({
+  action,
+  repoUrl,
+  branch = 'main',
+  geminiBranch = 'gemini',
+  syncGemini = true,
+  baseAgent = 'claude',
+  targets = null,
+  message = '',
+}) {
   const home = os.homedir();
-  const claudeDir = path.join(home, '.claude');
+  const norm = normalizeSetupTargets({ baseAgent, targets, branch, geminiBranch, syncGemini });
+  const baseKey = norm.baseAgent;
+  const baseTarget = norm.targets[baseKey];
+  const baseDir = getSetupAgentDir(baseKey);
+  const baseBranch = baseTarget.branch;
+  const secondaryAgents = SETUP_AGENTS.filter((k) => k !== baseKey);
   const logs = [];
   const log = (line) => logs.push(line);
 
   const cleanRepo = String(repoUrl || '').trim();
-  const cleanBranch = String(branch || 'main').trim() || 'main';
-  fs.mkdirSync(claudeDir, { recursive: true });
-
-  const hasGit = fs.existsSync(path.join(claudeDir, '.git'));
 
   if (action === 'status') {
-    if (!hasGit) {
-      return {
-        ok: true,
-        initialized: false,
-        remote: '',
-        branch: '',
-        dirty: false,
-        log: '~/.claude is not yet linked to a git repository. Click "Pull & Apply" to link and sync.',
-      };
+    log(`Base agent: ${baseKey} (~/.${baseKey}, branch ${baseBranch})`);
+    let anyInit = false;
+    let anyDirty = false;
+    let primaryRemote = '';
+    for (const k of SETUP_AGENTS) {
+      const t = norm.targets[k];
+      const dir = getSetupAgentDir(k);
+      if (!t.enabled) {
+        log(`[${k}] disabled (skipped)`);
+        continue;
+      }
+      if (!fs.existsSync(dir)) {
+        log(`[${k}] ~/.${k} not present on this host (will skip cleanly)`);
+        continue;
+      }
+      if (!fs.existsSync(path.join(dir, '.git'))) {
+        log(`[${k}] ~/.${k} is not linked to git yet (branch: ${t.branch})`);
+        continue;
+      }
+      anyInit = true;
+      const rem = (runGit(['remote', 'get-url', 'origin'], dir).stdout || '').trim();
+      const br = (runGit(['branch', '--show-current'], dir).stdout || '').trim();
+      const st = (runGit(['status', '--short'], dir).stdout || '').trim();
+      if (k === baseKey) primaryRemote = rem;
+      if (st) anyDirty = true;
+      log(`[${k}] ${br || '(detached)'} · ${rem || '(no origin)'}${st ? `\n${st}` : ' · clean'}`);
     }
-    const rem = runGit(['remote', 'get-url', 'origin'], claudeDir);
-    const br = runGit(['branch', '--show-current'], claudeDir);
-    const st = runGit(['status', '--short'], claudeDir);
-    const remote = (rem.stdout || '').trim();
-    const curBranch = (br.stdout || '').trim();
-    const statusOut = (st.stdout || '').trim();
-    log(`Repo:   ${remote || '(no origin)'}`);
-    log(`Branch: ${curBranch || '(detached)'}`);
-    log(statusOut ? `Changes:\n${statusOut}` : 'Working tree clean.');
     return {
       ok: true,
-      initialized: true,
-      remote,
-      branch: curBranch,
-      dirty: Boolean(statusOut),
+      initialized: anyInit,
+      remote: primaryRemote,
+      branch: baseBranch,
+      dirty: anyDirty,
       log: logs.join('\n'),
     };
   }
@@ -771,101 +961,301 @@ function syncSetupRepo({ action, repoUrl, branch = 'main', geminiBranch = 'gemin
     return { ok: false, log: 'Set a Git repository URL in Settings -> Setup Sync first.' };
   }
 
-  if (action === 'pull') {
-    if (!hasGit) {
-      const tmpClone = path.join(os.tmpdir(), `orbit-setup-sync-${Date.now()}`);
-      log(`Cloning ${cleanRepo} (branch: ${cleanBranch})...`);
-      const cl = runGit(['clone', '--branch', cleanBranch, '--single-branch', cleanRepo, tmpClone], home);
-      if (cl.status !== 0) {
-        try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
-        return { ok: false, log: `${logs.join('\n')}\n${(cl.stderr || cl.stdout || 'git clone failed').trim()}` };
+  const syncSecondaryTargets = () => {
+    let secOk = true;
+    for (const k of secondaryAgents) {
+      const t = norm.targets[k];
+      if (!t.enabled) {
+        log(`[${k}] skipped (disabled)`);
+        continue;
       }
-      // Copy .git and tracked files into ~/.claude without wiping credentials/history/sessions
-      const copyRecursive = (src, dst) => {
-        fs.mkdirSync(dst, { recursive: true });
-        for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-          const s = path.join(src, entry.name);
-          const d = path.join(dst, entry.name);
-          if (entry.isDirectory()) copyRecursive(s, d);
-          else fs.copyFileSync(s, d);
-        }
-      };
-      copyRecursive(tmpClone, claudeDir);
-      try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
-      log('Linked ~/.claude to repository and applied files.');
-    } else {
-      const curRemote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
-      if (curRemote !== cleanRepo) {
-        log(`Updating origin remote -> ${cleanRepo}`);
-        if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], claudeDir);
-        else runGit(['remote', 'add', 'origin', cleanRepo], claudeDir);
-      }
-      log(`Fetching origin/${cleanBranch}...`);
-      const ft = runGit(['fetch', 'origin', cleanBranch], claudeDir);
-      if (ft.status !== 0) {
-        return { ok: false, log: `${logs.join('\n')}\n${(ft.stderr || ft.stdout || 'git fetch failed').trim()}` };
-      }
-      const curBranch = (runGit(['branch', '--show-current'], claudeDir).stdout || '').trim();
-      if (curBranch !== cleanBranch) {
-        log(`Switching branch -> ${cleanBranch}`);
-        const co = runGit(['checkout', '-B', cleanBranch, `origin/${cleanBranch}`], claudeDir);
-        if (co.status !== 0) {
-          return { ok: false, log: `${logs.join('\n')}\n${(co.stderr || co.stdout || 'git checkout failed').trim()}` };
-        }
-      } else {
-        const pl = runGit(['pull', '--ff-only', 'origin', cleanBranch], claudeDir);
-        if (pl.status !== 0) {
-          return { ok: false, log: `${logs.join('\n')}\n${(pl.stderr || pl.stdout || 'git pull failed').trim()}` };
-        }
-        if ((pl.stdout || '').trim()) log(pl.stdout.trim());
-      }
+      const res = syncForkedTargetBranch({
+        targetAgent: k,
+        baseAgent: baseKey,
+        repoUrl: cleanRepo,
+        baseBranch,
+        targetBranch: t.branch,
+        allowCreateDir: false,
+      });
+      log(`[${k}] ${res.log}`);
+      if (!res.ok) secOk = false;
     }
+    return secOk;
+  };
 
-    if (syncGemini) {
-      const gemRes = syncGeminiBranch({ repoUrl: cleanRepo, claudeBranch: cleanBranch, geminiBranch });
-      log(`[gemini] ${gemRes.log}`);
+  if (action === 'pull') {
+    if (!baseTarget.enabled) {
+      log(`[${baseKey}] base target disabled (skipping base pull)`);
+    } else {
+      fs.mkdirSync(baseDir, { recursive: true });
+      const hasGit = fs.existsSync(path.join(baseDir, '.git'));
+      if (!hasGit) {
+        const tmpClone = path.join(os.tmpdir(), `orbit-setup-sync-${Date.now()}`);
+        log(`[${baseKey}] Cloning ${cleanRepo} (branch: ${baseBranch})...`);
+        const cl = runGit(['clone', '--branch', baseBranch, '--single-branch', cleanRepo, tmpClone], home);
+        if (cl.status !== 0) {
+          try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
+          return { ok: false, log: `${logs.join('\n')}\n${(cl.stderr || cl.stdout || 'git clone failed').trim()}` };
+        }
+        const copyRecursive = (src, dst) => {
+          fs.mkdirSync(dst, { recursive: true });
+          for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+            const s = path.join(src, entry.name);
+            const d = path.join(dst, entry.name);
+            if (entry.isDirectory()) copyRecursive(s, d);
+            else fs.copyFileSync(s, d);
+          }
+        };
+        copyRecursive(tmpClone, baseDir);
+        try { fs.rmSync(tmpClone, { recursive: true, force: true }); } catch {}
+        log(`[${baseKey}] Linked ~/.${baseKey} to repository and applied files.`);
+      } else {
+        const curRemote = (runGit(['remote', 'get-url', 'origin'], baseDir).stdout || '').trim();
+        if (curRemote !== cleanRepo) {
+          log(`[${baseKey}] Updating origin remote -> ${cleanRepo}`);
+          if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], baseDir);
+          else runGit(['remote', 'add', 'origin', cleanRepo], baseDir);
+        }
+        log(`[${baseKey}] Fetching origin/${baseBranch}...`);
+        const ft = runGit(['fetch', 'origin', baseBranch], baseDir);
+        if (ft.status !== 0) {
+          return { ok: false, log: `${logs.join('\n')}\n${(ft.stderr || ft.stdout || 'git fetch failed').trim()}` };
+        }
+        const curBranch = (runGit(['branch', '--show-current'], baseDir).stdout || '').trim();
+        if (curBranch !== baseBranch) {
+          log(`[${baseKey}] Switching branch -> ${baseBranch}`);
+          const co = runGit(['checkout', '-B', baseBranch, `origin/${baseBranch}`], baseDir);
+          if (co.status !== 0) {
+            return { ok: false, log: `${logs.join('\n')}\n${(co.stderr || co.stdout || 'git checkout failed').trim()}` };
+          }
+        } else {
+          const pl = runGit(['pull', '--ff-only', 'origin', baseBranch], baseDir);
+          if (pl.status !== 0) {
+            return { ok: false, log: `${logs.join('\n')}\n${(pl.stderr || pl.stdout || 'git pull failed').trim()}` };
+          }
+          if ((pl.stdout || '').trim()) log(`[${baseKey}] ${pl.stdout.trim()}`);
+        }
+      }
     }
+    const secOk = syncSecondaryTargets();
     log('Pull & sync complete.');
-    return { ok: true, log: logs.join('\n') };
+    return { ok: secOk, log: logs.join('\n') };
   }
 
   if (action === 'push') {
-    if (!hasGit) {
-      return { ok: false, log: '~/.claude is not a git repo yet. Run "Pull & Apply" first to link it.' };
-    }
-    const curRemote = (runGit(['remote', 'get-url', 'origin'], claudeDir).stdout || '').trim();
-    if (curRemote !== cleanRepo) {
-      log(`Updating origin remote -> ${cleanRepo}`);
-      if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], claudeDir);
-      else runGit(['remote', 'add', 'origin', cleanRepo], claudeDir);
-    }
-    runGit(['add', '-A'], claudeDir);
-    const diff = runGit(['diff', '--cached', '--quiet'], claudeDir);
-    if (diff.status === 0) {
-      log('No staged changes to commit.');
-    } else {
-      const msg = String(message || 'Sync Claude & Gemini setup from Orbit').trim();
-      const cm = runGit(['commit', '-m', msg], claudeDir);
-      if (cm.status !== 0) {
-        return { ok: false, log: `${logs.join('\n')}\n${(cm.stderr || cm.stdout || 'git commit failed').trim()}` };
+    if (baseTarget.enabled) {
+      if (!fs.existsSync(baseDir)) {
+        log(`[${baseKey}] skipped (~/.${baseKey} not present on this host)`);
+      } else {
+        if (!fs.existsSync(path.join(baseDir, '.git'))) {
+          runGit(['init', '-b', baseBranch], baseDir);
+          runGit(['remote', 'add', 'origin', cleanRepo], baseDir);
+          const giPath = path.join(baseDir, '.gitignore');
+          if (!fs.existsSync(giPath)) {
+            fs.writeFileSync(giPath, getAllowlistGitignore(baseKey), 'utf8');
+          }
+          log(`[${baseKey}] Initialized ~/.${baseKey} on branch ${baseBranch}.`);
+        }
+        const curRemote = (runGit(['remote', 'get-url', 'origin'], baseDir).stdout || '').trim();
+        if (curRemote !== cleanRepo) {
+          log(`[${baseKey}] Updating origin remote -> ${cleanRepo}`);
+          if (curRemote) runGit(['remote', 'set-url', 'origin', cleanRepo], baseDir);
+          else runGit(['remote', 'add', 'origin', cleanRepo], baseDir);
+        }
+        runGit(['add', '-A'], baseDir);
+        const diff = runGit(['diff', '--cached', '--quiet'], baseDir);
+        if (diff.status === 0) {
+          log(`[${baseKey}] No staged changes to commit.`);
+        } else {
+          const msg = String(message || `Sync ${baseKey} setup from Orbit`).trim();
+          const cm = runGit(['commit', '-m', msg], baseDir);
+          if (cm.status !== 0) {
+            return { ok: false, log: `${logs.join('\n')}\n${(cm.stderr || cm.stdout || 'git commit failed').trim()}` };
+          }
+          log(`[${baseKey}] ${(cm.stdout || 'Committed changes.').trim()}`);
+        }
+        log(`[${baseKey}] Pushing to origin/${baseBranch}...`);
+        const ps = runGit(['push', '-u', 'origin', `HEAD:${baseBranch}`], baseDir);
+        if (ps.status !== 0) {
+          return { ok: false, log: `${logs.join('\n')}\n${(ps.stderr || ps.stdout || 'git push failed').trim()}` };
+        }
+        if ((ps.stderr || '').trim()) log(`[${baseKey}] ${ps.stderr.trim()}`);
       }
-      log((cm.stdout || 'Committed changes.').trim());
+    } else {
+      log(`[${baseKey}] base target disabled (skipped)`);
     }
-    log(`Pushing to origin/${cleanBranch}...`);
-    const ps = runGit(['push', '-u', 'origin', `HEAD:${cleanBranch}`], claudeDir);
-    if (ps.status !== 0) {
-      return { ok: false, log: `${logs.join('\n')}\n${(ps.stderr || ps.stdout || 'git push failed').trim()}` };
-    }
-    if ((ps.stderr || '').trim()) log(ps.stderr.trim());
-    if (syncGemini) {
-      const gemRes = syncGeminiBranch({ repoUrl: cleanRepo, claudeBranch: cleanBranch, geminiBranch });
-      log(`[gemini] ${gemRes.log}`);
-    }
+    const secOk = syncSecondaryTargets();
     log('Push complete.');
-    return { ok: true, log: logs.join('\n') };
+    return { ok: secOk, log: logs.join('\n') };
   }
 
   return { ok: false, log: `Unknown sync action: ${action}` };
+}
+
+function sanitizeGitBranchName(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 120) return '';
+  if (!/^[a-zA-Z0-9._/-]+$/.test(s) || s.includes('..') || s.startsWith('-') || s.startsWith('/') || s.endsWith('/')) {
+    return '';
+  }
+  return s;
+}
+
+function listMergeConflicts(dir) {
+  const r = runGit(['diff', '--name-only', '--diff-filter=U'], dir);
+  return String(r.stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
+function syncPeerBranch({
+  repoUrl = '',
+  baseAgent = 'claude',
+  baseBranch = 'main',
+  otherBranch = '',
+  direction = 'bidirectional',
+  targets = null,
+}) {
+  const norm = normalizeSetupTargets({ baseAgent, targets, branch: baseBranch });
+  const baseKey = norm.baseAgent;
+  const baseDir = getSetupAgentDir(baseKey);
+  const bBranch = sanitizeGitBranchName(baseBranch || norm.targets[baseKey]?.branch || 'main') || 'main';
+  const oBranch = sanitizeGitBranchName(otherBranch);
+  const dirMode =
+    direction === 'pull-into-base' || direction === 'push-to-other' ? direction : 'bidirectional';
+
+  if (!oBranch) {
+    return { ok: false, log: 'Enter a valid target branch name to sync with (e.g. main-laptop).' };
+  }
+  if (oBranch === bBranch) {
+    return { ok: false, log: `Target branch '${oBranch}' is the same as the base branch '${bBranch}'.` };
+  }
+  if (!fs.existsSync(path.join(baseDir, '.git'))) {
+    return { ok: false, log: `~/.${baseKey} is not linked to a Git repository yet. Run Pull or Push first.` };
+  }
+
+  const logs = [];
+  const log = (line) => logs.push(line);
+  const cleanRepo = String(repoUrl || '').trim();
+  if (cleanRepo) {
+    const curRemote = (runGit(['remote', 'get-url', 'origin'], baseDir).stdout || '').trim();
+    if (!curRemote) runGit(['remote', 'add', 'origin', cleanRepo], baseDir);
+    else if (curRemote !== cleanRepo) runGit(['remote', 'set-url', 'origin', cleanRepo], baseDir);
+  }
+
+  log(`Syncing ${baseKey} (${bBranch}) ↔ ${oBranch} [${dirMode}]…`);
+  runGit(['fetch', 'origin', bBranch], baseDir);
+  runGit(['fetch', 'origin', oBranch], baseDir);
+
+  const hasRemoteOther = runGit(['rev-parse', '--verify', `origin/${oBranch}`], baseDir).status === 0;
+  const hasRemoteBase = runGit(['rev-parse', '--verify', `origin/${bBranch}`], baseDir).status === 0;
+
+  // Ensure local base branch is checked out and clean/synced with origin/baseBranch
+  const curBranch = (runGit(['branch', '--show-current'], baseDir).stdout || '').trim();
+  if (curBranch !== bBranch) {
+    const co = runGit(hasRemoteBase ? ['checkout', '-B', bBranch, `origin/${bBranch}`] : ['checkout', '-B', bBranch], baseDir);
+    if (co.status !== 0) {
+      return { ok: false, log: `${logs.join('\n')}\nFailed to checkout ${bBranch}: ${(co.stderr || co.stdout || '').trim()}` };
+    }
+  } else if (hasRemoteBase) {
+    runGit(['pull', '--rebase', '--autostash', 'origin', bBranch], baseDir);
+  }
+
+  // Commit any local dirty changes on baseBranch before merging so we don't lose work
+  runGit(['add', '-A'], baseDir);
+  if (runGit(['diff', '--cached', '--quiet'], baseDir).status !== 0) {
+    runGit(['commit', '-m', `Pre-branch-sync snapshot (${os.hostname()})`], baseDir);
+  }
+
+  // Step 1: Pull origin/<otherBranch> into <baseBranch>
+  if (dirMode === 'pull-into-base' || dirMode === 'bidirectional') {
+    if (!hasRemoteOther) {
+      if (dirMode === 'pull-into-base') {
+        return { ok: false, log: `${logs.join('\n')}\nRemote branch 'origin/${oBranch}' was not found.` };
+      }
+      log(`Remote branch 'origin/${oBranch}' does not exist yet — will create it from ${bBranch}.`);
+    } else {
+      const m = runGit(
+        ['merge', '--no-edit', '-m', `Sync ${oBranch} into ${bBranch} (Orbit)`, `origin/${oBranch}`],
+        baseDir
+      );
+      if (m.status !== 0) {
+        const conflicts = listMergeConflicts(baseDir);
+        runGit(['merge', '--abort'], baseDir);
+        return {
+          ok: false,
+          conflicts,
+          log: `${logs.join('\n')}\nMerge conflict pulling origin/${oBranch} into ${bBranch} (merge aborted cleanly).\n${
+            conflicts.length > 0 ? `Conflicting files:\n- ${conflicts.join('\n- ')}` : (m.stderr || m.stdout || '').trim()
+          }`,
+        };
+      }
+      log(`Merged origin/${oBranch} into ${bBranch}.`);
+      const pb = runGit(['push', '-u', 'origin', `HEAD:${bBranch}`], baseDir);
+      if (pb.status !== 0) {
+        return { ok: false, log: `${logs.join('\n')}\nPush to origin/${bBranch} failed: ${(pb.stderr || pb.stdout || '').trim()}` };
+      }
+      log(`Pushed updated ${bBranch} to origin/${bBranch}.`);
+    }
+  }
+
+  // Step 2: Push/merge <baseBranch> into <otherBranch>
+  if (dirMode === 'push-to-other' || dirMode === 'bidirectional') {
+    const coOther = runGit(
+      hasRemoteOther ? ['checkout', '-B', oBranch, `origin/${oBranch}`] : ['checkout', '-B', oBranch, bBranch],
+      baseDir
+    );
+    if (coOther.status !== 0) {
+      runGit(['checkout', bBranch], baseDir);
+      return { ok: false, log: `${logs.join('\n')}\nFailed to checkout ${oBranch}: ${(coOther.stderr || coOther.stdout || '').trim()}` };
+    }
+    if (hasRemoteOther) {
+      const m2 = runGit(['merge', '--no-edit', '-m', `Sync ${bBranch} into ${oBranch} (Orbit)`, bBranch], baseDir);
+      if (m2.status !== 0) {
+        const conflicts = listMergeConflicts(baseDir);
+        runGit(['merge', '--abort'], baseDir);
+        runGit(['checkout', bBranch], baseDir);
+        return {
+          ok: false,
+          conflicts,
+          log: `${logs.join('\n')}\nMerge conflict pushing ${bBranch} into ${oBranch} (merge aborted cleanly).\n${
+            conflicts.length > 0 ? `Conflicting files:\n- ${conflicts.join('\n- ')}` : (m2.stderr || m2.stdout || '').trim()
+          }`,
+        };
+      }
+      log(`Merged ${bBranch} into ${oBranch}.`);
+    } else {
+      log(`Created branch ${oBranch} from ${bBranch}.`);
+    }
+    const po = runGit(['push', '-u', 'origin', `HEAD:${oBranch}`], baseDir);
+    runGit(['checkout', bBranch], baseDir);
+    if (po.status !== 0) {
+      return { ok: false, log: `${logs.join('\n')}\nPush to origin/${oBranch} failed: ${(po.stderr || po.stdout || '').trim()}` };
+    }
+    log(`Pushed updated ${oBranch} to origin/${oBranch} (back on ${bBranch}).`);
+  }
+
+  // Step 3: Refresh enabled secondary forked targets when baseBranch changed
+  if (dirMode !== 'push-to-other') {
+    for (const k of SETUP_AGENTS) {
+      if (k === baseKey) continue;
+      const t = norm.targets[k];
+      if (!t?.enabled) continue;
+      const g = syncForkedTargetBranch({
+        targetAgent: k,
+        baseAgent: baseKey,
+        repoUrl: cleanRepo,
+        baseBranch: bBranch,
+        targetBranch: t.branch,
+        allowCreateDir: false,
+      });
+      if (!g.skipped) log(`[${k}] ${g.log}`);
+    }
+  }
+
+  log('Branch sync complete.');
+  return { ok: true, log: logs.join('\n') };
 }
 
 // Persistent ACP client manager
@@ -917,6 +1307,7 @@ class AcpManager {
           codexThreadId: s.codexThreadId || null,
           localHistory: Array.isArray(s.localHistory) ? s.localHistory.slice(-60) : [],
           title: s.title || 'Session',
+          customTitle: Boolean(s.customTitle),
           cwd: s.cwd || config.workspaceRoot,
           mode: s.mode || 'auto',
           effort: s.effort || 'medium',
@@ -948,7 +1339,7 @@ class AcpManager {
       const ordered = Array.from(this.sessions.values())
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .slice(0, 100)
-        .map(({ _needsAgyLoad, ...s }) => ({
+        .map(({ _needsAgyLoad, _orbitContextSent, ...s }) => ({
           ...s,
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
         }));
@@ -1180,7 +1571,7 @@ class AcpManager {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: 'agy-pocket', version: '0.1.0' },
+      clientInfo: { name: 'agy-pocket', version: BRIDGE_VERSION },
     }, 15000);
     this.initialized = true;
     this.agentInfo = res?.agentInfo || { name: 'Antigravity', version: '2.0' };
@@ -1198,6 +1589,7 @@ class AcpManager {
         backend: 'claude',
         claudeSessionId: null,
         title: title || path.basename(resolvedCwd) || 'Claude session',
+        customTitle: Boolean(title),
         cwd: resolvedCwd,
         mode: mode || 'auto',
         effort: effort || 'medium',
@@ -1230,6 +1622,7 @@ class AcpManager {
         backend: 'codex',
         codexThreadId: null,
         title: title || path.basename(resolvedCwd) || 'Codex session',
+        customTitle: Boolean(title),
         cwd: resolvedCwd,
         mode: mode && ['workspace-write', 'read-only', 'danger-full-access'].includes(mode) ? mode : 'workspace-write',
         effort: effort || 'medium',
@@ -1261,6 +1654,7 @@ class AcpManager {
         backend: 'local',
         localHistory: [],
         title: title || path.basename(resolvedCwd) || 'Local LLM',
+        customTitle: Boolean(title),
         cwd: resolvedCwd,
         mode: mode === 'coder-verify' ? 'coder-verify' : 'chat',
         effort: effort || 'medium',
@@ -1291,6 +1685,7 @@ class AcpManager {
       id: sessionId,
       backend: 'agy',
       title: title || path.basename(resolvedCwd) || 'New session',
+      customTitle: Boolean(title),
       cwd: resolvedCwd,
       mode: res?.modes?.currentModeId || mode || 'auto',
       effort: effort || 'medium',
@@ -1328,6 +1723,7 @@ class AcpManager {
       '--output-format', 'stream-json',
       '--include-partial-messages',
       ...detectClaudePermArgs(),
+      ...detectClaudeAppendPromptArgs(),
     ];
     if (session.claudeSessionId) {
       args.push('--resume', session.claudeSessionId);
@@ -1589,11 +1985,14 @@ class AcpManager {
     return new Promise((resolve, reject) => {
       client.pendingTurn = { resolve, reject };
       try {
+        const useInlineNote = detectClaudeAppendPromptArgs().length === 0 && !session._orbitContextSent && !session.claudeSessionId;
+        const promptContent = useInlineNote ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
+        session._orbitContextSent = true;
         this._sendClaudeJson(client, {
           type: 'user',
           message: {
             role: 'user',
-            content: text,
+            content: promptContent,
           },
         });
       } catch (err) {
@@ -1610,7 +2009,14 @@ class AcpManager {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
       sessionId = session.id;
     }
-    if (session.title === path.basename(session.cwd) || session.title === 'New session' || session.title === 'Claude session') {
+    if (
+      !session.customTitle &&
+      (session.title === path.basename(session.cwd) ||
+        session.title === 'New session' ||
+        session.title === 'Claude session' ||
+        session.title === 'Codex session' ||
+        session.title === 'Local LLM')
+    ) {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
     session.updatedAt = Date.now();
@@ -1648,9 +2054,11 @@ class AcpManager {
       session._needsAgyLoad = false;
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
+    const acpPromptText = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
+    session._orbitContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId,
-      prompt: [{ type: 'text', text }],
+      prompt: [{ type: 'text', text: acpPromptText }],
     }, 600000);
     this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
@@ -1684,7 +2092,11 @@ class AcpManager {
     if (session.model && session.model !== 'default') {
       args.push('-m', session.model);
     }
-    args.push(text);
+    const codexPromptText = !session._orbitContextSent && !session.codexThreadId
+      ? `${ORBIT_RUNTIME_NOTE}\n\n${text}`
+      : text;
+    session._orbitContextSent = true;
+    args.push(codexPromptText);
 
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
 
@@ -1831,8 +2243,10 @@ class AcpManager {
     ) {
       this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
       const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+      const coderPrompt = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
+      session._orbitContextSent = true;
       return new Promise((resolve, reject) => {
-        const proc = spawn(coderBin, ['ask', text, '--raw'], {
+        const proc = spawn(coderBin, ['ask', coderPrompt, '--raw'], {
           cwd: session.cwd,
           stdio: ['ignore', 'pipe', 'pipe'],
           env: { ...process.env },
@@ -1902,7 +2316,10 @@ class AcpManager {
       model = found ? found.id : 'gemma4:12b';
     }
     const messages = [
-      { role: 'system', content: 'You are a helpful, concise local coding & research assistant running on the user\'s PC GPU.' },
+      {
+        role: 'system',
+        content: `You are a helpful, concise local coding & research assistant running on the user's PC GPU.\n${ORBIT_RUNTIME_NOTE}`,
+      },
       ...session.localHistory,
     ];
 
@@ -2107,9 +2524,58 @@ class AcpManager {
     return true;
   }
 
+  _sessionMeta(session) {
+    const { events, _needsAgyLoad, _orbitContextSent, ...meta } = session;
+    return { ...meta, eventCount: Array.isArray(events) ? events.length : 0 };
+  }
+
+  renameSession(sessionId, rawTitle) {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error(`Session '${sessionId}' not found`);
+    const cleanTitle = String(rawTitle ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!cleanTitle) throw new Error('Session title cannot be empty');
+    session.title = cleanTitle;
+    session.customTitle = true;
+    session.updatedAt = Date.now();
+    this._saveSessionsNow();
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+    return this._sessionMeta(session);
+  }
+
+  async setCwd(sessionId, rawPath, { createNew = false, backend = 'agy' } = {}) {
+    const existing = sessionId ? this.sessions.get(sessionId) : null;
+    const baseCwd = existing?.cwd || config.workspaceRoot;
+    const resolvedDir = resolveUserDirPath(rawPath, baseCwd);
+    if (!resolvedDir || !fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+      throw new Error(`Directory not found: ${rawPath}`);
+    }
+    if (existing && !createNew) {
+      const oldBase = path.basename(existing.cwd || '');
+      existing.cwd = resolvedDir;
+      if (!existing.customTitle && (existing.title === oldBase || existing.title === 'New session')) {
+        existing.title = path.basename(resolvedDir) || existing.title;
+      }
+      existing.updatedAt = Date.now();
+      // Reset persistent Claude worker so the next turn launches inside the new working directory
+      const claudeClient = this.claudeClients.get(existing.id);
+      if (claudeClient) {
+        try { claudeClient.proc?.kill('SIGTERM'); } catch {}
+        this.claudeClients.delete(existing.id);
+      }
+      if (!['claude', 'codex', 'local'].includes(existing.backend)) {
+        existing._needsAgyLoad = true;
+      }
+      this._saveSessionsNow();
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return { session: this._sessionMeta(existing), cwd: resolvedDir };
+    }
+    const created = await this.createSession({ cwd: resolvedDir, backend });
+    return { session: this._sessionMeta(created), cwd: resolvedDir };
+  }
+
   listSessions() {
     return Array.from(this.sessions.values())
-      .map(({ events, _needsAgyLoad, ...meta }) => ({ ...meta, eventCount: events.length }))
+      .map((s) => this._sessionMeta(s))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 }
@@ -2186,6 +2652,51 @@ function resolveUserFilePath(rawPath, cwd) {
   return p;
 }
 
+function resolveUserDirPath(rawPath, baseCwd) {
+  const s = String(rawPath || '').trim();
+  if (!s) return path.resolve(baseCwd || config.workspaceRoot || os.homedir());
+  if (s === '~') return os.homedir();
+  if (s.startsWith('~/') || s.startsWith('~\\')) {
+    return path.resolve(os.homedir(), s.slice(2));
+  }
+  if (path.isAbsolute(s)) return path.resolve(s);
+  return path.resolve(baseCwd || config.workspaceRoot || os.homedir(), s);
+}
+
+function listDirectories(rawPath, baseCwd) {
+  const cwd = resolveUserDirPath(rawPath, baseCwd);
+  const home = os.homedir();
+  try {
+    if (!fs.existsSync(cwd)) {
+      return { cwd, path: cwd, parent: null, home, dirs: [], error: `Directory not found: ${cwd}` };
+    }
+    const st = fs.statSync(cwd);
+    if (!st.isDirectory()) {
+      return { cwd, path: cwd, parent: path.dirname(cwd), home, dirs: [], error: `Not a directory: ${cwd}` };
+    }
+    const parentCandidate = path.dirname(cwd);
+    const parent = parentCandidate && parentCandidate !== cwd ? parentCandidate : null;
+    const entries = fs.readdirSync(cwd, { withFileTypes: true });
+    const dirs = entries
+      .filter((d) => {
+        if (!d.isDirectory()) return false;
+        if (d.name === '.' || d.name === '..' || d.name === 'node_modules' || d.name === '.git') return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aHidden = a.name.startsWith('.') ? 1 : 0;
+        const bHidden = b.name.startsWith('.') ? 1 : 0;
+        if (aHidden !== bHidden) return aHidden - bHidden;
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      })
+      .slice(0, 120)
+      .map((d) => ({ name: d.name, path: path.join(cwd, d.name) }));
+    return { cwd, path: cwd, parent, home, dirs };
+  } catch (err) {
+    return { cwd, path: cwd, parent: null, home, dirs: [], error: err?.message || 'Could not list directory' };
+  }
+}
+
 function getOrbitConfigPath() {
   return path.join(os.homedir(), '.config', 'agy-pocket', 'config.json');
 }
@@ -2225,14 +2736,26 @@ function getEffectiveSyncDefaults() {
   if (!setupRepoUrl && fs.existsSync(path.join(home, '.claude', '.git'))) {
     setupRepoUrl = (runGit(['remote', 'get-url', 'origin'], path.join(home, '.claude')).stdout || '').trim();
   }
+  const normSetup = normalizeSetupTargets({
+    baseAgent: cfg.setupBaseAgent,
+    targets: cfg.setupTargets,
+    branch: cfg.claudeBranch || 'main',
+    geminiBranch: cfg.geminiBranch || 'gemini',
+    syncGemini: cfg.syncGemini !== false,
+  });
+  const cloudLocations = Array.isArray(cfg.cloudLocations) ? cfg.cloudLocations : [];
   return {
     autoSyncCloud: cfg.autoSyncCloud === true || (cfg.autoSyncCloud === undefined && Boolean(cloudRepoUrl)),
     autoSyncAgentSetup: cfg.autoSyncAgentSetup === true || (cfg.autoSyncAgentSetup === undefined && Boolean(setupRepoUrl)),
     cloudRepoUrl,
     cloudBranch: String(cfg.cloudBranch || 'main').trim() || 'main',
+    cloudLocations,
+    activeCloudLocationId: String(cfg.activeCloudLocationId || 'primary'),
     setupRepoUrl,
-    claudeBranch: String(cfg.claudeBranch || 'main').trim() || 'main',
-    geminiBranch: String(cfg.geminiBranch || 'gemini').trim() || 'gemini',
+    claudeBranch: normSetup.targets.claude.branch,
+    geminiBranch: normSetup.targets.gemini.branch,
+    setupBaseAgent: normSetup.baseAgent,
+    setupTargets: normSetup.targets,
   };
 }
 
@@ -2250,41 +2773,66 @@ function syncAllConfigured(overrides = {}) {
     const details = [];
     let allOk = true;
 
-    // 1. Orbit Cloud conversations (~/.orbit-cloud -> main)
-    if (d.autoSyncCloud && d.cloudRepoUrl) {
-      const r = syncCloudConversations({ action: 'sync', repoUrl: d.cloudRepoUrl, branch: d.cloudBranch });
-      parts.push(r.ok ? 'cloud ✓' : 'cloud ×');
+    // 1. Orbit Cloud conversations (primary + any enabled autoSync locations)
+    const locs = getConfiguredCloudLocations(d);
+    const autoLocs = locs.filter((l) => l.enabled !== false && l.repoUrl && (l.autoSync ?? d.autoSyncCloud));
+    for (const loc of autoLocs) {
+      const r = syncCloudConversations({
+        action: 'sync',
+        repoUrl: loc.repoUrl,
+        branch: loc.branch,
+        locationId: loc.id,
+        localPath: loc.localPath,
+        name: loc.name,
+      });
+      parts.push(r.ok ? `cloud(${loc.name}) ✓` : `cloud(${loc.name}) ×`);
       if (!r.ok) allOk = false;
-      details.push(`[cloud] ${(r.log || '').split('\n')[0] || 'ok'}`);
+      details.push(`[cloud:${loc.name}] ${(r.log || '').split('\n')[0] || 'ok'}`);
     }
 
-    // 2. Claude (~/.claude -> main) + Gemini (~/.gemini -> gemini forked from main)
+    // 2. Agent setup sync (configurable baseAgent + optional targets; skips absent directories cleanly)
     if (d.autoSyncAgentSetup && d.setupRepoUrl) {
-      const claudeDir = path.join(os.homedir(), '.claude');
-      if (fs.existsSync(path.join(claudeDir, '.git'))) {
-        runGit(['pull', '--rebase', '--autostash', 'origin', d.claudeBranch], claudeDir);
-        runGit(['add', '-A'], claudeDir);
-        const diff = runGit(['diff', '--cached', '--quiet'], claudeDir);
-        let committed = false;
-        if (diff.status !== 0) {
-          const cm = runGit(['commit', '-m', `Auto-sync Claude setup (${os.hostname()})`], claudeDir);
-          if (cm.status === 0) committed = true;
-        }
-        const ps = runGit(['push', 'origin', d.claudeBranch], claudeDir);
-        const cOk = ps.status === 0;
-        parts.push(cOk ? 'claude ✓' : 'claude ×');
-        if (!cOk) allOk = false;
-        details.push(`[claude] ${cOk ? (committed ? `pushed to origin/${d.claudeBranch}` : `up to date with origin/${d.claudeBranch}`) : (ps.stderr || ps.stdout || 'push failed').split('\n')[0]}`);
-      }
-      const g = syncGeminiBranch({
-        repoUrl: d.setupRepoUrl,
-        claudeBranch: d.claudeBranch,
+      const norm = normalizeSetupTargets({
+        baseAgent: d.setupBaseAgent,
+        targets: d.setupTargets,
+        branch: d.claudeBranch,
         geminiBranch: d.geminiBranch,
       });
-      if (!g.skipped) {
-        parts.push(g.ok ? 'gemini ✓' : 'gemini ×');
-        if (!g.ok) allOk = false;
-        details.push(`[gemini] ${g.log}`);
+      const baseKey = norm.baseAgent;
+      const baseTarget = norm.targets[baseKey];
+      const baseDir = getSetupAgentDir(baseKey);
+      if (baseTarget.enabled && fs.existsSync(path.join(baseDir, '.git'))) {
+        runGit(['pull', '--rebase', '--autostash', 'origin', baseTarget.branch], baseDir);
+        runGit(['add', '-A'], baseDir);
+        const diff = runGit(['diff', '--cached', '--quiet'], baseDir);
+        let committed = false;
+        if (diff.status !== 0) {
+          const cm = runGit(['commit', '-m', `Auto-sync ${baseKey} setup (${os.hostname()})`], baseDir);
+          if (cm.status === 0) committed = true;
+        }
+        const ps = runGit(['push', 'origin', baseTarget.branch], baseDir);
+        const cOk = ps.status === 0;
+        parts.push(cOk ? `${baseKey} ✓` : `${baseKey} ×`);
+        if (!cOk) allOk = false;
+        details.push(`[${baseKey}] ${cOk ? (committed ? `pushed to origin/${baseTarget.branch}` : `up to date with origin/${baseTarget.branch}`) : (ps.stderr || ps.stdout || 'push failed').split('\n')[0]}`);
+      }
+      for (const k of SETUP_AGENTS) {
+        if (k === baseKey) continue;
+        const t = norm.targets[k];
+        if (!t.enabled) continue;
+        const g = syncForkedTargetBranch({
+          targetAgent: k,
+          baseAgent: baseKey,
+          repoUrl: d.setupRepoUrl,
+          baseBranch: baseTarget.branch,
+          targetBranch: t.branch,
+          allowCreateDir: false,
+        });
+        if (!g.skipped) {
+          parts.push(g.ok ? `${k} ✓` : `${k} ×`);
+          if (!g.ok) allOk = false;
+          details.push(`[${k}] ${g.log}`);
+        }
       }
     }
 
@@ -2297,10 +2845,12 @@ function syncAllConfigured(overrides = {}) {
 
 function autoSaveSessionToCloud(sessionId) {
   const d = getEffectiveSyncDefaults();
-  if (!d.autoSyncCloud || !d.cloudRepoUrl) return;
+  const locs = getConfiguredCloudLocations(d);
+  const activeLoc = locs.find((l) => l.id === d.activeCloudLocationId) || locs[0];
+  if (!activeLoc || (!d.autoSyncCloud && !activeLoc.autoSync) || !activeLoc.repoUrl) return;
   const s = acp.sessions.get(sessionId);
   if (!s || !Array.isArray(s.events) || s.events.length === 0) return;
-  // Convert recorded ACP events to clean CloudMessage[] schema matching Orbit Deck
+  // Convert recorded ACP events to clean CloudMessage[] schema
   const messages = [];
   for (const ev of s.events) {
     const u = ev?.update;
@@ -2330,6 +2880,11 @@ function autoSaveSessionToCloud(sessionId) {
     backend: s.backend || 'agy',
     cwd: s.cwd || config.workspaceRoot,
     messages,
+    locationId: activeLoc.id,
+    name: activeLoc.name,
+    localPath: activeLoc.localPath,
+    repoUrl: activeLoc.repoUrl,
+    branch: activeLoc.branch,
     autoPush: false,
   });
   if (turnAutoSyncTimer) clearTimeout(turnAutoSyncTimer);
@@ -2357,10 +2912,54 @@ function hasChezmoiTheme() {
 }
 
 const CLOUD_ROOT = path.join(os.homedir(), '.orbit-cloud');
-const CLOUD_CONV_DIR = path.join(CLOUD_ROOT, 'conversations');
+const CLOUD_LOCATIONS_ROOT = path.join(os.homedir(), '.orbit-cloud-locations');
 
 function safeCloudId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `conv-${Date.now()}`;
+}
+
+function resolveCloudLocation(opt = {}) {
+  const rawId = String(opt.locationId || opt.id || 'primary').trim();
+  const id = safeCloudId(rawId || 'primary');
+  const name = String(opt.name || opt.locationName || (id === 'primary' ? 'Primary' : rawId)).trim() || 'Primary';
+  const customLocal = String(opt.localPath || '').trim();
+  const rootDir = customLocal
+    ? resolveUserDirPath(customLocal, os.homedir())
+    : id === 'primary'
+      ? CLOUD_ROOT
+      : path.join(CLOUD_LOCATIONS_ROOT, id);
+  const convDir = path.join(rootDir, 'conversations');
+  const repoUrl = String(opt.repoUrl || '').trim();
+  const branch = String(opt.branch || 'main').trim() || 'main';
+  return { id, name, rootDir, convDir, localPath: customLocal || undefined, repoUrl, branch };
+}
+
+function getConfiguredCloudLocations(defaultsObj = null) {
+  const cfg = defaultsObj || readOrbitConfig();
+  const saved = Array.isArray(cfg.cloudLocations) ? cfg.cloudLocations : [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of saved) {
+    if (!raw || typeof raw !== 'object') continue;
+    const loc = resolveCloudLocation(raw);
+    if (seen.has(loc.id)) continue;
+    seen.add(loc.id);
+    out.push({
+      ...loc,
+      enabled: raw.enabled !== false,
+      autoSync: typeof raw.autoSync === 'boolean' ? raw.autoSync : undefined,
+    });
+  }
+  if (out.length === 0) {
+    const primaryRepo = String(cfg.cloudRepoUrl || '').trim();
+    const primaryBranch = String(cfg.cloudBranch || 'main').trim() || 'main';
+    out.push({
+      ...resolveCloudLocation({ id: 'primary', name: 'Primary', repoUrl: primaryRepo, branch: primaryBranch }),
+      enabled: true,
+      autoSync: cfg.autoSyncCloud === true,
+    });
+  }
+  return out;
 }
 
 function runGitIn(dir, args) {
@@ -2377,27 +2976,36 @@ function runGitIn(dir, args) {
   };
 }
 
-function listCloudConversations() {
+function listCloudConversations(filterLocationId = '') {
   try {
-    if (!fs.existsSync(CLOUD_CONV_DIR)) return [];
-    const files = fs.readdirSync(CLOUD_CONV_DIR).filter((f) => f.endsWith('.json'));
+    const locs = getConfiguredCloudLocations();
+    const seenRoots = new Set();
     const out = [];
-    for (const f of files) {
-      try {
-        const raw = fs.readFileSync(path.join(CLOUD_CONV_DIR, f), 'utf8');
-        const c = JSON.parse(raw);
-        if (!c || typeof c !== 'object') continue;
-        out.push({
-          id: String(c.id || f.replace(/\.json$/, '')),
-          title: String(c.title || 'Untitled conversation'),
-          backend: ['agy', 'claude', 'codex', 'local'].includes(c.backend) ? c.backend : 'agy',
-          cwd: c.cwd || '',
-          sourceHost: c.sourceHost || '',
-          createdAt: Number(c.createdAt || Date.now()),
-          updatedAt: Number(c.updatedAt || Date.now()),
-          messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
-        });
-      } catch {}
+    for (const loc of locs) {
+      if (filterLocationId && loc.id !== safeCloudId(filterLocationId)) continue;
+      if (seenRoots.has(loc.rootDir)) continue;
+      seenRoots.add(loc.rootDir);
+      if (!fs.existsSync(loc.convDir)) continue;
+      const files = fs.readdirSync(loc.convDir).filter((f) => f.endsWith('.json'));
+      for (const f of files) {
+        try {
+          const raw = fs.readFileSync(path.join(loc.convDir, f), 'utf8');
+          const c = JSON.parse(raw);
+          if (!c || typeof c !== 'object') continue;
+          out.push({
+            id: String(c.id || f.replace(/\.json$/, '')),
+            title: String(c.title || 'Untitled conversation'),
+            backend: ['agy', 'claude', 'codex', 'local'].includes(c.backend) ? c.backend : 'agy',
+            cwd: c.cwd || '',
+            sourceHost: c.sourceHost || '',
+            locationId: loc.id,
+            locationName: loc.name,
+            createdAt: Number(c.createdAt || Date.now()),
+            updatedAt: Number(c.updatedAt || Date.now()),
+            messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
+          });
+        } catch {}
+      }
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
@@ -2405,86 +3013,168 @@ function listCloudConversations() {
   }
 }
 
-function ensureCloudRepo({ repoUrl, branch = 'main' }) {
+function initCloudRepo(opt = {}) {
+  const loc = resolveCloudLocation(opt);
   const logs = [];
-  fs.mkdirSync(CLOUD_ROOT, { recursive: true });
-  const gitDir = path.join(CLOUD_ROOT, '.git');
+  fs.mkdirSync(loc.convDir, { recursive: true });
+
+  const gitDir = path.join(loc.rootDir, '.git');
   if (!fs.existsSync(gitDir)) {
-    if (repoUrl && repoUrl.trim()) {
-      // Clone if empty, else init + attach remote
-      const entries = fs.readdirSync(CLOUD_ROOT);
-      if (entries.length === 0) {
-        const cl = runGitIn(os.homedir(), ['clone', '--branch', branch, repoUrl.trim(), CLOUD_ROOT]);
-        logs.push(cl.out || (cl.ok ? `Cloned ${repoUrl}` : 'Clone failed'));
-        if (!cl.ok) {
-          // Branch might not exist yet on empty repo; try bare clone/init
-          const cl2 = runGitIn(os.homedir(), ['clone', repoUrl.trim(), CLOUD_ROOT]);
-          logs.push(cl2.out);
-          if (!cl2.ok) {
-            runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
-            runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
-          }
-        }
-      } else {
-        runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
-        runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
-      }
-    } else {
-      runGitIn(CLOUD_ROOT, ['init', '-b', branch]);
+    const initRes = runGitIn(loc.rootDir, ['init', '-b', loc.branch]);
+    if (!initRes.ok) {
+      runGitIn(loc.rootDir, ['init']);
+      runGitIn(loc.rootDir, ['checkout', '-B', loc.branch]);
     }
-  } else if (repoUrl && repoUrl.trim()) {
-    const cur = runGitIn(CLOUD_ROOT, ['remote', 'get-url', 'origin']);
-    if (!cur.ok) runGitIn(CLOUD_ROOT, ['remote', 'add', 'origin', repoUrl.trim()]);
-    else if (cur.out !== repoUrl.trim()) runGitIn(CLOUD_ROOT, ['remote', 'set-url', 'origin', repoUrl.trim()]);
-  }
-  fs.mkdirSync(CLOUD_CONV_DIR, { recursive: true });
-  return logs.filter(Boolean).join('\n');
-}
-
-function syncCloudConversations({ action = 'sync', repoUrl = '', branch = 'main' }) {
-  const logs = [];
-  const initLog = ensureCloudRepo({ repoUrl, branch });
-  if (initLog) logs.push(initLog);
-
-  if (action === 'status') {
-    const st = runGitIn(CLOUD_ROOT, ['status', '-sb']);
-    if (st.out) logs.push(st.out);
-    return { ok: true, log: logs.join('\n') || 'Cloud store ready.', conversations: listCloudConversations() };
+    logs.push(`Initialized git repo at ${loc.rootDir} (branch: ${loc.branch})`);
+  } else {
+    logs.push(`Repository already exists at ${loc.rootDir}`);
   }
 
-  if (!repoUrl || !repoUrl.trim()) {
-    return {
-      ok: false,
-      log: 'Set a Cloud Conversations Git repository URL in Settings first.',
-      conversations: listCloudConversations(),
-    };
+  const readmePath = path.join(loc.rootDir, 'README.md');
+  if (!fs.existsSync(readmePath)) {
+    fs.writeFileSync(
+      readmePath,
+      `# Orbit Cloud Conversations (${loc.name})\n\nSynced Orbit conversation snapshots are stored in \`conversations/\`.\n`,
+      'utf8'
+    );
+  }
+  const keepPath = path.join(loc.convDir, '.gitkeep');
+  if (fs.readdirSync(loc.convDir).length === 0) {
+    fs.writeFileSync(keepPath, '', 'utf8');
   }
 
-  const add = runGitIn(CLOUD_ROOT, ['add', 'conversations']);
-  if (add.out) logs.push(add.out);
-  const diff = runGitIn(CLOUD_ROOT, ['diff', '--cached', '--quiet']);
-  if (!diff.ok) {
-    const cm = runGitIn(CLOUD_ROOT, ['commit', '-m', `orbit cloud sync (${os.hostname()})`]);
-    if (cm.out) logs.push(cm.out);
+  if (loc.repoUrl) {
+    const cur = runGitIn(loc.rootDir, ['remote', 'get-url', 'origin']);
+    if (!cur.ok) {
+      runGitIn(loc.rootDir, ['remote', 'add', 'origin', loc.repoUrl]);
+      logs.push(`Added remote origin -> ${loc.repoUrl}`);
+    } else if (cur.out !== loc.repoUrl) {
+      runGitIn(loc.rootDir, ['remote', 'set-url', 'origin', loc.repoUrl]);
+      logs.push(`Updated remote origin -> ${loc.repoUrl}`);
+    }
   }
 
-  const pull = runGitIn(CLOUD_ROOT, ['pull', '--rebase', '--autostash', 'origin', branch]);
-  if (pull.out) logs.push(pull.out);
+  runGitIn(loc.rootDir, ['add', 'README.md', 'conversations']);
+  const hasHead = runGitIn(loc.rootDir, ['rev-parse', '--verify', 'HEAD']).ok;
+  const diff = runGitIn(loc.rootDir, ['diff', '--cached', '--quiet']);
+  if (!hasHead || !diff.ok) {
+    const cm = runGitIn(loc.rootDir, ['commit', '-m', `Initialize Orbit cloud conversations (${loc.name})`]);
+    if (cm.ok) logs.push('Created initial commit.');
+    else if (cm.out) logs.push(`Commit note: ${cm.out}`);
+  }
 
-  const push = runGitIn(CLOUD_ROOT, ['push', '-u', 'origin', `HEAD:${branch}`]);
-  if (push.out) logs.push(push.out);
+  let pushOk = true;
+  if (loc.repoUrl) {
+    const ps = runGitIn(loc.rootDir, ['push', '-u', 'origin', `HEAD:${loc.branch}`]);
+    if (ps.ok) {
+      logs.push(`Pushed to origin/${loc.branch}.`);
+    } else {
+      pushOk = false;
+      logs.push(`Local repo ready, but push to origin/${loc.branch} failed: ${ps.out || 'check remote URL & credentials'}`);
+    }
+  }
 
   return {
-    ok: push.ok,
-    log: logs.filter(Boolean).join('\n') || (push.ok ? 'Synced cloud conversations.' : 'Cloud sync failed.'),
+    ok: pushOk,
+    location: { id: loc.id, name: loc.name, rootDir: loc.rootDir, branch: loc.branch, repoUrl: loc.repoUrl },
+    log: logs.filter(Boolean).join('\n'),
     conversations: listCloudConversations(),
   };
 }
 
-function saveCloudConversation({ id, title, backend = 'agy', cwd = '', messages = [], repoUrl = '', branch = 'main', autoPush = false }) {
-  fs.mkdirSync(CLOUD_CONV_DIR, { recursive: true });
+function ensureCloudRepo(opt = {}) {
+  const loc = resolveCloudLocation(opt);
+  const logs = [];
+  fs.mkdirSync(loc.rootDir, { recursive: true });
+  const gitDir = path.join(loc.rootDir, '.git');
+  if (!fs.existsSync(gitDir)) {
+    if (loc.repoUrl) {
+      const entries = fs.readdirSync(loc.rootDir);
+      if (entries.length === 0) {
+        const cl = runGitIn(path.dirname(loc.rootDir), ['clone', '--branch', loc.branch, loc.repoUrl, loc.rootDir]);
+        logs.push(cl.out || (cl.ok ? `Cloned ${loc.repoUrl}` : 'Clone failed'));
+        if (!cl.ok) {
+          const cl2 = runGitIn(path.dirname(loc.rootDir), ['clone', loc.repoUrl, loc.rootDir]);
+          logs.push(cl2.out);
+          if (!cl2.ok) {
+            runGitIn(loc.rootDir, ['init', '-b', loc.branch]);
+            runGitIn(loc.rootDir, ['remote', 'add', 'origin', loc.repoUrl]);
+          }
+        }
+      } else {
+        runGitIn(loc.rootDir, ['init', '-b', loc.branch]);
+        runGitIn(loc.rootDir, ['remote', 'add', 'origin', loc.repoUrl]);
+      }
+    } else {
+      runGitIn(loc.rootDir, ['init', '-b', loc.branch]);
+    }
+  } else if (loc.repoUrl) {
+    const cur = runGitIn(loc.rootDir, ['remote', 'get-url', 'origin']);
+    if (!cur.ok) runGitIn(loc.rootDir, ['remote', 'add', 'origin', loc.repoUrl]);
+    else if (cur.out !== loc.repoUrl) runGitIn(loc.rootDir, ['remote', 'set-url', 'origin', loc.repoUrl]);
+  }
+  fs.mkdirSync(loc.convDir, { recursive: true });
+  return { loc, log: logs.filter(Boolean).join('\n') };
+}
+
+function syncCloudConversations(opt = {}) {
+  const action = opt.action || 'sync';
+  const logs = [];
+  const { loc, log: initLog } = ensureCloudRepo(opt);
+  if (initLog) logs.push(initLog);
+
+  if (action === 'status') {
+    const st = runGitIn(loc.rootDir, ['status', '-sb']);
+    if (st.out) logs.push(`[${loc.name}] ${st.out}`);
+    return { ok: true, log: logs.join('\n') || `[${loc.name}] Cloud store ready.`, conversations: listCloudConversations() };
+  }
+
+  if (!loc.repoUrl) {
+    return {
+      ok: false,
+      log: `Set a Git repository URL for "${loc.name}" in Settings -> Cloud Conversations first.`,
+      conversations: listCloudConversations(),
+    };
+  }
+
+  const add = runGitIn(loc.rootDir, ['add', 'conversations']);
+  if (add.out) logs.push(add.out);
+  const diff = runGitIn(loc.rootDir, ['diff', '--cached', '--quiet']);
+  if (!diff.ok) {
+    const cm = runGitIn(loc.rootDir, ['commit', '-m', `orbit cloud sync (${os.hostname()})`]);
+    if (cm.out) logs.push(cm.out);
+  }
+
+  const pull = runGitIn(loc.rootDir, ['pull', '--rebase', '--autostash', 'origin', loc.branch]);
+  if (pull.out) logs.push(pull.out);
+
+  const push = runGitIn(loc.rootDir, ['push', '-u', 'origin', `HEAD:${loc.branch}`]);
+  if (push.out) logs.push(push.out);
+
+  return {
+    ok: push.ok,
+    log: logs.filter(Boolean).join('\n') || (push.ok ? `Synced "${loc.name}".` : `Cloud sync failed for "${loc.name}".`),
+    conversations: listCloudConversations(),
+  };
+}
+
+function saveCloudConversation({
+  id,
+  title,
+  backend = 'agy',
+  cwd = '',
+  messages = [],
+  repoUrl = '',
+  branch = 'main',
+  locationId = 'primary',
+  name = '',
+  localPath = '',
+  autoPush = false,
+}) {
+  const loc = resolveCloudLocation({ locationId, name, localPath, repoUrl, branch });
+  fs.mkdirSync(loc.convDir, { recursive: true });
   const safeId = safeCloudId(id);
-  const filePath = path.join(CLOUD_CONV_DIR, `${safeId}.json`);
+  const filePath = path.join(loc.convDir, `${safeId}.json`);
   const now = Date.now();
   let createdAt = now;
   try {
@@ -2500,6 +3190,8 @@ function saveCloudConversation({ id, title, backend = 'agy', cwd = '', messages 
     backend: ['agy', 'claude', 'codex', 'local'].includes(backend) ? backend : 'agy',
     cwd: String(cwd || ''),
     sourceHost: os.hostname(),
+    locationId: loc.id,
+    locationName: loc.name,
     createdAt,
     updatedAt: now,
     messages: Array.isArray(messages)
@@ -2514,26 +3206,39 @@ function saveCloudConversation({ id, title, backend = 'agy', cwd = '', messages 
   };
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2));
   let syncRes = null;
-  if (autoPush && repoUrl && repoUrl.trim()) {
-    syncRes = syncCloudConversations({ action: 'sync', repoUrl, branch });
+  if (autoPush && loc.repoUrl) {
+    syncRes = syncCloudConversations({
+      action: 'sync',
+      repoUrl: loc.repoUrl,
+      branch: loc.branch,
+      locationId: loc.id,
+      name: loc.name,
+      localPath: loc.localPath,
+    });
   }
   return {
     ok: syncRes ? syncRes.ok : true,
     conversation: payload,
     conversations: listCloudConversations(),
-    log: syncRes?.log || `Saved cloud conversation ${safeId}`,
+    log: syncRes?.log || `Saved cloud conversation ${safeId} (${loc.name})`,
   };
 }
 
-function loadCloudConversation(id) {
+function loadCloudConversation(id, locationOpt = null) {
   const safeId = safeCloudId(id);
-  const filePath = path.join(CLOUD_CONV_DIR, `${safeId}.json`);
-  if (!fs.existsSync(filePath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
+  const locs = locationOpt && (locationOpt.locationId || locationOpt.localPath)
+    ? [resolveCloudLocation(locationOpt), ...getConfiguredCloudLocations()]
+    : getConfiguredCloudLocations();
+  for (const loc of locs) {
+    const filePath = path.join(loc.convDir, `${safeId}.json`);
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        return { ...parsed, locationId: loc.id, locationName: loc.name };
+      } catch {}
+    }
   }
+  return null;
 }
 
 function checkAuthStatus() {
@@ -2647,7 +3352,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({
       ok: true,
       name: 'agy-pocket-bridge',
-      version: '0.3.0',
+      version: BRIDGE_VERSION,
       host: os.hostname(),
       platform: process.platform,
       arch: process.arch,
@@ -2833,7 +3538,158 @@ function getBridgeBuildTag() {
       if (s) return s;
     }
   } catch {}
-  return '0.3.0';
+  return BRIDGE_VERSION;
+}
+
+function probeCliVersionAsync(bin, args = ['--version'], timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ok, stdout: stdout.trim(), stderr: stderr.trim() });
+    };
+    let proc;
+    try {
+      proc = spawn(bin, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        shell: process.platform === 'win32' && /\.cmd$/i.test(bin),
+        windowsHide: true,
+      });
+    } catch {
+      finish(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      finish(false);
+    }, timeoutMs);
+    proc.stdout?.setEncoding('utf8');
+    proc.stderr?.setEncoding('utf8');
+    proc.stdout?.on('data', (c) => { stdout += c; });
+    proc.stderr?.on('data', (c) => { stderr += c; });
+    proc.on('error', () => finish(false));
+    proc.on('close', (code) => finish(code === 0));
+  });
+}
+
+function extractVersionString(raw) {
+  const clean = String(raw || '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .trim();
+  if (!clean) return null;
+  const semver = clean.match(/\bv?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)\b/);
+  if (semver) return semver[1];
+  const firstLine = clean.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  if (!firstLine) return null;
+  return firstLine.slice(0, 48);
+}
+
+let cachedVersionInfo = null;
+let cachedVersionAt = 0;
+let versionProbePromise = null;
+
+function getBaselineVersionInfo(availHints = {}) {
+  return {
+    bridgeVersion: BRIDGE_VERSION,
+    bridgeBuildTag: getBridgeBuildTag(),
+    hostKind: isTermuxEnv ? 'termux' : 'pc',
+    nodeVersion: process.version,
+    termuxVersion: process.env.TERMUX_VERSION || null,
+    termuxSetupVersion: isTermuxEnv ? getBridgeBuildTag() : `${process.platform}/${process.arch}`,
+    agents: {
+      agy: {
+        installed: Boolean(availHints.agy ?? cachedVersionInfo?.agents?.agy?.installed ?? agyAvailable),
+        version: cachedVersionInfo?.agents?.agy?.version ?? acp.agentInfo?.version ?? null,
+      },
+      claude: {
+        installed: Boolean(availHints.claude ?? cachedVersionInfo?.agents?.claude?.installed ?? false),
+        version: cachedVersionInfo?.agents?.claude?.version ?? null,
+      },
+      codex: {
+        installed: Boolean(availHints.codex ?? cachedVersionInfo?.agents?.codex?.installed ?? false),
+        version: cachedVersionInfo?.agents?.codex?.version ?? null,
+      },
+      local: isTermuxEnv
+        ? { installed: false, version: null }
+        : {
+            installed: Boolean(availHints.local ?? cachedVersionInfo?.agents?.local?.installed ?? false),
+            version: cachedVersionInfo?.agents?.local?.version ?? null,
+          },
+    },
+    editors: {
+      micro: cachedVersionInfo?.editors?.micro ?? null,
+    },
+  };
+}
+
+function collectVersionInfo(force = false) {
+  const now = Date.now();
+  if (!force && cachedVersionInfo && now - cachedVersionAt < 300_000) {
+    return Promise.resolve(cachedVersionInfo);
+  }
+  if (versionProbePromise && !force) return versionProbePromise;
+
+  const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+  const task = Promise.all([
+    probeCliVersionAsync(config.agyBin, ['--version']),
+    probeCliVersionAsync(config.claudeBin, ['--version']),
+    probeCliVersionAsync(config.codexBin, ['--version']),
+    probeCliVersionAsync('micro', ['--version']),
+    isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync('ollama', ['--version']),
+    isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync(coderBin, ['--version']),
+  ]).then(([agyRes, claudeRes, codexRes, microRes, ollamaRes, coderRes]) => {
+    const agyVer = agyRes.ok ? extractVersionString(agyRes.stdout || agyRes.stderr) : (acp.agentInfo?.version || null);
+    const agyInstalled = agyRes.ok || checkAgyAvailable(config.agyBin);
+    const claudeVer = claudeRes.ok ? extractVersionString(claudeRes.stdout || claudeRes.stderr) : null;
+    const codexVer = codexRes.ok ? extractVersionString(codexRes.stdout || codexRes.stderr) : null;
+    const microVer = microRes.ok ? extractVersionString(microRes.stdout || microRes.stderr) : null;
+
+    let localInstalled = false;
+    let localVer = null;
+    if (!isTermuxEnv) {
+      const parts = [];
+      if (ollamaRes.ok) {
+        const ov = extractVersionString(ollamaRes.stdout || ollamaRes.stderr);
+        parts.push(ov ? `ollama ${ov}` : 'ollama');
+      }
+      if (coderRes.ok) {
+        const cv = extractVersionString(coderRes.stdout || coderRes.stderr);
+        parts.push(cv ? `coder ${cv}` : 'coder');
+      }
+      localInstalled = parts.length > 0;
+      localVer = parts.length > 0 ? parts.join(' · ') : null;
+    }
+
+    cachedVersionInfo = {
+      bridgeVersion: BRIDGE_VERSION,
+      bridgeBuildTag: getBridgeBuildTag(),
+      hostKind: isTermuxEnv ? 'termux' : 'pc',
+      nodeVersion: process.version,
+      termuxVersion: process.env.TERMUX_VERSION || null,
+      termuxSetupVersion: isTermuxEnv ? getBridgeBuildTag() : `${process.platform}/${process.arch}`,
+      agents: {
+        agy: { installed: agyInstalled, version: agyVer },
+        claude: { installed: claudeRes.ok, version: claudeVer },
+        codex: { installed: codexRes.ok, version: codexVer },
+        local: { installed: localInstalled, version: localVer },
+      },
+      editors: {
+        micro: microVer,
+      },
+    };
+    cachedVersionAt = Date.now();
+    return cachedVersionInfo;
+  }).finally(() => {
+    versionProbePromise = null;
+  });
+
+  versionProbePromise = task;
+  return task;
 }
 
 wssAcp.on('connection', (ws) => {
@@ -2859,8 +3715,14 @@ wssAcp.on('connection', (ws) => {
     : null;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
-    version: '0.3.0',
+    version: BRIDGE_VERSION,
     bridgeBuildTag: getBridgeBuildTag(),
+    versionInfo: cachedVersionInfo || getBaselineVersionInfo({
+      agy: currentAvailable,
+      claude: claudeAvailable,
+      codex: codexAvailable,
+      local: !isTermuxEnv,
+    }),
     host: os.hostname(),
     platform: process.platform,
     chezmoiAvailable: hasChezmoiTheme(),
@@ -2918,6 +3780,11 @@ wssAcp.on('connection', (ws) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'usage:limits', limits }));
     })
     .catch(() => {});
+  collectVersionInfo(false)
+    .then((versionInfo) => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'bridge:versions', versionInfo }));
+    })
+    .catch(() => {});
 
   ws.on('message', async (raw) => {
     let msg;
@@ -2968,6 +3835,30 @@ wssAcp.on('connection', (ws) => {
         case 'session:set_effort': {
           await acp.setEffort(msg.sessionId, msg.effort);
           reply({ type: 'session:effort_updated', effort: msg.effort });
+          break;
+        }
+        case 'session:rename': {
+          const session = acp.renameSession(msg.sessionId, msg.title);
+          reply({ type: 'session:renamed', session });
+          break;
+        }
+        case 'session:set_cwd': {
+          const res = await acp.setCwd(msg.sessionId, msg.cwd, {
+            createNew: Boolean(msg.createNew),
+            backend: msg.backend || 'agy',
+          });
+          reply({ type: 'session:cwd_updated', session: res.session, cwd: res.cwd });
+          break;
+        }
+        case 'fs:list_dirs': {
+          const listing = listDirectories(msg.path, msg.baseCwd || config.workspaceRoot);
+          reply({ type: 'fs:dirs', ...listing });
+          break;
+        }
+        case 'versions:refresh': {
+          const versionInfo = await collectVersionInfo(true);
+          acp.broadcast({ type: 'bridge:versions', versionInfo });
+          reply({ type: 'bridge:versions', versionInfo });
           break;
         }
         case 'permission:respond': {
@@ -3101,6 +3992,7 @@ wssAcp.on('connection', (ws) => {
               exitCode: code,
               codexAvailable: nowAvailable,
             });
+            collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
           });
           reply({ type: 'setup:accepted' });
           break;
@@ -3133,6 +4025,7 @@ wssAcp.on('connection', (ws) => {
               ),
             });
             acp.broadcast({ type: 'setup:done', target: 'claude', ok: ok && nowAvailable, exitCode: code, claudeAvailable: nowAvailable });
+            collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
           });
           reply({ type: 'setup:accepted' });
           break;
@@ -3177,6 +4070,7 @@ wssAcp.on('connection', (ws) => {
               acp.broadcast({ type: 'bridge:agy_error', error: errObj });
             }
             acp.broadcast({ type: 'setup:done', ok, exitCode: code, agyAvailable: nowAvailable });
+            collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
           });
           reply({ type: 'setup:accepted' });
           break;
@@ -3321,9 +4215,23 @@ wssAcp.on('connection', (ws) => {
             branch: msg.branch,
             geminiBranch: msg.geminiBranch || 'gemini',
             syncGemini: msg.syncGemini !== false,
+            baseAgent: msg.baseAgent || 'claude',
+            targets: msg.targets || null,
             message: msg.message,
           });
           reply({ type: 'sync:result', action, ...res });
+          break;
+        }
+        case 'sync:merge_branch': {
+          const res = syncPeerBranch({
+            repoUrl: msg.repoUrl || '',
+            baseAgent: msg.baseAgent || 'claude',
+            baseBranch: msg.baseBranch || msg.branch || 'main',
+            otherBranch: msg.otherBranch || '',
+            direction: msg.direction || 'bidirectional',
+            targets: msg.targets || null,
+          });
+          reply({ type: 'sync:branch_result', direction: msg.direction || 'bidirectional', otherBranch: msg.otherBranch || '', ...res });
           break;
         }
         case 'sync:configure': {
@@ -3332,9 +4240,14 @@ wssAcp.on('connection', (ws) => {
             ...(typeof msg.autoSyncAgentSetup === 'boolean' ? { autoSyncAgentSetup: msg.autoSyncAgentSetup } : {}),
             ...(typeof msg.cloudRepoUrl === 'string' ? { cloudRepoUrl: msg.cloudRepoUrl.trim() } : {}),
             ...(typeof msg.cloudBranch === 'string' ? { cloudBranch: msg.cloudBranch.trim() || 'main' } : {}),
+            ...(Array.isArray(msg.cloudLocations) ? { cloudLocations: msg.cloudLocations } : {}),
+            ...(typeof msg.activeCloudLocationId === 'string' ? { activeCloudLocationId: msg.activeCloudLocationId.trim() || 'primary' } : {}),
             ...(typeof msg.setupRepoUrl === 'string' ? { setupRepoUrl: msg.setupRepoUrl.trim() } : {}),
             ...(typeof msg.claudeBranch === 'string' ? { claudeBranch: msg.claudeBranch.trim() || 'main' } : {}),
             ...(typeof msg.geminiBranch === 'string' ? { geminiBranch: msg.geminiBranch.trim() || 'gemini' } : {}),
+            ...(typeof msg.syncGemini === 'boolean' ? { syncGemini: msg.syncGemini } : {}),
+            ...(typeof msg.setupBaseAgent === 'string' && SETUP_AGENTS.includes(msg.setupBaseAgent) ? { setupBaseAgent: msg.setupBaseAgent } : {}),
+            ...(msg.setupTargets && typeof msg.setupTargets === 'object' ? { setupTargets: msg.setupTargets } : {}),
           });
           reply({ type: 'sync:configured', ok: true, syncDefaults: getEffectiveSyncDefaults(), config: saved });
           break;
@@ -3345,6 +4258,17 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'sync:all_result', ...rep });
           break;
         }
+        case 'cloud:init': {
+          const res = initCloudRepo({
+            locationId: msg.locationId || msg.id || 'primary',
+            name: msg.name || '',
+            repoUrl: msg.repoUrl || '',
+            branch: msg.branch || 'main',
+            localPath: msg.localPath || '',
+          });
+          reply({ type: 'cloud:inited', ...res });
+          break;
+        }
         case 'cloud:status':
         case 'cloud:sync': {
           const action = msg.type.split(':')[1];
@@ -3352,12 +4276,15 @@ wssAcp.on('connection', (ws) => {
             action,
             repoUrl: msg.repoUrl || '',
             branch: msg.branch || 'main',
+            locationId: msg.locationId || 'primary',
+            name: msg.name || '',
+            localPath: msg.localPath || '',
           });
           reply({ type: 'cloud:result', action, ...res });
           break;
         }
         case 'cloud:list': {
-          reply({ type: 'cloud:list', ok: true, conversations: listCloudConversations() });
+          reply({ type: 'cloud:list', ok: true, conversations: listCloudConversations(msg.locationId || '') });
           break;
         }
         case 'cloud:save': {
@@ -3369,13 +4296,19 @@ wssAcp.on('connection', (ws) => {
             messages: msg.messages || [],
             repoUrl: msg.repoUrl || '',
             branch: msg.branch || 'main',
+            locationId: msg.locationId || 'primary',
+            name: msg.name || '',
+            localPath: msg.localPath || '',
             autoPush: Boolean(msg.autoPush),
           });
           reply({ type: 'cloud:saved', ...res });
           break;
         }
         case 'cloud:load': {
-          const conv = loadCloudConversation(msg.id);
+          const conv = loadCloudConversation(msg.id, {
+            locationId: msg.locationId || '',
+            localPath: msg.localPath || '',
+          });
           if (!conv) {
             reply({ type: 'bridge:error', message: `Cloud conversation '${msg.id}' not found` });
           } else {
@@ -3788,6 +4721,7 @@ server.listen(config.port, config.host, () => {
   console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
   if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);
   scanUsageLimits(false).catch(() => {});
+  collectVersionInfo(true).catch(() => {});
   setInterval(() => {
     if (acp.clients.size > 0) {
       scanUsageLimits(false)
@@ -3796,7 +4730,7 @@ server.listen(config.port, config.host, () => {
     }
   }, 60_000).unref();
 
-  // Automatic background Git sync (startup ~2.5s + every 5 minutes, matching Orbit Deck)
+  // Automatic background Git sync (startup ~2.5s + every 5 minutes)
   setTimeout(() => {
     const rep = syncAllConfigured();
     if (rep.summary) {

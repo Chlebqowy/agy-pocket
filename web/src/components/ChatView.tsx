@@ -41,6 +41,7 @@ interface ChatViewProps {
   activeTarget: TargetKind;
   targetLabel?: string;
   activeBackend?: AgentBackend;
+  agentUnavailable?: boolean;
   messages: ChatMessage[];
   steps: StepItem[];
   pendingPermission: PermissionRequest | null;
@@ -332,6 +333,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   activeTarget,
   targetLabel,
   activeBackend = 'agy',
+  agentUnavailable = false,
   messages,
   steps,
   pendingPermission,
@@ -475,7 +477,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {showStartupLoading ? (
         <div className="state-center" role="status" aria-live="polite">
-          <OrbitScene small />
+          <OrbitScene backend={activeBackend} small />
           <h2 className="state-title">
             {connectionState === 'starting_termux'
               ? `Starting Termux bridge…`
@@ -489,34 +491,89 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       ) : messages.length === 0 ? (
         <div className="state-center state-hero">
-          <OrbitScene />
-          <h2 className="state-title state-title-hero">
-            <span className="agent-text">{AGENTS[activeBackend].name}</span>
-          </h2>
+          <OrbitScene backend={activeBackend} />
+          <div className="state-hero-heading">
+            <h2 className="state-title state-title-hero">
+              <span className="agent-text">{AGENTS[activeBackend].name}</span>
+            </h2>
+            {activeBackend === 'agy' ? (
+              <p className="state-agent-subtitle state-agent-gemini">
+                <SparkIcon size={12} />
+                <span>
+                  Powered by <strong>Gemini</strong>
+                </span>
+              </p>
+            ) : AGENTS[activeBackend].tagline ? (
+              <p className="state-agent-subtitle">{AGENTS[activeBackend].tagline}</p>
+            ) : null}
+          </div>
           {!AGENTS[activeBackend].implemented ? (
             <p className="preview-note">
               <span className="chip chip-pending">Preview</span>
               <span>Not connected yet</span>
             </p>
-          ) : (
-          <div className="suggest-grid">
-            {SUGGESTIONS.map((sg) => {
-              const Icon = TOOL_ICON[sg.tone];
-              return (
-                <button
-                  key={sg.title}
-                  type="button"
-                  className={`suggest-card tone-${sg.tone}`}
-                  onClick={() => (onSuggest ? onSuggest(sg.prompt) : onNewSession())}
-                >
-                  <span className="tool-icon" aria-hidden="true">
-                    <Icon size={14} />
-                  </span>
-                  <span className="suggest-title">{sg.title}</span>
+          ) : agentUnavailable ? (
+            <div className="unavailable-callout" role="status">
+              <div className="unavailable-callout-head">
+                <span className="unavailable-callout-icon" aria-hidden="true">
+                  <AlertIcon size={15} />
+                </span>
+                <span>{AGENTS[activeBackend].name} needs setup on {targetLabel || (activeTarget === 'phone' ? 'Phone' : 'PC')}</span>
+              </div>
+              <p className="unavailable-callout-body">
+                {activeBackend === 'local'
+                  ? 'Make sure localcoder or Ollama is running on your PC bridge.'
+                  : activeBackend === 'agy'
+                    ? 'Install the Antigravity (Gemini) CLI on this bridge to start chatting.'
+                    : `Install the ${AGENTS[activeBackend].name} CLI on this bridge to start chatting.`}
+              </p>
+              <div className="unavailable-callout-actions">
+                {onRunAgySetup &&
+                  (activeBackend === 'claude' ||
+                    activeBackend === 'codex' ||
+                    (activeBackend === 'agy' && activeTarget === 'phone')) && (
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      disabled={setupRunning}
+                      onClick={onRunAgySetup}
+                    >
+                      <span>
+                        {setupRunning
+                          ? 'Installing…'
+                          : activeBackend === 'claude'
+                            ? 'Install Claude Code'
+                            : activeBackend === 'codex'
+                              ? 'Install Codex CLI'
+                              : 'Install Antigravity CLI'}
+                      </span>
+                    </button>
+                  )}
+                <button type="button" className="btn-secondary btn-sm" onClick={onNewSession} disabled={setupRunning}>
+                  <RefreshIcon size={13} />
+                  <span>Check again</span>
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            </div>
+          ) : (
+            <div className="suggest-grid">
+              {SUGGESTIONS.map((sg) => {
+                const Icon = TOOL_ICON[sg.tone];
+                return (
+                  <button
+                    key={sg.title}
+                    type="button"
+                    className={`suggest-card tone-${sg.tone}`}
+                    onClick={() => (onSuggest ? onSuggest(sg.prompt) : onNewSession())}
+                  >
+                    <span className="tool-icon" aria-hidden="true">
+                      <Icon size={14} />
+                    </span>
+                    <span className="suggest-title">{sg.title}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : (
@@ -734,15 +791,32 @@ const SUGGESTIONS: Array<{ title: string; prompt: string; tone: ToolTone }> = [
   },
 ];
 
-/** Decorative orbit illustration for the empty and loading states. */
-const OrbitScene: React.FC<{ small?: boolean }> = ({ small }) => (
-  <div className={`orbit-scene ${small ? 'orbit-scene-small' : ''}`} aria-hidden="true">
-    <span className="orbit-ring orbit-ring-1">
-      <span className="orbit-moon" />
-    </span>
-    <span className="orbit-ring orbit-ring-2">
-      <span className="orbit-moon orbit-moon-2" />
-    </span>
-    <span className="orbit-planet" />
+/** Decorative 3D orbital illustration: each agent has a distinct celestial world and 3D orbiting moons. */
+const OrbitScene: React.FC<{ backend: AgentBackend; small?: boolean }> = ({ backend, small }) => (
+  <div
+    className={`orbit-scene orbit-planet-${backend} ${small ? 'orbit-scene-small' : ''}`}
+    aria-hidden="true"
+  >
+    <div className="orbit-stage">
+      <span className="orbit-aura" />
+      <span className="orbit-planetary-ring orbit-planetary-ring-a" />
+      {(backend === 'codex' || backend === 'claude') && (
+        <span className="orbit-planetary-ring orbit-planetary-ring-b" />
+      )}
+      <span className="orbit-planet">
+        <span className="orbit-planet-surface" />
+        <span className="orbit-planet-sheen" />
+      </span>
+      <span className="orbit-track orbit-track-1">
+        <span className="orbit-carrier orbit-carrier-1">
+          <span className="orbit-moon-3d orbit-moon-primary" />
+        </span>
+      </span>
+      <span className="orbit-track orbit-track-2">
+        <span className="orbit-carrier orbit-carrier-2">
+          <span className="orbit-moon-3d orbit-moon-secondary" />
+        </span>
+      </span>
+    </div>
   </div>
 );

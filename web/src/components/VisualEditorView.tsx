@@ -61,11 +61,12 @@ const KEYWORDS = new Set([
   'end', 'do', 'fi', 'done', 'esac', 'fun', 'val', 'object', 'when',
 ]);
 
-/** Lightweight single-pass tokenizer for visual highlighting without external heavy deps. */
+/** Lightweight single-pass tokenizer for visual highlighting without external heavy deps.
+ *  Paired with the viewport-anchored `.ve-syntax-gradient` global overlay (Wave 2 micro engine plugs underneath). */
 function highlightCode(source: string, lang: string): string {
   if (lang === 'text' || source.length > 180_000) return escapeHtml(source);
   const re =
-    /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
   let out = '';
   let last = 0;
   let m: RegExpExecArray | null;
@@ -80,6 +81,10 @@ function highlightCode(source: string, lang: string): string {
       out += `<span class="ve-tok-number">${escapeHtml(tok)}</span>`;
     } else if (KEYWORDS.has(tok)) {
       out += `<span class="ve-tok-keyword">${escapeHtml(tok)}</span>`;
+    } else if (/^[A-Z]/.test(tok)) {
+      out += `<span class="ve-tok-type">${escapeHtml(tok)}</span>`;
+    } else if (source[re.lastIndex] === '(' || /^\s*\(/.test(source.slice(re.lastIndex, re.lastIndex + 8))) {
+      out += `<span class="ve-tok-fn">${escapeHtml(tok)}</span>`;
     } else {
       out += escapeHtml(tok);
     }
@@ -292,12 +297,14 @@ export const VisualEditorView: React.FC<VisualEditorViewProps> = ({
               ))}
             </div>
             <div className="ve-code-wrap">
-              <pre
-                ref={preRef}
-                className="ve-highlight"
-                aria-hidden="true"
-                dangerouslySetInnerHTML={{ __html: highlighted }}
-              />
+              <div className="ve-highlight-stage" aria-hidden="true">
+                <pre
+                  ref={preRef}
+                  className="ve-highlight"
+                  dangerouslySetInnerHTML={{ __html: highlighted }}
+                />
+                <div className="ve-syntax-gradient" />
+              </div>
               <textarea
                 ref={textareaRef}
                 className="ve-textarea"

@@ -2,15 +2,33 @@ import React, { useEffect, useState } from 'react';
 import {
   AgentBackend,
   AuthStatus,
+  BranchSyncDirection,
   BridgeTarget,
   ClaudeRcStatus,
   CloudConfig,
+  CloudLocation,
   EditorInfo,
+  FontMode,
   PairingInfo,
+  SetupSyncAgent,
+  SetupSyncTarget,
   SyncConfig,
+  SystemVersionInfo,
   TargetKind,
 } from '../types';
-import { BranchIcon, CloseIcon, GlobeIcon, OrbitIcon, PaletteIcon, PlusIcon, ShieldIcon, TerminalIcon } from './Icons';
+import {
+  AlertIcon,
+  BranchIcon,
+  CheckIcon,
+  CloseIcon,
+  GlobeIcon,
+  OrbitIcon,
+  PaletteIcon,
+  PlusIcon,
+  RefreshIcon,
+  ShieldIcon,
+  TerminalIcon,
+} from './Icons';
 import type { CustomPalette, ThemeMode } from '../App';
 
 interface SettingsSheetProps {
@@ -21,6 +39,7 @@ interface SettingsSheetProps {
   syncConfig: SyncConfig;
   cloudConfig: CloudConfig;
   themeMode: ThemeMode;
+  fontMode?: FontMode;
   chezmoiEnabled: boolean;
   customPalette: CustomPalette;
   connected: boolean;
@@ -33,6 +52,7 @@ interface SettingsSheetProps {
   claudeRc: ClaudeRcStatus | null;
   editorPref: string;
   editorInfo: EditorInfo | null;
+  versionInfo?: SystemVersionInfo | null;
   syncBusy: boolean;
   syncLog: string;
   cloudBusy: boolean;
@@ -42,7 +62,9 @@ interface SettingsSheetProps {
   onSaveSyncConfig: (next: SyncConfig) => void;
   onSaveCloudConfig: (next: CloudConfig) => void;
   onSelectTheme: (mode: ThemeMode) => void;
+  onSelectFont?: (mode: FontMode) => void;
   onSaveCustomPalette: (next: CustomPalette) => void;
+  onRefreshVersions?: () => void;
   onStartAuth: (backend: 'agy' | 'claude' | 'codex') => void;
   onOpenAuthTui: (backend: 'agy' | 'claude' | 'codex') => void;
   onSendAuthInput: (backend: 'agy' | 'claude' | 'codex', text: string) => void;
@@ -52,17 +74,97 @@ interface SettingsSheetProps {
   onStopClaudeRc: () => void;
   onCopyText: (text: string, label: string) => void;
   onRunSync: (action: 'pull' | 'push' | 'status', cfg: SyncConfig) => void;
-  onRunCloudSync: (action: 'sync' | 'status', cfg: CloudConfig) => void;
+  onSyncBranch?: (otherBranch: string, direction: BranchSyncDirection, cfg: SyncConfig) => void;
+  onRunCloudSync: (action: 'sync' | 'status', cfg: CloudConfig, locationId?: string) => void;
+  onInitCloudLocation?: (loc: CloudLocation) => void;
 }
 
 const THEME_LABELS: Record<ThemeMode, string> = {
   dark: 'Orbit (Dark)',
-  light: 'Light',
+  'black-hole': 'Black Hole',
+  light: 'Starlight (Light)',
   'light-color': 'Aurora Light',
   slate: 'Slate (Dark Gray)',
   custom: 'Custom',
   chezmoi: 'Chezmoi',
 };
+
+const SYNC_AGENTS: Array<{ id: SetupSyncAgent; label: string; dir: string; defaultBranch: string }> = [
+  { id: 'claude', label: 'Claude', dir: '~/.claude', defaultBranch: 'main' },
+  { id: 'gemini', label: 'Gemini', dir: '~/.gemini', defaultBranch: 'gemini' },
+  { id: 'codex', label: 'Codex', dir: '~/.codex', defaultBranch: 'codex' },
+];
+
+const VERSION_AGENTS: Array<{ id: AgentBackend; label: string }> = [
+  { id: 'agy', label: 'Antigravity (agy · Gemini)' },
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'local', label: 'Local LLM' },
+];
+
+function ensureCloudLocations(cfg: CloudConfig): CloudConfig {
+  const existing = Array.isArray(cfg.locations) && cfg.locations.length > 0 ? cfg.locations : null;
+  const locations: CloudLocation[] = existing
+    ? existing.map((l) => ({
+        id: l.id || 'primary',
+        name: l.name || 'Primary',
+        repoUrl: l.repoUrl || '',
+        branch: l.branch || 'main',
+        localPath: l.localPath || '',
+        enabled: l.enabled !== false,
+        autoSync: Boolean(l.autoSync),
+      }))
+    : [
+        {
+          id: 'primary',
+          name: 'Primary',
+          repoUrl: cfg.repoUrl || '',
+          branch: cfg.branch || 'main',
+          localPath: '',
+          enabled: true,
+          autoSync: Boolean(cfg.autoSync),
+        },
+      ];
+  const activeLocationId =
+    cfg.activeLocationId && locations.some((l) => l.id === cfg.activeLocationId)
+      ? cfg.activeLocationId
+      : locations[0].id;
+  const active = locations.find((l) => l.id === activeLocationId) || locations[0];
+  return {
+    ...cfg,
+    locations,
+    activeLocationId,
+    repoUrl: active.repoUrl,
+    branch: active.branch,
+    autoSync: active.autoSync,
+  };
+}
+
+function ensureSyncTargets(cfg: SyncConfig): SyncConfig {
+  const baseAgent: SetupSyncAgent = cfg.baseAgent || 'claude';
+  const targets: Record<SetupSyncAgent, SetupSyncTarget> = {
+    claude: {
+      enabled: cfg.targets?.claude?.enabled ?? true,
+      branch: cfg.targets?.claude?.branch || cfg.branch || 'main',
+    },
+    gemini: {
+      enabled: cfg.targets?.gemini?.enabled ?? cfg.syncGemini ?? true,
+      branch: cfg.targets?.gemini?.branch || cfg.geminiBranch || 'gemini',
+    },
+    codex: {
+      enabled: cfg.targets?.codex?.enabled ?? false,
+      branch: cfg.targets?.codex?.branch || 'codex',
+    },
+  };
+  return {
+    ...cfg,
+    baseAgent,
+    targets,
+    branch: targets.claude.branch,
+    geminiBranch: targets.gemini.branch,
+    syncGemini: targets.gemini.enabled,
+  };
+}
 
 function parsePairingInput(raw: string): Partial<BridgeTarget> | null {
   const s = raw.trim();
@@ -81,7 +183,6 @@ function parsePairingInput(raw: string): Partial<BridgeTarget> | null {
           label: u.searchParams.get('label') || (kindParam === 'phone' ? 'Linked Phone' : 'Linked PC'),
         };
       }
-      // Plain URL optionally followed by token separated by whitespace
       const parts = s.split(/\s+/);
       return {
         url: parts[0],
@@ -100,6 +201,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   syncConfig,
   cloudConfig,
   themeMode,
+  fontMode = 'default',
   chezmoiEnabled,
   customPalette,
   connected,
@@ -112,6 +214,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   claudeRc,
   editorPref,
   editorInfo,
+  versionInfo,
   syncBusy,
   syncLog,
   cloudBusy,
@@ -121,7 +224,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onSaveSyncConfig,
   onSaveCloudConfig,
   onSelectTheme,
+  onSelectFont,
   onSaveCustomPalette,
+  onRefreshVersions,
   onStartAuth,
   onOpenAuthTui,
   onSendAuthInput,
@@ -131,12 +236,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onStopClaudeRc,
   onCopyText,
   onRunSync,
+  onSyncBranch,
   onRunCloudSync,
+  onInitCloudLocation,
 }) => {
   const [editingId, setEditingId] = useState<string>(activeTargetId);
   const [draft, setDraft] = useState<BridgeTarget[]>(targets);
-  const [syncDraft, setSyncDraft] = useState<SyncConfig>(syncConfig);
-  const [cloudDraft, setCloudDraft] = useState<CloudConfig>(cloudConfig);
+  const [syncDraft, setSyncDraft] = useState<SyncConfig>(() => ensureSyncTargets(syncConfig));
+  const [cloudDraft, setCloudDraft] = useState<CloudConfig>(() => ensureCloudLocations(cloudConfig));
   const [paletteDraft, setPaletteDraft] = useState<CustomPalette>(customPalette);
   const [editorDraft, setEditorDraft] = useState<string>(editorPref);
   const [pairInput, setPairInput] = useState('');
@@ -146,8 +253,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   useEffect(() => {
     if (open) {
       setDraft(targets);
-      setSyncDraft(syncConfig);
-      setCloudDraft(cloudConfig);
+      setSyncDraft(ensureSyncTargets(syncConfig));
+      setCloudDraft(ensureCloudLocations(cloudConfig));
       setPaletteDraft(customPalette);
       setEditorDraft(editorPref);
       setEditingId(activeTargetId);
@@ -162,11 +269,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const currentKind: TargetKind = current.kind || (current.id === 'phone' ? 'phone' : 'pc');
   const isDefaultPeer = current.id === 'phone' || current.id === 'pc';
 
+  const cloudLocations = cloudDraft.locations || [];
+  const activeCloudLoc =
+    cloudLocations.find((l) => l.id === cloudDraft.activeLocationId) || cloudLocations[0];
+
+  const syncTargets = syncDraft.targets || ensureSyncTargets(syncDraft).targets!;
+  const syncBase: SetupSyncAgent = syncDraft.baseAgent || 'claude';
+
   const updateField = <K extends keyof BridgeTarget>(field: K, value: BridgeTarget[K]) => {
     if (field === 'url') setUrlError('');
-    setDraft((prev) =>
-      prev.map((t) => (t.id === current.id ? { ...t, [field]: value } : t))
-    );
+    setDraft((prev) => prev.map((t) => (t.id === current.id ? { ...t, [field]: value } : t)));
   };
 
   const addPeer = (kind: TargetKind, init?: Partial<BridgeTarget>) => {
@@ -194,9 +306,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     const kind: TargetKind = parsed.kind || currentKind;
     if (kind === 'pc' && editingId === 'pc') {
       setDraft((prev) =>
-        prev.map((t) =>
-          t.id === 'pc' ? { ...t, url: parsed.url!, token: parsed.token ?? t.token } : t
-        )
+        prev.map((t) => (t.id === 'pc' ? { ...t, url: parsed.url!, token: parsed.token ?? t.token } : t))
       );
     } else {
       addPeer(kind, parsed);
@@ -212,6 +322,134 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     setEditingId(remaining[0]?.id || 'phone');
   };
 
+  const updateCloudLocation = <K extends keyof CloudLocation>(field: K, value: CloudLocation[K]) => {
+    if (!activeCloudLoc) return;
+    setCloudDraft((prev) => {
+      const nextLocs = (prev.locations || []).map((l) =>
+        l.id === activeCloudLoc.id ? { ...l, [field]: value } : l
+      );
+      const updated = nextLocs.find((l) => l.id === activeCloudLoc.id) || nextLocs[0];
+      return {
+        ...prev,
+        locations: nextLocs,
+        repoUrl: updated.repoUrl,
+        branch: updated.branch,
+        autoSync: updated.autoSync,
+      };
+    });
+  };
+
+  const addCloudLocation = () => {
+    const id = `loc-${Date.now().toString(36)}`;
+    const idx = cloudLocations.length + 1;
+    const nextLoc: CloudLocation = {
+      id,
+      name: `Location ${idx}`,
+      repoUrl: '',
+      branch: 'main',
+      localPath: '',
+      enabled: true,
+      autoSync: false,
+    };
+    setCloudDraft((prev) => ({
+      ...prev,
+      locations: [...(prev.locations || []), nextLoc],
+      activeLocationId: id,
+      repoUrl: nextLoc.repoUrl,
+      branch: nextLoc.branch,
+      autoSync: nextLoc.autoSync,
+    }));
+  };
+
+  const removeCloudLocation = () => {
+    if (!activeCloudLoc || cloudLocations.length <= 1) return;
+    const remaining = cloudLocations.filter((l) => l.id !== activeCloudLoc.id);
+    const nextActive = remaining[0];
+    setCloudDraft((prev) => ({
+      ...prev,
+      locations: remaining,
+      activeLocationId: nextActive.id,
+      repoUrl: nextActive.repoUrl,
+      branch: nextActive.branch,
+      autoSync: nextActive.autoSync,
+    }));
+  };
+
+  const selectCloudLocation = (id: string) => {
+    const match = cloudLocations.find((l) => l.id === id);
+    if (!match) return;
+    setCloudDraft((prev) => ({
+      ...prev,
+      activeLocationId: id,
+      repoUrl: match.repoUrl,
+      branch: match.branch,
+      autoSync: match.autoSync,
+    }));
+  };
+
+  const buildCleanCloudConfig = (): CloudConfig => {
+    const cleanedLocs = (cloudDraft.locations || []).map((l) => ({
+      ...l,
+      name: l.name.trim() || 'Primary',
+      repoUrl: l.repoUrl.trim(),
+      branch: l.branch.trim() || 'main',
+      localPath: (l.localPath || '').trim(),
+    }));
+    const active = cleanedLocs.find((l) => l.id === cloudDraft.activeLocationId) || cleanedLocs[0];
+    return {
+      ...cloudDraft,
+      locations: cleanedLocs,
+      activeLocationId: active?.id,
+      repoUrl: active?.repoUrl || '',
+      branch: active?.branch || 'main',
+      autoSync: Boolean(active?.autoSync),
+    };
+  };
+
+  const buildCleanSyncConfig = (): SyncConfig => {
+    const cleanedTargets: Record<SetupSyncAgent, SetupSyncTarget> = {
+      claude: {
+        enabled: syncTargets.claude.enabled,
+        branch: syncTargets.claude.branch.trim() || 'main',
+      },
+      gemini: {
+        enabled: syncTargets.gemini.enabled,
+        branch: syncTargets.gemini.branch.trim() || 'gemini',
+      },
+      codex: {
+        enabled: syncTargets.codex.enabled,
+        branch: syncTargets.codex.branch.trim() || 'codex',
+      },
+    };
+    return {
+      ...syncDraft,
+      repoUrl: syncDraft.repoUrl.trim(),
+      baseAgent: syncBase,
+      targets: cleanedTargets,
+      branch: cleanedTargets.claude.branch,
+      geminiBranch: cleanedTargets.gemini.branch,
+      syncGemini: cleanedTargets.gemini.enabled,
+      syncPeerBranch: (syncDraft.syncPeerBranch || '').trim(),
+    };
+  };
+
+  const updateSyncTarget = (agentKey: SetupSyncAgent, patch: Partial<SetupSyncTarget>) => {
+    setSyncDraft((prev) => {
+      const normalized = ensureSyncTargets(prev);
+      const nextTargets = {
+        ...normalized.targets!,
+        [agentKey]: { ...normalized.targets![agentKey], ...patch },
+      };
+      return {
+        ...normalized,
+        targets: nextTargets,
+        branch: nextTargets.claude.branch,
+        geminiBranch: nextTargets.gemini.branch,
+        syncGemini: nextTargets.gemini.enabled,
+      };
+    });
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!/^https?:\/\/.+/.test(current.url.trim())) {
@@ -219,31 +457,24 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       return;
     }
     onSaveTargets(draft, editingId);
-    onSaveSyncConfig({
-      ...syncDraft,
-      repoUrl: syncDraft.repoUrl.trim(),
-      branch: syncDraft.branch.trim() || 'main',
-      geminiBranch: (syncDraft.geminiBranch || 'gemini').trim() || 'gemini',
-    });
-    onSaveCloudConfig({
-      ...cloudDraft,
-      repoUrl: cloudDraft.repoUrl.trim(),
-      branch: cloudDraft.branch.trim() || 'main',
-    });
+    onSaveSyncConfig(buildCleanSyncConfig());
+    onSaveCloudConfig(buildCleanCloudConfig());
     onSaveCustomPalette(paletteDraft);
     onSaveEditorPref(editorDraft);
     onClose();
   };
 
   const themeOptions: ThemeMode[] = chezmoiEnabled
-    ? ['dark', 'light', 'light-color', 'slate', 'custom', 'chezmoi']
-    : ['dark', 'light', 'light-color', 'slate', 'custom'];
+    ? ['dark', 'black-hole', 'light', 'light-color', 'slate', 'custom', 'chezmoi']
+    : ['dark', 'black-hole', 'light', 'light-color', 'slate', 'custom'];
 
   const authAgents: Array<{ id: 'agy' | 'claude' | 'codex'; name: string }> = [
-    { id: 'agy', name: 'Antigravity (agy)' },
+    { id: 'agy', name: 'Antigravity (agy · Gemini)' },
     { id: 'claude', name: 'Claude Code' },
     { id: 'codex', name: 'OpenAI Codex' },
   ];
+
+  const isTermuxHost = Boolean(versionInfo?.termuxVersion || versionInfo?.hostKind === 'termux');
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
@@ -332,34 +563,36 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </div>
             )}
             {authLogs && <pre className="tool-pre sync-log">{authLogs}</pre>}
-            {authRunning && authBackend && (authBackend === 'agy' || authBackend === 'claude' || authBackend === 'codex') && (
-              <div className="auth-inline-form">
-                <input
-                  type="text"
-                  className="text-input mono-input"
-                  value={authReply}
-                  onChange={(e) => setAuthReply(e.target.value)}
-                  placeholder="Paste auth code (if prompted)…"
-                />
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => {
-                    onSendAuthInput(authBackend, authReply);
-                    setAuthReply('');
-                  }}
-                >
-                  Send
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={() => onCancelAuth(authBackend)}
-                >
-                  Stop
-                </button>
-              </div>
-            )}
+            {authRunning &&
+              authBackend &&
+              (authBackend === 'agy' || authBackend === 'claude' || authBackend === 'codex') && (
+                <div className="auth-inline-form">
+                  <input
+                    type="text"
+                    className="text-input mono-input"
+                    value={authReply}
+                    onChange={(e) => setAuthReply(e.target.value)}
+                    placeholder="Paste auth code (if prompted)…"
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      onSendAuthInput(authBackend, authReply);
+                      setAuthReply('');
+                    }}
+                  >
+                    Send
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => onCancelAuth(authBackend)}
+                  >
+                    Stop
+                  </button>
+                </div>
+              )}
           </div>
         )}
 
@@ -522,7 +755,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               value={current.defaultWorkspace}
               onChange={(e) => updateField('defaultWorkspace', e.target.value)}
               placeholder={
-                currentKind === 'phone' ? '/data/data/com.termux/files/home' : '~/Projects'
+                currentKind === 'phone' ? '/data/data/com.termux/files/home' : '~/projects'
               }
             />
           </div>
@@ -583,6 +816,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           )}
         </div>
 
+        {/* ---- 3. Terminal Editor ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-read">
             <span className="tool-icon" aria-hidden="true">
@@ -631,29 +865,34 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </div>
         </div>
 
+        {/* ---- 4. Appearance, Custom Theme & Font ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-web">
             <span className="tool-icon" aria-hidden="true">
               <PaletteIcon size={16} />
             </span>
             <span>
-              <span className="settings-section-title">Appearance &amp; Custom theme</span>
+              <span className="settings-section-title">Appearance &amp; Typography</span>
             </span>
           </div>
-          <div className="peer-pills" role="radiogroup" aria-label="Color theme">
-            {themeOptions.map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={themeMode === m}
-                className={`peer-pill-btn ${themeMode === m ? 'seg-active' : ''}`}
-                onClick={() => onSelectTheme(m)}
-              >
-                {THEME_LABELS[m]}
-              </button>
-            ))}
+          <div className="field">
+            <span className="field-label">Color theme</span>
+            <div className="peer-pills" role="radiogroup" aria-label="Color theme">
+              {themeOptions.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={themeMode === m}
+                  className={`peer-pill-btn ${themeMode === m ? 'seg-active' : ''}`}
+                  onClick={() => onSelectTheme(m)}
+                >
+                  {THEME_LABELS[m]}
+                </button>
+              ))}
+            </div>
           </div>
+
           {themeMode === 'custom' && (
             <div className="custom-color-grid">
               <label className="color-field">
@@ -706,8 +945,35 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </label>
             </div>
           )}
+
+          {onSelectFont && (
+            <div className="field">
+              <span className="field-label">Font</span>
+              <div className="segmented font-switch" role="radiogroup" aria-label="Font family">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={fontMode === 'default'}
+                  className={`seg-btn ${fontMode === 'default' ? 'seg-active' : ''}`}
+                  onClick={() => onSelectFont('default')}
+                >
+                  Orbit (Default)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={fontMode === 'system'}
+                  className={`seg-btn ${fontMode === 'system' ? 'seg-active' : ''}`}
+                  onClick={() => onSelectFont('system')}
+                >
+                  System font
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
+        {/* ---- 5. Global Cloud Conversations (Multi-location + Init Repo) ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-exec">
             <span className="tool-icon" aria-hidden="true">
@@ -715,6 +981,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </span>
             <span>
               <span className="settings-section-title">Global cloud conversations</span>
+              <span className="settings-section-sub">
+                Sync chats across devices using one or more private Git locations
+              </span>
             </span>
           </div>
           <label className="checkbox-row">
@@ -723,68 +992,156 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               checked={cloudDraft.enabled}
               onChange={(e) => setCloudDraft((c) => ({ ...c, enabled: e.target.checked }))}
             />
-            <span>Sync conversations across your Orbit devices &amp; upcoming Orbit Deck PC (private Git repo)</span>
+            <span>Enable cloud conversation sync</span>
           </label>
 
-          {cloudDraft.enabled && (
+          {cloudDraft.enabled && activeCloudLoc && (
             <div className="sync-fields">
-              <div className="field">
-                <label htmlFor="cloud-repo" className="field-label">
-                  Private Git repository URL
-                </label>
-                <input
-                  id="cloud-repo"
-                  type="text"
-                  className="text-input mono-input"
-                  value={cloudDraft.repoUrl}
-                  onChange={(e) => setCloudDraft((c) => ({ ...c, repoUrl: e.target.value }))}
-                  placeholder="https://github.com/your-user/orbit-cloud-conversations.git"
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="cloud-branch" className="field-label">
-                  Branch (default: main)
-                </label>
-                <input
-                  id="cloud-branch"
-                  type="text"
-                  className="text-input mono-input"
-                  value={cloudDraft.branch}
-                  onChange={(e) => setCloudDraft((c) => ({ ...c, branch: e.target.value }))}
-                  placeholder="main"
-                />
-              </div>
-
-              <label className="checkbox-row checkbox-sub">
-                <input
-                  type="checkbox"
-                  checked={Boolean(cloudDraft.autoSync)}
-                  onChange={(e) => setCloudDraft((c) => ({ ...c, autoSync: e.target.checked }))}
-                />
-                <span>Auto-save &amp; sync in background (on startup, after turns, every 5m)</span>
-              </label>
-
-              <div className="sync-actions">
+              <div className="peer-pills" role="tablist" aria-label="Cloud locations">
+                {cloudLocations.map((loc) => (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={loc.id === activeCloudLoc.id}
+                    className={`peer-pill-btn ${loc.id === activeCloudLoc.id ? 'seg-active' : ''}`}
+                    onClick={() => selectCloudLocation(loc.id)}
+                  >
+                    {loc.name || 'Unnamed'}
+                  </button>
+                ))}
                 <button
                   type="button"
-                  className="btn-secondary btn-sm"
-                  disabled={!connected || cloudBusy}
-                  onClick={() => {
-                    onSaveCloudConfig(cloudDraft);
-                    onRunCloudSync('sync', cloudDraft);
-                  }}
+                  className="peer-pill-btn"
+                  onClick={addCloudLocation}
+                  title="Add another cloud location"
                 >
-                  {cloudBusy ? 'Syncing…' : 'Sync now'}
+                  <PlusIcon size={12} /> Location
                 </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  disabled={!connected || cloudBusy}
-                  onClick={() => onRunCloudSync('status', cloudDraft)}
-                >
-                  Status
-                </button>
+              </div>
+
+              <div className="pairing-box">
+                <div className="custom-color-grid">
+                  <div className="field">
+                    <label htmlFor="cloud-loc-name" className="field-label">
+                      Location name
+                    </label>
+                    <input
+                      id="cloud-loc-name"
+                      type="text"
+                      className="text-input"
+                      value={activeCloudLoc.name}
+                      onChange={(e) => updateCloudLocation('name', e.target.value)}
+                      placeholder="Primary / Work"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cloud-branch" className="field-label">
+                      Branch
+                    </label>
+                    <input
+                      id="cloud-branch"
+                      type="text"
+                      className="text-input mono-input"
+                      value={activeCloudLoc.branch}
+                      onChange={(e) => updateCloudLocation('branch', e.target.value)}
+                      placeholder="main"
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="cloud-repo" className="field-label">
+                    Private Git repository URL
+                  </label>
+                  <input
+                    id="cloud-repo"
+                    type="text"
+                    className="text-input mono-input"
+                    value={activeCloudLoc.repoUrl}
+                    onChange={(e) => updateCloudLocation('repoUrl', e.target.value)}
+                    placeholder="https://github.com/your-username/orbit-cloud.git"
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="cloud-local-path" className="field-label">
+                    Local folder override (optional — defaults to ~/.orbit-cloud)
+                  </label>
+                  <input
+                    id="cloud-local-path"
+                    type="text"
+                    className="text-input mono-input"
+                    value={activeCloudLoc.localPath || ''}
+                    onChange={(e) => updateCloudLocation('localPath', e.target.value)}
+                    placeholder="~/.orbit-cloud"
+                  />
+                </div>
+
+                <label className="checkbox-row checkbox-sub">
+                  <input
+                    type="checkbox"
+                    checked={activeCloudLoc.enabled}
+                    onChange={(e) => updateCloudLocation('enabled', e.target.checked)}
+                  />
+                  <span>Location enabled</span>
+                </label>
+
+                <label className="checkbox-row checkbox-sub">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeCloudLoc.autoSync)}
+                    onChange={(e) => updateCloudLocation('autoSync', e.target.checked)}
+                  />
+                  <span>Auto-save &amp; sync in background (on startup, after turns, every 5m)</span>
+                </label>
+
+                <div className="sync-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    disabled={!connected || cloudBusy}
+                    onClick={() => {
+                      const clean = buildCleanCloudConfig();
+                      onSaveCloudConfig(clean);
+                      onRunCloudSync('sync', clean, activeCloudLoc.id);
+                    }}
+                  >
+                    {cloudBusy ? 'Syncing…' : 'Sync now'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    disabled={!connected || cloudBusy || !onInitCloudLocation}
+                    onClick={() => {
+                      const clean = buildCleanCloudConfig();
+                      onSaveCloudConfig(clean);
+                      const targetLoc =
+                        clean.locations?.find((l) => l.id === activeCloudLoc.id) || activeCloudLoc;
+                      onInitCloudLocation?.(targetLoc);
+                    }}
+                    title="Initialize git repository, conversations/ folder, and README"
+                  >
+                    Initialize repo
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    disabled={!connected || cloudBusy}
+                    onClick={() => onRunCloudSync('status', buildCleanCloudConfig(), activeCloudLoc.id)}
+                  >
+                    Status
+                  </button>
+                  {cloudLocations.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn-danger btn-sm"
+                      onClick={removeCloudLocation}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
               </div>
 
               {cloudLog && <pre className="tool-pre sync-log">{cloudLog}</pre>}
@@ -792,6 +1149,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           )}
         </div>
 
+        {/* ---- 6. Config Sync (Base Agent + Optional Claude / Gemini / Codex) ---- */}
         <div className="sync-section">
           <div className="settings-section-head tone-search">
             <span className="tool-icon" aria-hidden="true">
@@ -799,6 +1157,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </span>
             <span>
               <span className="settings-section-title">Config sync</span>
+              <span className="settings-section-sub">
+                Choose a base agent config; other enabled agents sync as forks
+              </span>
             </span>
           </div>
           <label className="checkbox-row">
@@ -807,7 +1168,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               checked={syncDraft.enabled}
               onChange={(e) => setSyncDraft((s) => ({ ...s, enabled: e.target.checked }))}
             />
-            <span>Sync .claude &amp; .gemini setup with Git (optional)</span>
+            <span>Sync agent setup directories with Git (optional)</span>
           </label>
 
           {syncDraft.enabled && (
@@ -822,47 +1183,82 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   className="text-input mono-input"
                   value={syncDraft.repoUrl}
                   onChange={(e) => setSyncDraft((s) => ({ ...s, repoUrl: e.target.value }))}
-                  placeholder="https://github.com/your-user/claude-setup.git"
+                  placeholder="https://github.com/your-username/agent-setup.git"
                 />
               </div>
 
-              <div className="custom-color-grid">
-                <div className="field">
-                  <label htmlFor="sync-branch" className="field-label">
-                    .claude branch
-                  </label>
-                  <input
-                    id="sync-branch"
-                    type="text"
-                    className="text-input mono-input"
-                    value={syncDraft.branch}
-                    onChange={(e) => setSyncDraft((s) => ({ ...s, branch: e.target.value }))}
-                    placeholder="main"
-                  />
+              <div className="field">
+                <span className="field-label">Base config agent</span>
+                <div className="segmented font-switch" role="radiogroup" aria-label="Base config agent">
+                  {SYNC_AGENTS.map((ag) => (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={syncBase === ag.id}
+                      className={`seg-btn ${syncBase === ag.id ? 'seg-active' : ''}`}
+                      onClick={() => {
+                        setSyncDraft((prev) => {
+                          const norm = ensureSyncTargets(prev);
+                          return {
+                            ...norm,
+                            baseAgent: ag.id,
+                            targets: {
+                              ...norm.targets!,
+                              [ag.id]: { ...norm.targets![ag.id], enabled: true },
+                            },
+                          };
+                        });
+                      }}
+                    >
+                      {ag.label}
+                    </button>
+                  ))}
                 </div>
-                <div className="field">
-                  <label htmlFor="sync-gemini-branch" className="field-label">
-                    .gemini branch (forked)
-                  </label>
-                  <input
-                    id="sync-gemini-branch"
-                    type="text"
-                    className="text-input mono-input"
-                    value={syncDraft.geminiBranch || 'gemini'}
-                    onChange={(e) => setSyncDraft((s) => ({ ...s, geminiBranch: e.target.value }))}
-                    placeholder="gemini"
-                  />
-                </div>
+                <span className="field-hint">
+                  The base agent owns the primary config; other enabled agents sync as branches/forks. Leave unused agents unchecked to skip them cleanly.
+                </span>
               </div>
 
-              <label className="checkbox-row checkbox-sub">
-                <input
-                  type="checkbox"
-                  checked={syncDraft.syncGemini}
-                  onChange={(e) => setSyncDraft((s) => ({ ...s, syncGemini: e.target.checked }))}
-                />
-                <span>Sync ~/.gemini on its forked branch &amp; mirror ~/.claude → ~/.gemini</span>
-              </label>
+              <div className="sync-targets-list">
+                {SYNC_AGENTS.map((ag) => {
+                  const cfg = syncTargets[ag.id];
+                  const isBase = syncBase === ag.id;
+                  return (
+                    <div
+                      key={ag.id}
+                      className={`sync-target-row ${cfg.enabled ? 'is-enabled' : 'is-disabled'}`}
+                    >
+                      <div className="sync-target-head">
+                        <label className="checkbox-row sync-target-check">
+                          <input
+                            type="checkbox"
+                            checked={cfg.enabled}
+                            onChange={(e) => updateSyncTarget(ag.id, { enabled: e.target.checked })}
+                          />
+                          <span>
+                            <strong>{ag.label}</strong>{' '}
+                            <code className="sync-target-dir">{ag.dir}</code>
+                          </span>
+                        </label>
+                        <span className={`sync-role-chip ${isBase ? 'is-base' : ''}`}>
+                          {isBase ? 'Base' : cfg.enabled ? 'Fork' : 'Skipped'}
+                        </span>
+                      </div>
+                      {cfg.enabled && (
+                        <input
+                          type="text"
+                          className="text-input mono-input sync-branch-input"
+                          value={cfg.branch}
+                          onChange={(e) => updateSyncTarget(ag.id, { branch: e.target.value })}
+                          placeholder={ag.defaultBranch}
+                          aria-label={`${ag.label} branch`}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
               <label className="checkbox-row checkbox-sub">
                 <input
@@ -870,7 +1266,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   checked={Boolean(syncDraft.autoSync)}
                   onChange={(e) => setSyncDraft((s) => ({ ...s, autoSync: e.target.checked }))}
                 />
-                <span>Auto-sync .claude &amp; .gemini in background (startup + every 5m)</span>
+                <span>Auto-sync enabled configs in background (startup + every 5m)</span>
               </label>
 
               <div className="sync-actions">
@@ -879,8 +1275,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   className="btn-secondary btn-sm"
                   disabled={!connected || syncBusy}
                   onClick={() => {
-                    onSaveSyncConfig(syncDraft);
-                    onRunSync('pull', syncDraft);
+                    const clean = buildCleanSyncConfig();
+                    onSaveSyncConfig(clean);
+                    onRunSync('pull', clean);
                   }}
                 >
                   {syncBusy ? 'Syncing…' : 'Pull & Apply'}
@@ -890,8 +1287,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   className="btn-secondary btn-sm"
                   disabled={!connected || syncBusy}
                   onClick={() => {
-                    onSaveSyncConfig(syncDraft);
-                    onRunSync('push', syncDraft);
+                    const clean = buildCleanSyncConfig();
+                    onSaveSyncConfig(clean);
+                    onRunSync('push', clean);
                   }}
                 >
                   Commit &amp; Push
@@ -900,11 +1298,84 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   type="button"
                   className="btn-ghost btn-sm"
                   disabled={!connected || syncBusy}
-                  onClick={() => onRunSync('status', syncDraft)}
+                  onClick={() => onRunSync('status', buildCleanSyncConfig())}
                 >
                   Status
                 </button>
               </div>
+
+              {onSyncBranch && (
+                <div className="pairing-box">
+                  <div className="field">
+                    <label htmlFor="sync-peer-branch" className="field-label">
+                      Sync base branch (<code>{syncTargets[syncBase].branch || 'main'}</code>) with another branch
+                    </label>
+                    <input
+                      id="sync-peer-branch"
+                      type="text"
+                      className="text-input mono-input"
+                      value={syncDraft.syncPeerBranch || ''}
+                      onChange={(e) =>
+                        setSyncDraft((s) => ({ ...s, syncPeerBranch: e.target.value }))
+                      }
+                      placeholder="e.g. main-laptop, main-phone"
+                    />
+                  </div>
+                  <div className="sync-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      disabled={!connected || syncBusy || !(syncDraft.syncPeerBranch || '').trim()}
+                      title={
+                        !(syncDraft.syncPeerBranch || '').trim()
+                          ? 'Enter another branch name first'
+                          : 'Merge the other branch into the base branch'
+                      }
+                      onClick={() => {
+                        const clean = buildCleanSyncConfig();
+                        onSaveSyncConfig(clean);
+                        onSyncBranch(clean.syncPeerBranch || '', 'pull-into-base', clean);
+                      }}
+                    >
+                      Merge into base
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      disabled={!connected || syncBusy || !(syncDraft.syncPeerBranch || '').trim()}
+                      title={
+                        !(syncDraft.syncPeerBranch || '').trim()
+                          ? 'Enter another branch name first'
+                          : 'Merge the base branch into the other branch'
+                      }
+                      onClick={() => {
+                        const clean = buildCleanSyncConfig();
+                        onSaveSyncConfig(clean);
+                        onSyncBranch(clean.syncPeerBranch || '', 'push-to-other', clean);
+                      }}
+                    >
+                      Sync to branch
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={!connected || syncBusy || !(syncDraft.syncPeerBranch || '').trim()}
+                      title={
+                        !(syncDraft.syncPeerBranch || '').trim()
+                          ? 'Enter another branch name first'
+                          : 'Bidirectional sync between base and other branch'
+                      }
+                      onClick={() => {
+                        const clean = buildCleanSyncConfig();
+                        onSaveSyncConfig(clean);
+                        onSyncBranch(clean.syncPeerBranch || '', 'bidirectional', clean);
+                      }}
+                    >
+                      Two-way sync
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {syncLog && <pre className="tool-pre sync-log">{syncLog}</pre>}
             </div>
@@ -919,6 +1390,102 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             Cancel
           </button>
         </div>
+
+        {/* ---- 7. Version Info Footer ---- */}
+        {versionInfo && (
+          <footer className="version-footer" aria-label="Version information">
+            <div className="version-footer-head">
+              <span className="version-footer-title">System &amp; versions</span>
+              {onRefreshVersions && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs version-refresh-btn"
+                  disabled={!connected}
+                  onClick={onRefreshVersions}
+                  title="Refresh detected CLI and setup versions"
+                >
+                  <RefreshIcon size={12} />
+                  <span>Refresh</span>
+                </button>
+              )}
+            </div>
+
+            <div className="version-core-grid">
+              <div className="version-kv">
+                <span className="version-k">Orbit app</span>
+                <span className="version-v tabular-meta">
+                  v{versionInfo.appVersion}
+                  {versionInfo.appBuildTag && (
+                    <span className="version-tag">{versionInfo.appBuildTag}</span>
+                  )}
+                </span>
+              </div>
+              <div className="version-kv">
+                <span className="version-k">Bridge</span>
+                <span className="version-v tabular-meta">
+                  {versionInfo.bridgeVersion ? `v${versionInfo.bridgeVersion}` : 'Offline'}
+                  {versionInfo.bridgeBuildTag &&
+                    versionInfo.bridgeBuildTag !== versionInfo.bridgeVersion && (
+                      <span className="version-tag">{versionInfo.bridgeBuildTag}</span>
+                    )}
+                </span>
+              </div>
+              <div className="version-kv">
+                <span className="version-k">{isTermuxHost ? 'Termux setup' : 'Host runtime'}</span>
+                <span className="version-v tabular-meta">
+                  {isTermuxHost
+                    ? [
+                        versionInfo.termuxVersion ? `Termux ${versionInfo.termuxVersion}` : 'Termux',
+                        versionInfo.termuxSetupVersion ? `setup ${versionInfo.termuxSetupVersion}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : [
+                        versionInfo.termuxSetupVersion || versionInfo.hostKind || 'PC',
+                        versionInfo.nodeVersion ? `Node ${versionInfo.nodeVersion.replace(/^v/, '')}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                </span>
+              </div>
+              {versionInfo.editors?.micro && (
+                <div className="version-kv">
+                  <span className="version-k">Micro editor</span>
+                  <span className="version-v tabular-meta">{versionInfo.editors.micro}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="version-agents-label">Agent TUIs</div>
+            <div className="version-agents-grid">
+              {VERSION_AGENTS.map((ag) => {
+                const info = versionInfo.agents?.[ag.id];
+                const installed = Boolean(info?.installed);
+                return (
+                  <div
+                    key={ag.id}
+                    className={`version-agent-pill ${installed ? 'is-installed' : 'is-missing'}`}
+                  >
+                    <span className="version-agent-name">{ag.label}</span>
+                    <span className="version-agent-ver tabular-meta">
+                      {installed ? (
+                        <>
+                          <CheckIcon size={11} />
+                          <span>{info?.version || 'Installed'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertIcon size={11} />
+                          <span>Not installed</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </footer>
+        )}
       </form>
     </div>
   );

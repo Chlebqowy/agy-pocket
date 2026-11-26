@@ -29,6 +29,10 @@ export interface AgentInfo {
   author: string;
   /** Compact label: chips, tags, drawer grid */
   short: string;
+  /** Optional short badge shown next to agent name (e.g. Gemini for Antigravity) */
+  poweredBy?: string;
+  /** Concise subtitle shown in empty state & tooltips */
+  tagline?: string;
   implemented: boolean;
   /** Only offered when the PC target is active */
   pcOnly?: boolean;
@@ -51,6 +55,8 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     name: 'Antigravity',
     author: 'Antigravity',
     short: 'agy',
+    poweredBy: 'Gemini',
+    tagline: 'Antigravity CLI · Powered by Gemini',
     implemented: true,
     modes: STD_MODES,
     efforts: ['low', 'medium', 'high', 'max'],
@@ -67,6 +73,8 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     name: 'Claude Code',
     author: 'Claude',
     short: 'Claude',
+    poweredBy: 'Anthropic',
+    tagline: 'Claude Code CLI',
     implemented: true,
     modes: STD_MODES,
     efforts: ['low', 'medium', 'high', 'max'],
@@ -81,6 +89,8 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     name: 'Codex',
     author: 'Codex',
     short: 'Codex',
+    poweredBy: 'OpenAI',
+    tagline: 'OpenAI Codex CLI',
     implemented: true,
     modes: [
       { id: 'suggest', tone: 'search' },
@@ -100,6 +110,8 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     name: 'Local LLM',
     author: 'Local LLM',
     short: 'Local',
+    poweredBy: 'PC Local',
+    tagline: 'On-device PC models via localcoder & Ollama',
     implemented: true,
     pcOnly: true,
     modes: [

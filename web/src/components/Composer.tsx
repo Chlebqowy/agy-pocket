@@ -43,6 +43,8 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/plugins', description: 'Run `agy plugins list`' },
   // App & session commands (from Orbit Deck)
   { name: '/new', description: 'Start a new session' },
+  { name: '/rename', description: 'Rename the current session', hint: '/rename My session title' },
+  { name: '/cd', description: 'Change working directory', hint: '/cd ~/projects' },
   { name: '/clear', description: 'Clear chat stream' },
   { name: '/halt', description: 'Stop active agent turn' },
   { name: '/theme', description: 'Switch color theme' },

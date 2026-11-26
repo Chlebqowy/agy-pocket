@@ -1,5 +1,36 @@
 export type TargetKind = 'phone' | 'pc';
 export type AgentBackend = 'agy' | 'claude' | 'codex' | 'local';
+export type FontMode = 'default' | 'system';
+export type SetupSyncAgent = 'claude' | 'gemini' | 'codex';
+export type BranchSyncDirection = 'pull-into-base' | 'push-to-other' | 'bidirectional';
+
+export interface AgentVersionEntry {
+  id: AgentBackend;
+  name: string;
+  installed: boolean;
+  version: string | null;
+}
+
+export interface SystemVersionInfo {
+  appVersion: string;
+  appBuildTag?: string | null;
+  bridgeVersion: string;
+  bridgeBuildTag?: string | null;
+  hostKind?: 'termux' | 'pc' | string;
+  nodeVersion?: string | null;
+  termuxVersion?: string | null;
+  termuxSetupVersion?: string | null;
+  agents: Record<AgentBackend, { installed: boolean; version: string | null }>;
+  editors?: { micro?: string | null };
+}
+
+export interface DirBrowseResult {
+  cwd: string;
+  parent: string | null;
+  home?: string;
+  dirs: Array<{ name: string; path: string }>;
+  error?: string;
+}
 
 export interface BridgeTarget {
   id: string;
@@ -44,6 +75,7 @@ export interface SessionMeta {
   id: string;
   backend?: AgentBackend;
   title: string;
+  customTitle?: boolean;
   cwd: string;
   mode: string;
   effort?: string;
@@ -110,12 +142,30 @@ export interface SlashCommand {
   hint?: string;
 }
 
+export interface SetupSyncTarget {
+  enabled: boolean;
+  branch: string;
+}
+
 export interface SyncConfig {
   enabled: boolean;
   repoUrl: string;
   branch: string;
   geminiBranch?: string;
   syncGemini: boolean;
+  autoSync?: boolean;
+  baseAgent?: SetupSyncAgent;
+  targets?: Record<SetupSyncAgent, SetupSyncTarget>;
+  syncPeerBranch?: string;
+}
+
+export interface CloudLocation {
+  id: string;
+  name: string;
+  repoUrl: string;
+  branch: string;
+  localPath?: string;
+  enabled: boolean;
   autoSync?: boolean;
 }
 
@@ -124,6 +174,8 @@ export interface CloudConfig {
   repoUrl: string;
   branch: string;
   autoSync?: boolean;
+  locations?: CloudLocation[];
+  activeLocationId?: string;
 }
 
 export interface CloudConversationMeta {
@@ -132,6 +184,8 @@ export interface CloudConversationMeta {
   backend: AgentBackend;
   cwd?: string;
   sourceHost?: string;
+  locationId?: string;
+  locationName?: string;
   createdAt: number;
   updatedAt: number;
   messageCount: number;
