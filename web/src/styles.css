@@ -794,7 +794,7 @@ button.chip:hover {
   background: var(--danger-tint);
 }
 
-.banner-copy strong {
+.banner-copy > strong {
   display: block;
   color: var(--text);
   font-family: var(--font-display);
@@ -3182,9 +3182,13 @@ button.chip:hover {
 
 .tui-editor-badge {
   --tone: var(--tone-edit);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   max-width: 190px;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: default;
 }
 
 .tui-window {
@@ -3225,4 +3229,179 @@ button.chip:hover {
   line-height: 1.6;
   color: rgba(216, 245, 228, 0.72);
   pointer-events: none;
+}
+
+/* ---------- Side-by-side Visual Editor & Termux requirements ---------- */
+
+.file-edit-group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.file-visual-btn {
+  color: var(--agent-ink);
+  border-color: var(--agent-line);
+  background: color-mix(in srgb, var(--agent-2) 14%, var(--surface));
+}
+
+.editor-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.editor-mode-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--ease), color var(--ease);
+}
+
+.editor-mode-btn.is-active {
+  background: var(--fill-grad);
+  color: var(--on-fill);
+}
+
+.visual-editor-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-radius: var(--radius-sm);
+  background: #090b14;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color-scheme: dark;
+}
+
+.ve-gutter {
+  flex-shrink: 0;
+  width: 44px;
+  padding: 10px 6px 10px 4px;
+  background: rgba(255, 255, 255, 0.025);
+  border-right: 1px solid var(--border);
+  color: rgba(180, 195, 224, 0.45);
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+}
+
+.ve-line-no {
+  height: 1.55em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ve-line-no.is-current {
+  color: #75ff98;
+  font-weight: 700;
+}
+
+.ve-code-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ve-highlight,
+.ve-textarea {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: none;
+  font: inherit;
+  line-height: inherit;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  word-wrap: normal;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(180, 195, 224, 0.28) transparent;
+}
+
+.visual-editor-surface.is-wrapped .ve-highlight,
+.visual-editor-surface.is-wrapped .ve-textarea {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ve-highlight {
+  color: #e4ecfa;
+  pointer-events: none;
+}
+
+.ve-textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: #75ff98;
+  outline: none;
+}
+
+.ve-textarea::selection {
+  background: rgba(117, 255, 152, 0.28);
+}
+
+.ve-tok-comment { color: #70809e; font-style: italic; }
+.ve-tok-string  { color: #a6e3a1; }
+.ve-tok-number  { color: #fab387; }
+.ve-tok-keyword { color: #cba6f7; font-weight: 600; }
+
+.ve-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 4px var(--space-2);
+  font-size: 11px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.termux-req-box {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--tone-edit) 35%, var(--border));
+  background: color-mix(in srgb, var(--tone-edit) 8%, var(--surface));
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.termux-req-box ol {
+  margin: var(--space-1) 0 0 18px;
+  padding: 0;
+}
+
+.termux-req-box strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.termux-req-box code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
 }

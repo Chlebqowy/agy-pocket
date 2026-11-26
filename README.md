@@ -13,8 +13,22 @@ A mobile-first Android & Web client + lightweight bridge for **Antigravity (`agy
 - **Claude Remote Control (`claude rc`)**: Start/stop official `claude remote-control` sessions on your PC bridge right from Orbit Settings or `/rc`.
 - **In-app Auth**: Sign in to agent CLIs (`agy`, `claude`, `codex`) and pair devices with `orbit://pair?...` links directly inside Settings.
 - **Global Cloud Conversations**: Optionally sync conversations across your devices via your own private Git repository (`~/.orbit-cloud/conversations/*.json`).
-- **Interactive files & Terminal Editor**: Tap files produced or edited by agents to see `+N/-M` diff summaries, open them in your default Android/desktop app, or edit them in your Termux default editor (`$VISUAL` / `$EDITOR` / `micro` / `nano`) with a matching bottom composer input (toggleable via `Kbd` for direct keystrokes).
+- **Interactive files, Visual Editor & TUI Editor**: Tap files produced or edited by agents to see `+N/-M` diff summaries, open them in your default Android/desktop app, edit them in the built-in **Visual GUI editor** (line numbers, syntax highlighting, undo/redo, wrap, `Ctrl+S`), or switch 1-tap side-by-side to the real **`xterm.js` Terminal Editor** (`$VISUAL` / `$EDITOR` / `micro` / `nano` / `nvim`) selectable in Settings.
 - **Rich Themes**: Orbit (Dark), Light, **Aurora Light** (vibrant colored light theme), **Slate** (neutral dark gray), and a **Custom** theme editable right in Settings. (Chezmoi palette integration is opt-in via host config.)
+
+## Android Prerequisites (Important)
+
+Running Orbit locally on Android requires:
+
+1. **Termux from F-Droid** (or [Termux GitHub Releases](https://github.com/termux/termux-app/releases)) — **do not install Termux from Google Play** (the Play Store build is outdated and breaks `pkg`, glibc, and `RUN_COMMAND`).
+2. **Termux storage access** — open Termux and run:
+   ```bash
+   termux-setup-storage
+   ```
+   and grant Android storage permission so Termux can read `/sdcard/agy-pocket-bridge` and your project files.
+3. **Allow External Apps & Termux `RUN_COMMAND` permission** — `termux-setup.sh` sets `allow-external-apps = true` in `~/.termux/termux.properties` automatically; grant Orbit the *Run commands in Termux* permission when Android prompts on first launch.
+
+> **Automatic bridge updates:** Orbit bundles the matching `bridge/` scripts inside the Android APK. After initial setup, whenever you update Orbit to a newer version, it automatically syncs the updated bridge files into Termux and restarts `termux-setup.sh` for you.
 
 ## Quick Start
 

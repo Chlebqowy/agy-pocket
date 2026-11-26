@@ -365,12 +365,14 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch {
-    return { tokens5h: 0, tokens7d: 0 };
+    return { tokens5h: 0, tokens7d: 0, turns5h: 0, turns7d: 0 };
   }
   const now = Date.now();
   const maxAgeMs = 7 * 86400 * 1000;
   let sum5h = 0;
   let sum7d = 0;
+  let turns5h = 0;
+  let turns7d = 0;
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -379,6 +381,7 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
       const st = fs.statSync(p);
       if (!st.isFile() || now - st.mtimeMs > maxAgeMs) continue;
       const raw = fs.readFileSync(p, 'utf8');
+      const seenSteps = new Set();
       for (const line of raw.split('\n')) {
         if (!line.includes('PLANNER_RESPONSE') && !line.includes('output_tokens')) continue;
         let v;
@@ -387,19 +390,29 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
         } catch {
           continue;
         }
+        if (typeof v.step_index === 'number') {
+          if (seenSteps.has(v.step_index)) continue;
+          seenSteps.add(v.step_index);
+        }
         const tsStr = v?.created_at || v?.timestamp;
         const ts = tsStr ? Date.parse(tsStr) : NaN;
         if (!Number.isFinite(ts) || ts < cutoff7d) continue;
-        const inp = findNumberDeep(v, 'input_tokens');
-        const out = findNumberDeep(v, 'output_tokens');
-        const cacheRead = Math.floor(findNumberDeep(v, 'cache_read_tokens') / 10);
-        const weighted = inp + out + cacheRead;
+        const inp = typeof v.input_tokens === 'number' ? v.input_tokens : findNumberDeep(v, 'input_tokens');
+        const out = typeof v.output_tokens === 'number' ? v.output_tokens : findNumberDeep(v, 'output_tokens');
+        const cacheRead = typeof v.cache_read_tokens === 'number' ? v.cache_read_tokens : findNumberDeep(v, 'cache_read_tokens');
+        // Count actual tokens (uncached input + output + 10% cache-read weight); do not fabricate quota %
+        const weighted = inp + out + Math.floor(cacheRead / 10);
+        if (weighted <= 0) continue;
         sum7d += weighted;
-        if (ts >= cutoff5h) sum5h += weighted;
+        turns7d++;
+        if (ts >= cutoff5h) {
+          sum5h += weighted;
+          turns5h++;
+        }
       }
     } catch {}
   }
-  return { tokens5h: sum5h, tokens7d: sum7d };
+  return { tokens5h: sum5h, tokens7d: sum7d, turns5h, turns7d };
 }
 
 let lastLimitsSnapshot = null;
@@ -414,10 +427,13 @@ async function scanUsageLimits() {
 
   const snapshot = {
     agy: {
-      pct5h: clamp01(agyTok.tokens5h / AGY_CAP_5H),
-      pct7d: clamp01(agyTok.tokens7d / AGY_CAP_7D),
+      pct5h: 0,
+      pct7d: 0,
       tokens5h: agyTok.tokens5h,
       tokens7d: agyTok.tokens7d,
+      turns5h: agyTok.turns5h,
+      turns7d: agyTok.turns7d,
+      tokensOnly: true,
       exact: false,
     },
     claude: {
@@ -425,6 +441,7 @@ async function scanUsageLimits() {
       pct7d: clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
       tokens5h: claudeTok.tokens5h,
       tokens7d: claudeTok.tokens7d,
+      tokensOnly: false,
       exact: false,
     },
     updatedAt: now,
@@ -2808,6 +2825,17 @@ function sanitizeEditorCmd(raw) {
   return s;
 }
 
+function getBridgeBuildTag() {
+  try {
+    const p = path.join(__dirname, 'bridge-version.txt');
+    if (fs.existsSync(p)) {
+      const s = fs.readFileSync(p, 'utf8').trim();
+      if (s) return s;
+    }
+  } catch {}
+  return '0.3.0';
+}
+
 wssAcp.on('connection', (ws) => {
   acp.clients.add(ws);
   const agyStatus = checkCliStatus(config.agyBin, ['--help']);
@@ -2831,6 +2859,8 @@ wssAcp.on('connection', (ws) => {
     : null;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
+    version: '0.3.0',
+    bridgeBuildTag: getBridgeBuildTag(),
     host: os.hostname(),
     platform: process.platform,
     chezmoiAvailable: hasChezmoiTheme(),
@@ -3164,6 +3194,110 @@ wssAcp.on('connection', (ws) => {
             spawn(opener, [full], { detached: true, stdio: 'ignore' }).unref();
           }
           reply({ type: 'file:opened', path: full });
+          break;
+        }
+        case 'file:read': {
+          const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
+          if (!full || !fs.existsSync(full)) {
+            reply({ type: 'bridge:error', message: `File not found: ${msg.path}` });
+            break;
+          }
+          const st = fs.statSync(full);
+          if (!st.isFile()) {
+            reply({ type: 'bridge:error', message: `Not a regular file: ${msg.path}` });
+            break;
+          }
+          if (st.size > 2 * 1024 * 1024) {
+            reply({ type: 'bridge:error', message: `File too large for visual editor (${Math.round(st.size / 1024)} KB, max 2 MB)` });
+            break;
+          }
+          const content = fs.readFileSync(full, 'utf8');
+          reply({ type: 'file:content', path: full, content, size: st.size, mtimeMs: st.mtimeMs });
+          break;
+        }
+        case 'file:write': {
+          const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
+          if (!full) {
+            reply({ type: 'bridge:error', message: `Invalid file path: ${msg.path}` });
+            break;
+          }
+          const text = typeof msg.content === 'string' ? msg.content : '';
+          if (Buffer.byteLength(text, 'utf8') > 4 * 1024 * 1024) {
+            reply({ type: 'bridge:error', message: 'File content exceeds 4 MB safety limit.' });
+            break;
+          }
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, text, 'utf8');
+          const st = fs.statSync(full);
+          reply({ type: 'file:saved', path: full, bytes: st.size, mtimeMs: st.mtimeMs });
+          break;
+        }
+        case 'bridge:update_files': {
+          // Allow the updated Orbit Android APK to push its bundled bridge scripts directly to Termux
+          // and automatically re-run termux-setup.sh + restart the bridge.
+          if (process.platform === 'win32') {
+            reply({ type: 'bridge:error', message: 'bridge:update_files is only for Android Termux.' });
+            break;
+          }
+          const allowed = new Set([
+            'package.json',
+            'server.mjs',
+            'pty-helper.py',
+            'termux-setup.sh',
+            'install-agy.sh',
+            'install-claude.sh',
+            'install-codex.sh',
+            'bridge-version.txt',
+          ]);
+          const filesObj = msg.files && typeof msg.files === 'object' ? msg.files : null;
+          if (!filesObj) {
+            reply({ type: 'bridge:error', message: 'Missing files map in bridge:update_files' });
+            break;
+          }
+          const stagingDir = path.join(os.homedir(), '.agy-pocket', 'bridge-update');
+          fs.mkdirSync(stagingDir, { recursive: true });
+          let written = 0;
+          for (const [name, b64] of Object.entries(filesObj)) {
+            if (!allowed.has(name) || typeof b64 !== 'string') continue;
+            const buf = Buffer.from(b64, 'base64');
+            const dst = path.join(stagingDir, name);
+            fs.writeFileSync(dst, buf);
+            if (name.endsWith('.sh') || name.endsWith('.py')) {
+              try { fs.chmodSync(dst, 0o755); } catch {}
+            }
+            written++;
+          }
+          if (written === 0) {
+            reply({ type: 'bridge:error', message: 'No valid bridge files provided.' });
+            break;
+          }
+          const setupScript = path.join(stagingDir, 'termux-setup.sh');
+          if (!fs.existsSync(setupScript)) {
+            // Fall back to copying straight into __dirname and restarting
+            for (const name of fs.readdirSync(stagingDir)) {
+              fs.copyFileSync(path.join(stagingDir, name), path.join(__dirname, name));
+            }
+          }
+          reply({ type: 'bridge:update_started', written, buildTag: String(msg.buildTag || '') });
+          const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
+          setTimeout(() => {
+            if (fs.existsSync(setupScript)) {
+              const child = spawn(bashBin, [setupScript], {
+                detached: true,
+                stdio: 'ignore',
+                env: { ...process.env },
+              });
+              child.unref();
+            } else {
+              const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+              const child = spawn(bashBin, [startScript, '--restart'], {
+                detached: true,
+                stdio: 'ignore',
+              });
+              child.unref();
+            }
+            process.exit(0);
+          }, 250);
           break;
         }
         case 'cmd:exec': {

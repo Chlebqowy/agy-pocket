@@ -187,9 +187,25 @@ export const Composer: React.FC<ComposerProps> = ({
   const usageSummary = useMemo(() => {
     const parts: string[] = [];
     if (usageLimits) {
-      const p5 = Math.round((usageLimits.pct5h || 0) * 100);
-      const p7 = Math.round((usageLimits.pct7d || 0) * 100);
-      parts.push(`5h ${p5}% · 7d ${p7}%`);
+      if (usageLimits.exact) {
+        const p5 = Math.round((usageLimits.pct5h || 0) * 100);
+        const p7 = Math.round((usageLimits.pct7d || 0) * 100);
+        parts.push(`5h ${p5}% · 7d ${p7}%`);
+      } else if (usageLimits.tokensOnly || backend === 'agy') {
+        const t5 = usageLimits.tokens5h || 0;
+        const t7 = usageLimits.tokens7d || 0;
+        if (t5 > 0 || t7 > 0) {
+          parts.push(`5h ${formatTokens(t5)} · 7d ${formatTokens(t7)} tok`);
+        }
+      } else {
+        const t5 = usageLimits.tokens5h || 0;
+        const t7 = usageLimits.tokens7d || 0;
+        if (t5 > 0 || t7 > 0) {
+          const p5 = Math.round((usageLimits.pct5h || 0) * 100);
+          const p7 = Math.round((usageLimits.pct7d || 0) * 100);
+          parts.push(`~5h ${p5}% · 7d ${p7}%`);
+        }
+      }
     }
     if (typeof usage?.tokensPerSec === 'number' && usage.tokensPerSec > 0) {
       parts.push(`⚡ ${usage.tokensPerSec.toFixed(1)} tok/s`);
@@ -197,7 +213,7 @@ export const Composer: React.FC<ComposerProps> = ({
     if (usage?.contextWindow && usage.inputTokens) {
       const pct = Math.min(100, Math.round((usage.inputTokens / usage.contextWindow) * 100));
       parts.push(`ctx ${pct}%`);
-    } else if (!usageLimits && usage) {
+    } else if (parts.length === 0 && usage) {
       if (usage.inputTokens || usage.outputTokens) {
         parts.push(`${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out`);
       }
@@ -206,7 +222,21 @@ export const Composer: React.FC<ComposerProps> = ({
       }
     }
     return parts.length > 0 ? parts.join(' · ') : null;
-  }, [usage, usageLimits]);
+  }, [usage, usageLimits, backend]);
+
+  const usageTooltip = useMemo(() => {
+    if (usageLimits?.tokensOnly || backend === 'agy') {
+      const t5 = formatTokens(usageLimits?.tokens5h || 0);
+      const t7 = formatTokens(usageLimits?.tokens7d || 0);
+      return `Local Antigravity tokens on this device (5h: ${t5}, 7d: ${t7}). Exact Google quota % is not exposed by agy CLI — tap to refresh.`;
+    }
+    if (usageLimits && !usageLimits.exact) {
+      const t5 = formatTokens(usageLimits.tokens5h || 0);
+      const t7 = formatTokens(usageLimits.tokens7d || 0);
+      return `Estimated from local transcripts on this device (5h: ${t5}, 7d: ${t7} weighted tokens). Tap to refresh.`;
+    }
+    return 'Usage summary (tap to refresh)';
+  }, [usageLimits, backend]);
 
   return (
     <div className="composer-wrap">
@@ -329,7 +359,7 @@ export const Composer: React.FC<ComposerProps> = ({
               type="button"
               className="meta-pill usage-meta"
               onClick={() => onRefreshUsage?.()}
-              title="Rolling 5h / 7d local usage estimate (tap to refresh)"
+              title={usageTooltip}
             >
               <span className="tabular-meta">{usageSummary}</span>
             </button>

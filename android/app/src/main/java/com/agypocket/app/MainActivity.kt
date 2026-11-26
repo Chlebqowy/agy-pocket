@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
@@ -23,6 +24,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,8 +36,50 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PERMISSION_TERMUX_RUN = "com.termux.permission.RUN_COMMAND"
         private const val REQ_TERMUX_PERM = 1001
+        private const val PREFS_NAME = "orbit_prefs"
+        private const val KEY_LAST_SYNCED_BUILD = "last_synced_bridge_build"
         private const val TERMUX_BRIDGE_SCRIPT =
             "/data/data/com.termux/files/home/.agy-pocket/start-bridge.sh"
+        private const val TERMUX_SETUP_SCRIPT =
+            "/data/data/com.termux/files/home/.agy-pocket/bridge/termux-setup.sh"
+    }
+
+    private fun readBundledBuildTag(): String {
+        return try {
+            assets.open("bridge/bridge-version.txt").bufferedReader().use { it.readText().trim() }
+        } catch (_: Exception) {
+            try {
+                val pInfo = packageManager.getPackageInfo(packageName, 0)
+                pInfo.versionName ?: "0.3.0"
+            } catch (_: Exception) {
+                "0.3.0"
+            }
+        }
+    }
+
+    private fun maybeAutoSyncTermuxOnAppUpdate(bridge: AndroidBridgeImpl) {
+        val currentTag = readBundledBuildTag()
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastTag = prefs.getString(KEY_LAST_SYNCED_BUILD, "") ?: ""
+        if (currentTag.isNotBlank() && currentTag != lastTag) {
+            prefs.edit().putString(KEY_LAST_SYNCED_BUILD, currentTag).apply()
+            // Best-effort copy bundled bridge assets to /sdcard/agy-pocket-bridge when storage allows
+            try {
+                val stage = File("/sdcard/agy-pocket-bridge")
+                if (stage.exists() && stage.canWrite()) {
+                    val list = assets.list("bridge") ?: emptyArray()
+                    for (name in list) {
+                        assets.open("bridge/$name").use { inp ->
+                            File(stage, name).outputStream().use { out -> inp.copyTo(out) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Scoped storage may block direct /sdcard write; WebView WS bridge:update_files handles it automatically
+            }
+            // Automatically run Termux setup & restart bridge after APK update
+            bridge.runTermuxSetup()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -53,6 +97,9 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        val androidBridge = AndroidBridgeImpl(this)
+        maybeAutoSyncTermuxOnAppUpdate(androidBridge)
+
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -64,7 +111,7 @@ class MainActivity : AppCompatActivity() {
             settings.databaseEnabled = true
             settings.allowFileAccess = false
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            addJavascriptInterface(AndroidBridgeImpl(this@MainActivity), "AndroidBridge")
+            addJavascriptInterface(androidBridge, "AndroidBridge")
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -108,22 +155,58 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun startTermuxBridge(): Boolean {
-            return runTermuxScript(false)
+            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, null)
         }
 
         @JavascriptInterface
         fun restartTermuxBridge(): Boolean {
-            return runTermuxScript(true)
+            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, arrayOf("--restart"))
         }
 
-        private fun runTermuxScript(restart: Boolean): Boolean {
+        @JavascriptInterface
+        fun runTermuxSetup(): Boolean {
+            // Try /sdcard/agy-pocket-bridge/termux-setup.sh first (if present), else ~/.agy-pocket/bridge/termux-setup.sh
+            return runTermuxScript(
+                "/data/data/com.termux/files/usr/bin/bash",
+                arrayOf(
+                    "-lc",
+                    "if [ -f /sdcard/agy-pocket-bridge/termux-setup.sh ]; then bash /sdcard/agy-pocket-bridge/termux-setup.sh; elif [ -f $TERMUX_SETUP_SCRIPT ]; then bash $TERMUX_SETUP_SCRIPT; else $TERMUX_BRIDGE_SCRIPT --restart; fi"
+                )
+            )
+        }
+
+        @JavascriptInterface
+        fun getAppBuildTag(): String {
+            return try {
+                ctx.assets.open("bridge/bridge-version.txt").bufferedReader().use { it.readText().trim() }
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun getBundledBridgeJson(): String {
+            return try {
+                val obj = JSONObject()
+                val names = ctx.assets.list("bridge") ?: emptyArray()
+                for (name in names) {
+                    val bytes = ctx.assets.open("bridge/$name").use { it.readBytes() }
+                    obj.put(name, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+                obj.toString()
+            } catch (_: Exception) {
+                "{}"
+            }
+        }
+
+        private fun runTermuxScript(path: String, args: Array<String>?): Boolean {
             return try {
                 val intent = Intent().apply {
                     setClassName("com.termux", "com.termux.app.RunCommandService")
                     action = "com.termux.RUN_COMMAND"
-                    putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BRIDGE_SCRIPT)
-                    if (restart) {
-                        putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("--restart"))
+                    putExtra("com.termux.RUN_COMMAND_PATH", path)
+                    if (args != null) {
+                        putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
                     }
                     putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
                     putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)

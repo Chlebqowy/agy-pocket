@@ -54,7 +54,7 @@ interface ChatViewProps {
   onNewSession: () => void;
   onSuggest?: (text: string) => void;
   onRespondPermission: (rpcId: number | string, optionId: string, cancelled?: boolean) => void;
-  onOpenFile?: (path: string, mode: 'default' | 'editor') => void;
+  onOpenFile?: (path: string, mode: 'default' | 'editor' | 'visual') => void;
 }
 
 interface ExtractedFile {
@@ -375,6 +375,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <div className="banner-copy">
               <strong>Connection lost</strong>
               <p>{errorText || 'Could not reach the Orbit bridge.'}</p>
+              {activeTarget === 'phone' && (
+                <div className="termux-req-box">
+                  <strong>Android Termux requirements:</strong>
+                  <ol>
+                    <li>Install <strong>Termux from F-Droid</strong> (not Google Play).</li>
+                    <li>In Termux, run <code>termux-setup-storage</code> and grant storage access.</li>
+                    <li>Run <code>bash /sdcard/agy-pocket-bridge/termux-setup.sh</code> once (future Orbit updates auto-sync &amp; restart it).</li>
+                  </ol>
+                </div>
+              )}
             </div>
           </div>
           <div className="banner-actions">
@@ -579,14 +589,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 <span className="file-path">{f.path}</span>
                               </span>
                             </button>
-                            <button
-                              type="button"
-                              className="file-micro-btn"
-                              onClick={() => onOpenFile(f.path, 'editor')}
-                              title={`Open ${f.name} in Termux default editor`}
-                            >
-                              Edit
-                            </button>
+                            <div className="file-edit-group" role="group" aria-label={`Edit ${f.name}`}>
+                              <button
+                                type="button"
+                                className="file-micro-btn file-visual-btn"
+                                onClick={() => onOpenFile(f.path, 'visual')}
+                                title={`Open ${f.name} in Visual GUI editor`}
+                              >
+                                Visual
+                              </button>
+                              <button
+                                type="button"
+                                className="file-micro-btn"
+                                onClick={() => onOpenFile(f.path, 'editor')}
+                                title={`Open ${f.name} in Termux TUI editor (micro / $EDITOR)`}
+                              >
+                                TUI
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>

@@ -34,6 +34,9 @@ export interface WindowUsageLimits {
   pct7d: number;
   tokens5h?: number;
   tokens7d?: number;
+  turns5h?: number;
+  turns7d?: number;
+  tokensOnly?: boolean;
   exact?: boolean;
 }
 
@@ -171,6 +174,9 @@ declare global {
     AndroidBridge?: {
       startTermuxBridge: () => boolean;
       restartTermuxBridge?: () => boolean;
+      runTermuxSetup?: () => boolean;
+      getAppBuildTag?: () => string;
+      getBundledBridgeJson?: () => string;
       openTermux: () => boolean;
       openRemoteFile?: (downloadUrl: string, fileName: string, mimeType: string, authToken: string) => boolean;
       copyToClipboard: (text: string) => void;

@@ -15,6 +15,7 @@ import {
 } from './components/Icons';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TuiTerminalHandle, TuiView } from './components/TuiView';
+import { VisualEditorView } from './components/VisualEditorView';
 import {
   AgentBackend,
   AuthStatus,
@@ -319,12 +320,14 @@ export const App: React.FC = () => {
   });
   const [limitsByBackend, setLimitsByBackend] = useState<
     Record<AgentBackend, WindowUsageLimits | null>
-  >({
-    agy: null,
-    claude: null,
-    codex: null,
-    local: null,
-  });
+  >(
+    demo?.limitsByBackend ?? {
+      agy: null,
+      claude: null,
+      codex: null,
+      local: null,
+    }
+  );
   const [tab, setTab] = useState<ViewTab>(demo?.tab ?? 'chat');
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
@@ -372,8 +375,14 @@ export const App: React.FC = () => {
     document.documentElement.dataset.phase = launching ? 'launching' : '';
   }, [launching]);
 
-  const [editingFile, setEditingFile] = useState<string | null>(null);
+  const [editingFile, setEditingFile] = useState<string | null>(demo?.editingFile ?? null);
+  const [editorMode, setEditorMode] = useState<'visual' | 'tui'>(demo?.editorMode ?? 'tui');
+  const [visualContent, setVisualContent] = useState<string>(demo?.visualContent ?? '');
+  const [visualLoading, setVisualLoading] = useState<boolean>(false);
+  const [visualSaving, setVisualSaving] = useState<boolean>(false);
+  const [visualError, setVisualError] = useState<string | null>(null);
   const [activeEditorName, setActiveEditorName] = useState<string | null>(null);
+  const autoUpdatedTagRef = useRef<string>('');
   const [editorPref, setEditorPref] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_EDITOR) || 'auto';
@@ -608,6 +617,32 @@ export const App: React.FC = () => {
           if (msg.editorInfo && typeof msg.editorInfo === 'object') {
             setEditorInfo(msg.editorInfo as EditorInfo);
           }
+          // Auto-sync & restart Termux bridge whenever Orbit APK has a newer bundled bridge build
+          try {
+            const appTag = window.AndroidBridge?.getAppBuildTag?.() || '';
+            const runningTag = String(msg.bridgeBuildTag || msg.version || '');
+            if (
+              appTag &&
+              appTag !== runningTag &&
+              autoUpdatedTagRef.current !== appTag &&
+              window.AndroidBridge?.getBundledBridgeJson
+            ) {
+              const bundleJson = window.AndroidBridge.getBundledBridgeJson();
+              if (bundleJson) {
+                const files = JSON.parse(bundleJson);
+                if (files && typeof files === 'object' && Object.keys(files).length > 0) {
+                  autoUpdatedTagRef.current = appTag;
+                  showToast(`Updating Termux bridge (${appTag}) & restarting…`);
+                  clientRef.current
+                    ?.send('bridge:update_files', { files, buildTag: appTag })
+                    .then(() => {
+                      window.setTimeout(() => clientRef.current?.connect(false), 3200);
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          } catch {}
           if (msg.syncDefaults && typeof msg.syncDefaults === 'object') {
             const sd = msg.syncDefaults as Record<string, any>;
             if (sd.cloudRepoUrl) {
@@ -921,7 +956,8 @@ export const App: React.FC = () => {
   // Attach/detach TUI PTY when tab, agent backend, or editor file switches
   useEffect(() => {
     if (demo) return;
-    if (tab === 'tui' && connectionState === 'connected') {
+    const needsPty = tab === 'tui' && connectionState === 'connected' && (!editingFile || editorMode === 'tui');
+    if (needsPty) {
       tuiBacklogRef.current = [];
       tuiHandleRef.current?.reset();
       if (!editingFile) setActiveEditorName(null);
@@ -938,7 +974,63 @@ export const App: React.FC = () => {
     } else {
       clientRef.current?.disconnectTui();
     }
-  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, editorPref, demo]);
+  }, [tab, connectionState, activeSession?.cwd, currentTarget, tuiBackend, editingFile, editorMode, editorPref, demo]);
+
+  const loadVisualFile = useCallback(
+    async (filePath: string) => {
+      if (demo) {
+        if (demo.visualContent && filePath === demo.editingFile) {
+          setVisualContent(demo.visualContent);
+        } else {
+          setVisualContent(`// Demo preview of ${filePath}\nexport const hello = "Orbit Visual Editor";\n`);
+        }
+        setVisualLoading(false);
+        setVisualError(null);
+        return;
+      }
+      setVisualLoading(true);
+      setVisualError(null);
+      try {
+        const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || undefined;
+        const res = await clientRef.current?.send('file:read', { path: filePath, cwd });
+        setVisualContent(String(res?.content ?? ''));
+      } catch (err) {
+        setVisualError(err instanceof Error ? err.message : 'Failed to load file');
+      } finally {
+        setVisualLoading(false);
+      }
+    },
+    [activeSession?.cwd, currentTarget.defaultWorkspace, demo]
+  );
+
+  const saveVisualFile = useCallback(
+    async (nextContent: string) => {
+      if (!editingFile) return;
+      if (demo) {
+        setVisualContent(nextContent);
+        showToast('Saved (demo)');
+        return;
+      }
+      setVisualSaving(true);
+      try {
+        const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || undefined;
+        await clientRef.current?.send('file:write', { path: editingFile, cwd, content: nextContent });
+        setVisualContent(nextContent);
+        showToast(`Saved ${editingFile.split(/[\\/]/).pop() || editingFile}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save file');
+      } finally {
+        setVisualSaving(false);
+      }
+    },
+    [activeSession?.cwd, currentTarget.defaultWorkspace, demo, editingFile, showToast]
+  );
+
+  useEffect(() => {
+    if (tab === 'tui' && editingFile && editorMode === 'visual' && (connectionState === 'connected' || demo)) {
+      void loadVisualFile(editingFile);
+    }
+  }, [tab, editingFile, editorMode, connectionState, demo, loadVisualFile]);
 
   const handleSelectBackend = (next: AgentBackend) => {
     if (next === 'local' && activeTargetKind !== 'pc') {
@@ -1624,12 +1716,20 @@ export const App: React.FC = () => {
   };
 
   const handleOpenFile = useCallback(
-    (filePath: string, mode: 'default' | 'editor') => {
+    (filePath: string, mode: 'default' | 'editor' | 'visual') => {
       const cwd = activeSession?.cwd || currentTarget.defaultWorkspace || '';
+      if (mode === 'visual') {
+        setEditingFile(filePath);
+        setEditorMode('visual');
+        setTab('tui');
+        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in Visual editor…`);
+        return;
+      }
       if (mode === 'editor') {
         setEditingFile(filePath);
+        setEditorMode('tui');
         setTab('tui');
-        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in Termux editor…`);
+        showToast(`Opening ${filePath.split(/[\\/]/).pop() || filePath} in TUI editor…`);
         return;
       }
       const base = currentTarget.url.replace(/\/+$/, '');
@@ -1961,6 +2061,24 @@ export const App: React.FC = () => {
               onChangeModel={handleChangeModel}
             />
           </>
+        ) : editingFile && editorMode === 'visual' ? (
+          <VisualEditorView
+            filePath={editingFile}
+            content={visualContent}
+            loading={visualLoading}
+            saving={visualSaving}
+            error={visualError}
+            connected={connectionState === 'connected' || Boolean(demo)}
+            backend={activeBackend}
+            onSave={(next) => void saveVisualFile(next)}
+            onReload={() => void loadVisualFile(editingFile)}
+            onSwitchToTui={() => setEditorMode('tui')}
+            onClose={() => {
+              setEditingFile(null);
+              setActiveEditorName(null);
+              setTab('chat');
+            }}
+          />
         ) : (
           <TuiView
             demoLines={demo?.tuiLines}
@@ -1972,6 +2090,7 @@ export const App: React.FC = () => {
               setEditingFile(null);
               setActiveEditorName(null);
             }}
+            onSwitchToVisual={editingFile ? () => setEditorMode('visual') : undefined}
             onOpenSettings={() => setSettingsOpen(true)}
             onSelectBackend={handleSelectBackend}
             onSendInput={(d) => clientRef.current?.sendTuiInput(d)}

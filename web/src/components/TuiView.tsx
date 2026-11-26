@@ -17,6 +17,7 @@ interface TuiViewProps {
   editingFile?: string | null;
   activeEditorName?: string | null;
   onCloseEditor?: () => void;
+  onSwitchToVisual?: () => void;
   onOpenSettings?: () => void;
   onSelectBackend: (b: AgentBackend) => void;
   onSendInput: (data: string) => void;
@@ -64,6 +65,7 @@ export const TuiView: React.FC<TuiViewProps> = ({
   editingFile,
   activeEditorName,
   onCloseEditor,
+  onSwitchToVisual,
   onOpenSettings,
   onSelectBackend,
   onSendInput,
@@ -257,8 +259,30 @@ export const TuiView: React.FC<TuiViewProps> = ({
               title="Exit editor and return to agent CLI"
               onClick={() => onCloseEditor?.()}
             >
-              ← Back to {backend}
+              ← Back
             </button>
+            {onSwitchToVisual && (
+              <div className="editor-mode-switch" role="tablist" aria-label="Editor mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  className="editor-mode-btn"
+                  onClick={onSwitchToVisual}
+                  title="Switch to side-by-side Visual GUI editor"
+                >
+                  Visual
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="editor-mode-btn is-active"
+                >
+                  TUI
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="tui-key tui-editor-badge"

@@ -11,12 +11,14 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $RootDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $WebDir = Join-Path $RootDir "web"
+$BridgeDir = Join-Path $RootDir "bridge"
 $AndroidDir = Join-Path $RootDir "android"
 $AssetsWeb = Join-Path $AndroidDir "app\src\main\assets\web"
+$AssetsBridge = Join-Path $AndroidDir "app\src\main\assets\bridge"
 
 $env:Path = "C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default;$env:Path"
 
-Write-Host "=== 1. Building web UI ===" -ForegroundColor Cyan
+Write-Host "=== 1. Building web UI & bundling bridge assets ===" -ForegroundColor Cyan
 Push-Location $WebDir
 npm run build
 Pop-Location
@@ -24,6 +26,21 @@ Pop-Location
 Remove-Item -Recurse -Force $AssetsWeb -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $AssetsWeb | Out-Null
 Copy-Item -Recurse -Force (Join-Path $WebDir "dist\*") $AssetsWeb
+
+Remove-Item -Recurse -Force $AssetsBridge -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $AssetsBridge | Out-Null
+$bridgeFiles = @("package.json", "server.mjs", "pty-helper.py", "termux-setup.sh", "install-agy.sh", "install-claude.sh", "install-codex.sh")
+foreach ($bf in $bridgeFiles) {
+  $src = Join-Path $BridgeDir $bf
+  if (Test-Path $src) {
+    Copy-Item -Force $src (Join-Path $AssetsBridge $bf)
+  }
+}
+$gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
+$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "0.3.0" }
+$buildTag = "$pkgVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
+[System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan
 
 # 2. Ensure Android SDK (user-scope)
 $SdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }

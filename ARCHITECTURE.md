@@ -17,17 +17,19 @@ Private GitHub repo: `https://github.com/Chlebqowy/agy-pocket`
 
 ## Data flow
 
-1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html` and exposes `window.AndroidBridge` (`startTermuxBridge()`, `restartTermuxBridge()`, `openTermux()`, `openRemoteFile()`, `copyToClipboard()`, `getPlatformInfo()`).
+1. **Android APK** launches `MainActivity` -> loads bundled `web/dist` at `https://appassets.androidplatform.net/assets/web/index.html`, bundles `bridge/*` + `bridge-version.txt` in `assets/bridge/`, auto-runs `termux-setup.sh` on APK version/build updates, and exposes `window.AndroidBridge` (`startTermuxBridge()`, `restartTermuxBridge()`, `runTermuxSetup()`, `getAppBuildTag()`, `getBundledBridgeJson()`, `openTermux()`, `openRemoteFile()`, `copyToClipboard()`, `getPlatformInfo()`).
 2. **Multi-peer Targets**: Supports default **Phone** (`127.0.0.1:8787`) and **PC** plus arbitrary user-added Phone/PC peers for **Phone↔Phone** (`start-bridge.sh --lan`), **PC↔PC**, and **Phone↔PC** connections with Bearer token auth.
 3. **Quad Agent Backends (`agy`, `claude`, `codex`, PC-only `local`)**:
    - **Antigravity (`agy`)**: `bridge/server.mjs` spawns `agy acp --stdio` (JSON-RPC 2.0 ACP) for structured streaming, thinking blocks, tool-call cards, live step checklists, and interactive `session/request_permission` approvals.
    - **Claude Code (`claude`)**: persistent `claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages` process with control-request permissions.
    - **OpenAI Codex (`codex`)**: `codex exec [resume <thread_id>] --json --sandbox <mode>` streaming reasoning, messages, command execution, and file changes.
    - **Local LLM (`local`, PC-only)**: `coder ask --raw` (code mode) or streaming Ollama `/api/chat` (chat mode), emitting `acp:phase` (`launching` → `thinking`) and `tokensPerSec`.
-4. **Global Cloud Conversations**: Optional private Git repo sync (`cloud:sync|status|list|save|load`) stored at `~/.orbit-cloud/conversations/<id>.json`, shared with Orbit Deck (`agytui/src/cloud.rs`).
-5. **Raw TUI & Terminal Editor** (`/ws/tui?backend=agy|claude|codex` or `cmd=editor&file=...`): `pty-helper.py` spawns the CLI or Termux default editor (`$VISUAL`→`$EDITOR`→`git core.editor`→`micro`/`nano`/`vim`/`vi`). `TuiView.tsx` renders a composer-style bottom input bar matching Chat unless direct keyboard mode (`Kbd`) is toggled on.
-6. **ToS-safe local usage metering**: 5h/7d usage limits are estimated purely from local transcript `.jsonl` files (no undocumented third-party OAuth scraping).
-7. **In-app maintenance**: `bridge:restart`, `bridge:run_setup`, `setup:install_agy`, and `setup:install_claude` stream live logs into banners.
+4. **Global Cloud Conversations & Config Sync**: Optional private Git repo sync (`cloud:sync|status|list|save|load`) stored at `~/.orbit-cloud/conversations/<id>.json` and `.claude`/`main` + `.gemini`/`gemini` setup sync, shared with Orbit Deck (`agytui`). Automatic serialized background sync runs on startup (~2.5s), every 5 minutes, and debounced ~25s after turns.
+5. **Raw TUI, Terminal Editor (`xterm.js`) & Side-by-Side Visual Editor**:
+   - `/ws/tui?backend=agy|claude|codex` or `cmd=editor&file=...&editor=...`: `pty-helper.py` spawns the CLI or Termux editor (`$VISUAL`→`$EDITOR`→`git core.editor`→`micro`/`nano`/`nvim`/`vim`/`vi`, configurable in Settings). `TuiView.tsx` renders with `@xterm/xterm` + `@xterm/addon-fit` and a composer-style bottom input bar (hidden when `Kbd` direct-keyboard mode is ON).
+   - `VisualEditorView.tsx`: side-by-side GUI code editor (`file:read` / `file:write` over bridge WS) with line numbers, lightweight syntax highlighting, undo/redo, wrap toggle, `Ctrl+S` save, and a 1-tap `Visual | TUI` switcher (designed as the host slot for `v1.0.0`'s ported `micro` GUI engine).
+6. **ToS-safe local usage metering**: Local transcript `.jsonl` scanner (`scanAgyTranscripts`, `scanClaudeTranscripts`). For `agy`, displays actual measured local 5h/7d token totals rather than fabricated quota `%`; for `claude`, marks local transcript estimates with `~`.
+7. **In-app maintenance & auto-update**: `bridge:restart`, `bridge:run_setup`, `bridge:update_files` (pushes APK-bundled `assets/bridge/*` to `~/.agy-pocket/bridge-update` and runs `termux-setup.sh` automatically on app update), `setup:install_agy`, `setup:install_claude`, and `setup:install_codex`.
 
 ## Key decisions
 

@@ -527,6 +527,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             />
           </div>
 
+          {current.id === 'phone' && (
+            <div className="termux-req-box">
+              <strong>Termux prerequisites:</strong> Install <strong>Termux from F-Droid</strong> (not Play Store) and run{' '}
+              <code>termux-setup-storage</code> for storage access. After initial setup, Orbit automatically updates &amp; restarts Termux setup on every app update.
+            </div>
+          )}
+
           {!isDefaultPeer && (
             <div>
               <button type="button" className="btn-danger btn-sm" onClick={removeCurrentPeer}>

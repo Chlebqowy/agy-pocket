@@ -7,6 +7,7 @@ import {
   StepItem,
   TargetKind,
   ViewTab,
+  WindowUsageLimits,
 } from '../types';
 
 export interface DemoSnapshot {
@@ -23,6 +24,10 @@ export interface DemoSnapshot {
   tuiLines: string[];
   backend?: AgentBackend;
   open?: 'drawer' | 'settings';
+  editingFile?: string;
+  editorMode?: 'visual' | 'tui';
+  visualContent?: string;
+  limitsByBackend?: Record<AgentBackend, WindowUsageLimits | null>;
 }
 
 const now = Date.now();
@@ -251,6 +256,24 @@ function buildSnapshot(state: string): DemoSnapshot {
     };
   }
 
+  if (state === 'visual') {
+    return {
+      connectionState: 'connected',
+      activeTarget: 'phone',
+      tab: 'tui',
+      sessions: sampleSessions,
+      activeSessionId: sampleSessions[0].id,
+      messages: sampleMessages,
+      steps: sampleSteps,
+      pendingPermission: null,
+      isStreaming: false,
+      tuiLines: [],
+      editingFile: '/data/data/com.termux/files/home/projects/telemetry-ui/src/db/writer.rs',
+      editorMode: 'visual',
+      visualContent: `// SQLite WAL batch writer for telemetry-ui\nuse rusqlite::{Connection, Result};\n\npub fn open_writer(path: &str) -> Result<Connection> {\n  let conn = Connection::open(path)?;\n  conn.execute_batch("\n    PRAGMA journal_mode = WAL;\n    PRAGMA synchronous = NORMAL;\n    PRAGMA busy_timeout = 5000;\n  ")?;\n  Ok(conn)\n}\n`,
+    };
+  }
+
   // default: populated
   return {
     connectionState: 'connected',
@@ -263,5 +286,20 @@ function buildSnapshot(state: string): DemoSnapshot {
     pendingPermission: null,
     isStreaming: false,
     tuiLines: [],
+    limitsByBackend: {
+      agy: {
+        pct5h: 0,
+        pct7d: 0,
+        tokens5h: 482100,
+        tokens7d: 3240000,
+        turns5h: 14,
+        turns7d: 82,
+        tokensOnly: true,
+        exact: false,
+      },
+      claude: null,
+      codex: null,
+      local: null,
+    },
   };
 }
