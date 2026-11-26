@@ -26,6 +26,7 @@ import {
   WrenchIcon,
 } from './Icons';
 import { Markdown } from './Markdown';
+import { PermissionCard, RespondPermission } from './PermissionCard';
 import { AGENTS, AgentIcon, describeSelectedModel } from '../agents';
 
 export interface AgyCliError {
@@ -56,7 +57,7 @@ interface ChatViewProps {
   onStartTermux: () => void;
   onNewSession: () => void;
   onSuggest?: (text: string) => void;
-  onRespondPermission: (rpcId: number | string, optionId: string, cancelled?: boolean) => void;
+  onRespondPermission: RespondPermission;
   onOpenFile?: (path: string, mode: 'default' | 'editor' | 'visual') => void;
 }
 
@@ -720,69 +721,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
-      {pendingPermission && (
-        <section className="permission-card" role="dialog" aria-label="Tool approval required">
-          <div className="permission-head">
-            <span className="permission-icon" aria-hidden="true">
-              <ShieldIcon size={18} />
-            </span>
-            <span>Approval required</span>
-          </div>
-          <p className="permission-title">
-            {pendingPermission.toolCall?.title || 'Run tool action'}
-          </p>
-          {pendingPermission.toolCall?.rawInput != null && (
-            <pre className="tool-pre">
-              {typeof pendingPermission.toolCall.rawInput === 'string'
-                ? pendingPermission.toolCall.rawInput
-                : JSON.stringify(pendingPermission.toolCall.rawInput, null, 2)}
-            </pre>
-          )}
-          <div className="permission-actions">
-            {pendingPermission.options.length > 0 ? (
-              pendingPermission.options.map((opt) => {
-                const isReject = opt.kind?.startsWith('reject');
-                const isAllowOnce = opt.kind === 'allow_once';
-                return (
-                  <button
-                    key={opt.optionId}
-                    type="button"
-                    className={
-                      isReject
-                        ? 'btn-danger btn-sm'
-                        : isAllowOnce
-                          ? 'btn-primary btn-sm'
-                          : 'btn-secondary btn-sm'
-                    }
-                    onClick={() =>
-                      onRespondPermission(pendingPermission.rpcId, opt.optionId, false)
-                    }
-                  >
-                    {opt.name}
-                  </button>
-                );
-              })
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => onRespondPermission(pendingPermission.rpcId, 'allow_once', false)}
-                >
-                  Allow once
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger btn-sm"
-                  onClick={() => onRespondPermission(pendingPermission.rpcId, 'reject_once', true)}
-                >
-                  Deny
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-      )}
+      <PermissionCard permission={pendingPermission} onRespond={onRespondPermission} />
 
       <div ref={endRef} />
       </main>

@@ -9,7 +9,7 @@
 
 /* ---- Shift fades ----------------------------------------------------------------------
    Phone<->PC: one GPU hue filter on .app-shell (--link-hue, styles.css). Agent switches:
-   colours change at once and the old backdrop fades out on top (App.tsx veils). Never
+   a View Transition crossfades a snapshot of the old screen into the new one (App.tsx). Never
    animate the colour tokens themselves: repainting the whole UI per frame tore into tiles
    on phones, and a single hue rotation can't map one agent palette onto another. */
 @property --link-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }

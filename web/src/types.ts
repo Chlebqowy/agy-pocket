@@ -144,7 +144,17 @@ export interface PermissionRequest {
     rawInput?: unknown;
   };
   options: PermissionOption[];
+  /** 'question': the agent asks multiple-choice questions (Claude's AskUserQuestion) */
+  kind?: 'tool' | 'question';
+  questions?: PermissionQuestion[];
   createdAt: number;
+}
+
+export interface PermissionQuestion {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: Array<{ label: string; description?: string }>;
 }
 
 export interface ChatMessage {

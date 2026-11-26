@@ -36,14 +36,14 @@ export interface DemoSnapshot {
 const now = Date.now();
 
 const sampleVersionInfo: SystemVersionInfo = {
-  appVersion: '1.0.2',
-  appBuildTag: '1.0.2-demo',
-  bridgeVersion: '1.0.2',
-  bridgeBuildTag: '1.0.2-demo',
+  appVersion: '1.0.3',
+  appBuildTag: '1.0.3-demo',
+  bridgeVersion: '1.0.3',
+  bridgeBuildTag: '1.0.3-demo',
   hostKind: 'termux',
   nodeVersion: 'v22.14.0',
   termuxVersion: '0.118.1',
-  termuxSetupVersion: '1.0.2',
+  termuxSetupVersion: '1.0.3',
   agents: {
     agy: { installed: true, version: '2.4.1' },
     claude: { installed: true, version: '2.1.112' },
@@ -350,6 +350,45 @@ function buildSnapshot(state: string): DemoSnapshot {
       pendingPermission: null,
       isStreaming: true,
       tuiLines: [],
+    };
+  }
+
+  if (state === 'question') {
+    return {
+      connectionState: 'connected',
+      activeTarget: 'phone',
+      tab: 'chat',
+      backend: 'claude',
+      sessions: sampleSessions,
+      activeSessionId: sampleSessions[0].id,
+      messages: sampleMessages,
+      steps: sampleSteps,
+      isStreaming: true,
+      tuiLines: [],
+      pendingPermission: {
+        rpcId: 'demo-q',
+        sessionId: sampleSessions[0].id,
+        kind: 'question',
+        toolCall: { title: 'Claude has a question' },
+        options: [],
+        createdAt: now,
+        questions: [
+          {
+            question: 'Which storage engine should the collector use?',
+            header: 'Storage',
+            options: [
+              { label: 'SQLite WAL', description: 'Keep the current file, enable WAL + batching' },
+              { label: 'DuckDB', description: 'Columnar, better for the analytics queries' },
+            ],
+          },
+          {
+            question: 'Which checks should run after the change?',
+            header: 'Checks',
+            multiSelect: true,
+            options: [{ label: 'cargo test' }, { label: 'clippy' }, { label: 'bench' }],
+          },
+        ],
+      },
     };
   }
 

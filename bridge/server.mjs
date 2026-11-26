@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../web/dist');
-const BRIDGE_VERSION = '1.0.2';
+const BRIDGE_VERSION = '1.0.3';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -558,26 +558,19 @@ let cachedClaudePermFlag = null;
 let cachedClaudeSupportsAppendPrompt = null;
 function detectClaudeHelpFlags() {
   if (cachedClaudePermFlag !== null && cachedClaudeSupportsAppendPrompt !== null) return;
-  try {
-    const res = spawnSync(config.claudeBin, ['--help'], {
-      timeout: 5000,
-      stdio: 'pipe',
-      encoding: 'utf8',
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
-    });
-    const out = `${res.stdout || ''}\n${res.stderr || ''}`;
-    if (out.includes('--permission-prompts')) {
-      cachedClaudePermFlag = ['--permission-prompts', 'host'];
-    } else if (out.includes('--permission-prompt-tool')) {
-      cachedClaudePermFlag = ['--permission-prompt-tool', 'stdio'];
-    } else {
-      cachedClaudePermFlag = [];
-    }
+  // Defaults that every supported Claude Code (incl. the Termux 2.1.112 pin) understands. The
+  // real `--help` check runs in the background: run synchronously with a short timeout it
+  // used to fail on phones, which silently turned off approval prompts.
+  cachedClaudePermFlag = ['--permission-prompt-tool', 'stdio'];
+  cachedClaudeSupportsAppendPrompt = true;
+  probeCliVersionAsync(config.claudeBin, ['--help'], 30_000).then((res) => {
+    const out = `${res.stdout || ''}
+${res.stderr || ''}`;
+    if (!res.ok || !out.includes('Usage')) return;
+    if (out.includes('--permission-prompts')) cachedClaudePermFlag = ['--permission-prompts', 'host'];
+    else if (!out.includes('--permission-prompt-tool')) cachedClaudePermFlag = [];
     cachedClaudeSupportsAppendPrompt = out.includes('--append-system-prompt');
-  } catch {
-    cachedClaudePermFlag = [];
-    cachedClaudeSupportsAppendPrompt = false;
-  }
+  });
 }
 
 function detectClaudePermArgs() {
@@ -2391,21 +2384,34 @@ class AcpManager {
           const toolName = ev.request.tool_name || 'Tool';
           const inputVal = ev.request.input || {};
           const summary = inputVal.command || inputVal.file_path || inputVal.path || toolName;
+          const suggestions = Array.isArray(ev.request.permission_suggestions) ? ev.request.permission_suggestions : [];
+          // Claude's multiple-choice questions arrive as a permission request for its
+          // AskUserQuestion tool; they are answered by allowing it with `answers`.
+          const questions = toolName === 'AskUserQuestion' && Array.isArray(inputVal.questions) ? inputVal.questions : null;
           const perm = {
             rpcId: reqId,
             sessionId: session.id,
             backend: 'claude',
+            kind: questions ? 'question' : 'tool',
             rawInputObj: inputVal,
+            suggestions,
+            questions: questions || undefined,
             toolCall: {
               toolCallId: toolName,
-              title: `${toolName}: ${summary}`,
-              rawInput: inputVal,
+              title: questions ? 'Claude has a question' : `${toolName}: ${summary}`,
+              rawInput: questions ? undefined : inputVal,
             },
-            options: [
-              { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
-              { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
-              { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
-            ],
+            options: questions
+              ? [
+                  { optionId: 'answer', name: 'Send answers', kind: 'allow_once' },
+                  { optionId: 'reject_once', name: 'Skip', kind: 'reject_once' },
+                ]
+              : [
+                  { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+                  // "Always" saves the rule Claude suggests (e.g. allow this command prefix)
+                  ...(suggestions.length > 0 ? [{ optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' }] : []),
+                  { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+                ],
             createdAt: Date.now(),
           };
           this.pendingPermissions.set(String(reqId), perm);
@@ -3053,7 +3059,7 @@ ${msg}`);
     return { ok: true };
   }
 
-  respondPermission(rpcId, optionId, cancelled = false) {
+  respondPermission(rpcId, optionId, cancelled = false, answers = null) {
     const key = String(rpcId);
     const perm = this.pendingPermissions.get(key);
     if (!perm) return false;
@@ -3061,7 +3067,14 @@ ${msg}`);
 
     if (perm.backend === 'claude') {
       const client = this.claudeClients.get(perm.sessionId);
-      const allow = !cancelled && (optionId === 'allow_once' || optionId === 'allow_always');
+      const allow = !cancelled && (optionId === 'allow_once' || optionId === 'allow_always' || optionId === 'answer');
+      let allowResponse = { behavior: 'allow', updatedInput: perm.rawInputObj || {} };
+      if (perm.kind === 'question' && answers && typeof answers === 'object') {
+        // question text -> chosen label(s), multi-select comma-separated (AskUserQuestion format)
+        allowResponse = { behavior: 'allow', updatedInput: { ...(perm.rawInputObj || {}), answers } };
+      } else if (optionId === 'allow_always' && perm.suggestions?.length) {
+        allowResponse = { ...allowResponse, updatedPermissions: perm.suggestions };
+      }
       if (client && client.alive) {
         try {
           this._sendClaudeJson(client, {
@@ -3070,8 +3083,8 @@ ${msg}`);
               subtype: 'success',
               request_id: String(perm.rpcId),
               response: allow
-                ? { behavior: 'allow', updatedInput: perm.rawInputObj || {} }
-                : { behavior: 'deny', message: 'Denied by user in Orbit' },
+                ? allowResponse
+                : { behavior: 'deny', message: perm.kind === 'question' ? 'The user skipped the question' : 'Denied by user in Orbit' },
             },
           });
         } catch {}
@@ -4568,7 +4581,7 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'permission:respond': {
-          const ok = acp.respondPermission(msg.rpcId, msg.optionId, Boolean(msg.cancelled));
+          const ok = acp.respondPermission(msg.rpcId, msg.optionId, Boolean(msg.cancelled), msg.answers || null);
           reply({ type: 'permission:ack', ok });
           break;
         }

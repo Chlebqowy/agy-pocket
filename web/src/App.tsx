@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { BridgeClient, PtySpec } from './api/bridgeClient';
 import { getDemoSnapshotFromHash } from './api/demoStates';
 import { AGENTS, agentsFor, defaultModel, isAgentBackend, nextAgent } from './agents';
@@ -55,7 +56,7 @@ import {
 
 export type { FontMode };
 
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const STORAGE_TARGETS_V2 = 'agy-pocket.targets.v2';
 const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
@@ -340,8 +341,45 @@ export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   return list[(idx + 1) % list.length];
 }
 
-/** Tokens the backdrop paints with; a fading veil freezes the previous agent's values. */
-const VEIL_VARS = ['--agent-1', '--agent-2', '--agent-3', '--bg-1', '--bg-2', '--bg-3', '--glow-1', '--glow-2', '--glow-3'];
+
+type ModelLike = { modelId?: string; id?: string; name?: string; description?: string };
+const STORAGE_SEEN_CLAUDE = 'agy-pocket.seenClaudeModels.v1';
+
+/**
+ * Pinned Claude model IDs reported by any bridge this app has talked to. An older Claude
+ * Code (the Termux pin) only knows older versions, but accepts newer IDs it is handed, so
+ * models seen on the PC are offered on the phone too. Learned, never hardcoded.
+ */
+function rememberClaudeModels(list: ModelLike[]) {
+  try {
+    const seen: Record<string, string> = JSON.parse(localStorage.getItem(STORAGE_SEEN_CLAUDE) || '{}');
+    let changed = false;
+    for (const m of list) {
+      const id = m.id || m.modelId || '';
+      if (/^claude-[a-z]+-\d/.test(id) && m.name && seen[id] !== m.name) {
+        seen[id] = m.name;
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(STORAGE_SEEN_CLAUDE, JSON.stringify(seen));
+  } catch {}
+}
+
+function withSeenClaudeModels(list: ModelLike[]): ModelLike[] {
+  let seen: Record<string, string> = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(STORAGE_SEEN_CLAUDE) || '{}');
+  } catch {}
+  const have = new Set(list.map((m) => (m.id || m.modelId || '').toLowerCase()));
+  const extra = Object.entries(seen)
+    .filter(([id]) => !have.has(id.toLowerCase()))
+    .map(([id, name]) => ({ id, name, description: 'seen on another device' }));
+  if (extra.length === 0) return list;
+  // after the "(latest)" entries, before the bridge's own pinned versions
+  const at = list.findIndex((m) => !/\(latest\)$/.test(m.name || ''));
+  const cut = at === -1 ? list.length : at;
+  return [...list.slice(0, cut), ...extra, ...list.slice(cut)];
+}
 
 const LIMIT_KEYS: AgentBackend[] = ['agy', 'claude', 'codex', 'local'];
 
@@ -461,7 +499,7 @@ export const App: React.FC = () => {
     }
   }, [chezmoiEnabled, currentTarget?.url]);
 
-  const [activeBackend, setActiveBackend] = useState<AgentBackend>(() => {
+  const [activeBackend, setActiveBackendRaw] = useState<AgentBackend>(() => {
     if (demo?.backend) return demo.backend;
     try {
       const saved = localStorage.getItem(STORAGE_BACKEND);
@@ -469,6 +507,35 @@ export const App: React.FC = () => {
     } catch {}
     return 'agy';
   });
+
+  // Agent switch fade: a View Transition snapshots the old screen and crossfades it into the
+  // new one on the GPU, so every accent fades (not just the backdrop) without repainting the
+  // UI each frame. A switch while a fade is running lands in the layer that is fading in, so
+  // the two blend instead of restarting from a snap.
+  const activeBackendRef = useRef(activeBackend);
+  activeBackendRef.current = activeBackend;
+  const agentFadeRef = useRef<{ finished: Promise<unknown> } | null>(null);
+  const setActiveBackend = useCallback((next: AgentBackend) => {
+    if (next === activeBackendRef.current) return;
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<unknown> };
+    };
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!doc.startViewTransition || reduced || !document.documentElement.dataset.agent) {
+      setActiveBackendRaw(next);
+      return;
+    }
+    const apply = () => flushSync(() => setActiveBackendRaw(next));
+    if (agentFadeRef.current) {
+      apply();
+      return;
+    }
+    const t = doc.startViewTransition(apply);
+    agentFadeRef.current = t;
+    t.finished.finally(() => {
+      if (agentFadeRef.current === t) agentFadeRef.current = null;
+    });
+  }, []);
 
   // Ensure local LLM is strictly PC-only
   useEffect(() => {
@@ -560,23 +627,8 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
 
-  // Agent switch fade: the new colours apply at once, and a copy of the old backdrop (its
-  // colours baked in) fades out on top of it, so blue -> coral blends through purple. Each
-  // switch slides its veil *under* the veils still fading, so quick successive switches keep
-  // the current blend instead of snapping. Opacity-only, so the GPU does it cheaply.
-  const [veils, setVeils] = useState<Array<{ id: number; vars: Record<string, string> }>>([]);
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    if (!root.dataset.agent || root.dataset.agent === activeBackend) {
-      root.dataset.agent = activeBackend;
-      return;
-    }
-    const cs = getComputedStyle(root);
-    const vars: Record<string, string> = {};
-    for (const name of VEIL_VARS) vars[name] = cs.getPropertyValue(name).trim();
-    root.dataset.agent = activeBackend;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    setVeils((prev) => [{ id: Date.now() + Math.random(), vars }, ...prev].slice(0, 6));
+    document.documentElement.dataset.agent = activeBackend;
   }, [activeBackend]);
 
   // Phone <-> PC / Phone <-> Phone / PC <-> PC linked mode hue shift (smooth CSS hue transition)
@@ -986,6 +1038,7 @@ export const App: React.FC = () => {
             | Partial<Record<AgentBackend, Array<{ modelId?: string; id?: string; name?: string }>>>
             | undefined;
           if (byBackend) {
+            if (Array.isArray(byBackend.claude)) rememberClaudeModels(byBackend.claude);
             setModelsByBackend((prev) => ({
               ...prev,
               agy: Array.isArray(byBackend.agy) ? byBackend.agy : [],
@@ -1059,6 +1112,7 @@ export const App: React.FC = () => {
           const list = Array.isArray(msg.models)
             ? (msg.models as Array<{ modelId?: string; id?: string; name?: string }>)
             : [];
+          if (b === 'claude') rememberClaudeModels(list);
           setModelsByBackend((prev) => ({ ...prev, [b]: list }));
           break;
         }
@@ -2538,14 +2592,15 @@ export const App: React.FC = () => {
   const handleRespondPermission = (
     rpcId: number | string,
     optionId: string,
-    cancelled = false
+    cancelled = false,
+    answers?: Record<string, string>
   ) => {
     setPendingPermission(null);
     if (demo) {
       showToast(cancelled ? 'Denied tool call' : `Approved (${optionId})`);
       return;
     }
-    clientRef.current?.send('permission:respond', { rpcId, optionId, cancelled }).catch(() => {});
+    clientRef.current?.send('permission:respond', { rpcId, optionId, cancelled, answers }).catch(() => {});
   };
 
   const statusChip = (() => {
@@ -2570,7 +2625,11 @@ export const App: React.FC = () => {
   }, [modelPrefs, activeSession?.model, activeSession?.backend]);
 
   // agy reports models per ACP session; for the others the bridge's live list is authoritative
-  const modelsFor = (b: AgentBackend) =>
+  const modelsFor = (b: AgentBackend) => {
+    const list = modelsForRaw(b);
+    return b === 'claude' && list && list.length > 0 ? withSeenClaudeModels(list) : list;
+  };
+  const modelsForRaw = (b: AgentBackend) =>
     b === 'agy' &&
     activeSession &&
     (activeSession.backend || 'agy') === 'agy' &&
@@ -2599,15 +2658,7 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <div className="backdrop" aria-hidden="true" />
-      {veils.map((v) => (
-        <div
-          key={v.id}
-          className="backdrop agent-veil"
-          style={v.vars as React.CSSProperties}
-          aria-hidden="true"
-          onAnimationEnd={() => setVeils((prev) => prev.filter((x) => x.id !== v.id))}
-        />
-      ))}
+
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
