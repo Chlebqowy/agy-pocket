@@ -79,15 +79,12 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     implemented: true,
     modes: STD_MODES,
     efforts: ['low', 'medium', 'high', 'max'],
-    // Fallback only: the bridge asks Claude Code for the account's live list.
+    // Offline fallback only (first = default). The bridge builds the real menu from what the
+    // installed Claude Code reports: "(latest)" family aliases + their pinned versions.
     models: [
-      { id: 'opus', label: 'Claude Opus (latest)' },
-      { id: 'sonnet', label: 'Claude Sonnet (latest)' },
-      { id: 'haiku', label: 'Claude Haiku (latest)' },
-      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
-      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+      { id: 'sonnet', label: 'Sonnet (latest)' },
+      { id: 'opus', label: 'Opus (latest)' },
+      { id: 'haiku', label: 'Haiku (latest)' },
     ],
   },
   codex: {

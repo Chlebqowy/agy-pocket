@@ -8,42 +8,13 @@
    Spacing: 4, 8, 12, 16, 24, 32, 48 px. Radii: 8 (controls), 14 (cards), pill. */
 
 /* ---- Shift fades ----------------------------------------------------------------------
-   Switching agent fades the whole ramp + backdrop the same way the Phone<->PC hue shift
-   does (styles.css .app-shell filter). Registering the tokens as <color> makes them
-   transitionable; derived values (gradients, color-mix) follow along. Because these are
-   transitions, a second switch mid-fade (agent or target, in any order) retargets from the
-   current colour instead of snapping, and the two kinds run concurrently. */
-@property --agent-1 { syntax: '<color>'; inherits: true; initial-value: #36bdd8; }
-@property --agent-2 { syntax: '<color>'; inherits: true; initial-value: #2887ed; }
-@property --agent-3 { syntax: '<color>'; inherits: true; initial-value: #6b5cff; }
-@property --agent-ink { syntax: '<color>'; inherits: true; initial-value: #7fd6ee; }
-@property --fill-1 { syntax: '<color>'; inherits: true; initial-value: #17739f; }
-@property --fill-2 { syntax: '<color>'; inherits: true; initial-value: #1f5fcc; }
-@property --fill-3 { syntax: '<color>'; inherits: true; initial-value: #5240d6; }
-@property --bg-1 { syntax: '<color>'; inherits: true; initial-value: #0c1a3e; }
-@property --bg-2 { syntax: '<color>'; inherits: true; initial-value: #07303f; }
-@property --bg-3 { syntax: '<color>'; inherits: true; initial-value: #221358; }
-
-:root {
-  --shift-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --agent-fade-ms: 2400ms;
-  transition:
-    --agent-1 var(--agent-fade-ms) var(--shift-ease),
-    --agent-2 var(--agent-fade-ms) var(--shift-ease),
-    --agent-3 var(--agent-fade-ms) var(--shift-ease),
-    --agent-ink var(--agent-fade-ms) var(--shift-ease),
-    --fill-1 var(--agent-fade-ms) var(--shift-ease),
-    --fill-2 var(--agent-fade-ms) var(--shift-ease),
-    --fill-3 var(--agent-fade-ms) var(--shift-ease),
-    --bg-1 var(--agent-fade-ms) var(--shift-ease),
-    --bg-2 var(--agent-fade-ms) var(--shift-ease),
-    --bg-3 var(--agent-fade-ms) var(--shift-ease);
-}
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --agent-fade-ms: 0ms;
-  }
-}
+   Agent and Phone<->PC switches fade with one GPU filter on .app-shell (styles.css):
+   hue-rotate(--link-hue + --agent-hue). Colours switch instantly; App.tsx sets --agent-hue to
+   the hue gap between the old and new agent and lets it transition back to 0. Animating the
+   colour tokens themselves repainted the whole UI every frame and tore into tiles on phones. */
+@property --agent-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@property --link-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@property --link-sat { syntax: '<number>'; inherits: false; initial-value: 1; }
 
 :root {
   /* Backdrop + surfaces (translucent glass over the nebula) */

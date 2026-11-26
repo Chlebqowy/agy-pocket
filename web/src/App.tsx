@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BridgeClient, PtySpec } from './api/bridgeClient';
 import { getDemoSnapshotFromHash } from './api/demoStates';
-import { AGENTS, agentsFor, isAgentBackend, nextAgent } from './agents';
+import { AGENTS, agentsFor, defaultModel, isAgentBackend, nextAgent } from './agents';
 import { AgyCliError, ChatView } from './components/ChatView';
 import { Composer } from './components/Composer';
 import { Drawer } from './components/Drawer';
@@ -340,6 +340,24 @@ export function nextTheme(m: ThemeMode, chezmoiEnabled = false): ThemeMode {
   return list[(idx + 1) % list.length];
 }
 
+/** Hue (deg) of the active agent's mid ramp colour, read from the live CSS tokens. */
+function agentHue(): number | null {
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--agent-2)';
+  probe.style.display = 'none';
+  document.body.appendChild(probe);
+  const m = getComputedStyle(probe).color.match(/(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/);
+  probe.remove();
+  if (!m) return null;
+  const [r, g, b] = [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d === 0) return null;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
 const LIMIT_KEYS: AgentBackend[] = ['agy', 'claude', 'codex', 'local'];
 
 /** Same limits shape for every agent: take whatever backends the bridge reported. */
@@ -525,7 +543,7 @@ export const App: React.FC = () => {
   const [effortPref, setEffortPref] = useState<string>('medium');
   const [modelPrefs, setModelPrefs] = useState<Record<AgentBackend, string>>({
     agy: 'gemini-4-neon',
-    claude: 'opus',
+    claude: defaultModel(AGENTS.claude),
     codex: 'default',
     local: 'qwen2.5-coder-14b',
   });
@@ -557,8 +575,31 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
 
-  useEffect(() => {
-    document.documentElement.dataset.agent = activeBackend;
+  // Agent switch fade: colours change at once, then the shell's hue filter starts at the hue
+  // gap between the old and new agent and eases back to 0 (same GPU filter as the Phone<->PC
+  // shift). Starting from the in-flight value makes quick successive switches add up instead
+  // of snapping, and the link hue keeps transitioning independently.
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const shell = shellRef.current;
+    if (!shell || !root.dataset.agent || root.dataset.agent === activeBackend) {
+      root.dataset.agent = activeBackend;
+      return;
+    }
+    const oldHue = agentHue();
+    root.dataset.agent = activeBackend;
+    const newHue = agentHue();
+    if (oldHue === null || newHue === null) return;
+    const delta = ((oldHue - newHue + 540) % 360) - 180;
+    const current = parseFloat(getComputedStyle(shell).getPropertyValue('--agent-hue')) || 0;
+    // Jump (duration 0 for --agent-hue only, so a running link shift isn't cancelled)…
+    shell.style.transitionDuration = '4000ms, 4000ms, 0s';
+    shell.style.setProperty('--agent-hue', `${current + delta}deg`);
+    void shell.offsetWidth;
+    // …then ease back to the new agent's own colours.
+    shell.style.transitionDuration = '';
+    shell.style.setProperty('--agent-hue', '0deg');
   }, [activeBackend]);
 
   // Phone <-> PC / Phone <-> Phone / PC <-> PC linked mode hue shift (smooth CSS hue transition)
@@ -2535,7 +2576,7 @@ export const App: React.FC = () => {
           : agyError;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" ref={shellRef}>
       <div className="backdrop" aria-hidden="true" />
       <Drawer
         open={drawerOpen}

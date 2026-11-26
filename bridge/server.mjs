@@ -230,38 +230,53 @@ function buildClaudeError(statusObj) {
 
 const agyAvailable = checkAgyAvailable(config.agyBin);
 
+// Offline fallback only (before Claude Code has answered): its stable family aliases.
 const CLAUDE_DEFAULT_MODELS = [
-  { id: 'opus', name: 'Claude Opus (latest)' },
-  { id: 'sonnet', name: 'Claude Sonnet (latest)' },
-  { id: 'haiku', name: 'Claude Haiku (latest)' },
+  { id: 'sonnet', name: 'Sonnet (latest)' },
+  { id: 'opus', name: 'Opus (latest)' },
+  { id: 'haiku', name: 'Haiku (latest)' },
 ];
-
-// Explicit model IDs are passed straight to the API, so they work even on older pinned
-// Claude Code builds (e.g. the Termux pure-JS 2.1.112) whose aliases predate them.
-const CLAUDE_EXTRA_MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
-  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
-];
+const CLAUDE_DEFAULT_MODEL = 'sonnet';
 
 let liveClaudeModels = [];
 let liveClaudeModelsAt = 0;
 let claudeModelsPromise = null;
 
-/** Live list from Claude Code (initialize control request) + aliases + explicit extras, deduped. */
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * Model menu for Claude, built only from what the installed Claude Code reports:
+ *  1. "<Family> (latest)" for every bare family alias it lists (sonnet, opus, haiku, fable…),
+ *     Sonnet first since it is the default;
+ *  2. the pinned ID each alias currently points at, derived from its display name
+ *     ("Opus 5.5" -> claude-opus-5-5), so the version stays selectable explicitly;
+ *  3. everything else it lists (default, older pinned versions).
+ * Nothing about specific models is hardcoded; new families/versions appear on their own.
+ */
 function claudeModelList() {
-  const seen = new Set();
+  if (liveClaudeModels.length === 0) return CLAUDE_DEFAULT_MODELS;
   const out = [];
-  for (const m of [...liveClaudeModels, ...CLAUDE_DEFAULT_MODELS, ...CLAUDE_EXTRA_MODELS]) {
+  const seen = new Set();
+  const add = (m) => {
     const key = String(m.id || '').toLowerCase();
-    if (!key || seen.has(key)) continue;
+    if (!key || seen.has(key)) return;
     seen.add(key);
     out.push(m);
+  };
+  const aliases = liveClaudeModels
+    .filter((m) => /^[a-z]+$/.test(m.id) && m.id !== 'default')
+    .sort((a, b) => (a.id === CLAUDE_DEFAULT_MODEL ? -1 : b.id === CLAUDE_DEFAULT_MODEL ? 1 : 0));
+  for (const m of aliases) {
+    add({ id: m.id, name: `${capitalize(m.id)} (latest)`, description: m.name, efforts: m.efforts });
   }
+  for (const m of aliases) {
+    const ver = String(m.name || '').match(/(\d+(?:\.\d+)*)/);
+    // Skip when Claude Code already lists that version under its own pinned ID
+    if (ver && !liveClaudeModels.some((x) => x.id !== m.id && x.name === m.name)) add({ id: `claude-${m.id}-${ver[1].replace(/\./g, '-')}`, name: m.name, description: 'pinned', efforts: m.efforts });
+  }
+  for (const m of liveClaudeModels) add(m);
   return out;
 }
-
 /**
  * Asks the installed Claude Code which models this account may use. Same mechanism the
  * Agent SDK uses (`supportedModels()`): a stream-json `initialize` control request. It is
@@ -2063,7 +2078,7 @@ class AcpManager {
           { id: 'accept-edits', name: 'Accept edits' },
           { id: 'plan', name: 'Plan' },
         ],
-        model: model || 'opus',
+        model: model || CLAUDE_DEFAULT_MODEL,
         availableModels: claudeModelList(),
         usage: null,
         createdAt: Date.now(),

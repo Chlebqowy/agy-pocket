@@ -499,9 +499,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="state-hero-heading">
             <h2 className="state-title state-title-hero">
               <span className="agent-text">{AGENTS[activeBackend].name}</span>
-              {AGENTS[activeBackend].stage && (
-                <span className="agent-alpha-tag">{AGENTS[activeBackend].stage}</span>
-              )}
             </h2>
             {(() => {
               const meta = describeSelectedModel(activeBackend, selectedModel, availableModels);
@@ -528,6 +525,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
               );
             })()}
           </div>
+          {AGENTS[activeBackend].stage && (
+            <p className="preview-note agent-stage-note">
+              <span className="agent-alpha-tag">{AGENTS[activeBackend].stage}</span>
+              <span>Early support in Orbit, expect rough edges</span>
+            </p>
+          )}
           {!AGENTS[activeBackend].implemented ? (
             <p className="preview-note">
               <span className="chip chip-pending">Preview</span>
