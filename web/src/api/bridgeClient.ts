@@ -107,6 +107,10 @@ export class BridgeClient {
 
       ws.onclose = (ev) => {
         if (this.intentionalClose || this.disposed || this.ws !== ws) return;
+        // Requests in flight on this socket will never get a reply: fail them now so the UI
+        // (file browser, saves…) doesn't wait forever across a bridge restart.
+        for (const [, p] of this.pending) p.reject(new Error('Connection to the bridge was lost'));
+        this.pending.clear();
         if (!silent || opened) {
           const reason =
             ev.code === 1006

@@ -137,15 +137,17 @@
   --ve-match-bg: rgba(240, 181, 74, 0.24);
   --ve-match-active-bg: rgba(240, 181, 74, 0.46);
   --ve-match-active-border: #f0b54a;
+  /* Multiplied over the code: near-white stops keep plain (white) text almost white with
+     only a faint drifting tint; coloured tokens stay their own colour. */
   --ve-grad: linear-gradient(
     138deg,
-    rgba(92, 232, 255, 1) 0%,
-    rgba(182, 168, 255, 1) 46%,
-    rgba(255, 152, 206, 1) 76%,
-    rgba(255, 196, 120, 1) 100%
+    #eafcff 0%,
+    #f1eeff 46%,
+    #ffeef6 76%,
+    #fff4e8 100%
   );
   --ve-grad-blend: multiply;
-  --ve-grad-opacity: 0.62;
+  --ve-grad-opacity: 0.7;
   --ve-ambient-1: color-mix(in srgb, var(--agent-1) 6%, transparent);
   --ve-ambient-2: color-mix(in srgb, var(--agent-3) 6%, transparent);
 }
@@ -332,7 +334,7 @@
     #d97706 100%
   );
   --ve-grad-blend: screen;
-  --ve-grad-opacity: 0.44;
+  --ve-grad-opacity: 0.16;
   --ve-ambient-1: transparent;
   --ve-ambient-2: transparent;
 }
@@ -500,7 +502,7 @@
     #ea580c 100%
   );
   --ve-grad-blend: screen;
-  --ve-grad-opacity: 0.42;
+  --ve-grad-opacity: 0.16;
   --ve-ambient-1: transparent;
   --ve-ambient-2: transparent;
 }

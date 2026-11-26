@@ -73,7 +73,7 @@ export const PathBrowser: React.FC<PathBrowserProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startPath]);
   useEffect(() => {
-    if (connected && listing) void browseTo(listing.cwd);
+    if (connected) void browseTo(listing?.cwd || startPath || undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected]);
 
