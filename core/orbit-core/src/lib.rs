@@ -7,10 +7,12 @@
 //! - [`diff`]: changed-line counts between two texts (Myers LCS on the trimmed middle).
 //! - [`files`]: the "files touched" list of one chat message (tool-call inputs/outputs + links).
 //! - [`color`]: CSS colour parsing and sRGB <-> OKLab/OKLCH.
+//! - [`decor`]: decoration tiles (edges, ribbons, blobs) animated by GPU transforms.
 //! - [`fx`]: the effects engine: spring-driven palette transitions (retargetable, no cooldown)
 //!   and the nebula backdrop renderer.
 
 pub mod color;
+pub mod decor;
 pub mod diff;
 pub mod files;
 pub mod fx;
