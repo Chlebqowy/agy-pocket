@@ -310,11 +310,18 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       — `qrcode` crate in `settings_ui.rs` (Bridges tab) draws a crisp vector QR matrix for the
       active bridge's reachable `pairingUri` (or selected target's `pairing_link()`), plus Copy
       pairing link and Enable LAN hosting (`bridge:enable_lan`).
-- [ ] Z4 **User (manual): final UI consistency pass.** (2026-11-27: user chose to write Z4
-      themselves before A10; do not auto-run Z4 without asking.) Use the original Orbit UI and its
-      CSS as the reference for the finished app (typography, sizes, spacing, colors, interaction
-      states across sidebar, home, chat, and settings) and final Termux appearance (Starship,
-      ble.sh, background, foreground, and ANSI colors).
+- [ ] Z4 **User / Claude: final UI consistency pass & Termux rice remake.** (2026-11-27: user
+      chose to handle Z4 with Claude before A10; do not auto-run Z4 without asking.)
+      - Use the original Orbit UI and its CSS as the reference for the finished app (typography,
+        sizes, spacing, colors, interaction states across sidebar, home, chat, and settings).
+      - **Remake the Termux rice and make it less minimalist**: build a richer Orbit-flavored rice
+        (currently `bridge/server.mjs` installs Starship, ble.sh, eza, bat, fzf, fastfetch, sets up
+        `~/.bashrc` + `~/.bash_profile` + `~/.termux/colors.properties` + `~/.config/starship.toml`
+        with backup/restore). Use Orbit-specific prompt info/elements, and consider rendering
+        Orbit prompt/status chrome outside the terminal (in egui) instead of relying solely on
+        Starship.
+      - **Sync the terminal and prompt color scheme to the active Orbit theme and current agent**
+        (both the native terminal surface/ANSI palette and the Termux/Starship prompt palette).
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports

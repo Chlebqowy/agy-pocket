@@ -757,13 +757,13 @@ impl OrbitApp {
             ui.label(RichText::new(format!("When off, every agent uses this theme's base palette: {base_name}.")).size(11.5).color(style::TEXT_MUTED));
         });
 
-        // Optional Termux appearance setup (Starship + ble.sh + Orbit terminal palette with backup/restore)
+        // Optional Termux appearance setup (installs Starship, ble.sh, eza/bat/fzf/fastfetch + Orbit palette with backup/restore)
         let connected = self.conn.status() == Status::Connected;
         if self.settings_live.termux_supported || self.settings.active().kind == TargetKind::Phone {
             card(ui, pal, None, |ui| {
                 ui.label(RichText::new("Termux appearance (optional)").size(14.0).strong());
                 ui.add(egui::Label::new(
-                    RichText::new("Configure Starship and ble.sh for interactive Bash and set Termux colors from the Orbit palette. Backs up existing configs before changing them.")
+                    RichText::new("Installs Starship, ble.sh, and shell rice packages (eza, bat, fzf, fastfetch), sets up ~/.bashrc and ~/.bash_profile, and syncs Termux + prompt colors to your theme and active agent. Backs up existing configs before changing them.")
                         .size(12.0)
                         .color(style::TEXT_SECONDARY),
                 ).wrap());
@@ -776,10 +776,15 @@ impl OrbitApp {
                 };
                 ui.label(RichText::new(status_line).size(11.5).color(style::TEXT_MUTED));
                 ui.horizontal_wrapped(|ui| {
-                    let apply_label = if self.settings_live.termux_applied { "Reapply Orbit setup" } else { "Apply Orbit setup" };
+                    let apply_label = if self.settings_live.termux_busy {
+                        "Installing & applying…"
+                    } else if self.settings_live.termux_applied {
+                        "Reinstall / reapply rice"
+                    } else {
+                        "Install & apply rice"
+                    };
                     if button(ui, ButtonKind::Primary, None, apply_label, pal, connected && !self.settings_live.termux_busy).clicked() {
-                        self.settings_live.termux_busy = true;
-                        self.conn.send(request::termux_appearance_apply(self.settings.theme.id()));
+                        self.send_termux_appearance(pal, false);
                     }
                     if button(ui, ButtonKind::Secondary, None, "Restore backup", pal, connected && self.settings_live.termux_has_backup && !self.settings_live.termux_busy).clicked() {
                         self.settings_live.termux_busy = true;
@@ -796,7 +801,39 @@ impl OrbitApp {
 
         if changed {
             self.mark_dirty();
+            if connected && self.settings_live.termux_applied && !self.settings_live.termux_busy {
+                self.send_termux_appearance(pal, true);
+            }
         }
+    }
+
+    pub(crate) fn send_termux_appearance(&mut self, pal: &Palette, sync_only: bool) {
+        self.settings_live.termux_busy = !sync_only;
+        let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        let is_light = self.settings.theme.is_light();
+        let bg = if is_light {
+            style::lerp(pal.bg[0], Color32::WHITE, 0.45)
+        } else {
+            style::lerp(pal.bg[0], Color32::from_rgb(0x07, 0x09, 0x10), 0.55)
+        };
+        let fg = if is_light {
+            Color32::from_rgb(0x16, 0x1a, 0x33)
+        } else {
+            Color32::from_rgb(0xe6, 0xeb, 0xff)
+        };
+        let pal_json = serde_json::json!({
+            "bg": hex(bg),
+            "fg": hex(fg),
+            "accent": hex(pal.agent[0]),
+            "accent2": hex(pal.agent[1]),
+            "accent3": hex(pal.agent[2]),
+        });
+        self.conn.send(request::termux_appearance_apply(
+            self.settings.theme.id(),
+            self.settings.agent.as_str(),
+            Some(pal_json),
+            sync_only,
+        ));
     }
 
     fn diagnostics_tab(&mut self, ui: &mut Ui, pal: &Palette) {

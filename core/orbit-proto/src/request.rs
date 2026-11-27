@@ -162,8 +162,11 @@ pub fn termux_appearance_status() -> Value {
     obj("termux:appearance_status", json!({}))
 }
 
-pub fn termux_appearance_apply(theme: &str) -> Value {
-    obj("termux:appearance_apply", json!({"theme": theme}))
+pub fn termux_appearance_apply(theme: &str, agent: &str, palette: Option<Value>, sync_only: bool) -> Value {
+    obj(
+        "termux:appearance_apply",
+        json!({"theme": theme, "agent": agent, "palette": palette, "syncOnly": sync_only}),
+    )
 }
 
 pub fn termux_appearance_restore() -> Value {

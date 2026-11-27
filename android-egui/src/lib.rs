@@ -114,6 +114,7 @@ pub struct OrbitApp {
     blob_buf: Vec<u8>,
     sheet: Option<SettingsSheet>,
     settings_live: SettingsLive,
+    last_termux_sync: Option<(settings::ThemeMode, Backend)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
@@ -173,6 +174,7 @@ impl OrbitApp {
             blob_buf: Vec::new(),
             sheet: None,
             settings_live: SettingsLive::default(),
+            last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
             termux_permission: None,
@@ -342,6 +344,16 @@ impl eframe::App for OrbitApp {
         }
         let pal = Palette::from_tokens(|i| self.backdrop.token(i));
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
+        if self.conn.status() == Status::Connected
+            && self.settings_live.termux_applied
+            && !self.settings_live.termux_busy
+        {
+            let cur = (self.settings.theme, self.settings.agent);
+            if self.last_termux_sync != Some(cur) {
+                self.last_termux_sync = Some(cur);
+                self.send_termux_appearance(&pal, true);
+            }
+        }
         let safe = safe_area(&ctx, screen);
 
         // Back dismisses the topmost overlay or keyboard first, else leaves the app (PLAN E2).

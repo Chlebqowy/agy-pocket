@@ -4053,9 +4053,12 @@ function termuxAppearancePaths(homeDir = os.homedir()) {
     stateDir,
     backupsDir: path.join(stateDir, 'backups'),
     manifestPath: path.join(stateDir, 'manifest.json'),
+    stateEnv: path.join(stateDir, 'state.env'),
     bashrc: path.join(homeDir, '.bashrc'),
+    bashProfile: path.join(homeDir, '.bash_profile'),
     starshipToml: path.join(homeDir, '.config', 'starship.toml'),
     termuxColors: path.join(homeDir, '.termux', 'colors.properties'),
+    bleshEntry: path.join(homeDir, '.local', 'share', 'blesh', 'ble.sh'),
   };
 }
 
@@ -4079,6 +4082,7 @@ function getTermuxAppearanceStatus(homeDir = os.homedir()) {
     hasBackup: Boolean(manifest && manifest.files.length > 0),
     appliedAt: manifest?.appliedAt || null,
     theme: manifest?.theme || null,
+    agent: manifest?.agent || null,
     files: manifest ? manifest.files.map((f) => ({ path: f.path, existed: f.existed })) : [],
   };
 }
@@ -4096,84 +4100,174 @@ function upsertMarkedBlock(content, startMarker, endMarker, body) {
   return content + sep + block;
 }
 
-function orbitTermuxColors(theme) {
+function sanitizeHexColor(v, fallback) {
+  return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim().toLowerCase() : fallback;
+}
+
+function defaultAgentAccents(agent) {
+  switch (agent) {
+    case 'claude':
+      return { accent: '#e8794c', accent2: '#f5b067', accent3: '#f7c98b' };
+    case 'codex':
+      return { accent: '#2ec97f', accent2: '#5ad9a8', accent3: '#7ce8d0' };
+    case 'local':
+      return { accent: '#a855f7', accent2: '#d179ca', accent3: '#e879f9' };
+    default:
+      return { accent: '#2887ed', accent2: '#36bdd8', accent3: '#7fd6ee' };
+  }
+}
+
+function resolvedAppearancePalette(theme = 'dark', agent = 'agy', palette = null) {
   const isLight = theme === 'light' || theme === 'light-color';
-  if (isLight) {
+  const defAcc = defaultAgentAccents(agent);
+  const defBg = isLight ? '#eceffb' : theme === 'black-hole' ? '#04050a' : theme === 'slate' ? '#1e2028' : '#0b0d1c';
+  const defFg = isLight ? '#161a33' : '#e6ebff';
+  const p = palette && typeof palette === 'object' ? palette : {};
+  return {
+    isLight,
+    bg: sanitizeHexColor(p.bg, defBg),
+    fg: sanitizeHexColor(p.fg, defFg),
+    accent: sanitizeHexColor(p.accent, defAcc.accent),
+    accent2: sanitizeHexColor(p.accent2, defAcc.accent2),
+    accent3: sanitizeHexColor(p.accent3, defAcc.accent3),
+  };
+}
+
+function orbitTermuxColors(theme, agent, palette) {
+  const pal = resolvedAppearancePalette(theme, agent, palette);
+  if (pal.isLight) {
     return [
-      '# Orbit Light terminal palette (managed by Orbit appearance setup)',
-      'background=#eceffb',
-      'foreground=#161a33',
-      'cursor=#2887ed',
+      `# Orbit Light terminal palette (${theme} / ${agent}, managed by Orbit appearance setup)`,
+      `background=${pal.bg}`,
+      `foreground=${pal.fg}`,
+      `cursor=${pal.accent}`,
       'color0=#161a33',
       'color1=#bd382b',
       'color2=#1c7a45',
       'color3=#8f6000',
-      'color4=#14639e',
-      'color5=#86198f',
-      'color6=#0d7590',
+      `color4=${pal.accent}`,
+      `color5=${pal.accent2}`,
+      `color6=${pal.accent3}`,
       'color7=#d9e0f5',
       'color8=#5a6185',
       'color9=#ef7b6b',
       'color10=#5ad08a',
       'color11=#f0b54a',
-      'color12=#2887ed',
-      'color13=#d179ca',
-      'color14=#36bdd8',
+      `color12=${pal.accent}`,
+      `color13=${pal.accent2}`,
+      `color14=${pal.accent3}`,
       'color15=#ffffff',
       '',
     ].join('\n');
   }
   return [
-    '# Orbit Dark terminal palette (managed by Orbit appearance setup)',
-    'background=#0b0d1c',
-    'foreground=#e6ebff',
-    'cursor=#36bdd8',
+    `# Orbit Dark terminal palette (${theme} / ${agent}, managed by Orbit appearance setup)`,
+    `background=${pal.bg}`,
+    `foreground=${pal.fg}`,
+    `cursor=${pal.accent}`,
     'color0=#16192c',
     'color1=#ef7b6b',
     'color2=#5ad08a',
     'color3=#f0b54a',
-    'color4=#2887ed',
-    'color5=#d179ca',
-    'color6=#36bdd8',
+    `color4=${pal.accent}`,
+    `color5=${pal.accent2}`,
+    `color6=${pal.accent3}`,
     'color7=#bcc4e4',
     'color8=#5a6282',
     'color9=#f6a98f',
     'color10=#6ee7b7',
     'color11=#f8c684',
-    'color12=#7fd6ee',
-    'color13=#e879f9',
-    'color14=#5eead4',
+    `color12=${pal.accent}`,
+    `color13=${pal.accent2}`,
+    `color14=${pal.accent3}`,
     'color15=#ffffff',
     '',
   ].join('\n');
 }
 
-function orbitStarshipConfig() {
+function orbitStarshipConfig(theme, agent, palette) {
+  const pal = resolvedAppearancePalette(theme, agent, palette);
   return [
-    '# Orbit Starship prototype config (managed by Orbit appearance setup)',
+    `# Orbit Starship config (${theme} / ${agent}, managed by Orbit appearance setup)`,
     'add_newline = false',
-    'format = "$directory$git_branch$git_status$character"',
+    'format = "${env_var.ORBIT_AGENT}$directory$git_branch$git_status$cmd_duration$character"',
+    '',
+    '[env_var.ORBIT_AGENT]',
+    'variable = "ORBIT_AGENT"',
+    `style = "bold ${pal.accent}"`,
+    'format = "[◈ $env_value]($style) "',
     '',
     '[directory]',
-    'style = "bold cyan"',
+    `style = "bold ${pal.accent2}"`,
     'truncation_length = 3',
+    'truncate_to_repo = true',
     '',
     '[git_branch]',
-    'style = "bold purple"',
+    `style = "bold ${pal.accent3}"`,
     'format = "[$symbol$branch]($style) "',
     '',
-    '[character]',
-    'success_symbol = "[❯](bold cyan)"',
-    'error_symbol = "[❯](bold red)"',
+    '[git_status]',
+    'style = "bold yellow"',
     '',
+    '[cmd_duration]',
+    'min_time = 2000',
+    'style = "dimmed white"',
+    '',
+    '[character]',
+    `success_symbol = "[❯](bold ${pal.accent})"`,
+    'error_symbol = "[❯](bold #ef7b6b)"',
+    '',
+  ].join('\n');
+}
+
+function orbitStateEnv(theme, agent, palette) {
+  const pal = resolvedAppearancePalette(theme, agent, palette);
+  return [
+    `export ORBIT_THEME=${JSON.stringify(theme)}`,
+    `export ORBIT_AGENT=${JSON.stringify(agent)}`,
+    `export ORBIT_ACCENT=${JSON.stringify(pal.accent)}`,
+    `export ORBIT_ACCENT2=${JSON.stringify(pal.accent2)}`,
+    '',
+  ].join('\n');
+}
+
+function orbitBashProfileBlock() {
+  return [
+    'if [ -f "$HOME/.bashrc" ]; then',
+    '  source "$HOME/.bashrc"',
+    'fi',
   ].join('\n');
 }
 
 function orbitBashBlock() {
   return [
+    'export PATH="$HOME/.local/bin:$PATH"',
+    'if [ -f "$HOME/.agy-pocket/termux-appearance/state.env" ]; then',
+    '  source "$HOME/.agy-pocket/termux-appearance/state.env"',
+    'fi',
     'if [[ $- == *i* ]]; then',
+    '  export HISTCONTROL=ignoreboth',
+    '  export HISTSIZE=10000',
+    '  export HISTFILESIZE=20000',
+    '  shopt -s histappend checkwinsize 2>/dev/null || true',
     '  if [ -f "$HOME/.local/share/blesh/ble.sh" ]; then',
     '    source "$HOME/.local/share/blesh/ble.sh" --noattach',
+    '  fi',
+    '  if command -v eza >/dev/null 2>&1; then',
+    '    alias ls="eza --icons=auto --group-directories-first"',
+    '    alias ll="eza -la --icons=auto --group-directories-first"',
+    '    alias la="eza -a --icons=auto --group-directories-first"',
+    '    alias lt="eza --tree --level=2 --icons=auto"',
+    '  else',
+    '    alias ls="ls --color=auto"',
+    '    alias ll="ls -la --color=auto"',
+    '  fi',
+    '  if command -v bat >/dev/null 2>&1; then',
+    '    alias cat="bat --paging=never"',
+    '  fi',
+    '  alias grep="grep --color=auto"',
+    '  if command -v fzf >/dev/null 2>&1; then',
+    '    eval "$(fzf --bash 2>/dev/null)" || true',
     '  fi',
     '  if command -v starship >/dev/null 2>&1; then',
     '    eval "$(starship init bash)"',
@@ -4185,7 +4279,142 @@ function orbitBashBlock() {
   ].join('\n');
 }
 
-function applyTermuxAppearance(theme = 'dark', homeDir = os.homedir()) {
+function runCommandAsync(bin, args, { env = process.env, timeoutMs = 180_000, cwd = undefined } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let proc;
+    try {
+      proc = spawn(bin, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      resolve({ ok: false, code: -1, stdout: '', stderr: err.message });
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { proc.kill('SIGKILL'); } catch {}
+        resolve({ ok: false, code: -1, stdout, stderr: `${stderr}\nTimed out after ${Math.round(timeoutMs / 1000)}s`.trim() });
+      }
+    }, timeoutMs);
+    proc.stdout?.on('data', (d) => { stdout += d.toString('utf8'); });
+    proc.stderr?.on('data', (d) => { stderr += d.toString('utf8'); });
+    proc.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false, code: -1, stdout, stderr: err.message });
+      }
+    });
+    proc.on('close', (code) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: code === 0, code: code ?? -1, stdout, stderr });
+      }
+    });
+  });
+}
+
+function hasExecutable(name, homeDir = os.homedir()) {
+  const dirs = [
+    path.join(homeDir, '.local', 'bin'),
+    ...(process.env.PATH || '').split(path.delimiter),
+  ].filter(Boolean);
+  return dirs.some((d) => {
+    try {
+      const full = path.join(d, name);
+      fs.accessSync(full, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function installTermuxRicePackages(homeDir, p, logs) {
+  const env = {
+    ...process.env,
+    DEBIAN_FRONTEND: 'noninteractive',
+    APT_LISTCHANGES_FRONTEND: 'none',
+    PATH: `${path.join(homeDir, '.local', 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+  if (isTermuxEnv) {
+    const desired = [
+      { bin: 'starship', pkg: 'starship' },
+      { bin: 'eza', pkg: 'eza' },
+      { bin: 'bat', pkg: 'bat' },
+      { bin: 'fzf', pkg: 'fzf' },
+      { bin: 'fastfetch', pkg: 'fastfetch' },
+      { bin: 'gawk', pkg: 'gawk' },
+      { bin: 'curl', pkg: 'curl' },
+      { bin: 'tar', pkg: 'tar' },
+      { bin: 'xz', pkg: 'xz-utils' },
+    ];
+    const missing = desired.filter((d) => !hasExecutable(d.bin, homeDir)).map((d) => d.pkg);
+    if (missing.length > 0) {
+      logs.push(`Installing Termux packages: ${missing.join(', ')}…`);
+      await runCommandAsync('pkg', ['update', '-y'], { env, timeoutMs: 120_000 });
+      const batch = await runCommandAsync('pkg', ['install', '-y', ...missing], { env, timeoutMs: 240_000 });
+      if (batch.ok) {
+        logs.push(`Installed packages: ${missing.join(', ')}`);
+      } else {
+        logs.push('Batch pkg install had an error; installing available packages one by one…');
+        for (const pkgName of missing) {
+          const one = await runCommandAsync('pkg', ['install', '-y', pkgName], { env, timeoutMs: 120_000 });
+          if (one.ok) logs.push(`Installed ${pkgName}`);
+          else logs.push(`Skipped ${pkgName}: ${(one.stderr || one.stdout || 'install failed').trim().split('\n').pop()}`);
+        }
+      }
+    } else {
+      logs.push('Termux rice packages already installed (starship, eza, bat, fzf, fastfetch, gawk).');
+    }
+  } else if (!hasExecutable('starship', homeDir)) {
+    fs.mkdirSync(path.join(homeDir, '.local', 'bin'), { recursive: true });
+    logs.push('Installing Starship into ~/.local/bin…');
+    const st = await runCommandAsync(
+      'sh',
+      ['-c', 'curl -fsSL https://starship.rs/install.sh | sh -s -- -y -b "$HOME/.local/bin"'],
+      { env: { ...env, HOME: homeDir }, timeoutMs: 120_000 },
+    );
+    logs.push(st.ok ? 'Installed Starship into ~/.local/bin' : `Starship install note: ${(st.stderr || st.stdout).trim().split('\n').pop() || 'failed'}`);
+  }
+
+  // Install ble.sh (prebuilt nightly tarball, fallback to git + make)
+  if (!fs.existsSync(p.bleshEntry)) {
+    logs.push('Installing ble.sh into ~/.local/share/blesh…');
+    const bleshDir = path.dirname(p.bleshEntry);
+    const tmpDir = path.join(p.stateDir, 'blesh-tmp');
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.mkdirSync(path.dirname(bleshDir), { recursive: true });
+    const script = [
+      'set -e',
+      `curl -fsSL https://github.com/akinomyoga/ble.sh/releases/download/nightly/ble-nightly.tar.xz -o "${tmpDir}/ble-nightly.tar.xz"`,
+      `tar -xJf "${tmpDir}/ble-nightly.tar.xz" -C "${tmpDir}"`,
+      `rm -rf "${bleshDir}"`,
+      `mv "${tmpDir}"/ble-nightly "${bleshDir}"`,
+    ].join(' && ');
+    const res = await runCommandAsync('sh', ['-c', script], { env: { ...env, HOME: homeDir }, timeoutMs: 120_000 });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (res.ok && fs.existsSync(p.bleshEntry)) {
+      logs.push(`Installed ble.sh (${p.bleshEntry})`);
+    } else {
+      logs.push(`ble.sh download skipped: ${(res.stderr || res.stdout || 'network/tar unavailable').trim().split('\n').pop()}`);
+    }
+  } else {
+    logs.push('ble.sh already installed.');
+  }
+}
+
+async function applyTermuxAppearance(opts = {}, homeDir = os.homedir()) {
+  const norm = typeof opts === 'string' ? { theme: opts } : (opts || {});
+  const theme = typeof norm.theme === 'string' && norm.theme ? norm.theme : 'dark';
+  const agent = typeof norm.agent === 'string' && norm.agent ? norm.agent : 'agy';
+  const palette = norm.palette && typeof norm.palette === 'object' ? norm.palette : null;
+  const syncOnly = Boolean(norm.syncOnly);
+
   if (process.platform === 'win32') {
     return { ok: false, log: 'Termux appearance setup is only supported on Termux/Linux.', ...getTermuxAppearanceStatus(homeDir) };
   }
@@ -4215,26 +4444,39 @@ function applyTermuxAppearance(theme = 'dark', homeDir = os.homedir()) {
     manifest.files.push(entry);
   };
 
+  if (!syncOnly) {
+    await installTermuxRicePackages(homeDir, p, logs);
+  }
+
   recordBackup('bashrc', p.bashrc);
+  recordBackup('bash_profile', p.bashProfile);
   recordBackup('starship', p.starshipToml);
   recordBackup('colors', p.termuxColors);
+
+  fs.writeFileSync(p.stateEnv, orbitStateEnv(theme, agent, palette), 'utf8');
 
   const prevBashrc = fs.existsSync(p.bashrc) ? fs.readFileSync(p.bashrc, 'utf8') : '';
   const nextBashrc = upsertMarkedBlock(prevBashrc, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashBlock());
   fs.writeFileSync(p.bashrc, nextBashrc, 'utf8');
-  logs.push(`Updated ${p.bashrc} (Starship + ble.sh interactive Bash block)`);
+  logs.push(`Updated ${p.bashrc} (Starship + ble.sh + eza/bat/fzf aliases + Orbit env)`);
+
+  const prevProfile = fs.existsSync(p.bashProfile) ? fs.readFileSync(p.bashProfile, 'utf8') : '';
+  const nextProfile = upsertMarkedBlock(prevProfile, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashProfileBlock());
+  fs.writeFileSync(p.bashProfile, nextProfile, 'utf8');
+  logs.push(`Updated ${p.bashProfile} (loads ~/.bashrc in login shells)`);
 
   fs.mkdirSync(path.dirname(p.starshipToml), { recursive: true });
-  fs.writeFileSync(p.starshipToml, orbitStarshipConfig(), 'utf8');
-  logs.push(`Wrote ${p.starshipToml}`);
+  fs.writeFileSync(p.starshipToml, orbitStarshipConfig(theme, agent, palette), 'utf8');
+  logs.push(`Wrote ${p.starshipToml} (${theme} / ${agent})`);
 
   fs.mkdirSync(path.dirname(p.termuxColors), { recursive: true });
-  fs.writeFileSync(p.termuxColors, orbitTermuxColors(theme), 'utf8');
-  logs.push(`Wrote ${p.termuxColors} (${theme})`);
+  fs.writeFileSync(p.termuxColors, orbitTermuxColors(theme, agent, palette), 'utf8');
+  logs.push(`Wrote ${p.termuxColors} (${theme} / ${agent})`);
 
   manifest.applied = true;
   manifest.appliedAt = new Date().toISOString();
   manifest.theme = theme;
+  manifest.agent = agent;
   fs.writeFileSync(p.manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
 
   if (preservingBackup) {
@@ -5623,8 +5865,14 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'termux:appearance_apply': {
-          const res = applyTermuxAppearance(typeof msg.theme === 'string' ? msg.theme : 'dark');
-          reply({ type: 'termux:appearance_result', ...res });
+          applyTermuxAppearance({
+            theme: typeof msg.theme === 'string' ? msg.theme : 'dark',
+            agent: typeof msg.agent === 'string' ? msg.agent : 'agy',
+            palette: msg.palette && typeof msg.palette === 'object' ? msg.palette : null,
+            syncOnly: Boolean(msg.syncOnly),
+          })
+            .then((res) => reply({ type: 'termux:appearance_result', ...res }))
+            .catch((err) => reply({ type: 'termux:appearance_result', ok: false, log: err?.message || String(err), ...getTermuxAppearanceStatus() }));
           break;
         }
         case 'termux:appearance_restore': {
