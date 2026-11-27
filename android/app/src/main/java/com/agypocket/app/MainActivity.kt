@@ -305,11 +305,14 @@ class MainActivity : AppCompatActivity() {
 
         /**
          * First-time setup on a fresh Termux: there is no bridge in Termux yet, and Orbit can't
-         * write into Termux's private home. So Orbit serves its bundled bridge files once on
-         * 127.0.0.1 (random port, random token, 10 minutes max). One visible Termux
-         * session downloads them with curl, then runs termux-setup.sh.
+         * write into Termux's private home. So the bundled bridge files travel inside the
+         * RUN_COMMAND itself: a gzipped tar, base64-encoded, split into arguments below Linux's
+         * 128 KiB per-argument limit (~85 KiB today). One visible Termux session unpacks them
+         * with its built-in tar and runs termux-setup.sh.
+         * (It used to serve them from a loopback server in Orbit, but Android freezes Orbit's
+         * process once Termux is in front, so curl timed out.)
          * Needs allow-external-apps = true in ~/.termux/termux.properties (the web UI gives
-         * the one-line command for that). Returns false if the server couldn't start.
+         * the one-line command for that). Returns false if the command couldn't be sent.
          */
         @JavascriptInterface
         fun bootstrapTermux(): Boolean {
@@ -319,74 +322,62 @@ class MainActivity : AppCompatActivity() {
                 emptyList()
             }
             if (names.isEmpty()) return false
-            val token = java.util.UUID.randomUUID().toString().replace("-", "")
-            val server = try {
-                java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+            val payload = try {
+                val bytes = java.io.ByteArrayOutputStream()
+                java.util.zip.GZIPOutputStream(bytes).use { gz ->
+                    for (name in names) {
+                        val data = ctx.assets.open("bridge/$name").use { it.readBytes() }
+                        writeTarEntry(gz, name, data, if (name.endsWith(".sh") || name.endsWith(".py") || name.endsWith(".mjs")) "755" else "644")
+                    }
+                    gz.write(ByteArray(1024)) // end-of-archive: two empty blocks
+                }
+                android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
             } catch (_: Exception) {
                 return false
             }
-            val port = server.localPort
-            Thread {
-                val deadline = System.currentTimeMillis() + 10 * 60 * 1000L
-                try {
-                    while (!server.isClosed && System.currentTimeMillis() < deadline) {
-                        server.soTimeout = 15_000
-                        val sock = try { server.accept() } catch (_: java.net.SocketTimeoutException) { continue }
-                        sock.use { s ->
-                            s.soTimeout = 5_000
-                            val reader = s.getInputStream().bufferedReader()
-                            val requestLine = reader.readLine() ?: ""
-                            while (true) {
-                                val line = reader.readLine() ?: break
-                                if (line.isEmpty()) break
-                            }
-                            val path = requestLine.split(" ").getOrNull(1) ?: ""
-                            val out = s.getOutputStream()
-                            val prefix = "/$token/"
-                            val name = if (path.startsWith(prefix)) path.removePrefix(prefix) else null
-                            val body: ByteArray? = when {
-                                name == "done" -> "ok".toByteArray()
-                                name != null && name in names ->
-                                    ctx.assets.open("bridge/$name").use { it.readBytes() }
-                                else -> null
-                            }
-                            val status = if (body != null) "200 OK" else "404 Not Found"
-                            val payload = body ?: ByteArray(0)
-                            out.write(
-                                ("HTTP/1.1 $status\r\nContent-Type: application/octet-stream\r\n" +
-                                    "Content-Length: ${payload.size}\r\nConnection: close\r\n\r\n").toByteArray()
-                            )
-                            out.write(payload)
-                            out.flush()
-                            if (name == "done") server.close()
-                        }
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    try { server.close() } catch (_: Exception) {}
-                }
-            }.apply { isDaemon = true }.start()
-
-            val base = "http://127.0.0.1:$port/$token"
-            val setup = "set -e; echo 'Orbit: downloading bridge files…'; " +
+            val chunks = payload.chunked(100_000)
+            val setup = "set -e; echo 'Orbit: unpacking bridge files…'; " +
                 "B=\"\$HOME/.agy-pocket/bridge-bootstrap\"; mkdir -p \"\$B\"; cd \"\$B\"; " +
-                "for f in ${names.joinToString(" ")}; do curl -fsS --max-time 15 \"$base/\$f\" -o \"\$f\"; done; " +
-                "curl -fsS --max-time 15 \"$base/done\" >/dev/null; bash termux-setup.sh"
-            val session = "if bash -c \"\$1\"; then " +
+                "printf '%s' \"\$@\" | base64 -d | tar -xzf -; bash termux-setup.sh"
+            val session = "if bash -c \"\$1\" orbit-setup \"\${@:2}\"; then " +
                 "echo 'Orbit: setup finished. Switch back to Orbit and tap Retry.'; else " +
                 "echo 'Orbit: setup failed. See the error above, then try again from Orbit.'; fi; exec bash -i"
             val started = runTermuxScript(
                 "/data/data/com.termux/files/usr/bin/bash",
-                arrayOf("-c", session, "orbit-setup", setup),
+                arrayOf("-c", session, "orbit-session", setup) + chunks.toTypedArray(),
                 background = false
             )
             if (started) {
                 // Orbit can open the activity even when Android blocks Termux's service from doing so.
                 android.os.Handler(ctx.mainLooper).postDelayed({ openTermux() }, 700)
-            } else {
-                server.close()
             }
             return started
+        }
+
+        /** One ustar entry (header block + data padded to 512 bytes). */
+        private fun writeTarEntry(out: java.io.OutputStream, name: String, data: ByteArray, mode: String) {
+            val h = ByteArray(512)
+            fun put(off: Int, len: Int, text: String) {
+                val b = text.toByteArray(Charsets.US_ASCII)
+                System.arraycopy(b, 0, h, off, minOf(b.size, len))
+            }
+            fun octal(off: Int, len: Int, v: Long) = put(off, len, v.toString(8).padStart(len - 1, '0'))
+            put(0, 100, name)
+            octal(100, 8, mode.toLong(8))
+            octal(108, 8, 0)
+            octal(116, 8, 0)
+            octal(124, 12, data.size.toLong())
+            octal(136, 12, System.currentTimeMillis() / 1000)
+            for (i in 148 until 156) h[i] = ' '.code.toByte()
+            h[156] = '0'.code.toByte()
+            put(257, 6, "ustar")
+            put(263, 2, "00")
+            val sum = h.sumOf { it.toInt() and 0xff }
+            put(148, 8, sum.toString(8).padStart(6, '0') + "\u0000 ")
+            out.write(h)
+            out.write(data)
+            val pad = (512 - data.size % 512) % 512
+            if (pad > 0) out.write(ByteArray(pad))
         }
 
         private fun runTermuxScript(path: String, args: Array<String>?, background: Boolean = true): Boolean {
