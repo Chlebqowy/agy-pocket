@@ -218,6 +218,10 @@ impl SpikeApp {
                 if ui.button(label).clicked() {
                     self.effects = if self.effects == Effects::Full { Effects::Fast } else { Effects::Full };
                 }
+                let mut follow = self.backdrop.follow_agent();
+                if ui.checkbox(&mut follow, "Agent colours").changed() {
+                    self.backdrop.set_follow_agent(follow, self.effects == Effects::Fast);
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 let (mut agent, mut link) = (self.backdrop.agent(), self.backdrop.link());

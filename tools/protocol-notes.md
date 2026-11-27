@@ -1,0 +1,104 @@
+# Orbit bridge WebSocket protocol (reference for native clients)
+
+Written 2026-11-27 for `core/orbit-proto` (PLAN-egui-android.md P1). S = `bridge/server.mjs`,
+B = `web/src/api/bridgeClient.ts`, A = `web/src/App.tsx`, T = `web/src/types.ts`. Line numbers
+drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
+
+## 1. Connection
+- Port 8787 (`AGY_POCKET_PORT`). Main socket: `ws://host:port/ws?token=<tok>` (S:4184, B:41).
+- Auth optional (only with `AGY_POCKET_TOKEN`/`--token`, S:3299): `Authorization: Bearer <tok>`
+  or `?token=`. Failure = raw HTTP 401 + socket destroyed (not JSON). `GET /health` is public.
+- No client hello. On connect the server sends `bridge:hello` (S:4486), then unsolicited:
+  `local:status` (PC), `models:list`, `usage:limits`, `bridge:versions`, `bridge:*_error`, `auth:status`.
+- Request/reply: client adds `reqId` ("r-1"...); only the direct reply echoes it. `bridge:error
+  {message, reqId}` with a matching reqId = that request failed. Unknown type -> `bridge:error`.
+- No keepalive. Web client reconnects every 4.5 s (no backoff) and gets a fresh `bridge:hello`.
+- **Everything is broadcast to every client** (`acp.broadcast`, S:1953): filter by `sessionId`.
+- Text JSON frames only, no batching.
+
+## 2. Client -> server (chat tab)
+| type | fields | direct reply | broadcasts |
+|---|---|---|---|
+| `session:new` | `cwd?, title?, backend? (agy/claude/codex/local), mode?, model?, effort?` | `session:created {session}` | `sessions:list` |
+| `session:prompt` | `sessionId, text, backend?` | `session:prompt_result {result:{stopReason}}` **only when the turn ends** (≤600 s) | `acp:prompt_started`, `acp:update`*, `acp:permission_request`, `session:usage`, `acp:prompt_finished`, `sessions:list` |
+| `session:cancel` | `sessionId` | `session:cancelled` | `acp:prompt_finished` |
+| `permission:respond` | `rpcId` (echo exactly: number for agy, string for claude), `optionId?`, `cancelled?`, `answers?: {question: label}` | `permission:ack` | `acp:permission_resolved` |
+| `session:history` | `sessionId` | `session:history {sessionId, events:[{ts, update}]}` (last 1500) | - |
+| `session:rename` | `sessionId, title` (≤80) | `session:renamed` | `sessions:list` |
+| `session:delete` | `sessionId` or `sessionIds[]` | `session:deleted {sessionIds}` | `sessions:list` |
+| `session:set_mode` / `set_model` / `set_effort` | `sessionId, modeId / modelId / effort, backend?` | `session:mode_updated` ... | `sessions:list` |
+| `session:set_cwd` | `sessionId?, cwd, createNew?, backend?` | `session:cwd_updated {session, cwd}` | `sessions:list` |
+| `fs:list_dirs` | `path?, baseCwd?, includeFiles?` | `fs:dirs {cwd, parent, home?, dirs:[{name,path}], files?, error?}` | - |
+| `versions:refresh` / `usage:refresh` | - | `bridge:versions` / `usage:limits` | same |
+
+Prompt to an unknown session id creates a session. Modes: claude `auto|manual|accept-edits|plan`;
+codex `workspace-write|read-only|danger-full-access`; local `chat|coder-verify`; agy: its own list.
+Effort: free string, default `medium`. Secondary types (logs, fs:create, setup/install, file:*,
+cmd:exec, sync:*, cloud:*, auth:*, claude:rc_*, pairing) live at S:4628-5470.
+
+## 3. Server -> client
+- `bridge:hello`: `version, bridgeBuildTag, versionInfo, host, platform, *Available, *Error,
+  sessions:[SessionMeta], pendingPermissions:[Permission], usageLimits, availableModelsByBackend`.
+- `sessions:list {sessions}`: full replacement, sorted by `updatedAt` desc.
+- `models:list {backend, models}`, `usage:limits {limits:{<backend>:{pct5h, pct7d (0..1),
+  exact, resets5hAt, resets7dAt (ms|null), limitHit, limitResetsAt, limitMessage}}, updatedAt}`.
+- `session:usage {sessionId, usage:{inputTokens, outputTokens, cacheReadTokens?, costUsd?,
+  contextWindow?, durationMs?, tokensPerSec?, total*, turns}}`.
+- Turn: `acp:prompt_started {sessionId, text}` (also to the sender: dedupe the optimistic
+  message), `acp:phase {sessionId, phase: launching|thinking}` (local backend only),
+  `acp:update {sessionId, update}`, `acp:prompt_finished {sessionId, stopReason}`.
+- `acp:update.update.sessionUpdate`:
+  - `user_message {content.text}`: history replay only.
+  - `agent_message_chunk` / `agent_thought_chunk {content.text}`: append-only text.
+  - `tool_call {toolCallId, title, kind?, status, rawInput?, parentToolCallId?}`.
+  - `tool_call_update {toolCallId, status, rawOutput?, title?}`: claude sends no title/kind, so
+    upsert by id.
+  - `subagent_message {parentToolCallId, content.text}`.
+  - `plan {entries:[{content, status}]}`.
+  - Other kinds (e.g. `available_commands_update`): ignore.
+- `acp:permission_request {permission}`: `{rpcId, sessionId, backend?, kind?: tool|question,
+  toolCall:{toolCallId, title, kind?, rawInput?}, options:[{optionId, name, kind}],
+  questions?:[{question, header?, multiSelect?, options:[{label, description?}]}], suggestions?,
+  createdAt}`. Claude tool options: `allow_once` Allow, `allow_always` Always allow (only with
+  suggestions), `reject_once` Deny. Question: options `answer` / `reject_once`; answer with
+  `optionId:'answer', answers:{question: label}` (multi-select: comma-joined labels).
+- `acp:permission_resolved {rpcId, outcome}`: dismiss that card (no sessionId).
+- `bridge:error {message, reqId?}`, `bridge:restarting`, `bridge:log`, `acp:notification` (ignore).
+- SessionMeta: `id` (`claude-…`, `codex-…`, `local-…`, agy raw), `backend` (else from the id
+  prefix), `title, customTitle, cwd, mode, effort, model, availableModes:[{id,name}],
+  availableModels:[{modelId|id,name}], usage, totals, createdAt, updatedAt, eventCount`.
+
+## 4. Web chat fold (reimplement this; T:107-165, A:386-1345)
+- ChatMessage `{id, role user|assistant|system, text, thinking?, toolCalls?, timestamp,
+  streaming?, phase?, error?}`; ToolCallItem `{id, title, kind?, status pending|in_progress|
+  completed|failed, input?, output?, parentId?, agentText?}` (input/output: string as is, else
+  pretty JSON); steps `[{title, status}]` replaced by each `plan`.
+- user_message: close the last message, push a user message.
+- chunks: append to the last streaming assistant message (`text` or `thinking`), else start one.
+- tool_call / tool_call_update: upsert by id into the last streaming assistant message (create
+  one if none); defaults title "Tool call", status in_progress; update replaces only present
+  fields; `parentId` only on create. The UI nests by parentId.
+- subagent_message: find the tool call `parentToolCallId` in the last 4 messages, append to
+  `agentText` (joined with a blank line).
+- prompt_started: streaming on; unless it matches our own just-sent text (10 s), push user +
+  empty streaming assistant (`phase` launching for local, else thinking).
+- prompt_finished: streaming off on the last message, clear phase.
+- Send: optimistic user + placeholder, `session:new` if needed, `session:prompt`; error -> mark
+  the last message. Switch session: clear, `session:history`, replay through the same fold.
+  Stop: `session:cancel`. Usage is kept per backend.
+- The web fold does NOT filter by sessionId; the Rust client must.
+
+## 5. Sol (`~/Projects/sol/src/orbit/remote.rs`, uncommitted, read only)
+Server half = a mini bridge for phones; client half = hand-rolled WS framing (no
+fragmentation/ping): don't reuse, use tokio-tungstenite. Its request shapes match; it lacks
+reqId, backend on new/prompt, rename/delete/effort/cwd, subagent/parentToolCallId/rawInput,
+questions/answers, sessionId filtering, reconnect, history replay. Pure helpers in
+`acp/protocol.rs` (status/kind parsing, `extract_content_text`) are fine to borrow.
+
+## 6. Gotchas
+- Never await `session:prompt` on the UI path; drive the UI from the broadcast events.
+- A failed prompt: `acp:prompt_finished {stopReason:'error'}` then `bridge:error` with its reqId.
+- `rpcId` type varies: keep it as a JSON value and echo it.
+- `rawOutput` may be a string or an array of content blocks; `rawInput` is an object.
+- Claude cancel may finish with `error` or `end_turn`.
+- History is the bridge's own event log (≤1500 events); unknown id -> `events: []`.

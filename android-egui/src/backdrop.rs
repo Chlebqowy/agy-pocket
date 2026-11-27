@@ -71,6 +71,8 @@ pub struct Backdrop {
     tr: Transition,
     agent: Agent,
     link: Link,
+    /// Colours follow the active agent (user setting; off = Orbit's default palette for all).
+    follow_agent: bool,
     texture: Option<TextureHandle>,
     /// Texture size in texels the last render used, and whether the palette changed since.
     tex_size: [usize; 2],
@@ -83,7 +85,33 @@ impl Backdrop {
         let mut tr = Transition::new(fx::TOKENS.len());
         let (h, s) = link_shift(agent, link);
         tr.set_targets(&agent_tokens(agent), h, s, true);
-        Self { tr, agent, link, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
+        Self { tr, agent, link, follow_agent: true, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
+    }
+
+    /// The agent whose palette is shown: the active one, or agy (Orbit's default) when the
+    /// colours don't follow the agent.
+    fn colour_agent(&self) -> Agent {
+        if self.follow_agent { self.agent } else { Agent::Agy }
+    }
+
+    fn retarget(&mut self, snap: bool) {
+        let agent = self.colour_agent();
+        // the link shift is by the agent shown, so Local's "never shifted" stays true
+        let (h, s) = link_shift(agent, self.link);
+        self.tr.set_targets(&agent_tokens(agent), h, s, snap);
+        self.dirty = true;
+    }
+
+    pub fn follow_agent(&self) -> bool {
+        self.follow_agent
+    }
+
+    /// Whether colours change with the active agent (user setting). `snap` as in [`Self::set`].
+    pub fn set_follow_agent(&mut self, follow: bool, snap: bool) {
+        if follow != self.follow_agent {
+            self.follow_agent = follow;
+            self.retarget(snap);
+        }
     }
 
     pub fn agent(&self) -> Agent {
@@ -100,11 +128,12 @@ impl Backdrop {
         if (agent, link) == (self.agent, self.link) {
             return;
         }
+        let palette_before = (self.colour_agent(), self.link);
         self.agent = agent;
         self.link = link;
-        let (h, s) = link_shift(agent, link);
-        self.tr.set_targets(&agent_tokens(agent), h, s, snap);
-        self.dirty = true;
+        if (self.colour_agent(), self.link) != palette_before {
+            self.retarget(snap);
+        }
     }
 
     /// Current (animated) value of token `i` of `fx::TOKENS`.
@@ -217,6 +246,19 @@ mod tests {
         assert!(!b.step(1.0 / 60.0), "nothing left to animate");
         let target = Backdrop::new(Agent::Codex, Link::Phone);
         assert_eq!(b.token(1), target.token(1));
+    }
+
+    #[test]
+    fn colours_can_ignore_the_agent() {
+        let mut b = Backdrop::new(Agent::Agy, Link::Phone);
+        let agy = b.token(1);
+        b.set_follow_agent(false, true);
+        b.set(Agent::Claude, Link::Phone, true);
+        assert!(!b.step(1.0 / 60.0), "nothing to animate");
+        assert_eq!(b.token(1), agy, "still Orbit's default palette");
+        assert_eq!(b.agent(), Agent::Claude);
+        b.set_follow_agent(true, true);
+        assert_eq!(b.token(1), Backdrop::new(Agent::Claude, Link::Phone).token(1));
     }
 
     #[test]
