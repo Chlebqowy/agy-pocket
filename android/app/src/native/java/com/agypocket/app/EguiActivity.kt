@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -65,6 +66,15 @@ class EguiActivity : GameActivity() {
 
     private lateinit var fieldLayer: FrameLayout
     private val fields = HashMap<Int, EditText>()
+
+    /** The web UI's fonts (`--font-sans` Inter, `--font-mono` JetBrains Mono), shipped as APK
+     *  assets by Gradle from `android-egui/assets/fonts`; system fonts if they're missing. */
+    private val interTypeface: Typeface by lazy {
+        runCatching { Typeface.createFromAsset(assets, "fonts/Inter-Regular.ttf") }.getOrDefault(Typeface.DEFAULT)
+    }
+    private val monoTypeface: Typeface by lazy {
+        runCatching { Typeface.createFromAsset(assets, "fonts/JetBrainsMono-Regular.ttf") }.getOrDefault(Typeface.MONOSPACE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -232,7 +242,7 @@ class EguiActivity : GameActivity() {
     fun updateField(
         key: Int, left: Int, top: Int, width: Int, height: Int, visibleTop: Int, visibleBottom: Int,
         multiline: Boolean, hint: String, textSizePx: Float, textColour: Int, hintColour: Int, accent: Int,
-        kind: Int,
+        kind: Int, systemFont: Boolean,
     ) {
         runOnUiThread {
             val field = fields.getOrPut(key) { createField(key) }
@@ -267,9 +277,16 @@ class EguiActivity : GameActivity() {
                 // setSingleLine replaces the transformation, so the dots go back on after it
                 field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
                 field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
-                field.typeface = if (kind == 3) android.graphics.Typeface.MONOSPACE else android.graphics.Typeface.DEFAULT
                 field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
             }
+            // Settings -> Font: Orbit (Inter / JetBrains Mono) or System (Roboto / monospace)
+            val face = when {
+                kind == 3 && systemFont -> Typeface.MONOSPACE
+                kind == 3 -> monoTypeface
+                systemFont -> Typeface.DEFAULT
+                else -> interTypeface
+            }
+            if (field.typeface != face) field.typeface = face
             if (field.hint?.toString() != hint) field.hint = hint
             if (field.textSize != textSizePx) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
             if (field.currentTextColor != textColour) field.setTextColor(textColour)

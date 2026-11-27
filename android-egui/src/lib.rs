@@ -12,6 +12,8 @@ mod composer;
 pub mod connection;
 mod drawer;
 mod editor;
+pub mod fonts;
+pub mod icons;
 mod markdown;
 mod permissions;
 pub mod platform;
@@ -19,6 +21,7 @@ pub mod settings;
 mod settings_ui;
 pub mod style;
 mod terminal;
+pub mod theme;
 pub mod text_field;
 mod workspace;
 
@@ -342,8 +345,9 @@ impl eframe::App for OrbitApp {
         if moving || self.effects() == Effects::Full {
             ctx.request_repaint();
         }
-        let pal = Palette::from_tokens(|i| self.backdrop.token(i));
+        let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
+        fonts::set_mode(&ctx, self.settings.font);
         if self.conn.status() == Status::Connected
             && self.settings_live.termux_applied
             && !self.settings_live.termux_busy

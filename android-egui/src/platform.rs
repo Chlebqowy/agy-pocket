@@ -265,8 +265,9 @@ mod android {
                     JValue::Int(s.hint_colour),
                     JValue::Int(s.accent),
                     JValue::Int(s.kind as i32),
+                    JValue::Bool(s.system_font.into()),
                 ];
-                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIII)V", &args)?;
+                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIIIZ)V", &args)?;
                 Ok(())
             });
         }

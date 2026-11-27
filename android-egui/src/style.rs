@@ -1,108 +1,76 @@
-//! The web UI's look in egui: Orbit (dark) theme tokens from `web/src/theme.css` and the few
-//! widgets the native screens share (chips, buttons, pills, cards, painted icons), styled
-//! like `web/src/styles.css`. Agent colours come from the [`Palette`] taken off the backdrop
-//! each frame, so everything follows the colour springs.
+//! The web UI's look in egui: shared widgets (chips, buttons, pills, cards, field boxes) styled
+//! like `web/src/styles.css`, on top of the shared foundation:
+//! - [`crate::theme`]: every `theme.css` token for the current theme ([`Palette`] = `Theme`,
+//!   resolved each frame from the backdrop's animated tokens), gradients + painters;
+//! - [`crate::fonts`]: Inter / Space Grotesk / JetBrains Mono by CSS family + weight;
+//! - [`crate::icons`]: the web's SVG icons ([`Icon`], [`paint_icon`], [`paint_orbit_mark`]).
+//!
+//! The `TEXT`, `SURFACE`, ... constants are the Orbit (dark) values, kept for older call sites;
+//! new code reads the [`Palette`] fields (`pal.text`, `pal.surface`, ...) so light themes work.
 //!
 //! Moves into `core/orbit-ui` with P2.
 
+use crate::theme::Gradient;
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
-// --- theme.css (Orbit / dark) ---
+pub use crate::icons::{Icon, paint_icon, paint_orbit_mark};
+pub use crate::theme::lerp;
+
+/// The full resolved token set (`theme.css`) for this frame. See [`crate::theme::Theme`].
+pub type Palette = crate::theme::Theme;
+
+// --- theme.css (Orbit / dark) constants, for code not yet reading the Palette ---
+/// `--text` (dark)
 pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xeb, 0xff);
+/// `--text-secondary` (dark)
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xbc, 0xc4, 0xe4);
+/// `--text-muted` (dark)
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x90, 0x99, 0xc0);
+/// `--success` (dark)
 pub const SUCCESS: Color32 = Color32::from_rgb(0x5a, 0xd0, 0x8a);
+/// `--info` (dark)
 pub const INFO: Color32 = Color32::from_rgb(0x36, 0xbd, 0xd8);
+/// `--danger` (dark)
 pub const DANGER: Color32 = Color32::from_rgb(0xef, 0x7b, 0x6b);
+/// `--warning` (dark)
+pub const WARNING: Color32 = Color32::from_rgb(0xf0, 0xb5, 0x4a);
+/// `--on-fill`
 pub const ON_FILL: Color32 = Color32::WHITE;
 
 /// `rgba(150, 165, 255, a)`: the bluish glass whites of `--surface*` and `--border`.
 const fn haze(a: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied_const(150, 165, 255, (a * 255.0) as u8)
+    crate::theme::rgba(150, 165, 255, a)
 }
+/// `--surface` (dark)
 pub const SURFACE: Color32 = haze(0.055);
+/// `--surface-raised` (dark)
 pub const SURFACE_RAISED: Color32 = haze(0.1);
+/// `--border` (dark)
 pub const BORDER: Color32 = haze(0.14);
-pub const BORDER_STRONG: Color32 = haze(0.24);
+/// `--border-strong` (dark)
+pub const BORDER_STRONG: Color32 = haze(0.28);
 
 /// `color-mix(in srgb, c p%, transparent)`.
 pub fn alpha(c: Color32, a: f32) -> Color32 {
-    let [r, g, b, _] = c.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0.0, 1.0) * 255.0).round() as u8)
+    crate::theme::fade(c, a)
 }
 
-/// The agent-dependent tokens for this frame (`--agent-*`, `--fill-*`, `--bg-*`).
-#[derive(Debug, Clone, Copy)]
-pub struct Palette {
-    pub agent: [Color32; 3],
-    pub ink: Color32,
-    pub fill: [Color32; 3],
-    pub bg: [Color32; 3],
-}
-
-impl Palette {
-    /// From the ten `fx::TOKENS` values in order.
-    pub fn from_tokens(t: impl Fn(usize) -> Color32) -> Self {
-        Self { agent: [t(0), t(1), t(2)], ink: t(3), fill: [t(4), t(5), t(6)], bg: [t(7), t(8), t(9)] }
-    }
-    /// `--glass`: bg-1 at 70 %.
+impl crate::theme::Theme {
+    /// `--glass` (older method name).
     pub fn glass(&self) -> Color32 {
-        alpha(self.bg[0], 0.7)
-    }
-    /// `--agent-soft`.
-    pub fn soft(&self) -> Color32 {
-        alpha(self.agent[1], 0.16)
-    }
-    /// `--agent-line`.
-    pub fn line(&self) -> Color32 {
-        alpha(self.agent[1], 0.45)
+        self.glass
     }
 }
 
-/// A convex rounded rectangle filled with a left-to-right gradient (`linear-gradient(120deg,
-/// a, b)` is close enough at control sizes). The solid underlay gives the anti-aliased edge.
+/// A rounded rectangle filled with `linear-gradient(120deg, a, b)` (`--fill-grad`,
+/// `--agent-grad`), exact and anti-aliased. For other angles/stops use
+/// [`crate::theme::gradient_rect`] with a [`Gradient`].
 pub fn gradient_rect(painter: &egui::Painter, rect: Rect, radius: f32, a: Color32, b: Color32) {
-    painter.rect_filled(rect, radius, lerp(a, b, 0.5));
-    let inner = rect.shrink(0.6);
-    let r = radius.min(inner.height() / 2.0).min(inner.width() / 2.0).max(0.0);
-    let pts = rounded_points(inner, r);
-    let mut mesh = egui::Mesh::default();
-    let colour = |p: Pos2| lerp(a, b, ((p.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0));
-    mesh.colored_vertex(inner.center(), colour(inner.center()));
-    for p in &pts {
-        mesh.colored_vertex(*p, colour(*p));
-    }
-    let n = pts.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    painter.add(Shape::mesh(mesh));
+    crate::theme::gradient_rect(painter, rect, radius, &Gradient::even(120.0, &[a, b]));
 }
 
-fn rounded_points(rect: Rect, r: f32) -> Vec<Pos2> {
-    let mut pts = Vec::with_capacity(40);
-    let corners = [
-        (pos2(rect.right() - r, rect.top() + r), -90.0f32),
-        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
-        (pos2(rect.left() + r, rect.bottom() - r), 90.0),
-        (pos2(rect.left() + r, rect.top() + r), 180.0),
-    ];
-    for (c, start) in corners {
-        for k in 0..=8 {
-            let a = (start + k as f32 * 90.0 / 8.0).to_radians();
-            pts.push(c + vec2(a.cos(), a.sin()) * r);
-        }
-    }
-    pts
-}
-
-pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
-    let (a, b) = (a.to_srgba_unmultiplied(), b.to_srgba_unmultiplied());
-    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(m(0), m(1), m(2), m(3))
-}
-
-/// Text laid out on one line, for custom widgets.
+/// Text laid out on one line, for custom widgets (Inter 400; see [`crate::fonts::TextStyle`]
+/// for other families, weights and letter-spacing).
 pub fn galley(ui: &Ui, text: &str, size: f32, colour: Color32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_owned(),
@@ -114,187 +82,13 @@ pub fn galley(ui: &Ui, text: &str, size: f32, colour: Color32) -> std::sync::Arc
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// Paints a galley; `strong` draws it twice, 0.35 pt apart (faux bold: egui's default font has
-/// no bold face, the web uses Inter / Space Grotesk at 600-700).
+/// Paints a galley; `strong` draws it twice, 0.35 pt apart (faux bold for galleys laid out in a
+/// regular face; prefer a real weight via [`crate::fonts`]).
 pub fn paint_text(painter: &egui::Painter, pos: Pos2, g: std::sync::Arc<egui::Galley>, colour: Color32, strong: bool) {
     if strong {
         painter.galley(pos + vec2(0.35, 0.0), g.clone(), colour);
     }
     painter.galley(pos, g, colour);
-}
-
-/// Small painted icons (the web's SVG icons, 24-unit grid scaled to `size`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon {
-    Phone,
-    Laptop,
-    Menu,
-    Alert,
-    Refresh,
-    Plus,
-    Close,
-    Pencil,
-    Trash,
-    Check,
-    Folder,
-    Code,
-    Terminal,
-    Settings,
-    Eye,
-    EyeOff,
-    Send,
-    Stop,
-    Slash,
-    Bolt,
-    Shield,
-    Spark,
-}
-
-pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, colour: Color32) {
-    let u = size / 24.0;
-    let p = |x: f32, y: f32| center + vec2((x - 12.0) * u, (y - 12.0) * u);
-    let stroke = Stroke::new((1.9 * u).max(1.0), colour);
-    match icon {
-        Icon::Phone => {
-            painter.rect_stroke(Rect::from_min_max(p(7.0, 2.5), p(17.0, 21.5)), 2.5 * u, stroke, egui::StrokeKind::Middle);
-            painter.line_segment([p(11.0, 18.0), p(13.0, 18.0)], stroke);
-        }
-        Icon::Laptop => {
-            painter.rect_stroke(Rect::from_min_max(p(4.5, 5.0), p(19.5, 15.5)), 1.5 * u, stroke, egui::StrokeKind::Middle);
-            painter.line_segment([p(2.5, 19.0), p(21.5, 19.0)], stroke);
-        }
-        Icon::Menu => {
-            for y in [6.0, 12.0, 18.0] {
-                painter.line_segment([p(4.0, y), p(20.0, y)], stroke);
-            }
-        }
-        Icon::Alert => {
-            painter.circle_stroke(p(12.0, 12.0), 9.0 * u, stroke);
-            painter.line_segment([p(12.0, 7.5), p(12.0, 13.0)], stroke);
-            painter.circle_filled(p(12.0, 16.5), 1.2 * u, colour);
-        }
-        Icon::Refresh => {
-            let pts: Vec<Pos2> = (0..=20)
-                .map(|k| {
-                    let a = (-60.0 + k as f32 * 290.0 / 20.0).to_radians();
-                    p(12.0 + 7.5 * a.cos(), 12.0 + 7.5 * a.sin())
-                })
-                .collect();
-            let end = pts[0];
-            painter.add(Shape::line(pts, stroke));
-            painter.line_segment([end, end + vec2(0.0, -4.0 * u)], stroke);
-            painter.line_segment([end, end + vec2(-4.0 * u, 0.0)], stroke);
-        }
-        Icon::Plus => {
-            painter.line_segment([p(12.0, 5.0), p(12.0, 19.0)], stroke);
-            painter.line_segment([p(5.0, 12.0), p(19.0, 12.0)], stroke);
-        }
-        Icon::Close => {
-            painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
-            painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
-        }
-        Icon::Pencil => {
-            painter.add(Shape::closed_line(vec![p(4.0, 20.0), p(5.0, 15.0), p(16.0, 4.0), p(20.0, 8.0), p(9.0, 19.0)], stroke));
-            painter.line_segment([p(13.0, 7.0), p(17.0, 11.0)], stroke);
-        }
-        Icon::Trash => {
-            painter.line_segment([p(4.0, 6.0), p(20.0, 6.0)], stroke);
-            painter.add(Shape::line(vec![p(9.0, 6.0), p(9.0, 3.0), p(15.0, 3.0), p(15.0, 6.0)], stroke));
-            painter.add(Shape::line(vec![p(6.0, 6.0), p(7.0, 21.0), p(17.0, 21.0), p(18.0, 6.0)], stroke));
-            for x in [10.0, 14.0] {
-                painter.line_segment([p(x, 10.0), p(x, 17.0)], stroke);
-            }
-        }
-        Icon::Check => {
-            painter.add(Shape::line(vec![p(4.0, 12.0), p(9.0, 17.0), p(20.0, 6.0)], stroke));
-        }
-        Icon::Folder => {
-            painter.add(Shape::closed_line(vec![p(3.0, 5.0), p(9.0, 5.0), p(11.0, 8.0), p(21.0, 8.0), p(21.0, 19.0), p(3.0, 19.0)], stroke));
-        }
-        Icon::Code => {
-            painter.add(Shape::line(vec![p(9.0, 7.0), p(4.0, 12.0), p(9.0, 17.0)], stroke));
-            painter.add(Shape::line(vec![p(15.0, 7.0), p(20.0, 12.0), p(15.0, 17.0)], stroke));
-        }
-        Icon::Terminal => {
-            painter.add(Shape::line(vec![p(4.0, 6.0), p(11.0, 12.0), p(4.0, 18.0)], stroke));
-            painter.line_segment([p(14.0, 18.0), p(21.0, 18.0)], stroke);
-        }
-        Icon::Settings => {
-            let teeth = (0..32).map(|i| {
-                let angle = i as f32 * std::f32::consts::TAU / 32.0;
-                let r = if matches!(i % 4, 1 | 2) { 10.0 } else { 8.0 };
-                p(12.0 + r * angle.cos(), 12.0 + r * angle.sin())
-            }).collect();
-            painter.add(Shape::closed_line(teeth, stroke));
-            painter.circle_stroke(center, 3.5 * u, stroke);
-        }
-        Icon::Eye | Icon::EyeOff => {
-            painter.add(Shape::closed_line(vec![p(2.0, 12.0), p(7.0, 7.0), p(12.0, 5.5), p(17.0, 7.0), p(22.0, 12.0), p(17.0, 17.0), p(12.0, 18.5), p(7.0, 17.0)], stroke));
-            painter.circle_stroke(center, 3.0 * u, stroke);
-            if icon == Icon::EyeOff {
-                painter.line_segment([p(3.0, 3.0), p(21.0, 21.0)], stroke);
-            }
-        }
-        Icon::Send => {
-            painter.add(Shape::closed_line(vec![p(3.0, 11.0), p(21.0, 3.0), p(13.0, 21.0), p(11.0, 13.0)], stroke));
-            painter.line_segment([p(11.0, 13.0), p(21.0, 3.0)], stroke);
-        }
-        Icon::Stop => {
-            painter.rect_filled(Rect::from_min_max(p(6.0, 6.0), p(18.0, 18.0)), 2.5 * u, colour);
-        }
-        Icon::Slash => {
-            painter.line_segment([p(16.0, 4.0), p(8.0, 20.0)], stroke);
-        }
-        Icon::Bolt => {
-            painter.add(Shape::closed_line(vec![p(13.0, 2.5), p(5.0, 13.5), p(11.5, 13.5), p(10.5, 21.5), p(19.0, 10.5), p(12.5, 10.5)], stroke));
-        }
-        Icon::Shield => {
-            painter.add(Shape::closed_line(vec![p(12.0, 3.0), p(20.0, 6.0), p(19.0, 14.0), p(12.0, 21.0), p(5.0, 14.0), p(4.0, 6.0)], stroke));
-        }
-        Icon::Spark => {
-            painter.add(Shape::closed_line(vec![p(12.0, 2.5), p(14.5, 9.5), p(21.5, 12.0), p(14.5, 14.5), p(12.0, 21.5), p(9.5, 14.5), p(2.5, 12.0), p(9.5, 9.5)], stroke));
-        }
-    }
-}
-
-/// The Orbit mark (`OrbitMark` in `Icons.tsx`): gradient planet, tilted ring, a moon.
-pub fn paint_orbit_mark(painter: &egui::Painter, center: Pos2, size: f32, pal: &Palette) {
-    let u = size / 32.0;
-    let at = |x: f32, y: f32| center + vec2((x - 16.0) * u, (y - 16.0) * u);
-    // planet: radial-ish gradient fan from agent-1 (top left) to agent-3 (bottom right)
-    let r = 7.5 * u;
-    let c = at(16.0, 16.0);
-    painter.circle_filled(c + vec2(0.0, 2.0 * u), r * 1.6, alpha(pal.agent[1], 0.16)); // drop-shadow glow
-    painter.circle_filled(c, r, lerp(pal.agent[0], pal.agent[2], 0.5));
-    let mut mesh = egui::Mesh::default();
-    let col = |p: Pos2| lerp(pal.agent[0], pal.agent[2], (((p.x - c.x) + (p.y - c.y)) / (4.0 * r) + 0.5).clamp(0.0, 1.0));
-    mesh.colored_vertex(c, col(c));
-    let n = 32u32;
-    for k in 0..n {
-        let a = k as f32 / n as f32 * std::f32::consts::TAU;
-        let q = c + vec2(a.cos(), a.sin()) * (r - 0.5);
-        mesh.colored_vertex(q, col(q));
-    }
-    for k in 0..n {
-        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % n);
-    }
-    painter.add(Shape::mesh(mesh));
-    // ring: ellipse rx 14 ry 5 rotated -24 degrees, gradient along x
-    let rot = (-24.0f32).to_radians();
-    let pts: Vec<(Pos2, Color32)> = (0..=48)
-        .map(|k| {
-            let a = k as f32 / 48.0 * std::f32::consts::TAU;
-            let (x, y) = (14.0 * a.cos(), 5.0 * a.sin());
-            let q = vec2(x * rot.cos() - y * rot.sin(), x * rot.sin() + y * rot.cos());
-            let t = (x + 14.0) / 28.0;
-            let colour = if t < 0.5 { lerp(alpha(pal.agent[0], 0.2), pal.agent[1], t * 2.0) } else { lerp(pal.agent[1], alpha(pal.agent[2], 0.9), (t - 0.5) * 2.0) };
-            (c + q * u, colour)
-        })
-        .collect();
-    for w in pts.windows(2) {
-        painter.line_segment([w[0].0, w[1].0], Stroke::new(2.0 * u, w[0].1));
-    }
-    painter.circle_filled(at(27.2, 9.8), 1.8 * u, TEXT);
 }
 
 /// The empty chat's larger planet scene, based on the web OrbitScene colours and tracks.
@@ -408,10 +202,10 @@ pub enum ButtonKind {
 /// A button like the web's `.btn-* .btn-sm` (36 pt tall, 12 pt text). `None` width = fit.
 pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal: &Palette, enabled: bool) -> Response {
     let fg = match kind {
-        ButtonKind::Primary => ON_FILL,
-        ButtonKind::Secondary => TEXT,
-        ButtonKind::Ghost => TEXT_SECONDARY,
-        ButtonKind::Danger => DANGER,
+        ButtonKind::Primary => pal.on_fill,
+        ButtonKind::Secondary => pal.text,
+        ButtonKind::Ghost => pal.text_secondary,
+        ButtonKind::Danger => pal.danger,
     };
     let g = galley(ui, text, 12.5, fg);
     let lead = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
@@ -427,18 +221,18 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal
             if enabled {
                 painter.rect_filled(rect_draw.translate(vec2(0.0, 3.0)).expand(2.0), r + 2.0, alpha(pal.agent[1], 0.18));
             }
-            gradient_rect(painter, rect_draw, r, pal.fill[0].gamma_multiply(opacity), pal.fill[1].gamma_multiply(opacity));
+            crate::theme::gradient_rect(painter, rect_draw, r, &pal.fill_grad.gamma_multiply(opacity));
         }
         ButtonKind::Secondary => {
-            painter.rect(rect_draw, r, SURFACE_RAISED.gamma_multiply(opacity), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+            painter.rect(rect_draw, r, pal.surface_raised.gamma_multiply(opacity), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         }
         ButtonKind::Ghost => {
             if pressed {
-                painter.rect_filled(rect_draw, r, SURFACE_RAISED);
+                painter.rect_filled(rect_draw, r, pal.surface_raised);
             }
         }
         ButtonKind::Danger => {
-            painter.rect(rect_draw, r, alpha(DANGER, 0.15), Stroke::new(1.0, alpha(DANGER, 0.4)), egui::StrokeKind::Inside);
+            painter.rect(rect_draw, r, alpha(pal.danger, 0.15), Stroke::new(1.0, alpha(pal.danger, 0.4)), egui::StrokeKind::Inside);
         }
     }
     let mut x = rect.left() + 12.0;
@@ -453,16 +247,16 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal
 
 /// A selectable pill (`.peer-pill-btn`, `.seg-active` when selected).
 pub fn pill(ui: &mut Ui, text: &str, icon: Option<Icon>, selected: bool, pal: &Palette) -> Response {
-    let fg = if selected { ON_FILL } else { TEXT_SECONDARY };
+    let fg = if selected { pal.on_fill } else { pal.text_secondary };
     let g = galley(ui, text, 12.0, fg);
     let lead = if icon.is_some() { 12.0 + 6.0 } else { 0.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0 + lead + g.size().x, 34.0), Sense::click());
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect.translate(vec2(0.0, 2.0)).expand(1.5), 18.0, alpha(pal.agent[1], 0.2));
-        gradient_rect(painter, rect, 17.0, pal.fill[0], pal.fill[1]);
+        crate::theme::gradient_rect(painter, rect, 17.0, &pal.fill_grad);
     } else {
-        painter.rect(rect, 17.0, SURFACE, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+        painter.rect(rect, 17.0, pal.surface, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     }
     let mut x = rect.left() + 12.0;
     if let Some(icon) = icon {
@@ -482,27 +276,21 @@ pub fn card<R>(ui: &mut Ui, pal: &Palette, tint: Option<Color32>, add: impl FnOn
         add(ui)
     });
     let rect = inner.response.rect;
-    let border = tint.map_or(BORDER, |t| alpha(t, 0.4));
-    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::same(14), pal.glass())];
+    let border = tint.map_or(pal.border, |t| alpha(t, 0.4));
+    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::same(14), pal.glass)];
     if let Some(t) = tint {
-        // linear-gradient(120deg, tint 20%, transparent 70%)
-        let mut mesh = egui::Mesh::default();
-        let (a, b) = (alpha(t, 0.2), Color32::TRANSPARENT);
-        let inner_r = rect.shrink(1.0);
-        mesh.colored_vertex(inner_r.left_top(), a);
-        mesh.colored_vertex(pos2(inner_r.left() + inner_r.width() * 0.7, inner_r.top()), b);
-        mesh.colored_vertex(pos2(inner_r.left() + inner_r.width() * 0.45, inner_r.bottom()), b);
-        mesh.colored_vertex(inner_r.left_bottom(), lerp(a, b, 0.5));
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        shapes.push(Shape::mesh(mesh));
+        // linear-gradient(120deg, tint at 20 %, transparent 70%)
+        let wash = Gradient::new(120.0, &[(0.0, alpha(t, 0.2)), (0.7, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)]);
+        shapes.push(crate::theme::gradient_rect_shape(ui.painter(), rect, 14.0, &wash));
     }
     shapes.push(Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, border), egui::StrokeKind::Inside));
     ui.painter().set(slot, Shape::Vec(shapes));
     inner.inner
 }
 
-/// The dark rounded box a native text field sits in (`.text-input`; the field is transparent).
+/// The rounded box a native text field sits in (`.text-input`: `--surface`, 1 px `--border`,
+/// 8 pt corners; focused: `--agent-2` border + 3 px `--agent-soft` ring). The field itself is
+/// transparent.
 pub fn field_box<R>(ui: &mut Ui, focused: bool, pal: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
@@ -512,83 +300,97 @@ pub fn field_box<R>(ui: &mut Ui, focused: bool, pal: &Palette, add: impl FnOnce(
     let rect = inner.response.rect;
     let mut shapes = Vec::new();
     if focused {
-        shapes.push(Shape::rect_filled(rect.expand(3.0), CornerRadius::same(11), pal.soft()));
+        // box-shadow: 0 0 0 3px var(--agent-soft) (outside the box only)
+        let ring = egui::Shadow { offset: [0, 0], blur: 0, spread: 3, color: pal.agent_soft };
+        shapes.push(ring.as_shape(rect, CornerRadius::same(8)).into());
     }
-    shapes.push(Shape::rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(90)));
-    shapes.push(Shape::rect_filled(rect, CornerRadius::same(8), SURFACE));
-    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if focused { pal.agent[1] } else { BORDER }), egui::StrokeKind::Inside));
+    shapes.push(Shape::rect_filled(rect, CornerRadius::same(8), pal.surface));
+    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if focused { pal.agent[1] } else { pal.border }), egui::StrokeKind::Inside));
     ui.painter().set(slot, Shape::Vec(shapes));
     inner.inner
 }
 
-/// `.field-label`.
+/// `.field-label` (12 pt, 600, `--text-secondary` of the palette installed by
+/// [`apply_visuals`]).
 pub fn field_label(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(12.0).color(TEXT_SECONDARY).strong());
+    let colour = current(ui.ctx()).map_or(TEXT_SECONDARY, |p| p.text_secondary);
+    ui.label(egui::RichText::new(text).font(crate::fonts::sans(crate::fonts::Weight::W600, 12.0)).color(colour));
 }
 
-/// Installs bundled fallback fonts, including Noto Emoji (SIL OFL 1.1) so emojis typed in
-/// native Android text fields render inline across every egui label and chat message (PLAN E1).
+/// Installs the web fonts (Inter / Space Grotesk / JetBrains Mono, Noto Emoji fallback) in the
+/// default (Orbit) font mode; `fonts::set_mode` switches to System later.
 pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "noto_emoji".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf")).into(),
-    );
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        family.push("noto_emoji".to_owned());
-    }
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-        family.push("noto_emoji".to_owned());
-    }
-    ctx.set_fonts(fonts);
+    crate::fonts::install(ctx, crate::settings::FontMode::Default);
 }
 
-/// Applies the frame's animated [`Palette`] to `egui::Visuals` so standard widgets
-/// (collapsing headers, scrollbars, buttons, hyperlinks, selection) follow agent/link/theme
-/// transitions smoothly every frame.
+fn palette_id() -> egui::Id {
+    egui::Id::unique("orbit-palette")
+}
+
+/// The palette [`apply_visuals`] installed this frame (for helpers that get no `&Palette`).
+pub fn current(ctx: &egui::Context) -> Option<Palette> {
+    ctx.data(|d| d.get_temp::<Palette>(palette_id()))
+}
+
+/// Applies the frame's resolved [`Palette`] to `egui::Visuals` so standard widgets
+/// (collapsing headers, scrollbars, buttons, hyperlinks, selection, text edits) follow
+/// agent/link/theme transitions every frame, and stores it for [`current`]. `light` picks
+/// egui's light base visuals (pass `settings.theme.is_light()`, = `pal.light`).
 pub fn apply_visuals(ctx: &egui::Context, pal: &Palette, light: bool) {
     let mut v = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
-    v.override_text_color = Some(if light { Color32::from_rgb(0x16, 0x1a, 0x33) } else { TEXT });
+    v.override_text_color = Some(pal.text);
+    v.weak_text_color = Some(pal.text_muted);
     v.hyperlink_color = pal.ink;
     v.selection.bg_fill = alpha(pal.agent[1], if light { 0.24 } else { 0.32 });
     v.selection.stroke = Stroke::new(1.0, pal.agent[0]);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, if light { Color32::from_rgba_unmultiplied(40, 50, 110, 34) } else { BORDER });
-    v.widgets.inactive.bg_fill = if light { Color32::from_rgba_unmultiplied(255, 255, 255, 170) } else { SURFACE_RAISED };
-    v.widgets.inactive.weak_bg_fill = if light { Color32::from_rgba_unmultiplied(255, 255, 255, 140) } else { SURFACE };
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, if light { Color32::from_rgba_unmultiplied(40, 50, 110, 42) } else { BORDER });
-    v.widgets.hovered.bg_fill = pal.soft();
-    v.widgets.hovered.weak_bg_fill = pal.soft();
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.line());
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, pal.text);
+    v.widgets.inactive.bg_fill = pal.surface_raised;
+    v.widgets.inactive.weak_bg_fill = pal.surface;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text_secondary);
+    v.widgets.hovered.bg_fill = pal.agent_soft;
+    v.widgets.hovered.weak_bg_fill = pal.agent_soft;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.agent_line);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.text);
     v.widgets.active.bg_fill = pal.fill[1];
     v.widgets.active.weak_bg_fill = pal.fill[0];
     v.widgets.active.bg_stroke = Stroke::new(1.0, pal.agent[0]);
-    v.window_fill = pal.glass();
+    v.widgets.active.fg_stroke = Stroke::new(1.0, pal.on_fill);
+    v.faint_bg_color = pal.surface;
+    v.extreme_bg_color = pal.surface;
+    v.code_bg_color = pal.code_bg;
+    v.warn_fg_color = pal.warning;
+    v.error_fg_color = pal.danger;
+    v.window_fill = pal.glass;
+    v.window_stroke = Stroke::new(1.0, pal.border);
     v.panel_fill = Color32::TRANSPARENT;
     v.popup_shadow = egui::Shadow::NONE;
     ctx.set_visuals(v);
+    ctx.data_mut(|d| d.insert_temp(palette_id(), *pal));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backdrop::Agent;
+    use crate::settings::{CustomPalette, ThemeMode};
 
     #[test]
     fn apply_visuals_tracks_animated_palette() {
         let ctx = egui::Context::default();
-        let pal = Palette {
-            agent: [Color32::from_rgb(0xf0, 0xa3, 0x5e), Color32::from_rgb(0xed, 0x76, 0x65), Color32::from_rgb(0xd1, 0x79, 0xca)],
-            ink: Color32::from_rgb(0xf6, 0xa9, 0x8f),
-            fill: [Color32::from_rgb(0xad, 0x53, 0x26), Color32::from_rgb(0xb6, 0x3d, 0x4e), Color32::from_rgb(0x94, 0x3d, 0x96)],
-            bg: [Color32::from_rgb(0x2c, 0x0f, 0x33), Color32::from_rgb(0x3d, 0x10, 0x24), Color32::from_rgb(0x1d, 0x13, 0x46)],
-        };
+        let pal = Palette::of(ThemeMode::Dark, Agent::Claude, &CustomPalette::default());
         apply_visuals(&ctx, &pal, false);
         let dark = ctx.global_style().visuals.clone();
         assert_eq!(dark.hyperlink_color, pal.ink);
         assert_eq!(dark.widgets.active.bg_fill, pal.fill[1]);
-        apply_visuals(&ctx, &pal, true);
+        assert_eq!(current(&ctx), Some(pal));
+        let light_pal = Palette::of(ThemeMode::Light, Agent::Claude, &CustomPalette::default());
+        apply_visuals(&ctx, &light_pal, true);
         let light = ctx.global_style().visuals.clone();
         assert!(!light.dark_mode);
-        assert_eq!(light.hyperlink_color, pal.ink);
+        assert_eq!(light.hyperlink_color, light_pal.ink);
+        assert_eq!(light.override_text_color, Some(crate::theme::hex(0x161a33)));
     }
 
     #[test]

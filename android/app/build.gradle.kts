@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+/** Generated assets dir for the native flavor (fonts shared with the Rust UI). */
+val orbitFontAssets: File = layout.buildDirectory.dir("generated/orbit-font-assets").get().asFile
+
 android {
     namespace = "com.agypocket.app"
     compileSdk = 35
@@ -43,7 +46,19 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // Orbit Native's EditText overlays use the same fonts as the Rust UI (EguiActivity
+    // interTypeface/monoTypeface): copied from android-egui/assets/fonts at build time.
+    sourceSets.getByName("native").assets.srcDir(orbitFontAssets)
 }
+
+val copyOrbitFonts by tasks.registering(Copy::class) {
+    from("../../android-egui/assets/fonts") {
+        include("Inter-Regular.ttf", "JetBrainsMono-Regular.ttf")
+    }
+    into(orbitFontAssets.resolve("fonts"))
+}
+tasks.named("preBuild") { dependsOn(copyOrbitFonts) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")

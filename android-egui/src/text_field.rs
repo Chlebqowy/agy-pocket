@@ -11,6 +11,21 @@
 //! [`end_frame`] once at the end of the frame (removes fields that weren't drawn).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Settings -> Font = System (`[data-font='system']`): native fields use the platform fonts
+/// instead of the bundled Inter / JetBrains Mono. Set by `fonts::install`.
+static SYSTEM_FONT: AtomicBool = AtomicBool::new(false);
+
+/// Native fields follow the font mode (called by `fonts::install` / `fonts::set_mode`).
+pub fn set_system_font(on: bool) {
+    SYSTEM_FONT.store(on, Ordering::Relaxed);
+}
+
+/// Whether native fields use the system fonts.
+pub fn system_font() -> bool {
+    SYSTEM_FONT.load(Ordering::Relaxed)
+}
 
 /// What a field holds: picks the Android keyboard and, for secrets, hides the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,6 +114,8 @@ pub struct FieldSpec {
     pub text_colour: i32,
     pub hint_colour: i32,
     pub accent: i32,
+    /// System fonts (Roboto / monospace) instead of the bundled Inter / JetBrains Mono.
+    pub system_font: bool,
 }
 
 /// The native side (Android: `EguiActivity` over JNI; tests: a fake).
@@ -230,6 +247,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         text_colour: argb(opts.text_colour),
         hint_colour: argb(opts.hint_colour),
         accent: argb(opts.accent),
+        system_font: system_font(),
     };
     if field.sent.as_ref() != Some(&spec) {
         host.update(field.key, &spec);
