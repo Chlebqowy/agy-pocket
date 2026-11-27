@@ -298,7 +298,13 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 ### Z. Later / needs the user
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
       its copies)? Coordinate with whoever owns Sol's uncommitted work.
-- [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
+- [x] Z2 Port Editor (micro) and Shell/TUI tabs to egui (keeping `web/` + `com.agypocket.app`
+      intact per user's instruction not to replace Orbit Web yet). — `core/orbit-proto/src/pty.rs`
+      (`/ws/tui` client), `android-egui/src/terminal.rs` (VT100 PTY terminal with theme/agent-synced
+      ANSI palette, touch keys, `Kbd` bar, scrollback, `Restart` for Shell, Agent TUI, and Terminal
+      Editor), and `android-egui/src/editor.rs` (native file browser + Visual Editor with `FieldKind::Code`
+      monospace native `EditText`, Undo/Redo, Find, Wrap, `syntect` Highlight preview, Save/Reload,
+      and `Visual | Terminal` toggle).
 - [x] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
       `orbit://pair` format with the reachable URL and pairing token so another device can pair.
       — `qrcode` crate in `settings_ui.rs` (Bridges tab) draws a crisp vector QR matrix for the

@@ -248,6 +248,7 @@ pub struct Settings {
     pub font: FontMode,
     pub custom_palette: CustomPalette,
     pub recent_cwds: Vec<String>,
+    pub recent_files: Vec<String>,
 }
 
 impl Default for Settings {
@@ -262,6 +263,7 @@ impl Default for Settings {
             font: FontMode::Default,
             custom_palette: CustomPalette::default(),
             recent_cwds: Vec::new(),
+            recent_files: Vec::new(),
         }
     }
 }

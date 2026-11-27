@@ -11,6 +11,7 @@ mod chat;
 mod composer;
 pub mod connection;
 mod drawer;
+mod editor;
 mod markdown;
 mod permissions;
 pub mod platform;
@@ -101,6 +102,7 @@ pub struct OrbitApp {
     permissions: permissions::PermissionState,
     tui_term: terminal::TerminalSession,
     shell_term: terminal::TerminalSession,
+    editor: editor::EditorState,
     pending_prompt: Option<(Backend, String)>,
     pending_prompt_req: Option<u64>,
     pending_cmd: Option<(u64, usize)>,
@@ -160,6 +162,7 @@ impl OrbitApp {
             permissions: permissions::PermissionState::default(),
             tui_term: terminal::TerminalSession::new(),
             shell_term: terminal::TerminalSession::new(),
+            editor: editor::EditorState::default(),
             pending_prompt: None,
             pending_prompt_req: None,
             pending_cmd: None,
@@ -312,6 +315,7 @@ impl eframe::App for OrbitApp {
         let events = self.conn.poll(&ctx);
         self.handle_session_result();
         self.handle_composer_events(&events);
+        self.handle_editor_events(&events);
         self.settings_live.ingest(&events);
         if let Some(created) = self.workspace.ingest(&events) {
             self.toast("Created folder");
@@ -353,6 +357,8 @@ impl eframe::App for OrbitApp {
                 if !self.drawer.cancel_rename() {
                     self.dismiss_drawer();
                 }
+            } else if self.active_tab == ViewTab::Editor && self.editor.open_path.is_some() {
+                self.editor.close_file();
             } else if self.active_tab != ViewTab::Chat {
                 self.active_tab = ViewTab::Chat;
             } else if !platform::hide_keyboard() && browser_back {
@@ -525,7 +531,7 @@ impl OrbitApp {
         }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let mut open_hybrid_editor = false;
+            let mut open_editor_clicked = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                 if style::pill(ui, "Chat", None, self.active_tab == ViewTab::Chat, pal).clicked() {
@@ -538,10 +544,10 @@ impl OrbitApp {
                     self.active_tab = ViewTab::Tui;
                 }
                 if style::pill(ui, "Editor", None, self.active_tab == ViewTab::Editor, pal)
-                    .on_hover_text("Open Editor tab")
+                    .on_hover_text("Native file browser and editor")
                     .clicked()
                 {
-                    open_hybrid_editor = true;
+                    open_editor_clicked = true;
                 }
                 if style::pill(ui, "Shell", None, self.active_tab == ViewTab::Shell, pal)
                     .on_hover_text("Native interactive shell")
@@ -550,8 +556,8 @@ impl OrbitApp {
                     self.active_tab = ViewTab::Shell;
                 }
             });
-            if open_hybrid_editor {
-                self.open_hybrid_tab("editor", "", "visual");
+            if open_editor_clicked {
+                self.open_editor_tab("", editor::EditorMode::Visual);
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             match self.active_tab {
@@ -628,7 +634,9 @@ impl OrbitApp {
                         self.shell_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
                     }
                 }
-                ViewTab::Editor => {}
+                ViewTab::Editor => {
+                    self.editor_view(ui, pal, show_native_fields);
+                }
             }
         });
 
@@ -664,14 +672,8 @@ impl OrbitApp {
                     platform::open_url(ctx, &url);
                 }
             }
-            chat::FileOpenMode::Visual => self.open_hybrid_tab("editor", &req.path, "visual"),
-            chat::FileOpenMode::Tui => self.open_hybrid_tab("editor", &req.path, "tui"),
-        }
-    }
-
-    fn open_hybrid_tab(&mut self, tab: &str, file: &str, editor_mode: &str) {
-        if !platform::open_web_tab(tab, self.settings.agent.as_str(), file, editor_mode) {
-            self.toast(format!("{tab} tab opens in Android's WebView activity"));
+            chat::FileOpenMode::Visual => self.open_editor_tab(&req.path, editor::EditorMode::Visual),
+            chat::FileOpenMode::Tui => self.open_editor_tab(&req.path, editor::EditorMode::Terminal),
         }
     }
 
@@ -774,6 +776,7 @@ impl OrbitApp {
                     self.pending_prompt = None;
                     self.tui_term.disconnect();
                     self.shell_term.disconnect();
+                    self.editor.reset_for_connection();
                 }
                 _ => {}
             }
@@ -1082,7 +1085,7 @@ impl OrbitApp {
             }
             "/tui" => self.active_tab = ViewTab::Tui,
             "/shell" => self.active_tab = ViewTab::Shell,
-            "/edit" | "/open" => self.open_hybrid_tab("editor", rest_text, "visual"),
+            "/edit" | "/open" => self.open_editor_tab(rest_text, editor::EditorMode::Visual),
             _ => self.send_prompt(trimmed.to_owned(), None),
         }
     }

@@ -83,6 +83,14 @@ pub fn file_open(path: &str, cwd: Option<&str>) -> Value {
     obj("file:open", json!({"path": path, "cwd": cwd}))
 }
 
+pub fn file_read(path: &str, cwd: Option<&str>) -> Value {
+    obj("file:read", json!({"path": path, "cwd": cwd}))
+}
+
+pub fn file_write(path: &str, cwd: Option<&str>, content: &str) -> Value {
+    obj("file:write", json!({"path": path, "cwd": cwd, "content": content}))
+}
+
 /// Answer a permission request. `rpc_id` exactly as received.
 pub fn permission(rpc_id: &Value, option_id: &str) -> Value {
     obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id}))

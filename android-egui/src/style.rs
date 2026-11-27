@@ -137,6 +137,7 @@ pub enum Icon {
     Trash,
     Check,
     Folder,
+    Code,
     Terminal,
     Settings,
     Eye,
@@ -209,6 +210,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, 
         }
         Icon::Folder => {
             painter.add(Shape::closed_line(vec![p(3.0, 5.0), p(9.0, 5.0), p(11.0, 8.0), p(21.0, 8.0), p(21.0, 19.0), p(3.0, 19.0)], stroke));
+        }
+        Icon::Code => {
+            painter.add(Shape::line(vec![p(9.0, 7.0), p(4.0, 12.0), p(9.0, 17.0)], stroke));
+            painter.add(Shape::line(vec![p(15.0, 7.0), p(20.0, 12.0), p(15.0, 17.0)], stroke));
         }
         Icon::Terminal => {
             painter.add(Shape::line(vec![p(4.0, 6.0), p(11.0, 12.0), p(4.0, 18.0)], stroke));

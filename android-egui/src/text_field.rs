@@ -22,6 +22,8 @@ pub enum FieldKind {
     Url = 1,
     /// Tokens, passwords: dots, no suggestions.
     Secret = 2,
+    /// Source code / plain text editor: monospace, no caps or autocorrect, top-aligned.
+    Code = 3,
 }
 
 /// How a field looks and behaves.
@@ -35,6 +37,8 @@ pub struct TextFieldOptions<'a> {
     /// Height range in text lines (multiline grows with its content between these).
     pub min_rows: usize,
     pub max_rows: usize,
+    /// Optional fixed height in points (used by full-pane editors).
+    pub fixed_height: Option<f32>,
     /// Text size in points.
     pub font_size: f32,
     pub text_colour: egui::Color32,
@@ -52,6 +56,7 @@ impl Default for TextFieldOptions<'_> {
             request_focus: false,
             min_rows: 1,
             max_rows: 1,
+            fixed_height: None,
             font_size: 15.0,
             text_colour: egui::Color32::from_rgb(0xec, 0xee, 0xfa),
             hint_colour: egui::Color32::from_rgb(0x8a, 0x8f, 0xab),
@@ -203,12 +208,12 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         field.known_text = text.clone();
     }
 
-    // 3. Space for the field: multiline grows with its content between min and max rows.
+    // 3. Space for the field: fixed height if requested, else grows between min and max rows.
     let line_px = field.heights.map_or(opts.font_size * 1.35 * ppp, |(_, line)| line.max(1) as f32);
     let rows_px = |rows: usize| rows.max(1) as f32 * line_px;
     let content_px = field.heights.map_or(rows_px(opts.min_rows), |(h, _)| h as f32);
     let max_rows = if opts.multiline { opts.max_rows.max(opts.min_rows) } else { 1 };
-    let height = content_px.clamp(rows_px(opts.min_rows), rows_px(max_rows)) / ppp;
+    let height = opts.fixed_height.unwrap_or_else(|| content_px.clamp(rows_px(opts.min_rows), rows_px(max_rows)) / ppp);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
 
     // 4. Tell the native side where it is and how it looks (only when that changes).
@@ -248,8 +253,13 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
 /// The desktop path: an egui `TextEdit` with the same options.
 pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &mut String, opts: &TextFieldOptions) -> TextFieldOutput {
     let id = ui.make_persistent_id(id_salt);
-    let font = egui::FontId::proportional(opts.font_size);
-    let edit = if opts.multiline { egui::TextEdit::multiline(text).desired_rows(opts.min_rows) } else { egui::TextEdit::singleline(text) };
+    let font = if opts.kind == FieldKind::Code {
+        egui::FontId::monospace(opts.font_size)
+    } else {
+        egui::FontId::proportional(opts.font_size)
+    };
+    let rows = opts.fixed_height.map(|h| ((h / (opts.font_size * 1.35)).floor() as usize).max(opts.min_rows)).unwrap_or(opts.min_rows);
+    let edit = if opts.multiline { egui::TextEdit::multiline(text).desired_rows(rows) } else { egui::TextEdit::singleline(text) };
     let response = ui.add(
         edit.id(id)
             .font(font)

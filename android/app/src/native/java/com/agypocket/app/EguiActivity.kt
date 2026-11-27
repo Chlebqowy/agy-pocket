@@ -252,10 +252,12 @@ class EguiActivity : GameActivity() {
                 null
             }
             field.visibility = if (visibleBottom > visibleTop) View.VISIBLE else View.INVISIBLE
-            // kind (Rust `FieldKind`): 0 text, 1 URL, 2 secret (token/password)
+            // kind (Rust `FieldKind`): 0 text, 1 URL, 2 secret (token/password), 3 code
             val type = when (kind) {
                 1 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 2 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                3 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                    (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
                 else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                     InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
             }
@@ -265,6 +267,8 @@ class EguiActivity : GameActivity() {
                 // setSingleLine replaces the transformation, so the dots go back on after it
                 field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
                 field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+                field.typeface = if (kind == 3) android.graphics.Typeface.MONOSPACE else android.graphics.Typeface.DEFAULT
+                field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
             }
             if (field.hint?.toString() != hint) field.hint = hint
             if (field.textSize != textSizePx) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
