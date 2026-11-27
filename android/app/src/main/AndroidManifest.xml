@@ -82,13 +82,18 @@
         </activity>
 
         <!-- Rust-drawn UI (egui), second launcher entry while it is being built
-             (PLAN-egui-android.md); becomes the only launcher in A10. -->
+             (PLAN-egui-android.md); becomes the only launcher in A10. Own task and process,
+             so it and the WebView app never replace each other (singleTask + the shared
+             default affinity put both in one task). -->
+
         <activity
             android:name=".EguiActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_egui"
             android:label="Orbit Native"
+            android:process=":native"
+            android:taskAffinity="com.agypocket.app.native"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <meta-data

@@ -61,6 +61,9 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   ("rust is orange").
 - 2026-11-27: its launcher name is **"Orbit Native"** ("egui sounds too technical"); at 2.0
   it becomes the only app, named "Orbit".
+- 2026-11-27: Orbit Native and the WebView app must not replace each other ("one can override
+  the other in processes"): `EguiActivity` has its own `taskAffinity` and `android:process`
+  (`:native`). Same APK and package id (in-place updates keep working).
 - 2026-11-27: "after the port is finished, bump to 2.0".
 - 2026-11-27: "can you make fast effects instantly transition between colors instead of having
   the fade?" -> **Fast = instant colour switch** (`Backdrop::set(.., snap = true)`); Full keeps
