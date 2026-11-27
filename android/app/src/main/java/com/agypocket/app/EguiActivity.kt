@@ -1,203 +1,176 @@
 package com.agypocket.app
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Rect
-import android.util.Log
-import android.view.ActionMode
-import android.view.KeyEvent
-import android.view.Menu
-import android.view.MenuItem
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.core.view.WindowInsetsCompat
 import com.google.androidgamesdk.GameActivity
-import com.google.androidgamesdk.gametextinput.InputConnection
-import com.google.androidgamesdk.gametextinput.State
-import java.lang.reflect.Method
 
 /**
  * Hosts the Rust-drawn (egui) UI: android-activity's GameActivity glue loads
  * `liborbit_egui.so` (manifest meta-data `android.app.lib_name`) and runs `android_main` on its
- * own thread. GameActivity (not NativeActivity) because it brings soft-keyboard / IME support.
- * Android-only features (Termux RUN_COMMAND, file intents, pickers) will be called from Rust
- * through JNI into small Kotlin helpers here (PLAN-egui-android.md A1, A8).
+ * own thread. Android-only features (Termux RUN_COMMAND, file intents, pickers) are called from
+ * Rust through JNI into small Kotlin helpers here (PLAN-egui-android.md A1, A8).
  *
- * Keyboard: GameTextInput (games-activity 4.4.0) restarts the input connection after every key
- * event it handles and on every state update, which cancels the keyboard's key repeat (held
- * backspace) and composition. The two places below do the same work without the restart. The
- * members they need are private or package-private, so they are reached by reflection;
- * recheck them when upgrading games-activity.
+ * Text input: every text field is a native [EditText] in [fieldLayer], laid over the egui
+ * surface and positioned/styled by Rust (`android-egui/src/text_field.rs`) through
+ * [updateField] / [setFieldText] / [removeField]; edits, focus, size and the Done key go back
+ * through the `nativeField*` functions. So text editing is Android's own (handles, toolbar,
+ * magnifier, double-tap, shortcuts, autofill, every keyboard). The overlay has no background
+ * and only its fields take touches, so everything else reaches the egui surface below.
  */
 class EguiActivity : GameActivity() {
     companion object {
-        private const val TAG = "orbit-egui"
-
         init {
             System.loadLibrary("orbit_egui")
         }
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
-        @JvmStatic
-        external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
+        @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
 
-        /** Rust: repaint now (the IME changed the text; Fast mode doesn't redraw on its own). */
-        @JvmStatic
-        external fun nativeWake()
-
-        /** Rust: the system closed the selection toolbar (item used, Back). */
-        @JvmStatic
-        external fun nativeMenuClosed()
-
-        private fun privateMethod(name: String, vararg params: Class<*>): Method? = try {
-            InputConnection::class.java.getDeclaredMethod(name, *params).apply { isAccessible = true }
-        } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "GameTextInput internals changed: no $name", e)
-            null
-        }
-
-        private val processKeyEvent by lazy { privateMethod("processKeyEvent", KeyEvent::class.java) }
-        private val stateUpdated by lazy { privateMethod("stateUpdated") }
-        private val immUpdateSelection by lazy { privateMethod("immUpdateSelection") }
+        @JvmStatic external fun nativeFieldText(key: Int, text: String)
+        @JvmStatic external fun nativeFieldFocus(key: Int, focused: Boolean)
+        /** Text layout height and line height, physical pixels (multiline fields grow). */
+        @JvmStatic external fun nativeFieldHeights(key: Int, layoutHeight: Int, lineHeight: Int)
+        /** The keyboard's action key (Done) on a single-line field. */
+        @JvmStatic external fun nativeFieldSubmit(key: Int)
     }
 
-    /** GameTextInput's connection for the egui surface, while the keyboard is in use. */
-    private fun inputConnection(): InputConnection? = try {
-        val view = mSurfaceView
-        view?.javaClass?.getDeclaredField("mInputConnection")?.apply { isAccessible = true }?.get(view) as? InputConnection
-    } catch (e: ReflectiveOperationException) {
-        Log.w(TAG, "GameTextInput internals changed: no mInputConnection", e)
-        null
+    private lateinit var fieldLayer: FrameLayout
+    private val fields = HashMap<Int, EditText>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        fieldLayer = FrameLayout(this)
+        addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
-    /** Tell GameTextInput's listeners (native state + Rust) and the keyboard about a change. */
-    private fun publish(ic: InputConnection) {
-        stateUpdated?.invoke(ic)
-        immUpdateSelection?.invoke(ic)
-    }
-
-    /**
-     * Called from Rust when the user moves the cursor or selects inside the focused field:
-     * moves the IME's selection without the restart that GameActivity.setTextInputState does.
-     */
-    @Suppress("unused") // called through JNI
-    fun setImeSelection(start: Int, end: Int) {
-        runOnUiThread {
-            val ic = inputConnection() ?: return@runOnUiThread
-            ic.setSelection(start, end)
-            publish(ic)
-        }
-    }
-
-    // ---- Selection toolbar (Cut / Copy / Paste / Select all), shown and moved by Rust ----
-
-    private var selectionMode: ActionMode? = null
-    private val selectionRect = Rect()
-    private var menuHasSelection = false
-    /** True while Rust itself closes the toolbar (not reported back as "closed by the user"). */
-    private var closingFromRust = false
-
-    private val selectionCallback = object : ActionMode.Callback2() {
-        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
-
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            menu.clear()
-            // System strings, so labels follow the phone's language like any text field.
-            if (menuHasSelection) {
-                menu.add(Menu.NONE, android.R.id.cut, 0, android.R.string.cut)
-                menu.add(Menu.NONE, android.R.id.copy, 1, android.R.string.copy)
+    private fun createField(key: Int): EditText = EditText(this).apply {
+        background = null
+        setPadding(0, 0, 0, 0)
+        gravity = Gravity.TOP or Gravity.START
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                nativeFieldText(key, s?.toString() ?: "")
+                post { reportHeights(key, this@apply) }
             }
-            val clipboard = getSystemService(ClipboardManager::class.java)
-            if (clipboard?.hasPrimaryClip() == true) {
-                menu.add(Menu.NONE, android.R.id.paste, 2, android.R.string.paste)
-            }
-            menu.add(Menu.NONE, android.R.id.selectAll, 3, android.R.string.selectAll)
-            return true
-        }
-
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            val ic = inputConnection() ?: return false
-            val clipboard = getSystemService(ClipboardManager::class.java)
-            when (item.itemId) {
-                android.R.id.copy, android.R.id.cut -> {
-                    val text = ic.getSelectedText(0) ?: return true
-                    clipboard?.setPrimaryClip(ClipData.newPlainText(null, text))
-                    if (item.itemId == android.R.id.cut) ic.commitText("", 1)
-                }
-                android.R.id.paste -> {
-                    val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@EguiActivity)
-                    if (!text.isNullOrEmpty()) ic.commitText(text, 1)
-                }
-                android.R.id.selectAll -> ic.setSelection(0, ic.editable?.length ?: 0)
-                else -> return false
-            }
-            publish(ic)
-            // Select all keeps a selection, so Rust shows the toolbar again for it.
-            mode.finish()
-            return true
-        }
-
-        override fun onDestroyActionMode(mode: ActionMode) {
-            if (selectionMode === mode) selectionMode = null
-            if (!closingFromRust) nativeMenuClosed()
-        }
-
-        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-            outRect.set(selectionRect)
-        }
-    }
-
-    /** Rust: show or move the toolbar above [left, top, right, bottom] (surface pixels). */
-    @Suppress("unused") // called through JNI
-    fun showSelectionMenu(left: Int, top: Int, right: Int, bottom: Int, hasSelection: Boolean) {
-        runOnUiThread {
-            selectionRect.set(left, top, right, bottom)
-            val mode = selectionMode
-            if (mode != null && menuHasSelection == hasSelection) {
-                mode.invalidateContentRect()
-                return@runOnUiThread
-            }
-            menuHasSelection = hasSelection
-            if (mode != null) {
-                mode.invalidate()
-                mode.invalidateContentRect()
+        })
+        setOnFocusChangeListener { _, hasFocus -> nativeFieldFocus(key, hasFocus) }
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                nativeFieldSubmit(key)
+                true
             } else {
-                selectionMode = mSurfaceView?.startActionMode(selectionCallback, ActionMode.TYPE_FLOATING)
+                false
             }
         }
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> reportHeights(key, v as EditText) }
+        fieldLayer.addView(this, FrameLayout.LayoutParams(0, 0))
     }
 
-    /** Rust: the selection is gone (or being dragged): hide the toolbar. */
+    private fun reportHeights(key: Int, field: EditText) {
+        val layout = field.layout ?: return
+        nativeFieldHeights(key, layout.height + field.totalPaddingTop + field.totalPaddingBottom, field.lineHeight)
+    }
+
+    /** Rust: create or move/restyle field [key]. Rect and visible band in surface pixels. */
     @Suppress("unused") // called through JNI
-    fun hideSelectionMenu() {
+    fun updateField(
+        key: Int, left: Int, top: Int, width: Int, height: Int, visibleTop: Int, visibleBottom: Int,
+        multiline: Boolean, hint: String, textSizePx: Float, textColour: Int, hintColour: Int, accent: Int,
+    ) {
         runOnUiThread {
-            closingFromRust = true
-            selectionMode?.finish()
-            selectionMode = null
-            closingFromRust = false
+            val field = fields.getOrPut(key) { createField(key) }
+            (field.layoutParams as FrameLayout.LayoutParams).let { lp ->
+                if (lp.leftMargin != left || lp.topMargin != top || lp.width != width || lp.height != height) {
+                    lp.leftMargin = left
+                    lp.topMargin = top
+                    lp.width = width
+                    lp.height = height
+                    field.layoutParams = lp
+                }
+            }
+            // Partly scrolled out of its egui scroll area: show only the visible band.
+            field.clipBounds = if (visibleTop > top || visibleBottom < top + height) {
+                Rect(0, visibleTop - top, width, visibleBottom - top)
+            } else {
+                null
+            }
+            field.visibility = if (visibleBottom > visibleTop) View.VISIBLE else View.INVISIBLE
+            val type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            if (field.inputType != type) {
+                field.inputType = type
+                field.isSingleLine = !multiline
+                field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+            }
+            if (field.hint?.toString() != hint) field.hint = hint
+            if (field.textSize != textSizePx) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            if (field.currentTextColor != textColour) field.setTextColor(textColour)
+            if (field.currentHintTextColor != hintColour) field.setHintTextColor(hintColour)
+            applyAccent(field, accent)
         }
     }
 
-    /**
-     * Keys the keyboard sends as key events (backspace, enter, arrows, some characters) are
-     * handled here exactly like GameTextInput's own key listener does, minus its restartInput()
-     * (which made held backspace delete only one character).
-     */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val ic = inputConnection()
-        val process = processKeyEvent
-        if (ic != null && process != null && ic.softKeyboardActive) {
-            if (process.invoke(ic, event) as Boolean) {
-                publish(ic)
-                return true
+    private val fieldAccent = HashMap<EditText, Int>()
+
+    /** Cursor, selection handles and highlight in the agent's accent colour. */
+    private fun applyAccent(field: EditText, accent: Int) {
+        if (fieldAccent[field] == accent) return
+        fieldAccent[field] = accent
+        field.highlightColor = Color.argb(0x66, Color.red(accent), Color.green(accent), Color.blue(accent))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val density = resources.displayMetrics.density
+            field.textCursorDrawable = GradientDrawable().apply {
+                setColor(accent)
+                setSize((2 * density).toInt(), 0)
+            }
+            val tint = ColorStateList.valueOf(accent)
+            field.textSelectHandle?.setTintList(tint)
+            field.textSelectHandleLeft?.setTintList(tint)
+            field.textSelectHandleRight?.setTintList(tint)
+        }
+    }
+
+    /** Rust: the app changed the text (e.g. cleared it after Send); cursor goes to the end. */
+    @Suppress("unused") // called through JNI
+    fun setFieldText(key: Int, text: String) {
+        runOnUiThread {
+            val field = fields.getOrPut(key) { createField(key) }
+            if (field.text.toString() != text) {
+                field.setText(text)
+                field.setSelection(text.length)
             }
         }
-        return super.dispatchKeyEvent(event)
     }
 
-    /** GameTextInput listener: every IME edit (typing, autocorrect, paste, composition). */
-    override fun stateChanged(newState: State, dismissed: Boolean) {
-        super.stateChanged(newState, dismissed)
-        nativeWake()
+    /** Rust: the field isn't drawn any more. */
+    @Suppress("unused") // called through JNI
+    fun removeField(key: Int) {
+        runOnUiThread {
+            val field = fields.remove(key) ?: return@runOnUiThread
+            fieldAccent.remove(field)
+            if (field.hasFocus()) {
+                getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
+            }
+            fieldLayer.removeView(field)
+        }
     }
 
     /**

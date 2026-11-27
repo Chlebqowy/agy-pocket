@@ -40,10 +40,6 @@ winit = { version = "0.30", default-features = false, features = ["android-game-
 # Only for `cargo run --example screenshot` (headless, offscreen wgpu, no window).
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
 
-[patch.crates-io]
-# Android keyboard fix, see vendor/README.md (ORBIT PATCH).
-egui-winit = { path = "vendor/egui-winit" }
-
 [profile.release]
 opt-level = 3
 lto = "thin"

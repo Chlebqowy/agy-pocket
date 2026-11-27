@@ -1,7 +1,8 @@
-//! Values the Android host (Kotlin `EguiActivity`) pushes into Rust through JNI, read by the UI
-//! every frame. On the desktop they keep their defaults.
+//! The Android host (Kotlin `EguiActivity`) and Rust talking over JNI. On the desktop the
+//! values keep their defaults and nothing is called.
 //!
-//! JNI exports take raw `jint` (i32) arguments, so no JNI crate is needed for them.
+//! In: safe-area insets, native text field events. Out: native text fields (create, move,
+//! style, set text, remove). Kotlin side: `android/app/src/main/java/com/agypocket/app/EguiActivity.kt`.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -9,12 +10,18 @@ use std::sync::atomic::{AtomicI32, Ordering};
 /// Safe-area insets (left, top, right, bottom) in physical pixels: system bars, display
 /// cutout and the soft keyboard. GameActivity always draws edge-to-edge.
 static INSETS: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
-/// To wake the UI when an inset changes (keyboard sliding in while nothing else animates).
+/// To wake the UI when something arrives from Kotlin (nothing may be animating: Fast mode).
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
 /// Called once the egui context exists.
 pub fn attach(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
+}
+
+fn wake() {
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
 }
 
 /// (left, top, right, bottom) in physical pixels.
@@ -27,129 +34,137 @@ fn set_insets(v: [i32; 4]) {
     for (a, v) in INSETS.iter().zip(v) {
         a.store(v.max(0), Ordering::Relaxed);
     }
-    if let Some(ctx) = CTX.get() {
-        ctx.request_repaint();
-    }
-}
-
-/// The IME host for [`crate::ime::ImeBridge`]: GameTextInput on Android, none on the desktop.
-pub struct PlatformIme;
-
-#[cfg(target_os = "android")]
-static ANDROID_APP: OnceLock<winit::platform::android::activity::AndroidApp> = OnceLock::new();
-
-/// Called from `android_main` before eframe starts.
-#[cfg(target_os = "android")]
-pub fn set_android_app(app: &winit::platform::android::activity::AndroidApp) {
-    let _ = ANDROID_APP.set(app.clone());
+    wake();
 }
 
 #[cfg(target_os = "android")]
-impl crate::ime::ImeHost for PlatformIme {
-    fn get(&self) -> Option<crate::ime::ImeState> {
-        let s = ANDROID_APP.get()?.text_input_state();
-        Some(crate::ime::ImeState {
-            text: s.text,
-            selection: (s.selection.start, s.selection.end),
-            compose: s.compose_region.map(|c| (c.start, c.end)),
-        })
+pub use android::*;
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::{set_insets, wake};
+    use crate::text_field::{FieldEvents, FieldHost, FieldSpec};
+    use jni::JNIEnv;
+    use jni::objects::{JClass, JObject, JString, JValue};
+    use jni::sys::{jboolean, jint};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use winit::platform::android::activity::AndroidApp;
+
+    static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+
+    /// Called from `android_main` before eframe starts.
+    pub fn set_android_app(app: &AndroidApp) {
+        let _ = ANDROID_APP.set(app.clone());
     }
-    fn set(&self, state: crate::ime::ImeState) {
-        use winit::platform::android::activity::input::{TextInputState, TextSpan};
-        if let Some(app) = ANDROID_APP.get() {
-            app.set_text_input_state(TextInputState {
-                text: state.text,
-                selection: TextSpan { start: state.selection.0, end: state.selection.1 },
-                compose_region: state.compose.map(|(start, end)| TextSpan { start, end }),
-            });
+
+    /// Runs `f` with a JNI env and the running activity. The activity comes from
+    /// `AndroidApp::activity_as_ptr` (ndk-context's context is the `Application`). A Java
+    /// exception is described and cleared: left pending, the next JNI call aborts the process.
+    fn with_activity(what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
+        let Some(app) = ANDROID_APP.get() else { return };
+        let run = || -> jni::errors::Result<()> {
+            // Safety: android-activity initialised ndk-context with the process VM; the activity
+            // pointer is a global reference android-activity holds while the activity lives.
+            let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast()) }?;
+            let mut env = vm.attach_current_thread()?;
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+            let result = f(&mut env, &activity);
+            if env.exception_check()? {
+                env.exception_describe()?;
+                env.exception_clear()?;
+            }
+            result
+        };
+        if let Err(e) = run() {
+            log::warn!("{what}: {e}");
         }
     }
-    fn set_selection(&self, start: usize, end: usize) {
-        call_activity("setImeSelection", "(II)V", &[(start as i32).into(), (end as i32).into()]);
-    }
-    fn show_menu(&self, [l, t, r, b]: [i32; 4], has_selection: bool) {
-        call_activity("showSelectionMenu", "(IIIIZ)V", &[l.into(), t.into(), r.into(), b.into(), has_selection.into()]);
-    }
-    fn hide_menu(&self) {
-        call_activity("hideSelectionMenu", "()V", &[]);
-    }
-    fn take_menu_closed(&self) -> bool {
-        MENU_CLOSED.swap(false, Ordering::Relaxed)
-    }
-}
 
-/// Set by `EguiActivity.nativeMenuClosed()` when the system closed the selection toolbar.
-#[cfg(target_os = "android")]
-static MENU_CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Events from the native fields, collected until the UI reads them.
+    static INBOX: Mutex<Option<HashMap<i32, FieldEvents>>> = Mutex::new(None);
 
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-extern "system" fn Java_com_agypocket_app_EguiActivity_nativeMenuClosed(_env: *mut std::ffi::c_void, _class: *mut std::ffi::c_void) {
-    MENU_CLOSED.store(true, Ordering::Relaxed);
-    if let Some(ctx) = CTX.get() {
-        ctx.request_repaint();
+    fn with_inbox(key: jint, f: impl FnOnce(&mut FieldEvents)) {
+        if let Ok(mut inbox) = INBOX.lock() {
+            f(inbox.get_or_insert_with(HashMap::new).entry(key).or_default());
+        }
+        wake();
     }
-}
 
-/// Calls `EguiActivity.<method>` (returning Unit) on the running activity; failures are logged.
-#[cfg(target_os = "android")]
-fn call_activity(method: &str, sig: &str, args: &[jni::objects::JValue]) {
-    if let Err(e) = try_call_activity(method, sig, args) {
-        log::warn!("{method}: {e}");
+    /// [`FieldHost`] backed by `EguiActivity`'s `EditText` overlay.
+    pub struct NativeFields;
+
+    impl FieldHost for NativeFields {
+        fn update(&self, key: i32, s: &FieldSpec) {
+            with_activity("updateField", |env, activity| {
+                let hint = env.new_string(&s.hint)?;
+                let [l, t, w, h] = s.rect;
+                let args = [
+                    JValue::Int(key),
+                    JValue::Int(l),
+                    JValue::Int(t),
+                    JValue::Int(w),
+                    JValue::Int(h),
+                    JValue::Int(s.visible_y[0]),
+                    JValue::Int(s.visible_y[1]),
+                    JValue::Bool(s.multiline.into()),
+                    JValue::Object(&hint),
+                    JValue::Float(s.text_size_px),
+                    JValue::Int(s.text_colour),
+                    JValue::Int(s.hint_colour),
+                    JValue::Int(s.accent),
+                ];
+                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIII)V", &args)?;
+                Ok(())
+            });
+        }
+        fn set_text(&self, key: i32, text: &str) {
+            with_activity("setFieldText", |env, activity| {
+                let text = env.new_string(text)?;
+                env.call_method(activity, "setFieldText", "(ILjava/lang/String;)V", &[JValue::Int(key), JValue::Object(&text)])?;
+                Ok(())
+            });
+        }
+        fn remove(&self, key: i32) {
+            with_activity("removeField", |env, activity| {
+                env.call_method(activity, "removeField", "(I)V", &[JValue::Int(key)])?;
+                Ok(())
+            });
+        }
+        fn take_events(&self, key: i32) -> FieldEvents {
+            INBOX.lock().ok().and_then(|mut inbox| inbox.as_mut()?.remove(&key)).unwrap_or_default()
+        }
     }
-}
 
-/// Calls `EguiActivity.<method>` on the running activity.
-/// The activity comes from `AndroidApp::activity_as_ptr` (ndk-context's context is the
-/// `Application`, which doesn't have the method). A Java exception is logged and cleared:
-/// left pending, the next JNI call aborts the process.
-#[cfg(target_os = "android")]
-fn try_call_activity(method: &str, sig: &str, args: &[jni::objects::JValue]) -> Result<(), jni::errors::Error> {
-    let Some(app) = ANDROID_APP.get() else { return Ok(()) };
-    // Safety: android-activity initialised ndk-context with the process VM; the activity
-    // pointer is a global reference held by android-activity while the activity lives.
-    let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast()) }?;
-    let mut env = vm.attach_current_thread()?;
-    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
-    let result = env.call_method(&activity, method, sig, args);
-    if env.exception_check()? {
-        env.exception_describe()?;
-        env.exception_clear()?;
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldText(mut env: JNIEnv, _class: JClass, key: jint, text: JString) {
+        let text: String = match env.get_string(&text) {
+            Ok(s) => s.into(),
+            Err(e) => return log::warn!("nativeFieldText: {e}"),
+        };
+        with_inbox(key, |ev| ev.text = Some(text));
     }
-    result.map(|_| ())
-}
 
-#[cfg(not(target_os = "android"))]
-impl crate::ime::ImeHost for PlatformIme {
-    fn get(&self) -> Option<crate::ime::ImeState> {
-        None
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldFocus(_env: JNIEnv, _class: JClass, key: jint, focused: jboolean) {
+        with_inbox(key, |ev| ev.focused = Some(focused != 0));
     }
-    fn set(&self, _state: crate::ime::ImeState) {}
-    fn set_selection(&self, _start: usize, _end: usize) {}
-}
 
-/// `EguiActivity.nativeWake()`: the IME edited the text (GameActivity `stateChanged`); repaint
-/// so the edit shows even when nothing animates (Fast mode).
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-extern "system" fn Java_com_agypocket_app_EguiActivity_nativeWake(_env: *mut std::ffi::c_void, _class: *mut std::ffi::c_void) {
-    if let Some(ctx) = CTX.get() {
-        ctx.request_repaint();
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldHeights(_env: JNIEnv, _class: JClass, key: jint, layout: jint, line: jint) {
+        with_inbox(key, |ev| ev.heights = Some((layout, line)));
     }
-}
 
-/// `EguiActivity.nativeOnInsets(left, top, right, bottom)` (a static `external fun`).
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-) {
-    set_insets([left, top, right, bottom]);
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldSubmit(_env: JNIEnv, _class: JClass, key: jint) {
+        with_inbox(key, |ev| ev.submitted = true);
+    }
+
+    /// `EguiActivity.nativeOnInsets(left, top, right, bottom)`.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint) {
+        set_insets([left, top, right, bottom]);
+    }
 }
 
 #[cfg(test)]

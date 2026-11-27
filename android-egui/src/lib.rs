@@ -7,13 +7,14 @@
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
-pub mod ime;
 pub mod platform;
+pub mod text_field;
 
 use backdrop::{Agent, Backdrop, Link};
 use egui::{Color32, Rect, RichText, TextureHandle, TextureOptions, pos2, vec2};
 use orbit_core::{color::Rgb, decor};
 use std::collections::VecDeque;
+use text_field::{TextFieldOptions, text_field};
 use std::time::Instant;
 
 /// Full = decorations move (blobs drift); Fast = everything parked, repaint only on input or
@@ -39,8 +40,6 @@ pub struct SpikeApp {
     frame_dts: VecDeque<f32>,
     last_frame: Option<Instant>,
     frames_since_log: u32,
-    /// Soft-keyboard text for the focused field (winit drops GameActivity's IME events).
-    ime: ime::ImeBridge,
 }
 
 /// The safe content area in points: the screen minus the host's insets (system bars, cutout,
@@ -68,7 +67,6 @@ impl SpikeApp {
             frame_dts: VecDeque::new(),
             last_frame: None,
             frames_since_log: 0,
-            ime: ime::ImeBridge::default(),
         }
     }
 
@@ -202,6 +200,7 @@ impl eframe::App for SpikeApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.spike_ui(ui, accent));
         });
+        text_field::end_frame(&ctx);
     }
 }
 
@@ -238,12 +237,25 @@ impl SpikeApp {
             ui.add_space(6.0);
             self.blob_panel(ui, |app, ui| {
                 ui.set_width(ui.available_width());
-                if app.ime.show(ui, &mut app.field, spike_field, &platform::PlatformIme).1 {
-                    app.note_input(format!("IME field {:?}", app.field));
+                let field = TextFieldOptions { hint: "Single-line field", accent, ..Default::default() };
+                let out = field_box(ui, |ui| text_field(ui, "spike-field", &mut app.field, &field));
+                if out.changed {
+                    app.note_input(format!("field {:?}", app.field));
+                }
+                if out.submitted {
+                    app.note_input("field: Done".to_owned());
                 }
                 ui.add_space(4.0);
-                if app.ime.show(ui, &mut app.composer, spike_composer, &platform::PlatformIme).1 {
-                    app.note_input(format!("IME composer {:?}", app.composer));
+                let composer = TextFieldOptions {
+                    hint: "Composer: type, select, paste, emoji",
+                    multiline: true,
+                    min_rows: 2,
+                    max_rows: 6,
+                    accent,
+                    ..Default::default()
+                };
+                if field_box(ui, |ui| text_field(ui, "spike-composer", &mut app.composer, &composer)).changed {
+                    app.note_input(format!("composer {:?}", app.composer));
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Input events (newest last)").small());
@@ -272,16 +284,17 @@ impl SpikeApp {
     }
 }
 
-fn spike_field(t: &mut String) -> egui::TextEdit<'_> {
-    egui::TextEdit::singleline(t).id(egui::Id::unique("spike-field")).hint_text("Single-line field").desired_width(f32::INFINITY)
-}
-
-fn spike_composer(t: &mut String) -> egui::TextEdit<'_> {
-    egui::TextEdit::multiline(t)
-        .id(egui::Id::unique("spike-composer"))
-        .hint_text("Composer: type, backspace, autocorrect, emoji, paste")
-        .desired_rows(3)
-        .desired_width(f32::INFINITY)
+/// The dark rounded box a text field sits in (the native field itself is transparent).
+fn field_box<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(Color32::from_black_alpha(170))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
 }
 
 /// Window title / app id used by both entry points.

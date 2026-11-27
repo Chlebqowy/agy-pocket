@@ -184,14 +184,12 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       held backspace, cursor taps, long-press selection, handles, system toolbar); resume and
       rotation fine; ~30 MB native heap + ~112 MB graphics. Open: Back (A-items), emoji glyphs (E1).
 
-- [~] S6 Native text fields (claimed 2026-11-27 20:05): `EditText` overlays positioned by Rust
-      (`text_field.rs` + `EguiActivity` field overlay, JNI both ways: rect/style/text out,
-      text/focus/height/submit in), styled from Rust (transparent background, colours, size),
-      handles/cursor tinted with the accent. Remove the GameTextInput bridge (`ime.rs`, the
-      vendored egui-winit patch, `setImeSelection`/`dispatchKeyEvent`/toolbar code; history:
-      commits 63eb76a..c97e038). Check on the phone: typing, Gboard features, selection,
-      handles, toolbar, double-tap, held backspace, hardware-keyboard shortcuts, field follows
-      the keyboard and scrolling, Fast mode wakes on edits.
+- [x] S6 Native text fields: `EditText` overlays positioned by Rust (`text_field.rs` +
+      `EguiActivity` field overlay; JNI out: rect/visible band/style/text, in: text/focus/
+      heights/Done), transparent and styled from Rust, cursor/handles/highlight in the accent.
+      GameTextInput bridge, vendored egui-winit patch and the Kotlin IME workarounds removed.
+      — S6 commit: user-tested on the phone: "Behaves like Android" (selection, handles,
+      toolbar, double-tap, held backspace, keyboard selection); 60 fps with the keyboard up.
 
 ### P. Shared crates
 - [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
@@ -235,6 +233,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27 (S6): native `EditText` overlay = a transparent `FrameLayout` added with
+  `addContentView` over GameActivity's surface; touches outside its fields fall through to the
+  egui surface. GameActivity stays edge-to-edge, so the field layer and the surface share
+  coordinates (Rust's points * pixels_per_point = view pixels). egui text styling for native
+  fields isn't the web font yet (system font; match fonts with the rest in A-items).
 - 2026-11-27 (S5, keyboard): **GameTextInput restarts the input connection** (= keyboard drops
   key repeat + composition) on `setState`, on show/hide (`setSoftKeyboardActive`) and after
   every key event its `onKey` handles. egui-winit also toggles the IME off/on on every tap in

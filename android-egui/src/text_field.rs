@@ -1,0 +1,332 @@
+//! Text input fields.
+//!
+//! On Android every field is a native `EditText` laid over the egui surface (PLAN "Rust
+//! preferred, not forced"): egui reserves the space and draws what's around it, Rust sends the
+//! field's rectangle and style to `EguiActivity` when they change, and text flows both ways over
+//! JNI. So selection handles, the Cut/Copy/Paste toolbar, the magnifier, double-tap, keyboard
+//! shortcuts, autofill, spellcheck and every IME behave exactly as in other Android apps.
+//! On the desktop the same call is an egui `TextEdit`.
+//!
+//! Usage: `text_field(ui, "composer", &mut text, &TextFieldOptions { .. })` each frame, and
+//! [`end_frame`] once at the end of the frame (removes fields that weren't drawn).
+
+use std::collections::HashMap;
+
+/// How a field looks and behaves.
+#[derive(Debug, Clone)]
+pub struct TextFieldOptions<'a> {
+    pub hint: &'a str,
+    pub multiline: bool,
+    /// Height range in text lines (multiline grows with its content between these).
+    pub min_rows: usize,
+    pub max_rows: usize,
+    /// Text size in points.
+    pub font_size: f32,
+    pub text_colour: egui::Color32,
+    pub hint_colour: egui::Color32,
+    /// Cursor, selection handles and (translucent) selection highlight.
+    pub accent: egui::Color32,
+}
+
+impl Default for TextFieldOptions<'_> {
+    fn default() -> Self {
+        Self {
+            hint: "",
+            multiline: false,
+            min_rows: 1,
+            max_rows: 1,
+            font_size: 15.0,
+            text_colour: egui::Color32::from_rgb(0xec, 0xee, 0xfa),
+            hint_colour: egui::Color32::from_rgb(0x8a, 0x8f, 0xab),
+            accent: egui::Color32::from_rgb(0x2f, 0x8f, 0xff),
+        }
+    }
+}
+
+pub struct TextFieldOutput {
+    /// The space the field occupies (hover/click on it is the native field's, not egui's).
+    pub response: egui::Response,
+    /// The user edited the text this frame.
+    pub changed: bool,
+    /// Single-line: the keyboard's action key (Done) was pressed.
+    pub submitted: bool,
+    pub focused: bool,
+}
+
+/// What the native side reported since the last frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FieldEvents {
+    pub text: Option<String>,
+    pub focused: Option<bool>,
+    /// (text layout height, line height) in physical pixels.
+    pub heights: Option<(i32, i32)>,
+    pub submitted: bool,
+}
+
+/// Where a native field is and how it looks, in physical pixels (surface coordinates).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldSpec {
+    pub rect: [i32; 4],
+    /// Visible part (top, bottom) when the field is partly scrolled out; equal = hidden.
+    pub visible_y: [i32; 2],
+    pub multiline: bool,
+    pub hint: String,
+    pub text_size_px: f32,
+    /// ARGB.
+    pub text_colour: i32,
+    pub hint_colour: i32,
+    pub accent: i32,
+}
+
+/// The native side (Android: `EguiActivity` over JNI; tests: a fake).
+pub trait FieldHost {
+    fn update(&self, key: i32, spec: &FieldSpec);
+    fn set_text(&self, key: i32, text: &str);
+    fn remove(&self, key: i32);
+    fn take_events(&self, key: i32) -> FieldEvents;
+}
+
+#[derive(Clone)]
+struct Field {
+    key: i32,
+    sent: Option<FieldSpec>,
+    /// Text both sides agree on.
+    known_text: String,
+    focused: bool,
+    heights: Option<(i32, i32)>,
+    seen_pass: u64,
+}
+
+#[derive(Clone, Default)]
+struct Fields {
+    by_id: HashMap<egui::Id, Field>,
+    next_key: i32,
+}
+
+fn fields_id() -> egui::Id {
+    egui::Id::unique("orbit-native-text-fields")
+}
+
+/// A text field: native `EditText` on Android, egui `TextEdit` elsewhere.
+pub fn text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &mut String, opts: &TextFieldOptions) -> TextFieldOutput {
+    #[cfg(target_os = "android")]
+    {
+        native_text_field(ui, id_salt, text, opts, &crate::platform::NativeFields)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        egui_text_field(ui, id_salt, text, opts)
+    }
+}
+
+/// Removes native fields that weren't drawn this frame. Call once at the end of the frame.
+pub fn end_frame(ctx: &egui::Context) {
+    #[cfg(target_os = "android")]
+    end_frame_with(ctx, &crate::platform::NativeFields);
+    #[cfg(not(target_os = "android"))]
+    let _ = ctx;
+}
+
+/// [`end_frame`] against any host.
+pub fn end_frame_with(ctx: &egui::Context, host: &dyn FieldHost) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let fields = d.get_temp_mut_or_default::<Fields>(fields_id());
+        fields.by_id.retain(|_, f| {
+            let keep = f.seen_pass == pass;
+            if !keep {
+                host.remove(f.key);
+            }
+            keep
+        });
+    });
+}
+
+fn argb(c: egui::Color32) -> i32 {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    i32::from_be_bytes([a, r, g, b])
+}
+
+/// The native-field path, against any host (tests use a fake one).
+pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &mut String, opts: &TextFieldOptions, host: &dyn FieldHost) -> TextFieldOutput {
+    let id = ui.make_persistent_id(id_salt);
+    let ctx = ui.ctx().clone();
+    let ppp = ctx.pixels_per_point();
+    let mut field = ctx.data_mut(|d| {
+        let fields = d.get_temp_mut_or_default::<Fields>(fields_id());
+        if !fields.by_id.contains_key(&id) {
+            fields.next_key += 1;
+            let key = fields.next_key;
+            fields.by_id.insert(id, Field { key, sent: None, known_text: String::new(), focused: false, heights: None, seen_pass: 0 });
+        }
+        fields.by_id[&id].clone()
+    });
+    let mut changed = false;
+
+    // 1. What the user did in the native field.
+    let ev = host.take_events(field.key);
+    if let Some(t) = ev.text
+        && t != field.known_text
+    {
+        changed = t != *text;
+        *text = t.clone();
+        field.known_text = t;
+    }
+    if let Some(f) = ev.focused {
+        field.focused = f;
+    }
+    if ev.heights.is_some() {
+        field.heights = ev.heights;
+    }
+    // 2. What the app did to the text (e.g. cleared it after Send).
+    if *text != field.known_text || field.sent.is_none() {
+        host.set_text(field.key, text);
+        field.known_text = text.clone();
+    }
+
+    // 3. Space for the field: multiline grows with its content between min and max rows.
+    let line_px = field.heights.map_or(opts.font_size * 1.35 * ppp, |(_, line)| line.max(1) as f32);
+    let rows_px = |rows: usize| rows.max(1) as f32 * line_px;
+    let content_px = field.heights.map_or(rows_px(opts.min_rows), |(h, _)| h as f32);
+    let max_rows = if opts.multiline { opts.max_rows.max(opts.min_rows) } else { 1 };
+    let height = content_px.clamp(rows_px(opts.min_rows), rows_px(max_rows)) / ppp;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+
+    // 4. Tell the native side where it is and how it looks (only when that changes).
+    let px = |v: f32| (v * ppp).round() as i32;
+    let clip = ui.clip_rect();
+    let (vis_top, vis_bottom) = (rect.top().max(clip.top()), rect.bottom().min(clip.bottom()).max(rect.top().max(clip.top())));
+    let spec = FieldSpec {
+        rect: [px(rect.left()), px(rect.top()), px(rect.width()), px(rect.height())],
+        visible_y: [px(vis_top), px(vis_bottom)],
+        multiline: opts.multiline,
+        hint: opts.hint.to_owned(),
+        text_size_px: opts.font_size * ppp,
+        text_colour: argb(opts.text_colour),
+        hint_colour: argb(opts.hint_colour),
+        accent: argb(opts.accent),
+    };
+    if field.sent.as_ref() != Some(&spec) {
+        host.update(field.key, &spec);
+        field.sent = Some(spec);
+    }
+
+    field.seen_pass = ctx.cumulative_pass_nr();
+    let focused = field.focused;
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Fields>(fields_id()).by_id.insert(id, field);
+    });
+    if changed {
+        ctx.request_repaint();
+    }
+    TextFieldOutput { response, changed, submitted: ev.submitted, focused }
+}
+
+/// The desktop path: an egui `TextEdit` with the same options.
+pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &mut String, opts: &TextFieldOptions) -> TextFieldOutput {
+    let id = ui.make_persistent_id(id_salt);
+    let font = egui::FontId::proportional(opts.font_size);
+    let edit = if opts.multiline { egui::TextEdit::multiline(text).desired_rows(opts.min_rows) } else { egui::TextEdit::singleline(text) };
+    let response = ui.add(
+        edit.id(id)
+            .font(font)
+            .text_color(opts.text_colour)
+            .hint_text(egui::RichText::new(opts.hint).color(opts.hint_colour))
+            .frame(egui::Frame::NONE)
+            .desired_width(f32::INFINITY),
+    );
+    let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), response }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct FakeHost {
+        updates: RefCell<Vec<(i32, FieldSpec)>>,
+        texts: RefCell<Vec<(i32, String)>>,
+        removed: RefCell<Vec<i32>>,
+        pending: RefCell<HashMap<i32, FieldEvents>>,
+    }
+    impl FieldHost for FakeHost {
+        fn update(&self, key: i32, spec: &FieldSpec) {
+            self.updates.borrow_mut().push((key, spec.clone()));
+        }
+        fn set_text(&self, key: i32, text: &str) {
+            self.texts.borrow_mut().push((key, text.to_owned()));
+        }
+        fn remove(&self, key: i32) {
+            self.removed.borrow_mut().push(key);
+        }
+        fn take_events(&self, key: i32) -> FieldEvents {
+            self.pending.borrow_mut().remove(&key).unwrap_or_default()
+        }
+    }
+
+    fn frame(ctx: &egui::Context, host: &FakeHost, text: &mut String, show: bool) -> Option<TextFieldOutput> {
+        let mut result = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if show {
+                let opts = TextFieldOptions { multiline: true, min_rows: 1, max_rows: 4, ..Default::default() };
+                result = Some(native_text_field(ui, "composer", text, &opts, host));
+            }
+            end_frame_with(ui.ctx(), host);
+        });
+        out.textures_delta.clear();
+        result
+    }
+
+    #[test]
+    fn first_frame_creates_the_field_with_its_text() {
+        let (ctx, host) = (egui::Context::default(), FakeHost::default());
+        let mut text = String::from("draft");
+        frame(&ctx, &host, &mut text, true);
+        assert_eq!(host.texts.borrow().as_slice(), &[(1, "draft".to_owned())]);
+        assert_eq!(host.updates.borrow().len(), 1);
+        // unchanged layout: nothing more is sent
+        frame(&ctx, &host, &mut text, true);
+        assert_eq!(host.updates.borrow().len(), 1);
+        assert_eq!(host.texts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn typing_flows_in_and_app_edits_flow_out() {
+        let (ctx, host) = (egui::Context::default(), FakeHost::default());
+        let mut text = String::new();
+        frame(&ctx, &host, &mut text, true);
+        host.pending.borrow_mut().insert(1, FieldEvents { text: Some("hello".into()), focused: Some(true), ..Default::default() });
+        let out = frame(&ctx, &host, &mut text, true).unwrap();
+        assert!(out.changed && out.focused);
+        assert_eq!(text, "hello");
+        assert_eq!(host.texts.borrow().len(), 1, "the native text isn't echoed back");
+        text.clear(); // send
+        frame(&ctx, &host, &mut text, true);
+        assert_eq!(host.texts.borrow().last().unwrap(), &(1, String::new()));
+    }
+
+    #[test]
+    fn grows_with_content_up_to_max_rows() {
+        let (ctx, host) = (egui::Context::default(), FakeHost::default());
+        let mut text = String::new();
+        frame(&ctx, &host, &mut text, true);
+        let h = |host: &FakeHost| host.updates.borrow().last().unwrap().1.rect[3];
+        host.pending.borrow_mut().insert(1, FieldEvents { heights: Some((60, 20)), ..Default::default() });
+        frame(&ctx, &host, &mut text, true);
+        assert_eq!(h(&host), 60, "three lines");
+        host.pending.borrow_mut().insert(1, FieldEvents { heights: Some((200, 20)), ..Default::default() });
+        frame(&ctx, &host, &mut text, true);
+        assert_eq!(h(&host), 80, "capped at four lines");
+    }
+
+    #[test]
+    fn fields_not_drawn_are_removed() {
+        let (ctx, host) = (egui::Context::default(), FakeHost::default());
+        let mut text = String::new();
+        frame(&ctx, &host, &mut text, true);
+        frame(&ctx, &host, &mut text, false);
+        assert_eq!(host.removed.borrow().as_slice(), &[1]);
+    }
+}
