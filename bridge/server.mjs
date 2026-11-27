@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BRIDGE_VERSION = '1.1.0';
+const BRIDGE_VERSION = '1.2.0';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
@@ -432,6 +432,14 @@ const LOCAL_DEFAULT_MODELS = [
 ];
 
 const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
+
+/** Extra env for agent CLIs on Termux: Claude Code needs $SHELL (often missing when Termux was
+ * started by another app) and the system ripgrep for its Glob/Grep tools. */
+function termuxAgentEnv() {
+  const prefix = process.env.PREFIX || '/data/data/com.termux/files/usr';
+  const shellOk = process.env.SHELL && fs.existsSync(process.env.SHELL);
+  return { USE_BUILTIN_RIPGREP: '0', ...(shellOk ? {} : { SHELL: `${prefix}/bin/bash` }) };
+}
 const termuxAgyArchitectureHint = 'The bundled Termux Antigravity installer requires ARM64.';
 
 let cachedLocalModels = [...LOCAL_DEFAULT_MODELS];
@@ -2314,7 +2322,7 @@ class AcpManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       // Claude Code's Glob/Grep run its bundled ripgrep, which has no Android build: on
       // Termux they use the system `rg` (termux-setup.sh installs ripgrep).
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? { USE_BUILTIN_RIPGREP: '0' } : {}) },
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? termuxAgentEnv() : {}) },
     });
 
     const client = {

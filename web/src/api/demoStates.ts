@@ -38,14 +38,14 @@ export interface DemoSnapshot {
 const now = Date.now();
 
 const sampleVersionInfo: SystemVersionInfo = {
-  appVersion: '1.1.0',
-  appBuildTag: '1.1.0-demo',
-  bridgeVersion: '1.1.0',
-  bridgeBuildTag: '1.1.0-demo',
+  appVersion: '1.2.0',
+  appBuildTag: '1.2.0-demo',
+  bridgeVersion: '1.2.0',
+  bridgeBuildTag: '1.2.0-demo',
   hostKind: 'termux',
   nodeVersion: 'v22.14.0',
   termuxVersion: '0.118.1',
-  termuxSetupVersion: '1.1.0',
+  termuxSetupVersion: '1.2.0',
   agents: {
     agy: { installed: true, version: '2.4.1' },
     claude: { installed: true, version: '2.1.112' },

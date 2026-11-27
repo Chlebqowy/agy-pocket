@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckIcon, CopyIcon } from './Icons';
+import { groupClass, loadMicro, MicroLine } from '../micro';
 
 interface MarkdownProps {
   text: string;
@@ -14,8 +15,30 @@ function copyText(value: string) {
   navigator.clipboard?.writeText(value).catch(() => {});
 }
 
+/** Highlights with micro's engine (same syntaxes and colours as the Visual editor). Waits for
+ * the code to settle while a reply streams, so a growing block isn't re-highlighted per frame. */
+function useHighlighted(lang: string, code: string): MicroLine[] | null {
+  const [lines, setLines] = useState<MicroLine[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => {
+      loadMicro()
+        .then((m) => {
+          if (alive) setLines(m.highlight(lang, code).lines);
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [lang, code]);
+  return lines;
+}
+
 const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
   const [copied, setCopied] = useState(false);
+  const lines = useHighlighted(lang, code);
   const handleCopy = () => {
     copyText(code);
     setCopied(true);
@@ -31,7 +54,25 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
         </button>
       </div>
       <pre className="md-pre">
-        <code>{code}</code>
+        <code>
+          {lines
+            ? lines.map((ln, i) => (
+                <React.Fragment key={ln.line}>
+                  {i > 0 && '\n'}
+                  {ln.tokens.map((t, k) => {
+                    const cls = groupClass(t.group);
+                    return cls ? (
+                      <span key={k} className={cls}>
+                        {t.text}
+                      </span>
+                    ) : (
+                      t.text
+                    );
+                  })}
+                </React.Fragment>
+              ))
+            : code}
+        </code>
       </pre>
     </div>
   );

@@ -74,5 +74,15 @@ M.open('d.js', 'f(a[1], {b})\n');
 const b = JSON.parse(M.matchBracket(0, 1));
 check(b.matched && b.matchCol === 11, `bracket match ${JSON.stringify(b)}`);
 
+// stateless highlight for chat code blocks: fence aliases, detection, editor doc untouched
+const before = M.getContent();
+const hl = JSON.parse(M.highlight('ts', 'const x: number = 1; // hi'));
+check(hl.filetype === 'typescript' && hl.lines[0].tokens.some((t) => t.group.startsWith('comment')), 'highlight ts alias ' + JSON.stringify(hl).slice(0, 160));
+const hs = JSON.parse(M.highlight('', '#!/bin/bash\necho hi'));
+check(hs.filetype === 'shell', 'highlight detects shebang ' + hs.filetype);
+const hr = JSON.parse(M.highlight('rust', 'fn main() {}'));
+check(hr.filetype === 'rust' && hr.lines.length === 1, 'highlight rust');
+check(M.getContent() === before, 'highlight leaves the editor document alone');
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

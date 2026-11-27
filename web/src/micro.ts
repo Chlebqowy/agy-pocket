@@ -47,6 +47,7 @@ interface RawMicro {
   tokenize(start: number, count: number): string;
   find(q: string, line: number, col: number, backwards: boolean, regex: boolean, ignoreCase: boolean): string;
   listFiletypes(): string;
+  highlight(lang: string, text: string): string;
 }
 
 export interface MicroEngine {
@@ -61,6 +62,8 @@ export interface MicroEngine {
   tokenize(start: number, count: number): MicroLine[];
   find(q: string, line: number, col: number, backwards?: boolean, regex?: boolean, ignoreCase?: boolean): MicroFind;
   listFiletypes(): string[];
+  /** Stateless one-shot highlighting (chat code blocks); never touches the open document. */
+  highlight(lang: string, text: string): { filetype: string; lines: MicroLine[] };
 }
 
 declare global {
@@ -101,6 +104,7 @@ function wrap(raw: RawMicro): MicroEngine {
     find: (q, line, col, backwards = false, regex = false, ignoreCase = true) =>
       j(raw.find(q, line, col, backwards, regex, ignoreCase)),
     listFiletypes: () => j(raw.listFiletypes()),
+    highlight: (lang, text) => j(raw.highlight(lang, text)),
   };
 }
 

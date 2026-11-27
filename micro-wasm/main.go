@@ -527,13 +527,25 @@ func jsTokenize(_ js.Value, args []js.Value) any {
 	total := len(cur.lines)
 	start := max(0, min(argInt(args, 0, 0), total))
 	end := min(total, start+argInt(args, 1, total))
-	if cur.hl != nil && end > start {
-		cur.hl.HighlightMatches(cur, start, end-1)
+	out := tokenizeDoc(cur, start, end)
+	// Drop match maps outside the requested window to keep memory flat (micro does the same).
+	for i := range cur.matches {
+		if i < start || i >= end {
+			cur.matches[i] = nil
+		}
+	}
+	return mustJSON(out)
+}
+
+// tokenizeDoc highlights lines [start, end) of d into runs of (text, group).
+func tokenizeDoc(d *doc, start, end int) []lineTokensDTO {
+	if d.hl != nil && end > start {
+		d.hl.HighlightMatches(d, start, end-1)
 	}
 	out := make([]lineTokensDTO, 0, end-start)
 	for ln := start; ln < end; ln++ {
-		lb := cur.lines[ln]
-		m := cur.matches[ln]
+		lb := d.lines[ln]
+		m := d.matches[ln]
 		if len(lb) == 0 {
 			out = append(out, lineTokensDTO{Line: ln, Tokens: []tokenDTO{}})
 			continue
@@ -563,13 +575,49 @@ func jsTokenize(_ js.Value, args []js.Value) any {
 		}
 		out = append(out, lineTokensDTO{Line: ln, Tokens: toks})
 	}
-	// Drop match maps outside the requested window to keep memory flat (micro does the same).
-	for i := range cur.matches {
-		if i < start || i >= end {
-			cur.matches[i] = nil
-		}
+	return out
+}
+
+// Markdown fence names that aren't micro filetype names
+var langAliases = map[string]string{
+	"js": "javascript", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript",
+	"ts": "typescript", "tsx": "typescript", "py": "python", "python3": "python",
+	"sh": "shell", "bash": "shell", "zsh": "shell", "console": "shell", "shellsession": "shell",
+	"rs": "rust", "md": "markdown", "yml": "yaml", "kt": "kotlin", "kts": "kotlin",
+	"ps1": "powershell", "pwsh": "powershell", "cpp": "c++", "cxx": "c++", "hpp": "c++",
+	"h": "c", "cs": "csharp", "rb": "ruby", "golang": "go", "patch": "patch", "diff": "patch",
+	"dockerfile": "dockerfile", "toml": "toml", "jsonc": "json", "html": "html", "xml": "xml",
+}
+
+type highlightDTO struct {
+	Filetype string          `json:"filetype"`
+	Lines    []lineTokensDTO `json:"lines"`
+}
+
+// highlight(lang, text): stateless one-shot highlighting for chat code blocks. Never touches
+// the editor's document (cur). lang is a fence name or filetype; unknown -> detect by a
+// "file.<lang>" name, then by the first line.
+func jsHighlight(_ js.Value, args []js.Value) any {
+	lang := strings.ToLower(strings.TrimSpace(argStr(args, 0)))
+	text := argStr(args, 1)
+	d := &doc{text: text, lines: splitLines(text)}
+	d.states = make([]highlight.State, len(d.lines))
+	d.matches = make([]highlight.LineMatch, len(d.lines))
+	var syn *syntaxEntry
+	if a, ok := langAliases[lang]; ok {
+		syn = byFiletype[a]
 	}
-	return mustJSON(out)
+	if syn == nil && lang != "" {
+		syn = byFiletype[lang]
+	}
+	if syn == nil && lang != "" {
+		syn = detect("file."+lang, d.lines)
+	}
+	if syn == nil {
+		syn = detect("", d.lines)
+	}
+	d.setSyntax(syn)
+	return mustJSON(highlightDTO{Filetype: d.ft, Lines: tokenizeDoc(d, 0, len(d.lines))})
 }
 
 // find(query, fromLine, fromCol, backwards, regex, ignoreCase)
@@ -723,6 +771,7 @@ func main() {
 		"find":           jsFind,
 		"matchBracket":   jsMatchBracket,
 		"listFiletypes":  jsListFiletypes,
+		"highlight":      jsHighlight,
 	}
 	for name, fn := range fns {
 		api.Set(name, js.FuncOf(fn))
