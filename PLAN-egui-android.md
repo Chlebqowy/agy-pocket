@@ -323,6 +323,38 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       - **Sync the terminal and prompt color scheme to the active Orbit theme and current agent**
         (both the native terminal surface/ANSI palette and the Termux/Starship prompt palette).
 
+### Z4 work packages (2026-11-28, user started Z4 with Claude)
+User (2026-11-28): "make the rust version as close as possible to web version. Read code of the
+web version for that ... Focus on: 1. Porting the effects 1:1 and applying them correctly and in
+correct places 2. Correct fonts and icons 3. The layout, so size and positioning. Try to make the
+UX 1:1, especially with settings (organise new features manually but make them look consistent
+with other ones)." Issues seen: "Unanimated planets, Completely different discussion UI, Wrong
+home screen and settings layout, Unapplied and innacurate effects, Missing icons". "Please mostly
+base it on available code as it's closer to perfect than screenshots". "there are a ton of menus"
+(every menu/popup must be ported). "make sure no previous features are missing". "Test everything
+on the physical connected phone". Then rice (lower priority), then bump to 2.0 (A10).
+**The web source (`web/src/**/*.tsx`, `styles.css`, `theme.css`) is the spec; screenshots only check.**
+Reference shots: `node tools/webshot.mjs <outDir> name=<hash>[@js]` (web dev server on :5199,
+`cd web && npx vite --port 5199`); native: `cargo run --example screenshot` (demo states: F3).
+Agents: custom type `egui-port` (opus), each in its own git worktree, one owner per file.
+
+Foundation (parallel):
+- [ ] F1 Tokens, fonts, icons: every `theme.css` token resolved per theme + animated agent palette
+      (`style::Palette` grows into the full token set; light/slate/black-hole/custom correct),
+      Inter / Space Grotesk / JetBrains Mono (+ System toggle), the web's SVG icons
+      (`Icons.tsx`, `agents.tsx`) drawn exactly, same font in the native `EditText`s.
+- [ ] F2 Effects: glass, blobs (`menu-blob-drift`, FxDecor `fx-*`), flowing/breathing edges,
+      ribbons, prism line/scan, sheen, presence (float-in/sink, sheet-up, toast, scrim), busy
+      pulses/spinners, and the animated planet scene (`orbit-scene`: spinning rings + 3D moons),
+      Full/Fast aware; an effect->web-selector map in `fx.rs` docs.
+- [ ] F3 Demo states for native screenshots (port `web/src/api/demoStates.ts`), screenshot flags
+      matching the web hash (`--state --agent --open --theme --font --tab`), parity script.
+Surfaces (parallel, after F merged): U1 shell (top bar, workspace bar, home, banners, toasts:
+`lib.rs`, `workspace.rs`), U2 drawer (`drawer.rs`), U3 discussion (`chat.rs`, `markdown.rs`,
+`permissions.rs`), U4 composer + its menus (`composer.rs`), U5 settings (`settings_ui.rs`; native-only
+features organised into the web's sections in the same style), U6 tabs (`editor.rs`, `terminal.rs`).
+Then: feature-gap audit fixes, phone test of every surface, Termux rice, A10 2.0.0.
+
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports
   opus 5.5", "make sure it supports both aarch64 and x86_64"): **Opus 5.5 needs Claude Code
