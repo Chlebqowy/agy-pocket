@@ -1,0 +1,172 @@
+# Plan: Rust-drawn (egui) Android UI for Orbit, sharing code with Sol
+
+Living checklist. **Read "How to use this file" first.** Global info is at the top; the
+checklist is below it. When usage runs out, the next agent continues from the first
+unchecked item: nothing else is needed.
+
+## How to use this file (rules for every agent)
+
+1. **Never redo an item marked `[x]`.** Its commit hash is next to it; trust it, build on it.
+2. **Claim before you start:** change `[ ]` to `[~]` and append `(claimed <YYYY-MM-DD HH:MM>)`,
+   commit + push that one-line change. A `[~]` older than 6 hours with no newer commit touching
+   its area is abandoned: take it over (note that you did).
+3. **Finish:** change `[~]` to `[x]`, append ` — <short commit hash>: <one-line result>` and
+   commit the plan update **in the same commit as the code** (or right after), then push.
+4. **Small commits** (user rule, `~/.claude/CLAUDE.md`): one commit per checklist item, each
+   building and passing its check. Never batch several items.
+5. **Learned something future agents need?** Add it under "Findings" (dated). Changed a
+   decision? Edit "Decisions" and say why. Keep this file short; details go in code/ARCHITECTURE.md.
+6. **Blocked on the user** (a decision, an install > 2 GB, unlocking the phone)? Mark the item
+   `[?]` with the question, tell the user, and continue with the next unblocked item.
+7. Before stopping with work unfinished, make sure the plan reflects reality (claims released
+   or still accurate) and everything that works is committed and pushed.
+
+## Goal
+
+Replace the Android app's WebView UI (`web/`, React) with a native Rust UI drawn by **egui on
+the GPU**, so colour changes (agent switch, Phone/PC shift) and animations cost nothing extra
+(no CSS restyle/repaint; measured 100–150 ms per colour change in the WebView). Share as much
+code as possible with **Sol** (`~/Projects/sol`, the egui desktop app that replaces Orbit Deck).
+A thin Kotlin layer stays for Android-only things (Termux RUN_COMMAND, file intents, pickers).
+Done = the APK opens straight into the egui UI with chat-tab parity, at 60 fps on the test
+phone, and the web UI is no longer needed for chat.
+
+## What the user said (verbatim where it matters)
+
+- Chose option B: "I've got a lot of usage left, fuck it, do B. But make sure that other agents
+  can easily carry on if the usage runs out."
+- "Try to avoid writing future code in js"; the PWA / full web app "is not needed".
+- Hue transition must be smooth, retargetable when switching agents again, **no cooldown**.
+- Full / Fast effects modes (moving blobs etc. vs. none) must stay.
+- Commit often (one commit per finished item).
+- Install tools freely, but **ask first** for anything over ~2 GB, admin, drivers (user CLAUDE.md).
+
+## Global info
+
+**Repos.** Orbit = `C:\Users\Chlebqowy\Projects\agy-pocket` (GitHub `Chlebqowy/agy-pocket`,
+private, branch `main`, version 1.2.0). Sol = `C:\Users\Chlebqowy\Projects\sol`
+(`Chlebqowy/sol`). Read `agy-pocket/ARCHITECTURE.md` (Roadmap section) and Sol's
+`ARCHITECTURE.md` + `AGENTS.md` before coding.
+
+**Sol has someone else's uncommitted work**: `src/orbit/` and `src/ui/` are untracked and
+`src/lib.rs` is modified (from the 2026-11-26 session, handoff
+`~/.claude/handoffs/2026-11-26-0717-orbit-deck-gradients-and-sol.md`). **Do not edit, commit
+or move anything in the sol repo.** Copy what you need into agy-pocket (allowed by the user's
+borrowing rules; say in commit messages which Sol file it came from). Making Sol depend on the
+shared crates is the last item and needs the user's OK.
+
+**What Sol already has (reuse targets, ~14k lines, egui/eframe 0.37):**
+| Sol file | What | Reuse on Android |
+|---|---|---|
+| `src/ui/stream.rs` (368) | conversation: messages, thinking, tool rows, permission prompt | yes, adapt to touch |
+| `src/ui/markdown.rs` (188), `src/ui/style.rs` (316) | markdown + styling | yes |
+| `src/orbit/theme.rs` (1030) | palette/theme | yes |
+| `src/sky.rs` (761) | animated nebula/planet/stars background (pure fn of args) | yes (Full mode) |
+| `src/orbit/remote.rs` (1083) | **bridge WebSocket client** (the phone app is a bridge client) | yes |
+| `src/orbit/acp/*`, `state.rs` (2267), `usage.rs` (325) | protocol types, app state, usage | mostly |
+| `src/orbit/backend.rs`, `engine.rs`, `checkpoint.rs`, `sync.rs`, `cloud.rs` | spawn agent CLIs locally, checkpoints | no (the bridge does this) |
+Check sizes/contents again before copying: the uncommitted files may have changed.
+
+**Orbit pieces to reuse:** `core/orbit-core` (Rust: diff, files, colour/OKLCH, `fx` spring
+palette transitions + nebula, `decor` tiles) — use directly from the egui app. Bridge protocol:
+`bridge/server.mjs` (WS message switch near `case 'session:new'`), client reference
+`web/src/api/bridgeClient.ts` and `web/src/App.tsx` (`handleBridgeEvent`, `applyAcpUpdate`).
+Android shell: `android/app/src/main/java/com/agypocket/app/MainActivity.kt`
+(`window.AndroidBridge` methods: `startTermuxBridge`, `bootstrapTermux`, `runTermuxScript`,
+`openRemoteFile`, `copyToClipboard`, file intents) — port these to plain Kotlin/JNI calls.
+
+**Toolchain on this PC.** Rust 1.100 (`rustup`, targets: msvc + `wasm32-unknown-unknown`).
+Android SDK user-scope at `%LOCALAPPDATA%\Android\Sdk` (platforms, build-tools, emulator,
+cmdline-tools) — **no NDK installed yet**. Gradle 8.11.1 at `%LOCALAPPDATA%\gradle-8.11.1`;
+current APK build: `powershell -ExecutionPolicy Bypass -File android/build-apk.ps1`.
+Node via fnm (`C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default` on PATH). Log every
+install in `~/.claude/installed-tools.md`.
+
+**Test devices.** Physical test phone: adb serial **`0004614AK001900`** (Nothing A142,
+arm64-v8a, Android 15, 120 Hz). It has a fingerprint lock: **never try to unlock it**, ask the
+user. During measurements keep the screen on with `adb -s 0004614AK001900 shell svc power
+stayon usb` and restore `... stayon false` afterwards. The user's personal phone is also on
+adb (`f4fdebc`): never use it. Emulator AVD `orbit-test` (x86_64, swiftshader GPU, slow
+rendering) for quick checks: `powershell -File ~/VMs/start-android-test.ps1`.
+Measuring: WebView profiling scripts in `tools/perf/` (see `tools/README.md`); for egui use
+`adb -s <serial> logcat | grep BufferQueueProducer` (prints fps per surface) and
+`adb shell dumpsys gfxinfo <package>`.
+
+**Termux bridge on the test phone:** not installed yet. New first-run bootstrap (commit
+`4c985f6`, bridge sent inside the RUN_COMMAND as tar.gz) is on the phone but the user hasn't
+run it yet. Check: `adb -s 0004614AK001900 forward tcp:18787 tcp:8787 && curl
+http://127.0.0.1:18787/health`. Without it, test against the PC bridge
+(`node bridge/server.mjs --port 8787` + `adb reverse tcp:8787 tcp:8787`).
+
+## Decisions
+
+- **egui via eframe 0.37 on Android** (same version as Sol), `android-activity` with
+  **GameActivity** (better soft-keyboard/IME support than NativeActivity), renderer **glow**
+  (GLES; wgpu only if glow blocks something). Built with `cargo-ndk` into `jniLibs`, packaged by
+  the existing Gradle project (new activity), not cargo-apk/xbuild.
+- **Shared code lives in agy-pocket `core/`** as new workspace crates: `orbit-proto`
+  (bridge client + protocol types, UI-agnostic) and `orbit-ui` (egui widgets: stream,
+  markdown, style, theme, sky, fx glue). The app crate: `android-egui/` (cdylib). Sol adopts
+  them later (last item, needs user OK).
+- **Hybrid during migration:** the egui activity is the launcher; the WebView activity stays
+  for tabs not ported yet (Editor/micro, Shell/TUI xterm) and is opened from egui.
+- **Fallback if egui IME is unusable** (spike gate S5): composer = native Android `EditText`
+  overlaid on the egui surface (Kotlin), everything else egui. If even that fails, stop and ask
+  the user about option A (Compose + UniFFI).
+- **Colours/effects:** palette transitions use `orbit_core::fx::Transition` (spring, OKLCH,
+  retargetable, no cooldown) and are applied to egui visuals every frame; Full = sky/nebula +
+  decor motion, Fast = static. Same modes and storage key semantics as the web app.
+
+## Checklist
+
+### S. Toolchain + spike (go/no-go)
+- [ ] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via
+      `cmdline-tools\latest\bin\sdkmanager "ndk;<version>"`; install, log it.
+- [ ] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
+      cargo-ndk`; log both.
+- [ ] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field,
+      a long scrolling list and Sol's `sky.rs` copied in; builds with
+      `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release`.
+- [ ] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
+      second launcher entry "Orbit (egui)"), APK installs and runs on the test phone.
+- [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
+      (typing, backspace, autocorrect, emoji, paste, IME composition), back button,
+      pause/resume, rotation, memory. Write results under Findings. **Gate:** if the keyboard
+      is unusable, take the EditText fallback (Decisions) and note it.
+
+### P. Shared crates
+- [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
+      `orbit/acp/*`, checked against `bridge/server.mjs`), tokio; unit tests with
+      `tools/fake-claude` + a local bridge.
+- [ ] P2 `core/orbit-ui`: theme/style/markdown/stream/sky from Sol + `orbit-core` fx glue
+      (palette springs applied to `egui::Visuals` per frame); `cargo test`, `cargo clippy`
+      clean; headless screenshot test like Sol's `examples/screenshot.rs`.
+
+### A. Android app (chat parity), one item per commit
+- [ ] A1 Connect: targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
+      Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI.
+- [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
+- [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
+      `parentToolCallId`), usage pill, streaming batched per frame.
+- [ ] A4 Composer: text, send/stop, slash commands, model/mode (auto/manual/accept-edits/plan)/
+      effort pills.
+- [ ] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards.
+- [ ] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
+      cooldown); Full/Fast effects setting.
+- [ ] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`), font, effects,
+      accounts (install/update/sign-in agents), diagnostics.
+- [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
+- [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
+- [ ] A10 Make `EguiActivity` the launcher (single icon), measure again on the phone, release
+      as a new minor version (ask the user about the number).
+
+### Z. Later / needs the user
+- [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
+      its copies)? Coordinate with whoever owns Sol's uncommitted work.
+- [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
+
+## Findings
+- 2026-11-27: WebView colour change = whole-document restyle + repaint + re-raster, 100–150 ms
+  per change on the test phone; decorations animating `background-position` each re-raster big
+  layers (Full streaming 21 fps → 60 fps after moving them to Rust tiles + GPU transforms).
+  These costs disappear in egui, where colours are per-frame values.
