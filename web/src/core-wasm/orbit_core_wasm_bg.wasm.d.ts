@@ -17,6 +17,7 @@ export const extractFiles: (a: number, b: number, c: number, d: number, e: numbe
 export const fxTokens: () => [number, number];
 export const fxengine_new: () => number;
 export const fxengine_renderBackdrop: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+export const fxengine_renderDecor: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const fxengine_setTargets: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const fxengine_step: (a: number, b: number) => number;
 export const fxengine_targetValues: (a: number) => [number, number];

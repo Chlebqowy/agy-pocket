@@ -5,6 +5,7 @@ import { AGENTS, agentMode, defaultModel } from '../agents';
 import { describeUsage } from '../usage';
 import { groupByEffort, pickVariant } from '../modelEffort';
 import { usePresence, usePresentValue } from '../hooks/usePresence';
+import { FxDecor } from './FxDecor';
 
 interface ModelOption {
   id: string;
@@ -349,6 +350,8 @@ export const Composer: React.FC<ComposerProps> = ({
       )}
 
       <form className="composer" onSubmit={handleSubmit}>
+        <FxDecor kind="ribbons" />
+        <FxDecor kind="edge" className="fx-ring" />
         <div className="composer-meta-row">
           <button
             type="button"

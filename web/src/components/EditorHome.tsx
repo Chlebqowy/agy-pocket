@@ -2,6 +2,7 @@ import React from 'react';
 import { DirBrowseResult } from '../types';
 import { CodeIcon, PhoneIcon } from './Icons';
 import { PathBrowser } from './PathBrowser';
+import { FxDecor } from './FxDecor';
 
 interface EditorHomeProps {
   connected: boolean;
@@ -28,6 +29,7 @@ export const EditorHome: React.FC<EditorHomeProps> = ({
 }) => (
   <main className="tui-main editor-home" aria-label="Open a file">
     <div className="editor-home-card">
+      <FxDecor kind="blobs" />
       <div className="editor-home-head">
         <span className="tool-icon tone-edit" aria-hidden="true">
           <CodeIcon size={16} />

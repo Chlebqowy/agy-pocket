@@ -151,6 +151,24 @@ export class FxEngine {
         return v1;
     }
     /**
+     * Decoration tile from the current (animated) palette, RGBA8 unpremultiplied:
+     * `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (repeat after `w / 2`), 2 = blobs.
+     * `a1..a3` are the strengths (0..1) for ribbons and blobs.
+     * @param {number} kind
+     * @param {number} w
+     * @param {number} h
+     * @param {number} a1
+     * @param {number} a2
+     * @param {number} a3
+     * @returns {Uint8Array}
+     */
+    renderDecor(kind, w, h, a1, a2, a3) {
+        const ret = wasm.fxengine_renderDecor(this.__wbg_ptr, kind, w, h, a1, a2, a3);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Target palette: computed CSS values of `fxTokens()`, in order.
      * @param {string[]} css
      * @param {number} link_hue_deg

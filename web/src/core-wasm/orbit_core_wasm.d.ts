@@ -24,6 +24,12 @@ export class FxEngine {
      */
     renderBackdrop(w: number, h: number, glow1: number, glow2: number, glow3: number): Uint8Array;
     /**
+     * Decoration tile from the current (animated) palette, RGBA8 unpremultiplied:
+     * `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (repeat after `w / 2`), 2 = blobs.
+     * `a1..a3` are the strengths (0..1) for ribbons and blobs.
+     */
+    renderDecor(kind: number, w: number, h: number, a1: number, a2: number, a3: number): Uint8Array;
+    /**
      * Target palette: computed CSS values of `fxTokens()`, in order.
      */
     setTargets(css: string[], link_hue_deg: number, link_sat: number, snap: boolean): void;
@@ -71,6 +77,7 @@ export interface InitOutput {
     readonly fxTokens: () => [number, number];
     readonly fxengine_new: () => number;
     readonly fxengine_renderBackdrop: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly fxengine_renderDecor: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly fxengine_setTargets: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly fxengine_step: (a: number, b: number) => number;
     readonly fxengine_targetValues: (a: number) => [number, number];

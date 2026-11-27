@@ -3805,13 +3805,10 @@ button.chip:hover {
   --ribbon-c: 15%;
   --sheen:
     var(--grain),
-    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
-    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
-    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
     radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 14%, transparent), transparent 70%),
     radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 12%, transparent), transparent 70%);
-  --sheen-size: 140px 140px, 220% 100%, 220% 100%, 220% 100%, 160% 100%, 160% 100%;
-  --sheen-pos: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%;
+  --sheen-size: 140px 140px, 160% 100%, 160% 100%;
+  --sheen-pos: 0 0, 0% 50%, 0% 50%;
 }
 
 :root[data-theme='light'] {
@@ -3827,9 +3824,6 @@ button.chip:hover {
   --ribbon-c: 6%;
   --sheen:
     var(--grain),
-    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
-    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
-    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
     radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
     radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
 }
@@ -3957,9 +3951,6 @@ button.chip:hover {
   --ribbon-c: 6%;
   --sheen:
     var(--grain),
-    linear-gradient(115deg, transparent 6%, color-mix(in srgb, var(--agent-1) var(--ribbon-a), transparent) 20%, transparent 34%),
-    linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--agent-3) var(--ribbon-b), transparent) 54%, transparent 68%),
-    linear-gradient(115deg, transparent 70%, color-mix(in srgb, var(--agent-2) var(--ribbon-c), transparent) 84%, transparent 98%),
     radial-gradient(60% 120% at 12% 0%, color-mix(in srgb, var(--agent-1) 7%, transparent), transparent 70%),
     radial-gradient(55% 120% at 88% 100%, color-mix(in srgb, var(--agent-3) 6%, transparent), transparent 70%);
 }
@@ -5540,4 +5531,166 @@ main .permission-card {
 }
 :root[data-effects='full'] .editor-home-card {
   animation: menu-blob-drift 14s ease-in-out infinite alternate;
+}
+
+/* ---- Decorations drawn by the Rust core (components/FxDecor.tsx, orbit-core decor) ----
+   Each is a small tile on a canvas, drawn when the palette changes; motion is transform-only
+   (compositor), replacing the background-position loops that re-rasterised whole panels.
+   Edge tiles hold two periods and ribbon tiles repeat after half: sliding by -50% loops. */
+.fx-decor {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.fx-decor canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 200%;
+  height: 100%;
+}
+/* Aurora edges: the flowing tile replaces the CSS gradient line (glow shadow stays) */
+.fx-edge-bottom {
+  inset: auto 0 0 0;
+  height: 2px;
+  z-index: 1;
+  opacity: 0.9;
+}
+.topbar::after {
+  background: none;
+}
+.fx-edge-right {
+  inset: 0 0 0 auto;
+  width: 2px;
+  z-index: 1;
+  opacity: 0.8;
+}
+.fx-edge-right canvas {
+  width: 100%;
+  height: 200%;
+}
+.drawer::after {
+  background: none;
+}
+/* Composer ring: same mask as before, the tile slides inside it */
+.fx-ring {
+  inset: -1px;
+  z-index: 0;
+  padding: 1.5px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.75;
+}
+.composer:focus-within .fx-ring {
+  opacity: 1;
+}
+.composer::before {
+  display: none;
+}
+/* Blobs: an oversized tile drifting under the panel's content */
+.fx-decor-blobs canvas {
+  top: -35%;
+  left: -35%;
+  width: 170%;
+  height: 170%;
+}
+.drawer,
+.unavailable-callout,
+.editor-home-card {
+  background-image: none;
+  animation: none;
+}
+.unavailable-callout,
+.editor-home-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+:root[data-effects='full'] .drawer,
+:root[data-effects='full'] .unavailable-callout,
+:root[data-effects='full'] .editor-home-card {
+  animation: none;
+}
+/* The old sheen loops move nothing now (ribbons left the sheen) */
+.topbar::before,
+.composer::after,
+.drawer::before,
+[data-busy='true'] .topbar::before,
+[data-busy='true'] .composer::after,
+[data-busy='true'] .drawer::before,
+[data-busy='true'] .topbar::after,
+[data-busy='true'] .composer::before,
+[data-busy='true'] .drawer::after {
+  animation: none;
+}
+
+@keyframes fx-slide {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes fx-slide-v {
+  from { transform: translate3d(0, -50%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes fx-sway {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-25%, 0, 0); }
+}
+@keyframes fx-drift {
+  0% { transform: translate3d(8%, 6%, 0) scale(1); }
+  50% { transform: translate3d(-6%, 2%, 0) scale(1.06); }
+  100% { transform: translate3d(2%, -8%, 0) scale(1); }
+}
+/* Full: edges flow and ribbons sway while the agent works; blobs always drift */
+:root[data-effects='full'][data-busy='true'] .fx-decor-edge canvas {
+  animation: fx-slide 2.4s linear infinite;
+}
+:root[data-effects='full'][data-busy='true'] .fx-decor-edge-v canvas {
+  animation: fx-slide-v 2.4s linear infinite;
+}
+:root[data-effects='full'][data-busy='true'] .fx-decor-ribbons canvas {
+  animation: fx-sway 7s ease-in-out infinite alternate;
+}
+:root[data-effects='full'] .fx-decor-blobs canvas {
+  animation: fx-drift 13s ease-in-out infinite alternate;
+}
+@media (max-width: 899px) {
+  .drawer:not(.drawer-open) .fx-decor canvas {
+    animation-play-state: paused;
+  }
+}
+/* Step badge glow: opacity of a still shadow instead of animating box-shadow */
+.step-in_progress .step-badge {
+  position: relative;
+  animation: none;
+}
+.step-in_progress .step-badge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 6px var(--agent-soft), 0 0 12px var(--agent-2);
+  opacity: 0;
+  pointer-events: none;
+}
+:root[data-effects='full'] .step-in_progress .step-badge::after {
+  animation: fx-pulse 1.8s ease-in-out infinite;
+}
+@keyframes fx-pulse {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx-decor canvas,
+  .step-in_progress .step-badge::after {
+    animation: none !important;
+  }
+}
+.drawer {
+  isolation: isolate;
 }

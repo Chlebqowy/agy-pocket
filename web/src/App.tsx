@@ -56,6 +56,7 @@ import {
   ViewTab,
   WindowUsageLimits,
 } from './types';
+import { FxDecor } from './components/FxDecor';
 
 export type { FontMode };
 
@@ -2845,6 +2846,8 @@ export const App: React.FC = () => {
 
       <div className="main-column">
         <header className="topbar">
+          <FxDecor kind="ribbons" />
+          <FxDecor kind="edge" className="fx-edge-bottom" />
           <button
             type="button"
             className="btn-ghost btn-icon mobile-menu-btn"

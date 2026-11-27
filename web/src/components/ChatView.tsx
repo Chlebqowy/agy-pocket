@@ -29,6 +29,7 @@ import {
 import { Markdown } from './Markdown';
 import { PermissionCard, RespondPermission } from './PermissionCard';
 import { AGENTS, AgentIcon, describeSelectedModel } from '../agents';
+import { FxDecor } from './FxDecor';
 
 export interface AgyCliError {
   message: string;
@@ -618,6 +619,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </p>
           ) : agentUnavailable ? (
             <div className="unavailable-callout" role="status">
+              <FxDecor kind="blobs" />
               <div className="unavailable-callout-head">
                 <span className="unavailable-callout-icon" aria-hidden="true">
                   <AlertIcon size={15} />

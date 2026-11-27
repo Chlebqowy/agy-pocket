@@ -33,6 +33,7 @@ import {
 import { AGENTS, AgentIcon, agentsFor, describeSelectedModel } from '../agents';
 import type { ThemeMode } from '../App';
 import type { SettingsTab } from './SettingsSheet';
+import { FxDecor } from './FxDecor';
 
 interface DrawerProps {
   open: boolean;
@@ -202,6 +203,9 @@ export const Drawer: React.FC<DrawerProps> = ({
         <div className="drawer-backdrop" data-presence={backdrop.state} onClick={onClose} aria-hidden="true" />
       )}
       <aside className={`drawer ${open ? 'drawer-open' : ''}`} aria-label="Sessions and targets">
+        <FxDecor kind="blobs" />
+        <FxDecor kind="ribbons" />
+        <FxDecor kind="edge-v" className="fx-edge-right" />
         <div className="drawer-head">
           <span className="brand">
             <OrbitMark size={32} />

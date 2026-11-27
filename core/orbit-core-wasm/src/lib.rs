@@ -2,7 +2,7 @@
 //! logic belongs in `orbit-core`, where the Android (UniFFI) and desktop builds share it.
 //! Build: `powershell -File core/build-wasm.ps1` (writes the generated glue to web/src/core-wasm).
 
-use orbit_core::{files, fx};
+use orbit_core::{decor, files, fx};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(getter_with_clone)]
@@ -70,6 +70,21 @@ impl FxEngine {
     #[wasm_bindgen(js_name = targetValues)]
     pub fn target_values(&self) -> Vec<String> {
         (0..self.t.len()).map(|i| self.t.target_css(i)).collect()
+    }
+
+    /// Decoration tile from the current (animated) palette, RGBA8 unpremultiplied:
+    /// `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (repeat after `w / 2`), 2 = blobs.
+    /// `a1..a3` are the strengths (0..1) for ribbons and blobs.
+    #[wasm_bindgen(js_name = renderDecor)]
+    pub fn render_decor(&mut self, kind: u8, w: u32, h: u32, a1: f32, a2: f32, a3: f32) -> Vec<u8> {
+        let black = orbit_core::color::Rgb(0.0, 0.0, 0.0);
+        let agent = fx::NEBULA_AGENT.map(|i| self.t.rgb(i).unwrap_or(black));
+        match kind {
+            0 => decor::render_edge(w, agent, &mut self.buf),
+            1 => decor::render_ribbons(w, h, agent, [a1, a2, a3], &mut self.buf),
+            _ => decor::render_blobs(w, h, agent, [a1, a2, a3], &mut self.buf),
+        }
+        self.buf.clone()
     }
 
     /// Nebula backdrop as RGBA8 (`w * h * 4` bytes) from the current palette. `glow*` are 0..1.

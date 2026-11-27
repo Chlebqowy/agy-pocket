@@ -13,6 +13,16 @@ import { isCoreReady } from './core';
 /** Backdrop buffer: one pixel per SCALE css px (the nebula is all soft gradients) */
 const SCALE = 6;
 
+/** Decoration tiles (orbit-core `decor`): drawn when the palette changes, moved by CSS
+ * transforms only. Sizes are tile pixels; CSS scales them (all soft gradients). */
+export type DecorKind = 'edge' | 'edge-v' | 'ribbons' | 'blobs';
+const DECOR: Record<DecorKind, { kind: number; w: number; h: number }> = {
+  edge: { kind: 0, w: 256, h: 1 },
+  'edge-v': { kind: 0, w: 256, h: 1 }, // same pixels laid out as a 1 x 256 column
+  ribbons: { kind: 1, w: 512, h: 48 },
+  blobs: { kind: 2, w: 96, h: 96 },
+};
+
 class Fx {
   private engine: FxEngine | null = null;
   private tokens: string[] = [];
@@ -23,6 +33,62 @@ class Fx {
   private raf = 0;
   private last = 0;
   private started = false;
+  private decors = new Map<HTMLCanvasElement, DecorKind>();
+  /** Ribbon tiles follow their panel's shape (diagonals must not stretch) */
+  private resize = new ResizeObserver((entries) => {
+    for (const e of entries) {
+      const canvas = (e.target as HTMLElement).querySelector('canvas');
+      const kind = canvas && this.decors.get(canvas);
+      if (canvas && kind) this.attachDecor(canvas, kind);
+    }
+  });
+  private ribbon: [number, number, number] = [0, 0, 0];
+  private blob: [number, number, number] = [0, 0, 0];
+
+  /** FxDecor canvases register here; null unregisters. */
+  attachDecor(canvas: HTMLCanvasElement, kind: DecorKind | null) {
+    const host = canvas.parentElement;
+    if (!kind) {
+      this.decors.delete(canvas);
+      if (host) this.resize.unobserve(host);
+      return;
+    }
+    const [w, h] = this.tileSize(canvas, kind);
+    const vertical = kind === 'edge-v';
+    const cw = vertical ? 1 : w;
+    const ch = vertical ? w : h;
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+    if (!this.decors.has(canvas) && host && kind === 'ribbons') this.resize.observe(host);
+    this.decors.set(canvas, kind);
+    this.drawDecor(canvas, kind);
+  }
+
+  /** Ribbons: half the panel's css resolution over the 200%-wide canvas (two periods), so the
+   * tile keeps the panel's aspect; the others are fixed small tiles. */
+  private tileSize(canvas: HTMLCanvasElement, kind: DecorKind): [number, number] {
+    const d = DECOR[kind];
+    if (kind !== 'ribbons') return [d.w, d.h];
+    const r = canvas.parentElement?.getBoundingClientRect();
+    if (!r || r.width < 2 || r.height < 2) return [d.w, d.h];
+    const w = Math.min(1024, Math.max(64, Math.round(r.width)));
+    const h = Math.min(512, Math.max(8, Math.round((r.height * w) / (2 * r.width))));
+    return [w, h];
+  }
+
+  private drawDecor(canvas: HTMLCanvasElement, kind: DecorKind) {
+    const engine = this.engine;
+    const ctx = canvas.getContext('2d');
+    if (!engine || !ctx) return;
+    const d = DECOR[kind];
+    const a = kind === 'blobs' ? this.blob : this.ribbon;
+    const vertical = kind === 'edge-v';
+    const w = vertical ? canvas.height : canvas.width;
+    const h = vertical ? 1 : canvas.height;
+    const px = engine.renderDecor(d.kind, w, h, a[0], a[1], a[2]);
+    const data = new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length);
+    ctx.putImageData(new ImageData(data, canvas.width, canvas.height), 0, 0);
+  }
 
   private ensure(): FxEngine | null {
     if (!this.engine && isCoreReady()) {
@@ -51,6 +117,9 @@ class Fx {
     const sat = parseFloat(cs.getPropertyValue('--link-sat')) || 1;
     this.glow = [1, 2, 3].map((i) => (parseFloat(cs.getPropertyValue(`--glow-${i}`)) || 0) / 100) as [number, number, number];
     this.nebula = cs.getPropertyValue('--nebula').trim() !== '0';
+    const pct = (name: string) => (parseFloat(cs.getPropertyValue(name)) || 0) / 100;
+    this.ribbon = [pct('--ribbon-a'), pct('--ribbon-b'), pct('--ribbon-c')];
+    this.blob = [pct('--blob-a'), pct('--blob-b'), pct('--blob-c')];
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     engine.setTargets(css, hue, sat, !animate || reduced || !this.started);
     this.started = true;
@@ -60,6 +129,7 @@ class Fx {
       if (values[i]) root.style.setProperty(t, values[i]);
     });
     this.draw();
+    for (const [c, k] of this.decors) this.drawDecor(c, k);
     if (!this.raf) {
       this.last = performance.now();
       this.raf = requestAnimationFrame(this.frame);
@@ -72,6 +142,7 @@ class Fx {
     const moving = engine.step(now - this.last);
     this.last = now;
     this.draw();
+    for (const [c, k] of this.decors) this.drawDecor(c, k);
     this.raf = moving ? requestAnimationFrame(this.frame) : 0;
   };
 
