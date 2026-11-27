@@ -49,6 +49,14 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> emulator
   -> test phone. Don't jump straight to the phone.
 - NDK lives on D: (user's choice), linked into the SDK.
+- 2026-11-27: Android text fields must behave like Android's: the system selection toolbar
+  ("the android menu with the copy button"), selection handles ("the regular selection with
+  the extension bars"), long-press, held backspace, keyboard staying open on cursor moves.
+  Done in `android-egui/src/ime.rs` + `EguiActivity.kt`; every new text field uses
+  `ImeBridge::show`.
+- 2026-11-27: the egui app gets its own icon: the Orbit icon with **orange instead of blue**
+  ("rust is orange").
+- 2026-11-27: "after the port is finished, bump to 2.0".
 - 2026-11-27: "can you make fast effects instantly transition between colors instead of having
   the fade?" -> **Fast = instant colour switch** (`Backdrop::set(.., snap = true)`); Full keeps
   the spring fade.
@@ -154,10 +162,13 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       `EguiActivity` + games-activity 4.4.0, `build-apk.ps1` runs `cargo ndk` (step 4b); runs on
       the emulator (launch, render, keyboard opens, safe-area insets) and on the test phone
       (60 fps Full mode, worst frame 20 ms, first look).
-- [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
+- [x] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
       (typing, backspace, autocorrect, emoji, paste, IME composition), back button,
-      pause/resume, rotation, memory. Write results under Findings. **Gate:** if the keyboard
-      is unusable, take the EditText fallback (Decisions) and note it.
+      pause/resume, rotation, memory. — commits 1e7b186, 63eb76a, 7e4a30a, c97e038: 60 fps in
+      every case; **keyboard gate passed without the EditText fallback** (GameTextInput bridge,
+      user-tested on Gboard: typing, autocorrect, suggestions, swipe typing, emoji input, paste,
+      held backspace, cursor taps, long-press selection, handles, system toolbar); resume and
+      rotation fine; ~30 MB native heap + ~112 MB graphics. Open: Back (A-items), emoji glyphs (E1).
 
 ### P. Shared crates
 - [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
@@ -184,7 +195,16 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
 - [ ] A10 Make `EguiActivity` the launcher (single icon), measure again on the phone, release
-      as a new minor version (ask the user about the number).
+      as **2.0.0** (user: "after the port is finished, bump to 2.0").
+
+- [ ] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
+      emoji and egui can't draw colour emoji fonts. Options: colour emoji as images (e.g. Noto
+      Color Emoji PNGs / twemoji in a texture atlas, laid out as inline images) to match the
+      web, or a bundled monochrome emoji font (OFL) as the cheap first step. Ask the user if
+      unsure; check licences.
+- [ ] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
+      topmost thing (toolbar, drawer, sheet, keyboard) first, else leave the app
+      (`moveTaskToBack`) like the WebView app does.
 
 ### Z. Later / needs the user
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
@@ -192,6 +212,20 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27 (S5, keyboard): **GameTextInput restarts the input connection** (= keyboard drops
+  key repeat + composition) on `setState`, on show/hide (`setSoftKeyboardActive`) and after
+  every key event its `onKey` handles. egui-winit also toggles the IME off/on on every tap in
+  a focused field (`should_interrupt_composition`). Fixes, all needed: vendored egui-winit with
+  an Android-only patch (`android-egui/vendor/README.md`); cursor moves go through
+  `EguiActivity.setImeSelection` (GameTextInput's own `setSelection` + `immUpdateSelection` +
+  `stateUpdated`, via reflection); `EguiActivity.dispatchKeyEvent` runs GameTextInput's
+  `processKeyEvent` without the restart. Full `setState` only on focus / app-side text edits.
+  Reflection targets are games-activity 4.4.0 internals: recheck on upgrade.
+- 2026-11-27 (JNI): ndk-context's `context()` is the **Application**, not the activity: call
+  activity methods on `AndroidApp::activity_as_ptr()`. Always clear a pending Java exception
+  after a failed call (`platform::try_call_activity`), or the next JNI call aborts the app.
+- 2026-11-27: egui's long-touch allows ~6 pt of movement and its drag-select then overwrites the
+  selection: real fingers need own detection (16 pt slop) that holds the word until release.
 - 2026-11-27 (S5, test phone, `bash tools/perf/egui-measure.sh`): Full idle / scroll / rapid
   agent switching all **60 fps, worst frame 17-22 ms**; Fast idle draws no frames, Fast scroll
   60 fps. The surface runs at 60 Hz on the 120 Hz panel (no frame-rate hint set yet; could ask
