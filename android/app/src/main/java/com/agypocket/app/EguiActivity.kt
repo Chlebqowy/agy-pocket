@@ -3,6 +3,7 @@ package com.agypocket.app
 import android.view.View
 import androidx.core.view.WindowInsetsCompat
 import com.google.androidgamesdk.GameActivity
+import com.google.androidgamesdk.gametextinput.State
 
 /**
  * Hosts the Rust-drawn (egui) UI: android-activity's GameActivity glue loads
@@ -20,6 +21,16 @@ class EguiActivity : GameActivity() {
         /** Rust (`android-egui/src/lib.rs`): safe-area insets in physical pixels. */
         @JvmStatic
         external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
+
+        /** Rust: repaint now (the IME changed the text; Fast mode doesn't redraw on its own). */
+        @JvmStatic
+        external fun nativeWake()
+    }
+
+    /** GameTextInput listener: every IME edit (typing, autocorrect, paste, composition). */
+    override fun stateChanged(newState: State, dismissed: Boolean) {
+        super.stateChanged(newState, dismissed)
+        nativeWake()
     }
 
     /**

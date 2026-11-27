@@ -32,6 +32,58 @@ fn set_insets(v: [i32; 4]) {
     }
 }
 
+/// The IME host for [`crate::ime::ImeBridge`]: GameTextInput on Android, none on the desktop.
+pub struct PlatformIme;
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: OnceLock<winit::platform::android::activity::AndroidApp> = OnceLock::new();
+
+/// Called from `android_main` before eframe starts.
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: &winit::platform::android::activity::AndroidApp) {
+    let _ = ANDROID_APP.set(app.clone());
+}
+
+#[cfg(target_os = "android")]
+impl crate::ime::ImeHost for PlatformIme {
+    fn get(&self) -> Option<crate::ime::ImeState> {
+        let s = ANDROID_APP.get()?.text_input_state();
+        Some(crate::ime::ImeState {
+            text: s.text,
+            selection: (s.selection.start, s.selection.end),
+            compose: s.compose_region.map(|c| (c.start, c.end)),
+        })
+    }
+    fn set(&self, state: crate::ime::ImeState) {
+        use winit::platform::android::activity::input::{TextInputState, TextSpan};
+        if let Some(app) = ANDROID_APP.get() {
+            app.set_text_input_state(TextInputState {
+                text: state.text,
+                selection: TextSpan { start: state.selection.0, end: state.selection.1 },
+                compose_region: state.compose.map(|(start, end)| TextSpan { start, end }),
+            });
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl crate::ime::ImeHost for PlatformIme {
+    fn get(&self) -> Option<crate::ime::ImeState> {
+        None
+    }
+    fn set(&self, _state: crate::ime::ImeState) {}
+}
+
+/// `EguiActivity.nativeWake()`: the IME edited the text (GameActivity `stateChanged`); repaint
+/// so the edit shows even when nothing animates (Fast mode).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_agypocket_app_EguiActivity_nativeWake(_env: *mut std::ffi::c_void, _class: *mut std::ffi::c_void) {
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
 /// `EguiActivity.nativeOnInsets(left, top, right, bottom)` (a static `external fun`).
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]

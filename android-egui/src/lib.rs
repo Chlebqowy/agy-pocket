@@ -7,6 +7,7 @@
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
+pub mod ime;
 pub mod platform;
 
 use backdrop::{Agent, Backdrop, Link};
@@ -38,6 +39,8 @@ pub struct SpikeApp {
     frame_dts: VecDeque<f32>,
     last_frame: Option<Instant>,
     frames_since_log: u32,
+    /// Soft-keyboard text for the focused field (winit drops GameActivity's IME events).
+    ime: ime::ImeBridge,
 }
 
 /// The safe content area in points: the screen minus the host's insets (system bars, cutout,
@@ -65,6 +68,7 @@ impl SpikeApp {
             frame_dts: VecDeque::new(),
             last_frame: None,
             frames_since_log: 0,
+            ime: ime::ImeBridge::default(),
         }
     }
 
@@ -109,11 +113,15 @@ impl SpikeApp {
                 egui::Event::Key { key, pressed: true, .. } => format!("Key {key:?}"),
                 _ => continue,
             };
-            log::info!("input: {line}");
-            self.input_log.push_back(line);
-            while self.input_log.len() > 8 {
-                self.input_log.pop_front();
-            }
+            self.note_input(line);
+        }
+    }
+
+    fn note_input(&mut self, line: String) {
+        log::info!("input: {line}");
+        self.input_log.push_back(line);
+        while self.input_log.len() > 8 {
+            self.input_log.pop_front();
         }
     }
 
@@ -230,14 +238,22 @@ impl SpikeApp {
             ui.add_space(6.0);
             self.blob_panel(ui, |app, ui| {
                 ui.set_width(ui.available_width());
-                ui.add(egui::TextEdit::singleline(&mut app.field).hint_text("Single-line field").desired_width(f32::INFINITY));
+                let (field_id, composer_id) = (egui::Id::unique("spike-field"), egui::Id::unique("spike-composer"));
+                ui.add(egui::TextEdit::singleline(&mut app.field).id(field_id).hint_text("Single-line field").desired_width(f32::INFINITY));
+                if app.ime.sync(ui.ctx(), field_id, &mut app.field, &platform::PlatformIme) {
+                    app.note_input(format!("IME field {:?}", app.field));
+                }
                 ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::multiline(&mut app.composer)
+                        .id(composer_id)
                         .hint_text("Composer: type, backspace, autocorrect, emoji, paste")
                         .desired_rows(3)
                         .desired_width(f32::INFINITY),
                 );
+                if app.ime.sync(ui.ctx(), composer_id, &mut app.composer, &platform::PlatformIme) {
+                    app.note_input(format!("IME composer {:?}", app.composer));
+                }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Input events (newest last)").small());
                 if app.input_log.is_empty() {
@@ -273,6 +289,7 @@ pub const APP_NAME: &str = "Orbit (egui)";
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("orbit-egui"));
+    platform::set_android_app(&app);
     let options = eframe::NativeOptions {
         android_app: Some(app),
         renderer: eframe::Renderer::Glow,
