@@ -117,6 +117,35 @@ impl ChatModel {
         self.close_last();
     }
 
+    /// Clears the transcript and plan steps (`/clear`).
+    pub fn clear(&mut self) {
+        self.messages.clear();
+        self.steps.clear();
+        self.pending_echo = None;
+        self.streaming = false;
+    }
+
+    /// Appends a local command prompt and a pending assistant output message; returns the
+    /// assistant message index so [`Self::finish_local_command`] can fill it in.
+    pub fn push_local_command(&mut self, label: &str) -> usize {
+        self.close_last();
+        self.messages.push(ChatMessage::new(Role::User, label));
+        let mut reply = ChatMessage::new(Role::Assistant, "Running…");
+        reply.streaming = true;
+        self.messages.push(reply);
+        self.messages.len() - 1
+    }
+
+    /// Completes a local command message previously created by [`Self::push_local_command`].
+    pub fn finish_local_command(&mut self, index: usize, text: String, error: Option<String>) {
+        if let Some(m) = self.messages.get_mut(index) {
+            m.text = text;
+            m.streaming = false;
+            m.phase = None;
+            m.error = error;
+        }
+    }
+
     /// Replays `session:history` (clears first).
     pub fn load_history(&mut self, updates: &[AcpUpdate]) {
         self.messages.clear();

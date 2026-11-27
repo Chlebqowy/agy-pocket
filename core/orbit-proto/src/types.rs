@@ -57,6 +57,9 @@ pub struct ModelInfo {
     #[serde(alias = "modelId")]
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
+    pub efforts: Vec<String>,
+    pub restricted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -108,6 +111,8 @@ pub struct Usage {
 pub struct Limits {
     pub pct5h: Option<f64>,
     pub pct7d: Option<f64>,
+    pub tokens5h: Option<u64>,
+    pub tokens7d: Option<u64>,
     pub exact: bool,
     pub resets5h_at: Option<f64>,
     pub resets7d_at: Option<f64>,

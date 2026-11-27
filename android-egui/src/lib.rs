@@ -8,6 +8,7 @@
 
 pub mod backdrop;
 mod chat;
+mod composer;
 pub mod connection;
 mod drawer;
 mod markdown;
@@ -17,10 +18,11 @@ pub mod style;
 pub mod text_field;
 
 use backdrop::{Agent, Backdrop};
+use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{Connection, Status};
 use egui::{Color32, Rect, RichText, TextureHandle, TextureOptions, pos2, vec2};
 use orbit_core::{color::Rgb, decor};
-use orbit_proto::Backend;
+use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -88,6 +90,10 @@ pub struct OrbitApp {
     conn: Connection,
     active_session: Option<String>,
     chat: chat::Chat,
+    composer: ComposerState,
+    pending_prompt: Option<(Backend, String)>,
+    pending_prompt_req: Option<u64>,
+    pending_cmd: Option<(u64, usize)>,
     drawer_open: bool,
     drawer: drawer::DrawerState,
     backdrop: Backdrop,
@@ -135,6 +141,10 @@ impl OrbitApp {
             conn: Connection::default(),
             active_session: None,
             chat: chat::Chat::default(),
+            composer: ComposerState::default(),
+            pending_prompt: None,
+            pending_prompt_req: None,
+            pending_cmd: None,
             drawer_open: false,
             drawer: drawer::DrawerState::default(),
             backdrop,
@@ -281,6 +291,7 @@ impl eframe::App for OrbitApp {
         }
         let events = self.conn.poll(&ctx);
         self.handle_session_result();
+        self.handle_composer_events(&events);
         let selected = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
         if selected.is_none() {
             self.active_session = None;
@@ -304,7 +315,9 @@ impl eframe::App for OrbitApp {
 
         // Back dismisses the open overlay (E2 finishes Back for the rest of the app).
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
-            if self.sheet.is_some() {
+            if self.composer.has_popup() {
+                self.composer.close_popups();
+            } else if self.sheet.is_some() {
                 self.close_sheet(&ctx);
             } else {
                 self.dismiss_drawer();
@@ -313,7 +326,7 @@ impl eframe::App for OrbitApp {
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let bar = self.top_bar(ui, screen, safe, &pal);
-            let body = Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 12.0), pos2(safe.right() - 12.0, safe.bottom() - 12.0));
+            let body = Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 8.0), pos2(safe.right() - 12.0, safe.bottom() - 8.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal));
         });
         if self.sheet.is_some() {
@@ -426,36 +439,453 @@ impl OrbitApp {
         }
     }
 
-    /// Active conversation, empty chat, or connection status below the top bar.
+    /// Active conversation, empty chat, or connection status below the top bar, with the
+    /// composer pinned to the bottom of the safe area.
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        match self.conn.status() {
-            Status::Connected => {
-                self.workspace_bar(ui, pal);
-                if self.chat.has_messages() || self.chat.needs_feedback() {
-                    self.chat.show(ui, true);
+        let connected = self.conn.status() == Status::Connected;
+        let show_native_fields = self.sheet.is_none() && !self.drawer_open;
+        let mut composer_actions = Vec::new();
+
+        egui::Panel::bottom("composer-panel")
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
+                let agent = self.settings.agent;
+                let unavailable = self.agent_unavailable(agent);
+                let disabled_reason = match self.conn.status() {
+                    Status::Connected if unavailable => Some("Agent needs setup on this bridge"),
+                    Status::Connected => None,
+                    Status::StartingTermux => Some("Starting Termux bridge…"),
+                    Status::Connecting => Some("Connecting to bridge…"),
+                    Status::Offline => Some("Connect to send a prompt…"),
+                };
+                let available_models = self.conn.models_for(agent, active);
+                let props = ComposerProps {
+                    disabled: !connected || unavailable,
+                    disabled_reason,
+                    is_streaming: self.chat.is_streaming(),
+                    backend: agent,
+                    agent_unavailable: unavailable,
+                    session_mode: active.and_then(|s| s.mode.as_deref()),
+                    session_effort: active.and_then(|s| s.effort.as_deref()),
+                    session_model: active.and_then(|s| s.model.as_deref()),
+                    available_models: &available_models,
+                    usage: self.chat.usage(),
+                    limits: self.conn.limits_for(agent),
+                    show_native_fields,
+                };
+                composer_actions = self.composer.show(ui, pal, &props);
+            });
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            match self.conn.status() {
+                Status::Connected => {
+                    self.workspace_bar(ui, pal);
+                    if self.chat.has_messages() || self.chat.needs_feedback() {
+                        self.chat.show(ui, true);
+                    } else {
+                        self.empty_chat(ui, pal);
+                    }
+                }
+                Status::StartingTermux => {
+                    card(ui, pal, Some(style::INFO), |ui| {
+                        banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
+                        ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
+                    });
+                }
+                Status::Connecting => {
+                    let label = self.settings.active().label.clone();
+                    card(ui, pal, Some(style::INFO), |ui| {
+                        banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
+                    });
+                }
+                Status::Offline => {
+                    self.offline_banner(ui, pal);
+                    if self.chat.has_messages() {
+                        self.chat.show(ui, false);
+                    }
+                }
+            }
+        });
+
+        let ctx = ui.ctx().clone();
+        for action in composer_actions {
+            self.handle_composer_action(action, &ctx);
+        }
+    }
+
+    fn handle_composer_events(&mut self, events: &[ClientEvent]) {
+        for ev in events {
+            match ev {
+                ClientEvent::Event { event, req_id } => {
+                    if self.pending_prompt_req.is_some() && *req_id == self.pending_prompt_req {
+                        match event {
+                            ServerEvent::Error { message } => {
+                                self.pending_prompt_req = None;
+                                self.chat.fail_prompt(if message.is_empty() { "Prompt failed" } else { message });
+                            }
+                            ServerEvent::Other { kind, .. } if kind == "session:prompt_result" => {
+                                self.pending_prompt_req = None;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some((cmd_req, msg_idx)) = self.pending_cmd
+                        && *req_id == Some(cmd_req)
+                    {
+                        self.pending_cmd = None;
+                        match event {
+                            ServerEvent::Other { value, .. } => {
+                                let r = value.get("result").unwrap_or(value);
+                                let stdout = r.get("stdout").and_then(|v| v.as_str()).unwrap_or("").trim();
+                                let stderr = r.get("stderr").and_then(|v| v.as_str()).unwrap_or("").trim();
+                                let exit = r.get("exitCode").and_then(|v| v.as_i64()).unwrap_or(0);
+                                let ms = r.get("durationMs").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let out = [stdout, stderr].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+                                let body = if out.is_empty() {
+                                    format!("*Completed with exit {exit} (no output) · {ms}ms*")
+                                } else {
+                                    format!("```text\n{out}\n```\n\n*Exit {exit} · {ms}ms*")
+                                };
+                                let err = (exit != 0).then(|| format!("Exit code {exit}"));
+                                self.chat.finish_local_command(msg_idx, body, err);
+                            }
+                            ServerEvent::Error { message } => {
+                                self.chat.finish_local_command(msg_idx, String::new(), Some(if message.is_empty() { "Command failed".into() } else { message.clone() }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let ServerEvent::Other { kind, value } = event
+                        && kind == "session:cwd_updated"
+                    {
+                        if let Some(id) = value.get("session").and_then(|s| s.get("id")).and_then(|v| v.as_str()) {
+                            self.active_session = Some(id.to_owned());
+                        }
+                        if let Some(cwd) = value.get("cwd").and_then(|v| v.as_str()) {
+                            self.toast(format!("Changed directory to {cwd}"));
+                        }
+                    }
+                }
+                ClientEvent::SendFailed { req_id } => {
+                    if self.pending_prompt_req == Some(*req_id) {
+                        self.pending_prompt_req = None;
+                        self.chat.fail_prompt("Could not send prompt to the bridge");
+                    }
+                    if let Some((cmd_req, msg_idx)) = self.pending_cmd
+                        && cmd_req == *req_id
+                    {
+                        self.pending_cmd = None;
+                        self.chat.finish_local_command(msg_idx, String::new(), Some("Could not send command".into()));
+                    }
+                }
+                ClientEvent::State(orbit_proto::ConnState::Disconnected { .. }) => {
+                    self.pending_prompt_req = None;
+                    self.pending_prompt = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn handle_composer_action(&mut self, action: ComposerAction, ctx: &egui::Context) {
+        match action {
+            ComposerAction::Send(text) => self.send_prompt(text, None),
+            ComposerAction::RunCommand(cmd) => self.execute_command(&cmd, ctx),
+            ComposerAction::Stop => self.stop_turn(),
+            ComposerAction::ChangeMode(mode) => self.change_mode(&mode),
+            ComposerAction::ChangeEffort(effort) => self.change_effort(&effort),
+            ComposerAction::ChangeModel(model) => self.change_model(&model),
+            ComposerAction::RefreshUsage => {
+                self.conn.send(request::usage_refresh());
+                self.toast("Refreshing usage…");
+            }
+        }
+    }
+
+    pub(crate) fn send_prompt_to_session(&mut self, session_id: &str, backend: Backend, text: &str) {
+        self.chat.send_optimistic(self.conn.origin, session_id, backend, text);
+        self.pending_prompt_req = self.conn.send(request::prompt(session_id, text, backend));
+    }
+
+    fn send_prompt(&mut self, text: String, override_backend: Option<Backend>) {
+        let backend = override_backend.unwrap_or(self.settings.agent);
+        if self.conn.status() != Status::Connected {
+            self.toast("Connect to a bridge first");
+            return;
+        }
+        let matching_session = self
+            .active_session
+            .as_ref()
+            .and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id))
+            .filter(|s| s.backend() == backend)
+            .map(|s| s.id.clone());
+        if let Some(sid) = matching_session {
+            self.send_prompt_to_session(&sid, backend, &text);
+        } else {
+            self.pending_prompt = Some((backend, text));
+            self.new_session_for(backend);
+        }
+    }
+
+    fn stop_turn(&mut self) {
+        if let Some(sid) = &self.active_session {
+            self.conn.send(request::cancel(sid));
+        }
+        self.pending_prompt = None;
+        self.pending_prompt_req = None;
+        self.chat.finish_stream();
+    }
+
+    fn change_mode(&mut self, mode: &str) {
+        self.composer.mode_pref = mode.to_owned();
+        if let Some(sid) = self.active_session.clone()
+            && self.conn.status() == Status::Connected
+        {
+            self.conn.send(request::set_mode(&sid, mode, self.settings.agent));
+            self.toast(format!("Switched mode to {mode}"));
+        } else {
+            self.toast(format!("Mode: {mode}"));
+        }
+    }
+
+    fn change_effort(&mut self, effort: &str) {
+        self.composer.effort_pref = effort.to_owned();
+        if let Some(sid) = self.active_session.clone()
+            && self.conn.status() == Status::Connected
+        {
+            self.conn.send(request::set_effort(&sid, effort));
+            self.toast(format!("Effort set to {effort}"));
+        } else {
+            self.toast(format!("Effort: {effort}"));
+        }
+    }
+
+    fn change_model(&mut self, model: &str) {
+        let backend = self.settings.agent;
+        self.composer.set_model_pref(backend, model);
+        if let Some(sid) = self.active_session.clone()
+            && self.conn.status() == Status::Connected
+        {
+            self.conn.send(request::set_model(&sid, model, backend));
+            self.toast(format!("Model set to {model}"));
+        } else {
+            self.toast(format!("Model: {model}"));
+        }
+    }
+
+    fn switch_backend(&mut self, next: Backend) {
+        if next == Backend::Local && self.settings.active().kind != TargetKind::Pc {
+            self.toast("Local LLM is only available when connected to a PC bridge");
+            return;
+        }
+        self.settings.agent = next;
+        self.mark_dirty();
+        self.toast(format!("Switched agent to {}", composer::agent_full_name(next)));
+    }
+
+    fn run_bridge_cmd(&mut self, label: &str, kind: &str, command: Option<&str>, args: Option<&[String]>) {
+        if self.conn.status() != Status::Connected {
+            self.toast("Connect to a bridge first");
+            return;
+        }
+        let cwd = self.current_cwd();
+        let idx = self.chat.push_local_command(self.conn.origin, self.settings.agent, label);
+        let req = self.conn.send(request::cmd_exec(kind, command, args, (!cwd.is_empty()).then_some(cwd.as_str())));
+        if let Some(id) = req {
+            self.pending_cmd = Some((id, idx));
+        } else {
+            self.chat.finish_local_command(idx, String::new(), Some("Not connected".into()));
+        }
+    }
+
+    fn current_cwd(&self) -> String {
+        self.active_session
+            .as_ref()
+            .and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id))
+            .map(|s| s.cwd.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.settings.active().default_workspace.clone())
+    }
+
+    fn execute_command(&mut self, raw: &str, ctx: &egui::Context) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(shell_cmd) = trimmed.strip_prefix('!') {
+            let shell_cmd = shell_cmd.trim();
+            if !shell_cmd.is_empty() {
+                self.run_bridge_cmd(&format!("!{shell_cmd}"), "shell", Some(shell_cmd), None);
+            }
+            return;
+        }
+        let mut iter = trimmed.split_whitespace();
+        let Some(head_raw) = iter.next() else { return };
+        let head = head_raw.to_ascii_lowercase();
+        let rest: Vec<String> = iter.map(str::to_owned).collect();
+        let rest_text = trimmed[head_raw.len()..].trim();
+
+        match head.as_str() {
+            "/run" | "/sh" => {
+                if rest_text.is_empty() {
+                    self.toast("Usage: /run <command> or !<command>");
                 } else {
-                    self.empty_chat(ui, pal);
+                    self.run_bridge_cmd(trimmed, "shell", Some(rest_text), None);
                 }
             }
-            Status::StartingTermux => {
-                card(ui, pal, Some(style::INFO), |ui| {
-                    banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
-                    ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
-                });
-            }
-            Status::Connecting => {
-                let label = self.settings.active().label.clone();
-                card(ui, pal, Some(style::INFO), |ui| {
-                    banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
-                });
-            }
-            Status::Offline => {
-                self.offline_banner(ui, pal);
-                if self.chat.has_messages() {
-                    self.chat.show(ui, false);
+            "/agy" => {
+                if rest.is_empty() {
+                    if self.settings.agent != Backend::Agy {
+                        self.switch_backend(Backend::Agy);
+                    } else {
+                        self.run_bridge_cmd("/agy help", "agy", None, Some(&["help".into()]));
+                    }
+                } else {
+                    self.run_bridge_cmd(trimmed, "agy", None, Some(&rest));
                 }
             }
+            "/models" => self.run_bridge_cmd("/models", "agy", None, Some(&["models".into()])),
+            "/agents" => self.run_bridge_cmd("/agents", "agy", None, Some(&["agents".into()])),
+            "/mcp" => {
+                let mut args = vec!["mcp".into()];
+                if rest.is_empty() {
+                    args.push("list".into());
+                } else {
+                    args.extend(rest);
+                }
+                self.run_bridge_cmd(trimmed, "agy", None, Some(&args));
+            }
+            "/plugins" => {
+                let mut args = vec!["plugins".into()];
+                if rest.is_empty() {
+                    args.push("list".into());
+                } else {
+                    args.extend(rest);
+                }
+                self.run_bridge_cmd(trimmed, "agy", None, Some(&args));
+            }
+            "/new" => self.new_session(),
+            "/rename" => {
+                if rest_text.is_empty() {
+                    self.toast("Usage: /rename <new session title>");
+                } else if let Some(sid) = self.active_session.clone() {
+                    self.conn.change_session(request::rename(&sid, rest_text));
+                } else {
+                    self.toast("Start or select a session first");
+                }
+            }
+            "/cd" | "/workspace" => {
+                if rest_text.is_empty() {
+                    self.toast("Usage: /cd <path>");
+                } else {
+                    self.conn.send(request::set_cwd(self.active_session.as_deref(), rest_text, false, self.settings.agent));
+                }
+            }
+            "/pwd" => {
+                let cwd = self.current_cwd();
+                self.toast(if cwd.is_empty() { "(default workspace)".into() } else { cwd });
+            }
+            "/clear" => {
+                self.chat.clear();
+                self.toast("Cleared stream");
+            }
+            "/halt" | "/stop" => {
+                self.stop_turn();
+                self.toast("Stopped active turn");
+            }
+            "/backend" => {
+                if let Some(arg) = rest.first().and_then(|s| Backend::parse(&s.to_ascii_lowercase())) {
+                    self.switch_backend(arg);
+                } else {
+                    let next = next_agent(self.settings.agent, self.settings.active().kind);
+                    self.switch_backend(next);
+                }
+            }
+            "/claude" => {
+                if self.settings.agent != Backend::Claude {
+                    self.switch_backend(Backend::Claude);
+                }
+                if !rest_text.is_empty() {
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Claude));
+                }
+            }
+            "/codex" => {
+                if self.settings.agent != Backend::Codex {
+                    self.switch_backend(Backend::Codex);
+                }
+                if !rest_text.is_empty() {
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Codex));
+                }
+            }
+            "/local" => {
+                if self.settings.active().kind != TargetKind::Pc {
+                    self.toast("Local LLM is only available when connected to a PC bridge");
+                    return;
+                }
+                if self.settings.agent != Backend::Local {
+                    self.switch_backend(Backend::Local);
+                }
+                if !rest_text.is_empty() {
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Local));
+                }
+            }
+            "/model" => {
+                if rest_text.is_empty() {
+                    self.toast("Usage: /model <id> (or tap the model pill)");
+                } else {
+                    self.change_model(rest_text);
+                }
+            }
+            "/mode" => {
+                if let Some(m) = rest.first() {
+                    self.change_mode(m);
+                } else {
+                    self.toast("Usage: /mode auto|manual|accept-edits|plan");
+                }
+            }
+            "/auto" => self.change_mode("auto"),
+            "/accept-edits" => self.change_mode("accept-edits"),
+            "/manual" => self.change_mode("manual"),
+            "/effort" => {
+                if let Some(e) = rest.first() {
+                    self.change_effort(e);
+                } else {
+                    self.toast("Usage: /effort low|medium|high|max");
+                }
+            }
+            "/reconnect" => {
+                let target = self.settings.active().clone();
+                if self.conn.status() == Status::Connected {
+                    self.conn.send(request::bridge_restart());
+                    self.toast("Restarting Orbit bridge…");
+                } else if target.is_this_phone() && platform::can_start_termux() {
+                    self.conn.start_termux(&target, ctx, true);
+                    self.toast("Sent start command to Termux");
+                } else {
+                    self.conn.connect(&target, ctx);
+                    self.toast("Reconnecting…");
+                }
+            }
+            "/update-bridge" | "/termux-setup" => {
+                if self.conn.status() == Status::Connected {
+                    self.conn.send(request::bridge_run_setup());
+                    self.toast("Running termux-setup.sh & restarting bridge…");
+                } else {
+                    self.toast("Connect to the Phone bridge first");
+                }
+            }
+            "/theme" | "/login" | "/cloud" | "/sync" | "/rc" => {
+                self.open_sheet();
+            }
+            "/tui" | "/shell" | "/edit" | "/open" => {
+                self.toast("Opening terminal/editor tabs arrives in A9");
+            }
+            _ => self.send_prompt(trimmed.to_owned(), None),
         }
     }
 

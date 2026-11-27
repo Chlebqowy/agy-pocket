@@ -141,6 +141,12 @@ pub enum Icon {
     Settings,
     Eye,
     EyeOff,
+    Send,
+    Stop,
+    Slash,
+    Bolt,
+    Shield,
+    Spark,
 }
 
 pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, colour: Color32) {
@@ -223,6 +229,25 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, 
             if icon == Icon::EyeOff {
                 painter.line_segment([p(3.0, 3.0), p(21.0, 21.0)], stroke);
             }
+        }
+        Icon::Send => {
+            painter.add(Shape::closed_line(vec![p(3.0, 11.0), p(21.0, 3.0), p(13.0, 21.0), p(11.0, 13.0)], stroke));
+            painter.line_segment([p(11.0, 13.0), p(21.0, 3.0)], stroke);
+        }
+        Icon::Stop => {
+            painter.rect_filled(Rect::from_min_max(p(6.0, 6.0), p(18.0, 18.0)), 2.5 * u, colour);
+        }
+        Icon::Slash => {
+            painter.line_segment([p(16.0, 4.0), p(8.0, 20.0)], stroke);
+        }
+        Icon::Bolt => {
+            painter.add(Shape::closed_line(vec![p(13.0, 2.5), p(5.0, 13.5), p(11.5, 13.5), p(10.5, 21.5), p(19.0, 10.5), p(12.5, 10.5)], stroke));
+        }
+        Icon::Shield => {
+            painter.add(Shape::closed_line(vec![p(12.0, 3.0), p(20.0, 6.0), p(19.0, 14.0), p(12.0, 21.0), p(5.0, 14.0), p(4.0, 6.0)], stroke));
+        }
+        Icon::Spark => {
+            painter.add(Shape::closed_line(vec![p(12.0, 2.5), p(14.5, 9.5), p(21.5, 12.0), p(14.5, 14.5), p(12.0, 21.5), p(9.5, 14.5), p(2.5, 12.0), p(9.5, 9.5)], stroke));
         }
     }
 }

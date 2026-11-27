@@ -10,7 +10,9 @@
 use crate::platform;
 use crate::settings::{BridgeTarget, TargetKind};
 use orbit_proto::event::Hello;
-use orbit_proto::{BridgeClient, ClientEvent, ConnState, ServerEvent, SessionMeta, Target};
+use orbit_proto::types::{Limits, ModelInfo};
+use orbit_proto::{Backend, BridgeClient, ClientEvent, ConnState, ServerEvent, SessionMeta, Target};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// What the status chip shows (web `statusChip`).
@@ -43,6 +45,7 @@ pub struct Connection {
     state: Option<ConnState>,
     pub hello: Option<Hello>,
     pub sessions: Vec<SessionMeta>,
+    pub limits: HashMap<Backend, Limits>,
     termux_sent: Option<Instant>,
     /// Why the last attempt failed; cleared on connect. Kept while the client retries.
     last_error: Option<String>,
@@ -74,6 +77,7 @@ impl Connection {
         if target_changed {
             self.origin += 1;
             self.sessions.clear();
+            self.limits.clear();
         }
         self.state = Some(ConnState::Connecting);
         self.last_error = None;
@@ -119,7 +123,13 @@ impl Connection {
                     match event {
                         ServerEvent::Hello(h) => {
                             self.sessions = h.sessions.clone();
+                            self.limits = h.limits.clone();
                             self.hello = Some((**h).clone());
+                        }
+                        ServerEvent::UsageLimits(map) => {
+                            for (b, l) in map {
+                                self.limits.insert(*b, l.clone());
+                            }
                         }
                         ServerEvent::Sessions(list) => self.sessions = list.clone(),
                         ServerEvent::SessionCreated(s) | ServerEvent::SessionRenamed(s) if !s.id.is_empty() => {
@@ -228,5 +238,32 @@ impl Connection {
 
     pub fn send(&self, msg: serde_json::Value) -> Option<u64> {
         self.client.as_ref().map(|c| c.send(msg))
+    }
+
+    pub fn limits_for(&self, backend: Backend) -> Option<&Limits> {
+        self.limits.get(&backend)
+    }
+
+    /// Models reported by the bridge for `backend` (`App.tsx` `modelsFor`).
+    pub fn models_for(&self, backend: Backend, active_session: Option<&SessionMeta>) -> Vec<ModelInfo> {
+        if backend == Backend::Agy
+            && let Some(s) = active_session
+            && s.backend() == Backend::Agy
+            && !s.available_models.is_empty()
+        {
+            return s.available_models.clone();
+        }
+        if let Some(list) = self.hello.as_ref().and_then(|h| h.models.get(&backend))
+            && !list.is_empty()
+        {
+            return list.clone();
+        }
+        if let Some(s) = active_session
+            && s.backend() == backend
+            && !s.available_models.is_empty()
+        {
+            return s.available_models.clone();
+        }
+        Vec::new()
     }
 }

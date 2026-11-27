@@ -94,6 +94,18 @@ pub fn usage_refresh() -> Value {
     obj("usage:refresh", json!({}))
 }
 
+pub fn cmd_exec(kind: &str, command: Option<&str>, args: Option<&[String]>, cwd: Option<&str>) -> Value {
+    obj("cmd:exec", json!({"kind": kind, "command": command, "args": args, "cwd": cwd}))
+}
+
+pub fn bridge_restart() -> Value {
+    obj("bridge:restart", json!({}))
+}
+
+pub fn bridge_run_setup() -> Value {
+    obj("bridge:run_setup", json!({}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

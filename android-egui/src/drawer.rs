@@ -40,22 +40,43 @@ impl OrbitApp {
             Some(Ok(SessionChange::Created(id))) => {
                 self.select_session(&id);
                 self.dismiss_drawer();
+                if let Some((backend, text)) = self.pending_prompt.take() {
+                    self.chat.attach_new_session(self.conn.origin, &id, backend);
+                    self.send_prompt_to_session(&id, backend, &text);
+                } else {
+                    self.chat.attach_new_session(self.conn.origin, &id, self.settings.agent);
+                }
             }
             Some(Ok(SessionChange::Renamed)) => {
                 self.drawer.rename = None;
                 self.toast("Session renamed");
             }
             Some(Ok(SessionChange::Deleted)) => self.toast("Session deleted"),
-            Some(Err(error)) => self.toast(error),
+            Some(Err(error)) => {
+                if self.pending_prompt.take().is_some() {
+                    self.chat.fail_prompt(&error);
+                }
+                self.toast(error);
+            }
             None => {}
         }
     }
 
     pub(crate) fn new_session(&mut self) {
+        self.new_session_for(self.settings.agent);
+    }
+
+    pub(crate) fn new_session_for(&mut self, backend: Backend) {
         let cwd = self.settings.active().default_workspace.trim();
+        let mode = crate::composer::agent_mode(backend, &self.composer.mode_pref).id.to_owned();
+        let model = self.composer.selected_model(backend, None).to_owned();
+        let effort = crate::composer::default_efforts_for(backend).map(|_| self.composer.effort_pref.clone());
         self.conn.change_session(request::new_session(&request::NewSession {
-            backend: self.settings.agent,
+            backend,
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
+            mode: Some(mode),
+            model: Some(model),
+            effort,
             ..Default::default()
         }));
     }

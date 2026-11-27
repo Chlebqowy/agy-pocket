@@ -231,9 +231,14 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       collapsible thinking and nested tool cards (`parentToolCallId`), usage, and frame-batched
       live updates. Reconnect replays a snapshot and resumes in-progress turns. Verified against
       an isolated Orbit bridge with a scripted backend, and at 320 and 412 points in egui.
-- [~] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
-      model/mode (auto/manual/accept-edits/plan)/effort pills. (claimed 2026-11-27 22:41)
-- [ ] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards.
+- [x] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
+      model/mode (auto/manual/accept-edits/plan)/effort pills. — prototype in `composer.rs`:
+      native multiline field (hidden while overlays open), send/stop, auto-session on send,
+      slash command menu & execution (`!cmd`, `/run`, `/new`, `/rename`, `/cd`, `/clear`,
+      `/halt`, `/backend`, `/claude`, `/codex`, `/local`, `/model`, `/mode`, `/effort`, etc.),
+      mode/effort/model pills with effort-variant grouping, custom model ID, usage pill & notices.
+      Verified with Rust tests, clippy, and 320/412pt screenshots.
+- [~] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards. (claimed 2026-11-27 23:02)
 - [ ] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
       cooldown); Full/Fast effects setting; **"Agent colours" on/off** (user: "make the colors
       changing in response to agents optional"; off = Orbit's default palette for every agent,

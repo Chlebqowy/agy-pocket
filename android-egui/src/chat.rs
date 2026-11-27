@@ -43,7 +43,8 @@ struct RenderedMessage {
 impl Chat {
     pub(crate) fn sync(&mut self, conn: &Connection, selected: Option<&SessionMeta>, events: &[ClientEvent], ctx: &egui::Context) {
         let id = selected.map(|session| session.id.as_str());
-        if self.origin != conn.origin || self.model.as_ref().map(|model| model.session_id.as_str()) != id {
+        let scratch = id.is_none() && self.origin == conn.origin && self.model.as_ref().is_some_and(|m| m.session_id.is_empty());
+        if !scratch && (self.origin != conn.origin || self.model.as_ref().map(|model| model.session_id.as_str()) != id) {
             self.origin = conn.origin;
             self.model = selected.map(|session| {
                 let mut model = ChatModel::new(&session.id);
@@ -119,6 +120,71 @@ impl Chat {
 
     pub(crate) fn needs_feedback(&self) -> bool {
         self.model.is_some() && !matches!(self.history, HistoryState::Ready)
+    }
+
+    pub(crate) fn is_streaming(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.streaming)
+    }
+
+    pub(crate) fn usage(&self) -> Option<&Usage> {
+        self.model.as_ref().and_then(|m| m.usage.as_ref())
+    }
+
+    pub(crate) fn attach_new_session(&mut self, origin: u64, session_id: &str, backend: orbit_proto::Backend) {
+        self.origin = origin;
+        let mut model = ChatModel::new(session_id);
+        model.backend = backend;
+        self.model = Some(model);
+        self.history = HistoryState::Ready;
+        self.markdown.clear();
+    }
+
+    pub(crate) fn send_optimistic(&mut self, origin: u64, session_id: &str, backend: orbit_proto::Backend, text: &str) {
+        if self.origin != origin || self.model.as_ref().map(|m| m.session_id.as_str()) != Some(session_id) {
+            self.attach_new_session(origin, session_id, backend);
+        }
+        if let Some(model) = self.model.as_mut() {
+            model.send(text);
+        }
+    }
+
+    pub(crate) fn fail_prompt(&mut self, message: &str) {
+        if let Some(model) = self.model.as_mut() {
+            model.fail(message);
+        }
+    }
+
+    pub(crate) fn finish_stream(&mut self) {
+        if let Some(model) = self.model.as_mut() {
+            model.finish_stream();
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if let Some(model) = self.model.as_mut() {
+            model.clear();
+        }
+        self.markdown.clear();
+    }
+
+    pub(crate) fn push_local_command(&mut self, origin: u64, backend: orbit_proto::Backend, label: &str) -> usize {
+        if self.model.is_none() {
+            self.origin = origin;
+            let mut model = ChatModel::new("");
+            model.backend = backend;
+            self.model = Some(model);
+            self.history = HistoryState::Ready;
+        }
+        self.model.as_mut().expect("ensured").push_local_command(label)
+    }
+
+    pub(crate) fn finish_local_command(&mut self, index: usize, text: String, error: Option<String>) {
+        if let Some(model) = self.model.as_mut() {
+            model.finish_local_command(index, text, error);
+            if let Some(slot) = self.markdown.get_mut(index) {
+                *slot = None;
+            }
+        }
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui, connected: bool) {
