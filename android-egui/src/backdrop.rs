@@ -93,15 +93,18 @@ impl Backdrop {
         self.link
     }
 
-    /// Spring towards another agent / link. Safe to call mid-flight (keeps velocity).
-    pub fn set(&mut self, agent: Agent, link: Link) {
+    /// Switch to another agent / link. `snap = false` springs there (Full effects; safe to call
+    /// mid-flight, keeps velocity); `snap = true` jumps there instantly (Fast effects: the user
+    /// asked for no fade in Fast mode).
+    pub fn set(&mut self, agent: Agent, link: Link, snap: bool) {
         if (agent, link) == (self.agent, self.link) {
             return;
         }
         self.agent = agent;
         self.link = link;
         let (h, s) = link_shift(agent, link);
-        self.tr.set_targets(&agent_tokens(agent), h, s, false);
+        self.tr.set_targets(&agent_tokens(agent), h, s, snap);
+        self.dirty = true;
     }
 
     /// Current (animated) value of token `i` of `fx::TOKENS`.
@@ -195,16 +198,25 @@ mod tests {
     fn switch_springs_and_settles() {
         let mut b = Backdrop::new(Agent::Agy, Link::Phone);
         let before = b.token(1);
-        b.set(Agent::Claude, Link::Pc);
+        b.set(Agent::Claude, Link::Pc, false);
         assert!(b.step(1.0 / 60.0), "moving after a switch");
         assert_ne!(b.token(1), before);
         // retarget mid-flight, then it must settle within a few seconds
-        b.set(Agent::Codex, Link::Pc);
+        b.set(Agent::Codex, Link::Pc, false);
         let mut frames = 0;
         while b.step(1.0 / 60.0) {
             frames += 1;
             assert!(frames < 300, "never settled");
         }
+    }
+
+    #[test]
+    fn snap_switches_instantly() {
+        let mut b = Backdrop::new(Agent::Agy, Link::Phone);
+        b.set(Agent::Codex, Link::Phone, true);
+        assert!(!b.step(1.0 / 60.0), "nothing left to animate");
+        let target = Backdrop::new(Agent::Codex, Link::Phone);
+        assert_eq!(b.token(1), target.token(1));
     }
 
     #[test]

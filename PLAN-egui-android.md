@@ -49,6 +49,9 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> emulator
   -> test phone. Don't jump straight to the phone.
 - NDK lives on D: (user's choice), linked into the SDK.
+- 2026-11-27: "can you make fast effects instantly transition between colors instead of having
+  the fade?" -> **Fast = instant colour switch** (`Backdrop::set(.., snap = true)`); Full keeps
+  the spring fade.
 
 ## Global info
 
@@ -129,8 +132,8 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
   tile + orbit arc (`android-egui/src/backdrop.rs`). Panel decor: `orbit_core::decor` tiles
   moved by transforms/UV (blob drift = `fx-drift`).
 - **Colours/effects:** palette transitions use `orbit_core::fx::Transition` (spring, OKLCH,
-  retargetable, no cooldown) and are applied to egui visuals every frame; Full = sky/nebula +
-  decor motion, Fast = static. Same modes and storage key semantics as the web app.
+  retargetable, no cooldown) and are applied to egui visuals every frame; Full = spring fades +
+  decor motion, Fast = everything static and **colour changes snap instantly** (user request). Same modes and storage key semantics as the web app.
 
 ## Checklist
 
@@ -189,6 +192,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27 (S5, test phone, `bash tools/perf/egui-measure.sh`): Full idle / scroll / rapid
+  agent switching all **60 fps, worst frame 17-22 ms**; Fast idle draws no frames, Fast scroll
+  60 fps. The surface runs at 60 Hz on the 120 Hz panel (no frame-rate hint set yet; could ask
+  for 120 with `ANativeWindow_setFrameRate` later). The app logs `fps .. worst ..` every 120
+  frames (`adb logcat -s orbit-egui`); a window spanning idle gaps shows the gap as "worst".
 - 2026-11-27 (S4): **GameActivity always draws edge-to-edge**; `content_rect()` covers the status
   bar, and neither the theme's `windowOptOutEdgeToEdgeEnforcement` nor
   `WindowCompat.setDecorFitsSystemWindows(window, true)` changes that. Working fix:

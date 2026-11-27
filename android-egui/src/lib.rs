@@ -37,6 +37,7 @@ pub struct SpikeApp {
     /// Frame-to-frame intervals (seconds) for the fps readout.
     frame_dts: VecDeque<f32>,
     last_frame: Option<Instant>,
+    frames_since_log: u32,
 }
 
 /// The safe content area in points: the screen minus the host's insets (system bars, cutout,
@@ -63,6 +64,7 @@ impl SpikeApp {
             input_log: VecDeque::new(),
             frame_dts: VecDeque::new(),
             last_frame: None,
+            frames_since_log: 0,
         }
     }
 
@@ -74,6 +76,13 @@ impl SpikeApp {
             self.frame_dts.push_back(dt);
             while self.frame_dts.len() > 120 {
                 self.frame_dts.pop_front();
+            }
+            // fps log for measurements (`adb logcat -s orbit-egui`), about every 2 s when animating
+            self.frames_since_log += 1;
+            if self.frames_since_log >= 120 {
+                self.frames_since_log = 0;
+                let (fps, worst) = self.frame_stats();
+                log::info!("fps {fps:.1} worst {worst:.1} ms effects {:?}", self.effects);
             }
         }
         self.last_frame = Some(now);
@@ -216,7 +225,7 @@ impl SpikeApp {
                         link = l;
                     }
                 }
-                self.backdrop.set(agent, link);
+                self.backdrop.set(agent, link, self.effects == Effects::Fast);
             });
             ui.add_space(6.0);
             self.blob_panel(ui, |app, ui| {
