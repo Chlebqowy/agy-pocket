@@ -6,7 +6,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Orbit (egui), the Rust UI: same icon as ic_launcher_foreground with orange for blue. -->
+    <!-- Orbit Native, the Rust UI: same icon as ic_launcher_foreground with orange for blue. -->
 
     <!-- Outer tilted orbital ring (back sweep) -->
     <group

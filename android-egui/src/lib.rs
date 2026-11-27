@@ -298,7 +298,7 @@ fn field_box<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 /// Window title / app id used by both entry points.
-pub const APP_NAME: &str = "Orbit (egui)";
+pub const APP_NAME: &str = "Orbit Native";
 
 /// Android entry point, called by android-activity on the GameActivity's native thread.
 #[cfg(target_os = "android")]

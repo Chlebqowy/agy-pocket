@@ -59,6 +59,8 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   test on the **test phone** (Gboard, real touch); the emulator only for quick crash checks.
 - 2026-11-27: the egui app gets its own icon: the Orbit icon with **orange instead of blue**
   ("rust is orange").
+- 2026-11-27: its launcher name is **"Orbit Native"** ("egui sounds too technical"); at 2.0
+  it becomes the only app, named "Orbit".
 - 2026-11-27: "after the port is finished, bump to 2.0".
 - 2026-11-27: "can you make fast effects instantly transition between colors instead of having
   the fade?" -> **Fast = instant colour switch** (`Backdrop::set(.., snap = true)`); Full keeps
