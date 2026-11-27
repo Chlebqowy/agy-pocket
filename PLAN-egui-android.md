@@ -49,11 +49,14 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> emulator
   -> test phone. Don't jump straight to the phone.
 - NDK lives on D: (user's choice), linked into the SDK.
-- 2026-11-27: Android text fields must behave like Android's: the system selection toolbar
-  ("the android menu with the copy button"), selection handles ("the regular selection with
-  the extension bars"), long-press, held backspace, keyboard staying open on cursor moves.
-  Done in `android-egui/src/ime.rs` + `EguiActivity.kt`; every new text field uses
-  `ImeBridge::show`.
+- 2026-11-27: Android text fields must behave exactly like Android's ("the android menu with
+  the copy button", "the regular selection with the extension bars", double-tap, cursor handle,
+  "keyboard selection that works like almost everything else"). After rebuilding these in egui
+  kept differing in details, the user asked: "why can't you just use regular android text
+  boxes?" -> native `EditText` for all text input (Decisions). Sol (desktop) keeps egui
+  `TextEdit`, whose keyboard selection already matches desktop conventions.
+- "Why do you test on emulator instead of on the phone?" -> for anything about input or feel,
+  test on the **test phone** (Gboard, real touch); the emulator only for quick crash checks.
 - 2026-11-27: the egui app gets its own icon: the Orbit icon with **orange instead of blue**
   ("rust is orange").
 - 2026-11-27: "after the port is finished, bump to 2.0".
@@ -104,7 +107,8 @@ current APK build: `powershell -ExecutionPolicy Bypass -File android/build-apk.p
 Node via fnm (`C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default` on PATH). Log every
 install in `~/.claude/installed-tools.md`.
 
-**Test devices.** Physical test phone: adb serial **`0004614AK001900`** (Nothing A142,
+**Test devices.** Input, touch and feel are tested on the physical test phone, not the
+emulator (user request). Physical test phone: adb serial **`0004614AK001900`** (Nothing A142,
 arm64-v8a, Android 15, 120 Hz). It has a fingerprint lock: **never try to unlock it**, ask the
 user. During measurements keep the screen on with `adb -s 0004614AK001900 shell svc power
 stayon usb` and restore `... stayon false` afterwards. The user's personal phone is also on
@@ -131,9 +135,19 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
   them later (last item, needs user OK).
 - **Hybrid during migration:** the egui activity is the launcher; the WebView activity stays
   for tabs not ported yet (Editor/micro, Shell/TUI xterm) and is opened from egui.
-- **Fallback if egui IME is unusable** (spike gate S5): composer = native Android `EditText`
-  overlaid on the egui surface (Kotlin), everything else egui. If even that fails, stop and ask
-  the user about option A (Compose + UniFFI).
+- **Rust preferred, not forced** (user, 2026-11-27: "use edittext and change the plan to make
+  it so that rust is preferred but not forced"). egui draws the UI, but where Android's own
+  widget gives behaviour users expect from every other app, use the native widget, overlaid on
+  the egui surface and positioned by Rust each frame. Decide per feature: native when it buys
+  real platform behaviour (or a lot of it), egui otherwise. Known cases:
+  - **Every text input is a native `EditText`** (composer, rename, settings fields, search):
+    selection handles, toolbar, magnifier, double-tap, keyboard shortcuts, autofill, spellcheck,
+    accessibility, all IMEs. Rust: `android-egui/src/text_field.rs` (`text_field(ui, ..)`, egui
+    `TextEdit` on the desktop); Kotlin: the field overlay in `EguiActivity`. egui can't draw over
+    a native field, so popups must not cover one (the slash menu opens above the composer).
+  - System pickers, share sheets, notifications, permission dialogs: native (Kotlin) as before.
+  Rebuilding Android text editing in egui (S5 detour: GameTextInput bridge, handles, toolbar)
+  always came out slightly different from the real thing; don't go back to it.
 - **Look = the web UI, not Sol.** Visuals (backdrop, glass, decor, spacing, fonts) are ported
   from `web/src/styles.css` + `theme.css`; Sol's code is reused for logic/widgets, restyled.
   The backdrop: `orbit_core::fx::render_nebula` texture (1 texel / 8 pt) + the 8-dot starfield
@@ -170,6 +184,15 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       held backspace, cursor taps, long-press selection, handles, system toolbar); resume and
       rotation fine; ~30 MB native heap + ~112 MB graphics. Open: Back (A-items), emoji glyphs (E1).
 
+- [~] S6 Native text fields (claimed 2026-11-27 20:05): `EditText` overlays positioned by Rust
+      (`text_field.rs` + `EguiActivity` field overlay, JNI both ways: rect/style/text out,
+      text/focus/height/submit in), styled from Rust (transparent background, colours, size),
+      handles/cursor tinted with the accent. Remove the GameTextInput bridge (`ime.rs`, the
+      vendored egui-winit patch, `setImeSelection`/`dispatchKeyEvent`/toolbar code; history:
+      commits 63eb76a..c97e038). Check on the phone: typing, Gboard features, selection,
+      handles, toolbar, double-tap, held backspace, hardware-keyboard shortcuts, field follows
+      the keyboard and scrolling, Fast mode wakes on edits.
+
 ### P. Shared crates
 - [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
       `orbit/acp/*`, checked against `bridge/server.mjs`), tokio; unit tests with
@@ -185,8 +208,8 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
 - [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
       `parentToolCallId`), usage pill, streaming batched per frame.
-- [ ] A4 Composer: text, send/stop, slash commands, model/mode (auto/manual/accept-edits/plan)/
-      effort pills.
+- [ ] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
+      model/mode (auto/manual/accept-edits/plan)/effort pills.
 - [ ] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards.
 - [ ] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
       cooldown); Full/Fast effects setting.
