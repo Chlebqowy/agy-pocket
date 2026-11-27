@@ -10,9 +10,13 @@ export DEBIAN_FRONTEND=noninteractive
 # Linux glibc builds (arm64 and x64) run on Termux once their ELF interpreter points at
 # Termux's glibc loader (glibc-repo, the same loader Orbit installs for agy): a Bun binary must
 # be started directly, not through ld.so, or it can't find its embedded code via
-# /proc/self/exe. Checked 2026-11-27 on Android 15 arm64 (2.1.326/2.1.332: starts, DNS/TLS/API
-# work) and x86_64 (emulator). If that fails (other arch, too little space, it doesn't start),
-# install the last pure-JS build (2.1.112) like before.
+# /proc/self/exe. On x86_64, Android's app seccomp filter also blocks legacy syscalls that the
+# glibc loader uses (`access`, -> "Bad system call"), so there it runs under proot, which
+# emulates them; LD_PRELOAD (termux-exec, a bionic library) must not reach the glibc loader.
+# Checked 2026-11-27 on Android 15: arm64 phone (2.1.326 runs Opus 5.5) and x86_64 emulator
+# (2.1.326 starts, API reachable). If that fails (other arch, too little space, it doesn't
+# start), install the last pure-JS build (2.1.112), which can't use models that need >= 2.1.280
+# (e.g. Opus 5.5).
 CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-stable}"   # npm dist-tag or exact version
 JS_FALLBACK_VERSION="2.1.112"
 NATIVE_DIR="$PREFIX/lib/orbit-claude"
@@ -95,6 +99,12 @@ install_native() {
   fi
   ensure_glibc || { echo "Couldn't install Termux glibc."; return 1; }
   command -v patchelf >/dev/null 2>&1 || apt-get install $APT_OPTS patchelf || return 1
+  # How the binary is started (see the top of this file).
+  local runner=""
+  if [ "$(uname -m)" = "x86_64" ]; then
+    command -v proot >/dev/null 2>&1 || apt-get install $APT_OPTS proot || return 1
+    runner="env -u LD_PRELOAD $PREFIX/bin/proot "
+  fi
 
   local work
   work="$(mktemp -d "$TMP_DIR/orbit-claude.XXXXXX")"
@@ -112,7 +122,7 @@ install_native() {
   rm -rf "$work"
   patchelf --set-interpreter "$GLIBC_LOADER" --set-rpath "$PREFIX/glibc/lib" "$dest/claude"
   chmod 700 "$dest/claude"
-  if ! DISABLE_AUTOUPDATER=1 "$dest/claude" --version >/dev/null 2>&1; then
+  if ! DISABLE_AUTOUPDATER=1 $runner"$dest/claude" --version >/dev/null 2>&1; then
     echo "The native build doesn't start on this device."
     rm -rf "$dest"
     return 1
@@ -126,7 +136,7 @@ install_native() {
 export DISABLE_AUTOUPDATER=1
 # The bundled ripgrep is a glibc binary Claude can't start here; use Termux's.
 export USE_BUILTIN_RIPGREP=0
-exec "$dest/claude" "\$@"
+exec ${runner}"$dest/claude" "\$@"
 EOF
   chmod 755 "$PREFIX/bin/claude"
   # keep only this version
