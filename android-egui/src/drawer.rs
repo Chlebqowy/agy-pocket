@@ -317,6 +317,7 @@ impl OrbitApp {
                     let id = session.id.clone();
                     self.select_session(&id);
                     self.dismiss_drawer();
+                    ui.ctx().request_repaint();
                     return;
                 }
                 RowAction::Rename => {

@@ -23,7 +23,7 @@ drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 | `session:prompt` | `sessionId, text, backend?` | `session:prompt_result {result:{stopReason}}` **only when the turn ends** (≤600 s) | `acp:prompt_started`, `acp:update`*, `acp:permission_request`, `session:usage`, `acp:prompt_finished`, `sessions:list` |
 | `session:cancel` | `sessionId` | `session:cancelled` | `acp:prompt_finished` |
 | `permission:respond` | `rpcId` (echo exactly: number for agy, string for claude), `optionId?`, `cancelled?`, `answers?: {question: label}` | `permission:ack` | `acp:permission_resolved` |
-| `session:history` | `sessionId` | `session:history {sessionId, events:[{ts, update}]}` (last 1500) | - |
+| `session:history` | `sessionId` | `session:history {sessionId, events:[{ts, update}], streaming}` (last 1500; `streaming` optional for older bridges) | - |
 | `session:rename` | `sessionId, title` (≤80) | `session:renamed` | `sessions:list` |
 | `session:delete` | `sessionId` or `sessionIds[]` | `session:deleted {sessionIds}` | `sessions:list` |
 | `session:set_mode` / `set_model` / `set_effort` | `sessionId, modeId / modelId / effort, backend?` | `session:mode_updated` ... | `sessions:list` |

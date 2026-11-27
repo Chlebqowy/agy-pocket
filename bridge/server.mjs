@@ -1846,6 +1846,7 @@ class AcpManager {
     this.lastAgyError = null;
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
+    this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
     this._loadSessions();
   }
 
@@ -2663,6 +2664,7 @@ class AcpManager {
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
 
     const backendId = session.backend || 'agy';
+    this.activeTurns.set(session, (this.activeTurns.get(session) || 0) + 1);
     try {
       return await this._dispatchPrompt(session, text);
     } catch (err) {
@@ -2677,6 +2679,9 @@ ${msg}`);
       }
       throw err;
     } finally {
+      const remaining = this.activeTurns.get(session) - 1;
+      if (remaining) this.activeTurns.set(session, remaining);
+      else this.activeTurns.delete(session);
       if (backendId === 'codex') broadcastUsageLimits();
     }
   }
@@ -4687,7 +4692,7 @@ wssAcp.on('connection', (ws) => {
         }
         case 'session:history': {
           const s = acp.sessions.get(msg.sessionId);
-          reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [] });
+          reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [], streaming: Boolean(s && acp.activeTurns.has(s)) });
           break;
         }
         case 'usage:refresh': {

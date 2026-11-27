@@ -227,8 +227,10 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [x] A2 Sessions drawer: list, new, inline rename, confirmed delete, switch, and agent picker.
       The hamburger opens the left navigation and selecting a session updates the top bar.
       The drawer and connected empty home are functional prototypes. The final pass is Z4.
-- [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
-      `parentToolCallId`), usage pill, streaming batched per frame.
+- [x] A3 Chat stream prototype: selected-session history, Markdown with highlighted fenced code,
+      collapsible thinking and nested tool cards (`parentToolCallId`), usage, and frame-batched
+      live updates. Reconnect replays a snapshot and resumes in-progress turns. Verified against
+      an isolated Orbit bridge with a scripted backend, and at 320 and 412 points in egui.
 - [ ] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
       model/mode (auto/manual/accept-edits/plan)/effort pills.
 - [ ] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards.

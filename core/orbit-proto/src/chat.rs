@@ -103,18 +103,25 @@ impl ChatModel {
 
     /// The prompt failed (a `bridge:error` for its request).
     pub fn fail(&mut self, message: &str) {
-        self.streaming = false;
-        if let Some(m) = self.messages.last_mut() {
-            m.streaming = false;
-            m.phase = None;
-            m.error = Some(message.to_owned());
+        self.finish_stream();
+        if !self.messages.last().is_some_and(|m| m.role == Role::Assistant) {
+            self.messages.push(ChatMessage::new(Role::Assistant, ""));
         }
+        self.messages.last_mut().expect("assistant reply").error = Some(message.to_owned());
+    }
+
+    /// Clear live state while retaining the text received so far.
+    pub fn finish_stream(&mut self) {
+        self.streaming = false;
+        self.pending_echo = None;
+        self.close_last();
     }
 
     /// Replays `session:history` (clears first).
     pub fn load_history(&mut self, updates: &[AcpUpdate]) {
         self.messages.clear();
         self.steps.clear();
+        self.pending_echo = None;
         for u in updates {
             self.apply_update(u);
         }
@@ -129,6 +136,14 @@ impl ChatModel {
     pub fn apply(&mut self, ev: &ServerEvent) -> bool {
         match ev {
             ServerEvent::Update { session_id, update } if *session_id == self.session_id => {
+                if !self.streaming && matches!(update, AcpUpdate::AgentChunk { .. } | AcpUpdate::ThoughtChunk { .. } | AcpUpdate::ToolCall { .. }) {
+                    // Legacy bridges lack the history's live flag. An update without a prompt
+                    // start continues the last reply in the snapshot.
+                    self.streaming = true;
+                    if let Some(m) = self.messages.last_mut().filter(|m| m.role == Role::Assistant) {
+                        m.streaming = true;
+                    }
+                }
                 self.apply_update(update);
                 true
             }
@@ -149,14 +164,26 @@ impl ChatModel {
                 }
                 true
             }
-            ServerEvent::PromptFinished { session_id, .. } if *session_id == self.session_id => {
-                self.streaming = false;
-                self.pending_echo = None;
-                self.close_last();
+            ServerEvent::PromptFinished { session_id, stop_reason } if *session_id == self.session_id => {
+                self.finish_stream();
+                if stop_reason == "error" {
+                    self.fail("The agent stopped with an error");
+                }
                 true
             }
-            ServerEvent::History { session_id, updates } if *session_id == self.session_id => {
+            ServerEvent::History { session_id, updates, streaming } if *session_id == self.session_id => {
+                let resume = streaming.unwrap_or(self.streaming);
                 self.load_history(updates);
+                if resume {
+                    let phase = self.launch_phase();
+                    if let Some(last) = self.messages.last_mut().filter(|m| m.role == Role::Assistant) {
+                        last.streaming = true;
+                        last.phase = Some(phase.into());
+                    } else {
+                        self.messages.push(ChatMessage::assistant_streaming(Some(phase)));
+                    }
+                    self.streaming = true;
+                }
                 true
             }
             ServerEvent::PermissionRequest(p) if p.session_id == self.session_id => {
@@ -175,12 +202,7 @@ impl ChatModel {
                 true
             }
             ServerEvent::Hello(h) => {
-                // pending permissions survive reconnects
-                for p in h.pending_permissions.iter().filter(|p| p.session_id == self.session_id) {
-                    if !self.permissions.iter().any(|q| q.rpc_id == p.rpc_id) {
-                        self.permissions.push(p.clone());
-                    }
-                }
+                self.permissions = h.pending_permissions.iter().filter(|p| p.session_id == self.session_id).cloned().collect();
                 false
             }
             _ => false,
@@ -219,7 +241,7 @@ impl ChatModel {
                 m.thinking.push_str(text);
                 m.phase = Some("thinking".into());
             }
-            AcpUpdate::ToolCall { id, create, title, kind, status, raw_input, raw_output, parent_id } => {
+            AcpUpdate::ToolCall { id, title, kind, status, raw_input, raw_output, parent_id, .. } => {
                 let m = self.streaming_assistant();
                 let existing = m.tool_calls.iter().position(|t| t.id == *id);
                 let item = match existing {
@@ -232,7 +254,7 @@ impl ChatModel {
                             status: ToolStatus::InProgress,
                             input: None,
                             output: None,
-                            parent_id: if *create { parent_id.clone() } else { None },
+                            parent_id: None,
                             agent_text: None,
                         });
                         m.tool_calls.last_mut().expect("just pushed")
@@ -243,6 +265,9 @@ impl ChatModel {
                 }
                 if let Some(k) = kind {
                     item.kind = Some(k.clone());
+                }
+                if let Some(parent) = parent_id {
+                    item.parent_id = Some(parent.clone());
                 }
                 if let Some(s) = status {
                     item.status = ToolStatus::parse(s);

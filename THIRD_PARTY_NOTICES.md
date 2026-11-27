@@ -19,3 +19,7 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 
 ## Android Wrapper (`android/app/build.gradle.kts`)
 - **AndroidX Core KTX, AppCompat, WebKit** (`androidx.*`) — Apache License 2.0 — Copyright (c) The Android Open Source Project.
+
+## Orbit Native chat (`android-egui/Cargo.toml`)
+- **pulldown-cmark** — MIT License — CommonMark parsing.
+- **syntect** — MIT License — syntax and theme assets for fenced code.

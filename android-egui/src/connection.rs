@@ -37,6 +37,7 @@ pub struct Connection {
     client: Option<BridgeClient>,
     /// The target the client was made for (id, where, how to describe it in errors).
     key: Option<(String, Target)>,
+    pub origin: u64,
     url: String,
     kind: Option<TargetKind>,
     state: Option<ConnState>,
@@ -71,6 +72,7 @@ impl Connection {
         self.client = None; // closes the old socket
         self.hello = None;
         if target_changed {
+            self.origin += 1;
             self.sessions.clear();
         }
         self.state = Some(ConnState::Connecting);
@@ -94,12 +96,12 @@ impl Connection {
 
     /// Takes what arrived: updates the state, hello and sessions; returns the server events
     /// for the rest of the app.
-    pub fn poll(&mut self, ctx: &egui::Context) -> Vec<ServerEvent> {
-        let mut out = Vec::new();
-        for ev in self.client.as_ref().map_or_else(Vec::new, BridgeClient::poll) {
+    pub fn poll(&mut self, ctx: &egui::Context) -> Vec<ClientEvent> {
+        let events = self.client.as_ref().map_or_else(Vec::new, BridgeClient::poll);
+        for ev in &events {
             match ev {
                 ClientEvent::State(s) => {
-                    match &s {
+                    match s {
                         ConnState::Connected => {
                             self.last_error = None;
                             self.termux_sent = None;
@@ -111,10 +113,10 @@ impl Connection {
                         }
                         ConnState::Connecting => {}
                     }
-                    self.state = Some(s);
+                    self.state = Some(s.clone());
                 }
                 ClientEvent::Event { event, req_id } => {
-                    match &event {
+                    match event {
                         ServerEvent::Hello(h) => {
                             self.sessions = h.sessions.clone();
                             self.hello = Some((**h).clone());
@@ -138,8 +140,8 @@ impl Connection {
                         }
                         _ => {}
                     }
-                    if self.session_request.is_some_and(|(id, _)| req_id == Some(id)) {
-                        let result = match &event {
+                    if self.session_request.is_some_and(|(id, _)| *req_id == Some(id)) {
+                        let result = match event {
                             ServerEvent::SessionCreated(s) if !s.id.is_empty() => Ok(SessionChange::Created(s.id.clone())),
                             ServerEvent::SessionRenamed(_) => Ok(SessionChange::Renamed),
                             ServerEvent::SessionsDeleted(_) => Ok(SessionChange::Deleted),
@@ -149,9 +151,8 @@ impl Connection {
                         self.session_request = None;
                         self.session_result = Some(result);
                     }
-                    out.push(event);
                 }
-                ClientEvent::SendFailed { req_id } if self.session_request.is_some_and(|(id, _)| id == req_id) => {
+                ClientEvent::SendFailed { req_id } if self.session_request.is_some_and(|(id, _)| id == *req_id) => {
                     self.interrupt_session_request();
                 }
                 ClientEvent::SendFailed { .. } => {}
@@ -172,7 +173,7 @@ impl Connection {
                 ctx.request_repaint_after(left);
             }
         }
-        out
+        events
     }
 
     pub fn can_change_session(&self) -> bool {

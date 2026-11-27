@@ -7,8 +7,10 @@
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
+mod chat;
 pub mod connection;
 mod drawer;
+mod markdown;
 pub mod platform;
 pub mod settings;
 pub mod style;
@@ -85,6 +87,7 @@ pub struct OrbitApp {
     dirty_since: Option<Instant>,
     conn: Connection,
     active_session: Option<String>,
+    chat: chat::Chat,
     drawer_open: bool,
     drawer: drawer::DrawerState,
     backdrop: Backdrop,
@@ -131,6 +134,7 @@ impl OrbitApp {
             dirty_since: None,
             conn: Connection::default(),
             active_session: None,
+            chat: chat::Chat::default(),
             drawer_open: false,
             drawer: drawer::DrawerState::default(),
             backdrop,
@@ -272,14 +276,16 @@ impl eframe::App for OrbitApp {
         let dt = self.note_frame();
 
         // Connection: events in, and (re)connect unless the user is editing targets.
-        let _events = self.conn.poll(&ctx); // chat events: A2/A3
         if self.sheet.is_none() {
             self.conn.ensure(self.settings.active(), &ctx);
         }
+        let events = self.conn.poll(&ctx);
         self.handle_session_result();
-        if self.active_session.as_ref().is_some_and(|id| !self.conn.sessions.iter().any(|session| &session.id == id)) {
+        let selected = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
+        if selected.is_none() {
             self.active_session = None;
         }
+        self.chat.sync(&self.conn, selected, &events, &ctx);
 
         // Colours follow the agent and the target (Fast: snap).
         let snap = self.effects() == Effects::Fast;
@@ -420,11 +426,18 @@ impl OrbitApp {
         }
     }
 
-    /// Empty chat and connection banners below the top bar.
+    /// Active conversation, empty chat, or connection status below the top bar.
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         match self.conn.status() {
-            Status::Connected => self.empty_chat(ui, pal),
+            Status::Connected => {
+                self.workspace_bar(ui, pal);
+                if self.chat.has_messages() || self.chat.needs_feedback() {
+                    self.chat.show(ui, true);
+                } else {
+                    self.empty_chat(ui, pal);
+                }
+            }
             Status::StartingTermux => {
                 card(ui, pal, Some(style::INFO), |ui| {
                     banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
@@ -437,7 +450,12 @@ impl OrbitApp {
                     banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
                 });
             }
-            Status::Offline => self.offline_banner(ui, pal),
+            Status::Offline => {
+                self.offline_banner(ui, pal);
+                if self.chat.has_messages() {
+                    self.chat.show(ui, false);
+                }
+            }
         }
     }
 
@@ -451,18 +469,6 @@ impl OrbitApp {
         };
         let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
         let model = self.model_caption(agent, chosen.and_then(|s| s.model.as_deref()));
-        let workspace = chosen.map_or(self.settings.active().default_workspace.as_str(), |s| s.cwd.as_str());
-        if !workspace.is_empty() {
-            egui::Frame::new().fill(pal.glass()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
-                    style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
-                    ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
-                    ui.add(egui::Label::new(RichText::new(workspace).size(11.0).monospace().color(style::TEXT)).truncate());
-                });
-            });
-        }
         let unavailable = self.agent_unavailable(agent);
         let size = ui.available_height().mul_add(0.50, -20.0).clamp(72.0, 168.0);
         let group_height = size + 108.0;
@@ -482,6 +488,23 @@ impl OrbitApp {
             } else if button(ui, ButtonKind::Secondary, Some(Icon::Plus), "New session", pal, self.conn.can_change_session()).clicked() {
                 self.new_session();
             }
+        });
+    }
+
+    fn workspace_bar(&self, ui: &mut egui::Ui, pal: &Palette) {
+        let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
+        let workspace = chosen.map_or(self.settings.active().default_workspace.as_str(), |s| s.cwd.as_str());
+        if workspace.is_empty() {
+            return;
+        }
+        egui::Frame::new().fill(pal.glass()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
+                style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
+                ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
+                ui.add(egui::Label::new(RichText::new(workspace).size(11.0).monospace().color(style::TEXT)).truncate());
+            });
         });
     }
 

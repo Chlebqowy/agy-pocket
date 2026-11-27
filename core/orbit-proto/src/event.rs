@@ -96,7 +96,7 @@ pub enum ServerEvent {
     UsageLimits(HashMap<Backend, Limits>),
     Models { backend: Backend, models: Vec<ModelInfo> },
     /// Reply to `session:history`: the raw `update` objects, oldest first.
-    History { session_id: String, updates: Vec<AcpUpdate> },
+    History { session_id: String, updates: Vec<AcpUpdate>, streaming: Option<bool> },
     Error { message: String },
     Restarting,
     /// Anything else (kept for request replies and future use).
@@ -164,6 +164,7 @@ impl ServerEvent {
             },
             "session:history" => ServerEvent::History {
                 session_id: s("sessionId"),
+                streaming: v.get("streaming").and_then(Value::as_bool),
                 updates: v
                     .get("events")
                     .and_then(Value::as_array)
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn history_and_unknown() {
         let e = ServerEvent::parse(&json!({"type": "session:history", "sessionId": "s", "events": [{"ts": 1, "update": {"sessionUpdate": "user_message", "content": {"text": "hi"}}}]})).unwrap();
-        assert_eq!(e, ServerEvent::History { session_id: "s".into(), updates: vec![AcpUpdate::UserMessage { text: "hi".into() }] });
+        assert_eq!(e, ServerEvent::History { session_id: "s".into(), updates: vec![AcpUpdate::UserMessage { text: "hi".into() }], streaming: None });
         assert!(matches!(ServerEvent::parse(&json!({"type": "auth:status"})), Some(ServerEvent::Other { .. })));
         assert!(ServerEvent::parse(&json!({"no": "type"})).is_none());
     }
