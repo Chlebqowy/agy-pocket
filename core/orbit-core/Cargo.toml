@@ -1,0 +1,9 @@
+[package]
+name = "orbit-core"
+description = "Orbit's shared core: chat file/diff extraction and visual effects (colour transitions, nebula backdrop). Pure Rust, no platform deps; bound to WASM (orbit-core-wasm) and later UniFFI (Android) / used directly by Orbit Deck."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"

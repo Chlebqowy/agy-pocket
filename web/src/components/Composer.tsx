@@ -61,7 +61,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/cloud', description: 'Global cloud conversations (sync|save|list)', hint: '/cloud sync' },
   { name: '/rc', description: 'Join a Claude Remote Control session or manage it on PC', hint: '/rc <link>' },
   { name: '/model', description: 'Switch model', hint: '/model opus' },
-  { name: '/mode', description: 'Switch mode (auto, accept-edits, plan)', hint: '/mode plan' },
+  { name: '/mode', description: 'Switch mode (auto, manual, accept-edits, plan)', hint: '/mode plan' },
   { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },
   { name: '/sync', description: 'Sync .claude & .gemini git setup (pull|push|status)', hint: '/sync pull' },
   { name: '/login', description: 'Sign in to the active agent (opens TUI)' },

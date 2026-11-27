@@ -8,19 +8,15 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import './theme.css';
 import './styles.css';
 import { App } from './App';
+import { coreReady } from './core';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
-
-// Installable web app: register the service worker in the built app served by a bridge (or
-// any https host). Not inside the Android app, which serves its own bundled copy, and not on
-// the Vite dev server. Browsers only allow it on https or localhost.
-const isBuilt = Boolean(document.querySelector('script[type="module"][src*="assets/"]'));
-if ('serviceWorker' in navigator && window.isSecureContext && isBuilt && !window.AndroidBridge) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  });
-}
+// The Rust core (WASM, ~150 KB, instantiates in a few ms) must be ready before the first
+// render so the chat and the backdrop never paint without it. If it fails the UI still runs:
+// file lists stay empty and the backdrop falls back to CSS.
+coreReady.finally(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+});

@@ -8,12 +8,10 @@
    Spacing: 4, 8, 12, 16, 24, 32, 48 px. Radii: 8 (controls), 14 (cards), pill. */
 
 /* ---- Shift fades ----------------------------------------------------------------------
-   Phone<->PC: one GPU hue filter on .app-shell (--link-hue, styles.css). Agent switches:
-   a View Transition crossfades a snapshot of the old screen into the new one (App.tsx). Never
-   animate the colour tokens themselves: repainting the whole UI per frame tore into tiles
-   on phones, and a single hue rotation can't map one agent palette onto another. */
-@property --link-hue { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-@property --link-sat { syntax: '<number>'; inherits: false; initial-value: 1; }
+   Agent and Phone<->PC changes are animated by the Rust effects engine (web/src/fx.ts ->
+   core/orbit-core/src/fx.rs): it springs the agent/fill/bg tokens below in OKLCH and writes them
+   inline on :root each frame. Declare plain colours here (hex or rgb) so it can parse them; a
+   value it can't parse is passed through unanimated. */
 
 :root {
   /* Backdrop + surfaces (translucent glass over the nebula) */

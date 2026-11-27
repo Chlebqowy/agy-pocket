@@ -1,0 +1,16 @@
+//! Orbit's shared core. Pure Rust with no platform dependencies so the same code runs:
+//! - in the web UI / Android WebView today, through `orbit-core-wasm` (wasm-bindgen),
+//! - natively on Android later, through a UniFFI crate (Kotlin/Compose screens),
+//! - in Orbit Deck (the desktop app, `~/Projects/agytui`) as a plain path dependency.
+//!
+//! Modules:
+//! - [`diff`]: changed-line counts between two texts (Myers LCS on the trimmed middle).
+//! - [`files`]: the "files touched" list of one chat message (tool-call inputs/outputs + links).
+//! - [`color`]: CSS colour parsing and sRGB <-> OKLab/OKLCH.
+//! - [`fx`]: the effects engine: spring-driven palette transitions (retargetable, no cooldown)
+//!   and the nebula backdrop renderer.
+
+pub mod color;
+pub mod diff;
+pub mod files;
+pub mod fx;

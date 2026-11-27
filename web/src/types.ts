@@ -1,6 +1,9 @@
 export type TargetKind = 'phone' | 'pc';
 export type AgentBackend = 'agy' | 'claude' | 'codex' | 'local';
 export type FontMode = 'default' | 'system';
+/** `full`: every moving blob, flowing edge and glass blur. `fast`: static decoration, no blur
+ * (agent colour transitions stay, they're cheap). `<html data-effects>` */
+export type EffectsMode = 'full' | 'fast';
 export type SetupSyncAgent = 'claude' | 'gemini' | 'codex';
 export type BranchSyncDirection = 'pull-into-base' | 'push-to-other' | 'bidirectional';
 
@@ -126,6 +129,10 @@ export interface ToolCallItem {
   input?: string;
   output?: string;
   expanded?: boolean;
+  /** Set on tool calls a sub-agent made: the id of its Task/Agent tool call */
+  parentId?: string;
+  /** What the sub-agent said (Task/Agent tool calls only) */
+  agentText?: string;
 }
 
 export interface PermissionOption {

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { extractMessageFiles } from '../core';
 import {
   AgentBackend,
   ChatMessage,
@@ -68,132 +69,6 @@ interface ChatViewProps {
   onOpenFile?: (path: string, mode: 'default' | 'editor' | 'visual') => void;
 }
 
-interface ExtractedFile {
-  path: string;
-  name: string;
-  action: string;
-  added: number;
-  removed: number;
-}
-
-function countLines(s: unknown): number {
-  if (typeof s !== 'string' || !s) return 0;
-  return s.split(/\r?\n/).length;
-}
-
-function computeDiffCounts(oldStr: string, newStr: string): { added: number; removed: number } {
-  const oldLines = oldStr ? oldStr.split(/\r?\n/) : [];
-  const newLines = newStr ? newStr.split(/\r?\n/) : [];
-  // Trim common prefix & suffix for a concise, accurate changed-line count
-  let start = 0;
-  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
-    start++;
-  }
-  let endOld = oldLines.length - 1;
-  let endNew = newLines.length - 1;
-  while (endOld >= start && endNew >= start && oldLines[endOld] === newLines[endNew]) {
-    endOld--;
-    endNew--;
-  }
-  return {
-    removed: Math.max(0, endOld - start + 1),
-    added: Math.max(0, endNew - start + 1),
-  };
-}
-
-function extractMessageFiles(msg: ChatMessage): ExtractedFile[] {
-  const seen = new Map<string, ExtractedFile>();
-  const add = (rawPath: string, action: string, added = 0, removed = 0) => {
-    const clean = rawPath.replace(/^file:\/+/i, (m) => (m.length === 8 ? '/' : '')).split('#')[0].trim();
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    const parts = clean.split(/[\\/]/);
-    const name = parts[parts.length - 1] || clean;
-    const prev = seen.get(key);
-    if (!prev) {
-      seen.set(key, { path: clean, name, action, added, removed });
-    } else {
-      const nextAction =
-        action === 'Written' || action === 'Edited'
-          ? action
-          : prev.action;
-      seen.set(key, {
-        ...prev,
-        action: nextAction,
-        added: prev.added + added,
-        removed: prev.removed + removed,
-      });
-    }
-  };
-
-  if (Array.isArray(msg.toolCalls)) {
-    for (const tc of msg.toolCalls) {
-      const t = (tc.title || '').toLowerCase();
-      const action =
-        t.includes('write') || t.includes('create')
-          ? 'Written'
-          : t.includes('edit') || t.includes('replace')
-            ? 'Edited'
-            : t.includes('read') || t.includes('view')
-              ? 'Read'
-              : 'File';
-      let filePath = '';
-      let added = 0;
-      let removed = 0;
-
-      if (tc.input) {
-        try {
-          const obj = JSON.parse(tc.input);
-          const candidate =
-            obj.file_path || obj.path || obj.Path || obj.TargetFile || obj.AbsolutePath || obj.notebook_path;
-          if (typeof candidate === 'string') filePath = candidate;
-
-          if (Array.isArray(obj.edits)) {
-            for (const ed of obj.edits) {
-              const d = computeDiffCounts(String(ed.old_string ?? ed.Target ?? ''), String(ed.new_string ?? ed.Replacement ?? ''));
-              added += d.added;
-              removed += d.removed;
-            }
-          } else if (obj.old_string !== undefined || obj.new_string !== undefined) {
-            const d = computeDiffCounts(String(obj.old_string ?? ''), String(obj.new_string ?? ''));
-            added += d.added;
-            removed += d.removed;
-          } else if (obj.Target !== undefined || obj.Replacement !== undefined) {
-            const d = computeDiffCounts(String(obj.Target ?? ''), String(obj.Replacement ?? ''));
-            added += d.added;
-            removed += d.removed;
-          } else if (action === 'Written' && (obj.content !== undefined || obj.Content !== undefined)) {
-            added += countLines(obj.content ?? obj.Content);
-          }
-        } catch {
-          const m = tc.input.match(/(?:file_path|path|Path)\s*[:=]\s*["']?([^\s"',\n)]+)/);
-          if (m?.[1]) filePath = m[1];
-        }
-      }
-
-      if (added === 0 && removed === 0 && tc.output) {
-        const diffMatch = tc.output.match(/\(\+(\d+)\s*\/\s*-(\d+)\s*lines?\)/i);
-        if (diffMatch) {
-          added = Number(diffMatch[1]) || 0;
-          removed = Number(diffMatch[2]) || 0;
-        }
-      }
-
-      if (filePath) add(filePath, action, added, removed);
-    }
-  }
-
-  if (msg.text) {
-    const linkRe = /\[[^\]]+\]\((file:\/\/[^\s)]+)\)/g;
-    let m: RegExpExecArray | null;
-    while ((m = linkRe.exec(msg.text)) !== null) {
-      add(m[1], 'File');
-    }
-  }
-
-  return Array.from(seen.values());
-}
-
 const StepChecklist: React.FC<{ steps: StepItem[] }> = ({ steps }) => {
   const [open, setOpen] = useState(true);
   if (steps.length === 0) return null;
@@ -239,9 +114,18 @@ const StepChecklist: React.FC<{ steps: StepItem[] }> = ({ steps }) => {
   );
 };
 
-type ToolTone = 'read' | 'edit' | 'exec' | 'search' | 'web' | 'other';
+type ToolTone = 'read' | 'edit' | 'exec' | 'search' | 'web' | 'agent' | 'other';
+
+/** Tool calls not made by a sub-agent (or whose sub-agent card isn't in this message) */
+function topLevelCalls(calls: ToolCallItem[]): ToolCallItem[] {
+  const ids = new Set(calls.map((c) => c.id));
+  return calls.filter((c) => !c.parentId || !ids.has(c.parentId));
+}
+
+const isSubAgent = (tc: ToolCallItem) => tc.kind === 'agent' || /^sub-agent\b/i.test(tc.title);
 
 function toolTone(tc: ToolCallItem): ToolTone {
+  if (isSubAgent(tc)) return 'agent';
   const k = `${tc.kind || ''} ${tc.title}`.toLowerCase();
   if (/execute|run |shell|bash|command/.test(k)) return 'exec';
   if (/edit|write|delete|move|patch|create/.test(k)) return 'edit';
@@ -257,11 +141,14 @@ const TOOL_ICON: Record<ToolTone, React.FC<{ size?: number }>> = {
   exec: TerminalIcon,
   search: SearchIcon,
   web: GlobeIcon,
+  agent: SparkIcon,
   other: WrenchIcon,
 };
 
-const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
+const ToolCallRow: React.FC<{ tc: ToolCallItem; all: ToolCallItem[] }> = ({ tc, all }) => {
   const [open, setOpen] = useState(false);
+  const children = all.filter((c) => c.parentId === tc.id);
+  const subAgent = isSubAgent(tc);
   const statusLabel =
     tc.status === 'completed'
       ? 'Done'
@@ -297,6 +184,18 @@ const ToolCallRow: React.FC<{ tc: ToolCallItem }> = ({ tc }) => {
           <span>{statusLabel}</span>
         </span>
       </button>
+      {subAgent && (children.length > 0 || tc.agentText) && (
+        <div className="subagent-body" aria-label="Sub-agent activity">
+          {children.length > 0 && (
+            <div className="tool-list subagent-tools">
+              {children.map((c) => (
+                <ToolCallRow key={c.id} tc={c} all={all} />
+              ))}
+            </div>
+          )}
+          {tc.agentText && <p className="subagent-text">{tc.agentText.length > 600 ? `…${tc.agentText.slice(-600)}` : tc.agentText}</p>}
+        </div>
+      )}
       {open && (tc.input || tc.output) && (
         <div className="tool-body">
           {tc.input && (
@@ -336,6 +235,136 @@ const ThinkingBlock: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
+/** Shared formatter: `toLocaleTimeString` builds a new Intl formatter per call (it was the
+ * single hottest line while streaming). */
+const TIME_FMT = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+
+type OpenFile = (path: string, mode: 'default' | 'editor' | 'visual') => void;
+
+/** One chat message. Memoised: while a reply streams only its own row re-renders (the list
+ * used to re-render and re-parse every message on every token). */
+const MessageItem = React.memo(function MessageItem({
+  msg,
+  who,
+  onOpenFile,
+}: {
+  msg: ChatMessage;
+  who: AgentBackend;
+  onOpenFile?: OpenFile;
+}) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const files = useMemo(() => (onOpenFile ? extractMessageFiles(msg) : []), [msg.toolCalls, msg.text, onOpenFile]);
+    const time = TIME_FMT.format(msg.timestamp);
+    if (msg.role === 'user') {
+      return (
+        <article className="msg msg-user">
+          <div className="bubble">
+            <span className="sr-only">You: </span>
+            {msg.text}
+          </div>
+          <time className="tabular-meta">{time}</time>
+        </article>
+      );
+    }
+    return (
+      <article className={`msg msg-${msg.role} agent-${who}`}>
+        <div className="msg-meta">
+          <span className="avatar" aria-hidden="true">
+            {msg.role === 'system' ? <WrenchIcon size={14} /> : <AgentIcon agent={who} size={15} />}
+          </span>
+          <span className="msg-author">
+            {msg.role === 'assistant' ? AGENTS[who].author : 'System'}
+          </span>
+          <time className="tabular-meta">{time}</time>
+        </div>
+
+        <div className="msg-body">
+          {msg.thinking && <ThinkingBlock text={msg.thinking} />}
+
+          {msg.toolCalls && msg.toolCalls.length > 0 && (
+            <div className="tool-list">
+              {topLevelCalls(msg.toolCalls).map((tc) => (
+                <ToolCallRow key={tc.id} tc={tc} all={msg.toolCalls!} />
+              ))}
+            </div>
+          )}
+
+          {msg.text && <Markdown text={msg.text} onOpenFile={onOpenFile} />}
+          {onOpenFile && files.length > 0 && (() => {
+            return (
+              <div className="file-list" aria-label="Message files">
+                {files.map((f) => (
+                  <div key={f.path} className="file-row">
+                    <button
+                      type="button"
+                      className="file-open-btn"
+                      onClick={() => onOpenFile(f.path, 'default')}
+                      title={`Open ${f.path} in default app`}
+                    >
+                      <span className={`file-badge file-badge-${f.action.toLowerCase()}`}>{f.action}</span>
+                      <span className="file-meta">
+                        <span className="file-name-row">
+                          <span className="file-name">{f.name}</span>
+                          {(f.added > 0 || f.removed > 0) && (
+                            <span className="file-diff tabular-meta">
+                              {f.added > 0 && <span className="diff-add">+{f.added}</span>}
+                              {f.removed > 0 && <span className="diff-del">-{f.removed}</span>}
+                            </span>
+                          )}
+                        </span>
+                        <span className="file-path">{f.path}</span>
+                      </span>
+                    </button>
+                    <div className="file-edit-group" role="group" aria-label={`Edit ${f.name}`}>
+                      <button
+                        type="button"
+                        className="file-micro-btn file-visual-btn"
+                        onClick={() => onOpenFile(f.path, 'visual')}
+                        title={`Open ${f.name} in Visual GUI editor`}
+                      >
+                        Visual
+                      </button>
+                      <button
+                        type="button"
+                        className="file-micro-btn"
+                        onClick={() => onOpenFile(f.path, 'editor')}
+                        title={`Open ${f.name} in Termux TUI editor (micro / $EDITOR)`}
+                      >
+                        TUI
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          {msg.streaming && !msg.text && msg.phase === 'launching' && (
+            <div className="streaming-hint launch-hint" role="status">
+              <span className="launch-ring" aria-hidden="true" />
+              <span>Launching model…</span>
+            </div>
+          )}
+          {msg.streaming && !msg.text && msg.phase !== 'launching' && (
+            <div className="streaming-hint" role="status">
+              <span className="typing-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              <span>Thinking…</span>
+            </div>
+          )}
+          {msg.error && (
+            <div className="msg-error">
+              <AlertIcon size={14} />
+              <span>{msg.error}</span>
+            </div>
+          )}
+        </div>
+      </article>
+    );
+});
+
 export const ChatView: React.FC<ChatViewProps> = ({
   connectionState,
   errorText,
@@ -365,6 +394,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
 }) => {
   const endRef = useRef<HTMLDivElement>(null);
   const setupLogRef = useRef<HTMLPreElement>(null);
+  // Stable identity so memoised rows don't re-render when the parent passes a new closure
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const hasOpenFile = Boolean(onOpenFile);
+  const openFileStable = useCallback<OpenFile>((path, mode) => openFileRef.current?.(path, mode), []);
+  const openFile = hasOpenFile ? openFileStable : undefined;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
@@ -645,123 +680,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       ) : (
         <div className="message-list">
-          {messages.map((msg) => {
-            const who = msg.backend || activeBackend;
-            const time = new Date(msg.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            if (msg.role === 'user') {
-              return (
-                <article key={msg.id} className="msg msg-user">
-                  <div className="bubble">
-                    <span className="sr-only">You: </span>
-                    {msg.text}
-                  </div>
-                  <time className="tabular-meta">{time}</time>
-                </article>
-              );
-            }
-            return (
-              <article key={msg.id} className={`msg msg-${msg.role} agent-${who}`}>
-                <div className="msg-meta">
-                  <span className="avatar" aria-hidden="true">
-                    {msg.role === 'system' ? <WrenchIcon size={14} /> : <AgentIcon agent={who} size={15} />}
-                  </span>
-                  <span className="msg-author">
-                    {msg.role === 'assistant' ? AGENTS[who].author : 'System'}
-                  </span>
-                  <time className="tabular-meta">{time}</time>
-                </div>
-
-                <div className="msg-body">
-                  {msg.thinking && <ThinkingBlock text={msg.thinking} />}
-
-                  {msg.toolCalls && msg.toolCalls.length > 0 && (
-                    <div className="tool-list">
-                      {msg.toolCalls.map((tc) => (
-                        <ToolCallRow key={tc.id} tc={tc} />
-                      ))}
-                    </div>
-                  )}
-
-                  {msg.text && <Markdown text={msg.text} onOpenFile={onOpenFile} />}
-                  {onOpenFile && (() => {
-                    const files = extractMessageFiles(msg);
-                    if (files.length === 0) return null;
-                    return (
-                      <div className="file-list" aria-label="Message files">
-                        {files.map((f) => (
-                          <div key={f.path} className="file-row">
-                            <button
-                              type="button"
-                              className="file-open-btn"
-                              onClick={() => onOpenFile(f.path, 'default')}
-                              title={`Open ${f.path} in default app`}
-                            >
-                              <span className={`file-badge file-badge-${f.action.toLowerCase()}`}>{f.action}</span>
-                              <span className="file-meta">
-                                <span className="file-name-row">
-                                  <span className="file-name">{f.name}</span>
-                                  {(f.added > 0 || f.removed > 0) && (
-                                    <span className="file-diff tabular-meta">
-                                      {f.added > 0 && <span className="diff-add">+{f.added}</span>}
-                                      {f.removed > 0 && <span className="diff-del">-{f.removed}</span>}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="file-path">{f.path}</span>
-                              </span>
-                            </button>
-                            <div className="file-edit-group" role="group" aria-label={`Edit ${f.name}`}>
-                              <button
-                                type="button"
-                                className="file-micro-btn file-visual-btn"
-                                onClick={() => onOpenFile(f.path, 'visual')}
-                                title={`Open ${f.name} in Visual GUI editor`}
-                              >
-                                Visual
-                              </button>
-                              <button
-                                type="button"
-                                className="file-micro-btn"
-                                onClick={() => onOpenFile(f.path, 'editor')}
-                                title={`Open ${f.name} in Termux TUI editor (micro / $EDITOR)`}
-                              >
-                                TUI
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                  {msg.streaming && !msg.text && msg.phase === 'launching' && (
-                    <div className="streaming-hint launch-hint" role="status">
-                      <span className="launch-ring" aria-hidden="true" />
-                      <span>Launching model…</span>
-                    </div>
-                  )}
-                  {msg.streaming && !msg.text && msg.phase !== 'launching' && (
-                    <div className="streaming-hint" role="status">
-                      <span className="typing-dots" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      <span>Thinking…</span>
-                    </div>
-                  )}
-                  {msg.error && (
-                    <div className="msg-error">
-                      <AlertIcon size={14} />
-                      <span>{msg.error}</span>
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })}
+          {messages.map((msg) => (
+            <MessageItem key={msg.id} msg={msg} who={msg.backend || activeBackend} onOpenFile={openFile} />
+          ))}
         </div>
       )}
 

@@ -6,7 +6,6 @@
  * - Manages `agy acp` (Agent Client Protocol JSON-RPC 2.0 over stdio) sessions.
  * - Bridges structured ACP events + permission requests over WebSocket to the mobile GUI.
  * - Spawns an optional Raw TUI PTY (`agy`) over WebSocket for full terminal fallback.
- * - Serves the built web UI from ../web/dist for direct browser/PWA access.
  */
 
 import http from 'node:http';
@@ -19,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_DIST = path.resolve(__dirname, '../web/dist');
 const BRIDGE_VERSION = '1.1.0';
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
@@ -593,16 +591,37 @@ function detectClaudeAppendPromptArgs() {
   return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', ORBIT_RUNTIME_NOTE] : [];
 }
 
-// Orbit's "auto" runs Claude in default mode and the bridge approves every request itself
-// (works on any Claude Code version); questions still go to the user.
+/** Card title for a Claude tool_use block: tool name + its key argument. */
+function claudeToolTitle(block) {
+  const name = block?.name || 'Tool call';
+  const i = block?.input || {};
+  if (name === 'Task' || name === 'Agent') {
+    const type = i.subagent_type && i.subagent_type !== 'general-purpose' ? ` (${i.subagent_type})` : '';
+    return `Sub-agent${type}: ${i.description || String(i.prompt || '').slice(0, 60) || 'working'}`;
+  }
+  if (name === 'Grep') return `Grep: ${i.pattern || ''}${i.path ? ` in ${i.path}` : ''}${i.glob ? ` (${i.glob})` : ''}`;
+  if (name === 'Glob') return `Glob: ${i.pattern || ''}${i.path ? ` in ${i.path}` : ''}`;
+  if (name === 'WebSearch') return `Web search: ${i.query || ''}`;
+  if (name === 'WebFetch') return `Fetch: ${i.url || ''}`;
+  return name;
+}
+
+// Orbit modes -> Claude permission modes:
+// - auto: yes to everything (bypassPermissions: every tool incl. WebSearch/WebFetch/MCP runs
+//   without asking; the bridge also approves anything still asked). Claude refuses bypass as
+//   root, so there it runs as default + bridge approvals. Questions still go to the user.
+// - manual: Claude's default; every permission request becomes an Allow / Deny box.
+// - accept-edits / plan: Claude's own modes; remaining requests are asked too.
+const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 function mapClaudePermissionMode(mode) {
   if (mode === 'plan') return 'plan';
   if (mode === 'accept-edits' || mode === 'acceptEdits') return 'acceptEdits';
-  return 'default';
+  if (mode === 'manual') return 'default';
+  return runningAsRoot ? 'default' : 'bypassPermissions';
 }
 
 /** Orbit mode in which tool requests are approved without asking. */
-const isAutoApproveMode = (session) => !session?.mode || session.mode === 'auto';
+const isAutoApproveMode = (session) => !session?.mode || session.mode === 'auto' || session.mode === 'full-auto';
 
 // ---------------------------------------------------------------------------
 // Rolling 5h / 7d local transcript usage estimator (100% local, zero OAuth scraping)
@@ -2149,6 +2168,7 @@ class AcpManager {
         effort: effort || 'medium',
         availableModes: [
           { id: 'auto', name: 'Auto' },
+          { id: 'manual', name: 'Manual' },
           { id: 'accept-edits', name: 'Accept edits' },
           { id: 'plan', name: 'Plan' },
         ],
@@ -2292,11 +2312,14 @@ class AcpManager {
     const proc = spawn(config.claudeBin, args, {
       cwd: session.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+      // Claude Code's Glob/Grep run its bundled ripgrep, which has no Android build: on
+      // Termux they use the system `rg` (termux-setup.sh installs ripgrep).
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? { USE_BUILTIN_RIPGREP: '0' } : {}) },
     });
 
     const client = {
       sessionId: session.id,
+      permMode,
       proc,
       buf: '',
       stderrTail: [],
@@ -2348,7 +2371,12 @@ class AcpManager {
           continue;
         }
 
+        // Sub-agent traffic (Task/Agent tool) carries the parent tool_use id: keep it out of the
+        // main reply and attach it to that tool's card instead.
+        const parentToolId = ev.parent_tool_use_id || null;
+
         if (ev.type === 'stream_event') {
+          if (parentToolId) continue;
           const inner = ev.event;
           if (inner?.type === 'content_block_delta' && inner.delta) {
             if (inner.delta.type === 'text_delta' && inner.delta.text) {
@@ -2357,6 +2385,24 @@ class AcpManager {
             } else if (inner.delta.type === 'thinking_delta' && inner.delta.thinking) {
               client.sawStreamDeltas = true;
               pushClaudeUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: inner.delta.thinking } });
+            }
+          }
+          continue;
+        }
+
+        if (ev.type === 'assistant' && Array.isArray(ev.message?.content) && parentToolId) {
+          for (const block of ev.message.content) {
+            if (block.type === 'text' && block.text) {
+              pushClaudeUpdate({ sessionUpdate: 'subagent_message', parentToolCallId: parentToolId, content: { text: block.text } });
+            } else if (block.type === 'tool_use') {
+              pushClaudeUpdate({
+                sessionUpdate: 'tool_call',
+                toolCallId: block.id || String(Date.now()),
+                parentToolCallId: parentToolId,
+                title: claudeToolTitle(block),
+                status: 'in_progress',
+                rawInput: block.input,
+              });
             }
           }
           continue;
@@ -2383,7 +2429,8 @@ class AcpManager {
               pushClaudeUpdate({
                 sessionUpdate: 'tool_call',
                 toolCallId: block.id || String(Date.now()),
-                title: block.name || 'Tool call',
+                title: claudeToolTitle(block),
+                kind: block.name === 'Task' || block.name === 'Agent' ? 'agent' : undefined,
                 status: 'in_progress',
                 rawInput: block.input,
               });
@@ -2434,10 +2481,10 @@ class AcpManager {
                   { optionId: 'reject_once', name: 'Skip', kind: 'reject_once' },
                 ]
               : [
-                  { optionId: 'allow_once', name: 'Approve', kind: 'allow_once' },
+                  { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
                   // "Always" saves the rule Claude suggests (e.g. allow this command prefix)
-                  ...(suggestions.length > 0 ? [{ optionId: 'allow_always', name: 'Always approve', kind: 'allow_always' }] : []),
-                  { optionId: 'reject_once', name: 'Disapprove', kind: 'reject_once' },
+                  ...(suggestions.length > 0 ? [{ optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' }] : []),
+                  { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
                 ],
             createdAt: Date.now(),
           };
@@ -2492,6 +2539,10 @@ class AcpManager {
             } else {
               turn.resolve({ stopReason: 'end_turn' });
             }
+          }
+          if (client.restartAfterTurn) {
+            try { client.proc?.kill('SIGTERM'); } catch {}
+            this.claudeClients.delete(session.id);
           }
         }
       }
@@ -2695,6 +2746,10 @@ ${msg}`);
     args.push('--json', '--skip-git-repo-check');
     if (session.model && session.model !== 'default') {
       args.push('-m', session.model);
+    }
+    // Full auto = yes to everything, web search included
+    if (sandboxMode === 'danger-full-access') {
+      args.push('-c', 'tools.web_search=true');
     }
     const codexPromptText = !session._orbitContextSent && !session.codexThreadId
       ? `${ORBIT_RUNTIME_NOTE}\n\n${text}`
@@ -3028,7 +3083,16 @@ ${msg}`);
       if (s) s.mode = modeId;
       if (effectiveBackend === 'claude') {
         const client = this.claudeClients.get(sessionId);
-        if (client && client.alive) {
+        const nextPerm = mapClaudePermissionMode(modeId);
+        if (client && client.alive && !client.pendingTurn && (client.permMode === 'bypassPermissions') !== (nextPerm === 'bypassPermissions')) {
+          // Claude only allows bypass mode from launch: restart the worker (it resumes the
+          // same conversation on the next prompt) instead of switching it live.
+          try { client.proc?.kill('SIGTERM'); } catch {}
+          this.claudeClients.delete(sessionId);
+        } else if (client && client.alive) {
+          // mid-turn: switch what can be switched live, restart for bypass after the turn
+          if ((client.permMode === 'bypassPermissions') !== (nextPerm === 'bypassPermissions')) client.restartAfterTurn = true;
+          client.permMode = nextPerm;
           try {
             const id = client.nextReqId++;
             this._sendClaudeJson(client, {
@@ -3044,7 +3108,9 @@ ${msg}`);
       return { ok: true };
     }
     await this.ensureStarted();
-    const res = await this.request('session/set_mode', { sessionId, modeId }, 15000);
+    // Orbit's "manual" is agy's own auto mode with every permission request shown as an
+    // Allow / Deny box instead of approved by the bridge (isAutoApproveMode).
+    const res = await this.request('session/set_mode', { sessionId, modeId: modeId === 'manual' ? 'auto' : modeId }, 15000);
     if (s) s.mode = modeId;
     this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
@@ -3267,7 +3333,6 @@ const MIME = {
   '.ogg': 'audio/ogg',
   '.mp4': 'video/mp4',
   '.zip': 'application/zip',
-  '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm',
 };
 
@@ -4093,25 +4158,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Static web UI from ../web/dist
-  if (fs.existsSync(WEB_DIST)) {
-    let rel = u.pathname === '/' ? '/index.html' : u.pathname;
-    const safePath = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
-    let full = path.join(WEB_DIST, safePath);
-    if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) {
-      full = path.join(WEB_DIST, 'index.html');
-    }
-    const ext = path.extname(full);
-    // Hashed build assets never change; the page, service worker and manifest must always
-    // be revalidated so an updated web app reaches installed PWAs.
-    const cache = /[\\/]assets[\\/]/.test(full) ? 'public, max-age=31536000, immutable' : 'no-cache';
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache });
-    fs.createReadStream(full).pipe(res);
-    return;
-  }
-
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('agy-pocket bridge is running. Build web/ first or open the Android app.');
+  res.end('Orbit bridge is running. Connect with the Orbit Android app or Orbit Deck.');
 });
 
 // WebSocket servers: /ws (ACP structured) and /ws/tui (Raw TUI PTY)

@@ -1,0 +1,14 @@
+[package]
+name = "orbit-core-wasm"
+description = "wasm-bindgen bindings of orbit-core for the web UI (web/src/core-wasm, generated)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+orbit-core = { path = "../orbit-core" }
+wasm-bindgen = "=0.2.130"

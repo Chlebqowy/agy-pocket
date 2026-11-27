@@ -31,6 +31,8 @@ export interface DemoSnapshot {
   limitsByBackend?: Record<AgentBackend, WindowUsageLimits | null>;
   versionInfo?: SystemVersionInfo;
   agentAvailable?: Record<AgentBackend, boolean>;
+  /** `&perf=stream`: profiling scenario (long chat + a simulated token stream, see App.tsx) */
+  perfStream?: boolean;
 }
 
 const now = Date.now();
@@ -121,6 +123,16 @@ const sampleMessages: ChatMessage[] = [
         input: 'Enable WAL mode, synchronous=NORMAL, busy_timeout(5000ms), and transactional flush.',
         output: 'Updated 24 lines in src/db/writer.rs',
       },
+      {
+        id: 'tc-sub',
+        title: 'Sub-agent (Explore): find other writers of the metrics table',
+        kind: 'agent',
+        status: 'completed',
+        input: '{"description":"find other writers of the metrics table","subagent_type":"Explore"}',
+        agentText: 'Only src/db/writer.rs and src/bin/backfill.rs write to `metrics`; backfill already uses one transaction.',
+      },
+      { id: 'tc-sub-1', parentId: 'tc-sub', title: 'Grep: INSERT INTO metrics in src', status: 'completed', output: '2 files' },
+      { id: 'tc-sub-2', parentId: 'tc-sub', title: 'Glob: src/**/*.rs', status: 'completed', output: '14 files' },
     ],
     text: 'I enabled **WAL mode** and a `5000 ms` busy timeout on connection open, and wrapped the collector flush in a single transaction:\n\n```rust\nconn.execute_batch("\n  PRAGMA journal_mode = WAL;\n  PRAGMA synchronous = NORMAL;\n  PRAGMA busy_timeout = 5000;\n")?;\n```\n\nNext I can run `cargo test --release` to verify concurrent writers across 1,234,567 rows.',
     timestamp: now - 1000 * 24,
@@ -197,6 +209,19 @@ export function getDemoSnapshotFromHash(): DemoSnapshot | null {
       }
     }
     snap.agentAvailable = avail;
+  }
+
+  if (/perf=stream/i.test(hash)) {
+    // Repeatable profiling load: ~80 messages of history, then App.tsx streams tokens into a
+    // new assistant message (identical input before and after an optimisation).
+    const base = snap.messages.length ? snap.messages : sampleMessages;
+    const history: ChatMessage[] = [];
+    for (let i = 0; history.length < 80; i++) {
+      for (const m of base) history.push({ ...m, id: `${m.id}-p${i}`, streaming: false });
+    }
+    snap.messages = history.slice(0, 80);
+    snap.isStreaming = true;
+    snap.perfStream = true;
   }
 
   if (!snap.versionInfo) {

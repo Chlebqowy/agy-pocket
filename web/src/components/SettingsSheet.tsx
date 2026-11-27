@@ -8,6 +8,7 @@ import {
   CloudConfig,
   CloudLocation,
   EditorInfo,
+  EffectsMode,
   FontMode,
   PairingInfo,
   SetupSyncAgent,
@@ -57,6 +58,8 @@ interface SettingsSheetProps {
   cloudConfig: CloudConfig;
   themeMode: ThemeMode;
   fontMode?: FontMode;
+  effectsMode?: EffectsMode;
+  onSelectEffects?: (mode: EffectsMode) => void;
   chezmoiEnabled: boolean;
   customPalette: CustomPalette;
   connected: boolean;
@@ -235,6 +238,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   cloudConfig,
   themeMode,
   fontMode = 'default',
+  effectsMode = 'full',
+  onSelectEffects,
   chezmoiEnabled,
   customPalette,
   connected,
@@ -1191,6 +1196,37 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   System font
                 </button>
               </div>
+            </div>
+          )}
+
+          {onSelectEffects && (
+            <div className="field">
+              <span className="field-label">Effects</span>
+              <div className="segmented font-switch" role="radiogroup" aria-label="Visual effects">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectsMode === 'full'}
+                  className={`seg-btn ${effectsMode === 'full' ? 'seg-active' : ''}`}
+                  onClick={() => onSelectEffects('full')}
+                >
+                  Full
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectsMode === 'fast'}
+                  className={`seg-btn ${effectsMode === 'fast' ? 'seg-active' : ''}`}
+                  onClick={() => onSelectEffects('fast')}
+                >
+                  Fast
+                </button>
+              </div>
+              <span className="field-hint">
+                {effectsMode === 'full'
+                  ? 'Moving blobs, flowing edges and glass blur.'
+                  : 'Still decoration and no blur, for smoother scrolling on slower phones.'}
+              </span>
             </div>
           )}
         </div>

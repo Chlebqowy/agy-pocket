@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { BridgeClient, PtySpec } from './api/bridgeClient';
 import { getDemoSnapshotFromHash } from './api/demoStates';
+import { fx } from './fx';
+
+const attachBackdrop = (el: HTMLCanvasElement | null) => fx.attachBackdrop(el);
 import { AGENTS, agentsFor, defaultModel, isAgentBackend, nextAgent } from './agents';
 import { AgyCliError, ChatView } from './components/ChatView';
 import { Composer } from './components/Composer';
@@ -40,6 +42,7 @@ import {
   DirBrowseResult,
   EditorInfo,
   EditorSource,
+  EffectsMode,
   FontMode,
   PairingInfo,
   PermissionRequest,
@@ -62,6 +65,14 @@ const STORAGE_TARGETS_V1 = 'agy-pocket.targets.v1';
 const STORAGE_ACTIVE = 'agy-pocket.activeTarget.v1';
 const STORAGE_THEME = 'agy-pocket.theme.v1';
 const STORAGE_FONT = 'agy-pocket.font.v1';
+const STORAGE_EFFECTS = 'agy-pocket.effects.v1';
+
+/** Fast effects by default on phones that report few cores or little memory */
+function defaultEffectsMode(): EffectsMode {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const lowEnd = (navigator.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory ?? 8) <= 3;
+  return lowEnd ? 'fast' : 'full';
+}
 const STORAGE_CUSTOM_PALETTE = 'agy-pocket.customTheme.v1';
 const STORAGE_BACKEND = 'agy-pocket.backend.v1';
 const STORAGE_SYNC = 'agy-pocket.sync.v1';
@@ -294,11 +305,6 @@ const DEFAULT_TARGETS: BridgeTarget[] = [
   },
 ];
 
-/** Opened in a browser straight from a bridge (the installable web app), not the Android app. */
-function servedByBridge(): boolean {
-  return !window.AndroidBridge && /^https?:$/.test(location.protocol) && Boolean(location.host) && !/^(localhost|127\.0\.0\.1):5173$/.test(location.host);
-}
-
 function loadTargets(): BridgeTarget[] {
   try {
     const rawV2 = localStorage.getItem(STORAGE_TARGETS_V2);
@@ -316,12 +322,7 @@ function loadTargets(): BridgeTarget[] {
         }));
       }
     }
-    const rawV1Check = localStorage.getItem(STORAGE_TARGETS_V1);
-    if (!rawV1Check && servedByBridge()) {
-      // First start of the web app: the bridge that served it is the one to talk to
-      return DEFAULT_TARGETS.map((t) => (t.id === 'pc' ? { ...t, url: location.origin, defaultWorkspace: '' } : t));
-    }
-    const rawV1 = rawV1Check;
+    const rawV1 = localStorage.getItem(STORAGE_TARGETS_V1);
     if (rawV1) {
       const parsed = JSON.parse(rawV1);
       return [
@@ -338,7 +339,7 @@ function loadActiveTargetId(): string {
     const v = localStorage.getItem(STORAGE_ACTIVE);
     if (v && v.trim()) return v;
   } catch {}
-  return servedByBridge() ? 'pc' : 'phone';
+  return 'phone';
 }
 
 export type ThemeMode = 'dark' | 'black-hole' | 'light' | 'light-color' | 'slate' | 'custom' | 'chezmoi';
@@ -371,6 +372,46 @@ function backendFromSessionId(sid: string): AgentBackend | undefined {
   if (sid.startsWith('codex-')) return 'codex';
   if (sid.startsWith('local-')) return 'local';
   return undefined;
+}
+
+interface PendingChunk {
+  thought: boolean;
+  text: string;
+  backend?: AgentBackend;
+}
+
+/** Applies queued stream chunks in one pass: appends to the streaming assistant message, or
+ * starts one. Linear in chunks (the per-chunk array copies made history replay quadratic). */
+function foldChunks(prev: ChatMessage[], chunks: PendingChunk[]): ChatMessage[] {
+  const next = prev.slice();
+  let last = next[next.length - 1];
+  let owned = false; // `last` is already a fresh copy we may mutate
+  for (const c of chunks) {
+    if (last && last.role === 'assistant' && last.streaming) {
+      if (!owned) {
+        last = { ...last };
+        next[next.length - 1] = last;
+        owned = true;
+      }
+      last.phase = 'thinking';
+      if (c.thought) last.thinking = (last.thinking || '') + c.text;
+      else last.text = last.text + c.text;
+    } else {
+      last = {
+        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'assistant',
+        backend: c.backend,
+        text: c.thought ? '' : c.text,
+        thinking: c.thought ? c.text : undefined,
+        timestamp: Date.now(),
+        streaming: true,
+        phase: 'thinking',
+      };
+      next.push(last);
+      owned = true;
+    }
+  }
+  return next;
 }
 
 export const App: React.FC = () => {
@@ -408,6 +449,22 @@ export const App: React.FC = () => {
     return 'dark';
   });
 
+  const [effectsMode, setEffectsMode] = useState<EffectsMode>(() => {
+    const fromHash = window.location.hash.match(/effects=(full|fast)/i)?.[1]?.toLowerCase();
+    if (fromHash === 'full' || fromHash === 'fast') return fromHash;
+    try {
+      const saved = localStorage.getItem(STORAGE_EFFECTS);
+      if (saved === 'full' || saved === 'fast') return saved;
+    } catch {}
+    return defaultEffectsMode();
+  });
+  useLayoutEffect(() => {
+    document.documentElement.dataset.effects = effectsMode;
+    try {
+      localStorage.setItem(STORAGE_EFFECTS, effectsMode);
+    } catch {}
+  }, [effectsMode]);
+
   const [fontMode, setFontMode] = useState<FontMode>(() => {
     const fromHash = window.location.hash.match(/font=(system|default)/i)?.[1]?.toLowerCase();
     if (fromHash === 'system' || fromHash === 'default') return fromHash;
@@ -418,13 +475,14 @@ export const App: React.FC = () => {
     return 'default';
   });
 
-  useEffect(() => {
-    const effective = themeMode === 'chezmoi' && !chezmoiEnabled ? 'dark' : themeMode;
+  const effectiveTheme = themeMode === 'chezmoi' && !chezmoiEnabled ? 'dark' : themeMode;
+  useLayoutEffect(() => {
+    const effective = effectiveTheme;
     document.documentElement.dataset.theme = effective;
     try {
       localStorage.setItem(STORAGE_THEME, effective);
     } catch {}
-  }, [themeMode, chezmoiEnabled]);
+  }, [effectiveTheme]);
 
   useEffect(() => {
     document.documentElement.dataset.font = fontMode;
@@ -433,7 +491,7 @@ export const App: React.FC = () => {
     } catch {}
   }, [fontMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement.style;
     root.setProperty('--custom-bg', customPalette.bg);
     root.setProperty('--custom-surface', customPalette.surface);
@@ -464,6 +522,8 @@ export const App: React.FC = () => {
         link.id = id;
         link.rel = 'stylesheet';
         link.href = href;
+        // its --c-* colours feed the palette tokens the effects engine animates
+        link.addEventListener('load', () => fx.sync(false));
         document.head.appendChild(link);
       }
     } else if (existing) {
@@ -480,34 +540,9 @@ export const App: React.FC = () => {
     return 'agy';
   });
 
-  // Agent switch fade: a View Transition snapshots the old screen and crossfades it into the
-  // new one on the GPU, so every accent fades (not just the backdrop) without repainting the
-  // UI each frame. A switch while a fade is running lands in the layer that is fading in, so
-  // the two blend instead of restarting from a snap.
-  const activeBackendRef = useRef(activeBackend);
-  activeBackendRef.current = activeBackend;
-  const agentFadeRef = useRef<{ finished: Promise<unknown> } | null>(null);
-  const setActiveBackend = useCallback((next: AgentBackend) => {
-    if (next === activeBackendRef.current) return;
-    const doc = document as Document & {
-      startViewTransition?: (cb: () => void) => { finished: Promise<unknown> };
-    };
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!doc.startViewTransition || reduced || !document.documentElement.dataset.agent) {
-      setActiveBackendRaw(next);
-      return;
-    }
-    const apply = () => flushSync(() => setActiveBackendRaw(next));
-    if (agentFadeRef.current) {
-      apply();
-      return;
-    }
-    const t = doc.startViewTransition(apply);
-    agentFadeRef.current = t;
-    t.finished.finally(() => {
-      if (agentFadeRef.current === t) agentFadeRef.current = null;
-    });
-  }, []);
+  // Agent switch colours are animated by the Rust effects engine (fx.ts / orbit-core fx):
+  // switching again mid-fade just retargets it, so there is nothing to wait for here.
+  const setActiveBackend = setActiveBackendRaw;
 
   // Ensure local LLM is strictly PC-only
   useEffect(() => {
@@ -624,10 +659,20 @@ export const App: React.FC = () => {
     return currentTarget.id === 'pc' ? 'pc' : 'peer-pc';
   }, [activeTargetKind, currentTarget.id, currentTarget.url]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.target = activeTargetKind;
     document.documentElement.dataset.link = linkMode;
   }, [activeTargetKind, linkMode]);
+
+  // After the data-theme / data-agent / data-link layout effects above: hand the new palette to
+  // the effects engine. Agent and link changes spring there; theme and palette edits snap.
+  const fxPrev = useRef<{ theme: string; palette: unknown } | null>(null);
+  useLayoutEffect(() => {
+    const prev = fxPrev.current;
+    const animate = Boolean(prev && prev.theme === effectiveTheme && prev.palette === customPalette);
+    fxPrev.current = { theme: effectiveTheme, palette: customPalette };
+    fx.sync(animate);
+  }, [activeBackend, linkMode, effectiveTheme, customPalette]);
 
   const [sessions, setSessions] = useState<SessionMeta[]>(demo?.sessions ?? []);
   const [activeSessionId, setActiveSessionId] = useState<string>(demo?.activeSessionId ?? '');
@@ -732,6 +777,19 @@ export const App: React.FC = () => {
     window.setTimeout(() => setToast((cur) => (cur === text ? '' : cur)), 4000);
   }, []);
 
+  // Stream chunks are queued and applied once per frame (fast models send far more chunks than
+  // the screen can show; one render per chunk saturated the phone's main thread).
+  const pendingChunks = useRef<PendingChunk[]>([]);
+  const chunkRaf = useRef(0);
+  const flushChunks = useCallback(() => {
+    if (chunkRaf.current) cancelAnimationFrame(chunkRaf.current);
+    chunkRaf.current = 0;
+    const queued = pendingChunks.current;
+    if (queued.length === 0) return;
+    pendingChunks.current = [];
+    setMessages((prev) => foldChunks(prev, queued));
+  }, []);
+
   const applyAcpUpdate = useCallback((update: any, backendHint?: AgentBackend) => {
     if (!update || typeof update !== 'object') return;
     const kind = update.sessionUpdate || update.type;
@@ -746,57 +804,15 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (kind === 'agent_message_chunk') {
+    if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
       const chunk = update.content?.text ?? update.text ?? '';
       if (!chunk) return;
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.role === 'assistant' && last.streaming) {
-          return [...prev.slice(0, -1), { ...last, phase: 'thinking', text: last.text + chunk }];
-        }
-        return [
-          ...prev,
-          {
-            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'assistant',
-            backend: backendHint,
-            text: chunk,
-            timestamp: Date.now(),
-            streaming: true,
-            phase: 'thinking',
-          },
-        ];
-      });
+      pendingChunks.current.push({ thought: kind === 'agent_thought_chunk', text: chunk, backend: backendHint });
+      if (!chunkRaf.current) chunkRaf.current = requestAnimationFrame(flushChunks);
       return;
     }
-
-    if (kind === 'agent_thought_chunk') {
-      const chunk = update.content?.text ?? update.text ?? '';
-      if (!chunk) return;
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.role === 'assistant' && last.streaming) {
-          return [
-            ...prev.slice(0, -1),
-            { ...last, phase: 'thinking', thinking: (last.thinking || '') + chunk },
-          ];
-        }
-        return [
-          ...prev,
-          {
-            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'assistant',
-            backend: backendHint,
-            text: '',
-            thinking: chunk,
-            timestamp: Date.now(),
-            streaming: true,
-            phase: 'thinking',
-          },
-        ];
-      });
-      return;
-    }
+    // Anything else applies after the chunks that arrived before it
+    flushChunks();
 
     if (kind === 'tool_call' || kind === 'tool_call_update') {
       const id = String(update.toolCallId || update.id || Date.now());
@@ -825,7 +841,18 @@ export const App: React.FC = () => {
         const idx = existing.findIndex((t) => t.id === id);
         const nextCalls =
           idx === -1
-            ? [...existing, { id, title, kind: update.kind, status, input, output }]
+            ? [
+                ...existing,
+                {
+                  id,
+                  title,
+                  kind: update.kind,
+                  status,
+                  input,
+                  output,
+                  parentId: update.parentToolCallId ? String(update.parentToolCallId) : undefined,
+                },
+              ]
             : existing.map((t, i) =>
                 i === idx
                   ? {
@@ -846,6 +873,29 @@ export const App: React.FC = () => {
       return;
     }
 
+    // A sub-agent's own words go on its Task/Agent card, not into the main reply
+    if (kind === 'subagent_message') {
+      const parentId = String(update.parentToolCallId || '');
+      const text = update.content?.text ?? update.text ?? '';
+      if (!parentId || !text) return;
+      setMessages((prev) => {
+        for (let i = prev.length - 1; i >= Math.max(0, prev.length - 4); i--) {
+          const calls = prev[i].toolCalls;
+          const idx = calls?.findIndex((t) => t.id === parentId) ?? -1;
+          if (calls && idx >= 0) {
+            const next = prev.slice();
+            const nextCalls = calls.slice();
+            const tc = nextCalls[idx];
+            nextCalls[idx] = { ...tc, agentText: tc.agentText ? `${tc.agentText}\n\n${text}` : text };
+            next[i] = { ...prev[i], toolCalls: nextCalls };
+            return next;
+          }
+        }
+        return prev;
+      });
+      return;
+    }
+
     if (kind === 'plan' && Array.isArray(update.entries)) {
       setSteps(
         update.entries.map((e: any, idx: number) => ({
@@ -856,6 +906,22 @@ export const App: React.FC = () => {
       );
     }
   }, []);
+
+  // Profiling scenario (`#state=populated&perf=stream`): streams fixed markdown in small chunks
+  // at ~40 chunks/s, like a fast model, so before/after traces see the same load.
+  useEffect(() => {
+    if (!demo?.perfStream) return;
+    const words = (
+      'Here is the **plan** for the `bridge` refactor:\n\n1. Parse the stream in one place.\n' +
+      '2. Batch updates per frame.\n\n```ts\nconst x = await client.send("session:list");\n```\n\n' +
+      'Then run the tests and check `npm run build` passes. '
+    ).split(/(?<= )/);
+    let i = 0;
+    const id = window.setInterval(() => {
+      applyAcpUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: words[i++ % words.length] } }, 'claude');
+    }, 25);
+    return () => window.clearInterval(id);
+  }, [demo, applyAcpUpdate]);
 
   const loadSessionHistory = useCallback(
     async (sessionId: string, backendHint?: AgentBackend) => {
@@ -869,10 +935,11 @@ export const App: React.FC = () => {
         for (const ev of events) {
           if (ev?.update) applyAcpUpdate(ev.update, backendHint);
         }
+        flushChunks();
         setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
       } catch {}
     },
-    [applyAcpUpdate, demo]
+    [applyAcpUpdate, demo, flushChunks]
   );
 
   const refreshCloudList = useCallback(async () => {
@@ -2128,7 +2195,7 @@ export const App: React.FC = () => {
       }
       case '/mode': {
         if (rest[0]) await handleChangeMode(rest[0]);
-        else showToast('Usage: /mode auto|accept-edits|plan');
+        else showToast('Usage: /mode auto|manual|accept-edits|plan');
         return;
       }
       case '/auto':
@@ -2136,6 +2203,9 @@ export const App: React.FC = () => {
         return;
       case '/accept-edits':
         await handleChangeMode('accept-edits');
+        return;
+      case '/manual':
+        await handleChangeMode('manual');
         return;
       case '/effort': {
         if (rest[0]) await handleChangeEffort(rest[0]);
@@ -2724,7 +2794,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <div className="backdrop" aria-hidden="true" />
+      <canvas className="backdrop" aria-hidden="true" ref={attachBackdrop} />
 
       <Drawer
         open={drawerOpen}
@@ -3089,6 +3159,8 @@ export const App: React.FC = () => {
         cloudConfig={cloudConfig}
         themeMode={themeMode}
         fontMode={fontMode}
+        effectsMode={effectsMode}
+        onSelectEffects={setEffectsMode}
         chezmoiEnabled={chezmoiEnabled}
         customPalette={customPalette}
         versionInfo={versionInfo}

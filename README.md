@@ -43,7 +43,7 @@ npm install --omit=dev
 node server.mjs --lan --port 8787 --token your-secret-token
 ```
 
-Open the printed URL in your browser or add it as a PC peer in the Orbit Android app.
+Add the printed URL as a PC peer in the Orbit Android app.
 
 ### 2. Run on Android (Termux + Orbit APK)
 

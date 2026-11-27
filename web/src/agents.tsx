@@ -46,7 +46,9 @@ export interface AgentInfo {
 }
 
 const STD_MODES: AgentMode[] = [
+  // auto: yes to everything (incl. web search); manual: every request asks (Allow / Deny)
   { id: 'auto', tone: 'exec' },
+  { id: 'manual', tone: 'read' },
   { id: 'accept-edits', tone: 'edit' },
   { id: 'plan', tone: 'search' },
 ];

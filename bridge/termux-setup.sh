@@ -9,6 +9,12 @@ if ! command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || 
   pkg install -y nodejs python git curl
 fi
 
+# ripgrep: Claude Code's Glob/Grep tools need a system `rg` on Android (its bundled one is
+# not built for Android; the bridge sets USE_BUILTIN_RIPGREP=0 on Termux)
+if ! command -v rg >/dev/null 2>&1; then
+  pkg install -y ripgrep || echo "Warning: could not install ripgrep; Claude's Glob/Grep tools won't work"
+fi
+
 # 2. Enable allow-external-apps so the agy-pocket Android APK can auto-start the bridge
 mkdir -p "$HOME/.termux"
 PROPS="$HOME/.termux/termux.properties"

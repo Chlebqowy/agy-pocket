@@ -3889,12 +3889,17 @@ button.chip:hover {
 .mode-tone-search { --tone: var(--tone-search); --tone-2: var(--tone-search-2); }
 .mode-tone-read { --tone: var(--tone-read); --tone-2: var(--tone-read-2); }
 
-/* ---------- Linked modes (consistent across Phone<->PC, PC<->PC, Phone<->Phone):
-   pure, smooth 4s hue-shift applied to the entire .app-shell (backdrop, sidebar,
-   topbar, composer, buttons — everything shifts together in lockstep). ---------- */
+/* ---------- Backdrop + shift fades ----------
+   The nebula is a small <canvas> rendered by the Rust effects engine (fx.ts -> orbit-core fx)
+   and scaled up by the GPU. Agent and Phone<->PC changes are spring transitions of the palette
+   tokens in OKLCH, run by the same engine; --link-hue / --link-sat below are inputs it reads
+   (a hue rotation + chroma scale of the agent palette), not a CSS filter. The CSS gradient is
+   only the fallback when the WASM core failed to load (fx.ts sets data-fx once it draws). */
 .backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: -2;
   pointer-events: none;
   background:
@@ -3904,50 +3909,27 @@ button.chip:hover {
     radial-gradient(55% 35% at 100% 70%, color-mix(in srgb, var(--agent-2) var(--glow-3), transparent), transparent 72%),
     linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 52%, var(--bg-3) 100%);
 }
+.backdrop[data-fx] {
+  background: none;
+}
 
-.app-shell {
+:root {
   --link-hue: 0deg;
   --link-sat: 1;
-  filter: hue-rotate(var(--link-hue)) saturate(var(--link-sat));
-  transition-property: --link-hue, --link-sat;
-  transition-duration: 4000ms, 4000ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
-
-/* Agent switch: View Transition crossfade of the whole screen (App.tsx setActiveBackend).
-   Taps go straight through to the live page while it fades. */
-::view-transition {
-  pointer-events: none;
-}
-/* Fast start, long settle: the new agent is clearly there at once, the old one lingers
-   briefly, so switching never feels like it is waiting. */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 900ms;
-  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-:root[data-link='pc'] .app-shell,
-:root[data-link='peer-pc'] .app-shell {
+:root[data-link='pc'],
+:root[data-link='peer-pc'] {
   --link-hue: 36deg;
   --link-sat: 1.14;
 }
-
-:root[data-link='peer-phone'] .app-shell {
+:root[data-link='peer-phone'] {
   --link-hue: -34deg;
   --link-sat: 1.14;
 }
-
 /* Local LLM agent is never hue-shifted even when connected to PC */
-:root[data-agent='local'] .app-shell {
+:root[data-agent='local'] {
   --link-hue: 0deg;
   --link-sat: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app-shell {
-    transition-duration: 0s, 0s;
-  }
 }
 
 /* Light-colored theme & TUI composer & multi-peer / custom theme controls */
@@ -4806,6 +4788,10 @@ button.chip:hover {
 [data-theme='black-hole'] .backdrop {
   background: #000000;
 }
+/* OLED: no nebula (fx.ts hides the canvas, the black body shows) */
+:root[data-theme='black-hole'] {
+  --nebula: 0;
+}
 
 [data-theme='black-hole'] .app-shell::before {
   opacity: 0.22;
@@ -4867,6 +4853,13 @@ button.chip:hover {
   background-image: var(--menu-blobs);
   background-size: 170% 170%, 175% 175%, 160% 160%;
   background-repeat: no-repeat;
+  background-position: 30% 20%, 70% 80%, 45% 55%;
+}
+/* Blob drift animates background-position, which repaints the whole surface every frame:
+   fine on short-lived popups, too costly on the surfaces that stay on screen (sidebar, setup
+   callout, editor home), so those keep static blobs. Moving blobs on persistent surfaces come
+   back when the effects engine renders them (ARCHITECTURE.md, Roadmap). */
+.dir-picker {
   animation: menu-blob-drift 13s ease-in-out infinite alternate;
 }
 
@@ -5312,7 +5305,7 @@ textarea {
   background-image: var(--menu-blobs);
   background-size: 170% 170%, 175% 175%, 160% 160%;
   background-repeat: no-repeat;
-  animation: menu-blob-drift 14s ease-in-out infinite alternate;
+  background-position: 30% 20%, 70% 80%, 45% 55%;
 }
 .editor-home-head {
   display: flex;
@@ -5465,4 +5458,86 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* ---- Sub-agents (Claude Task/Agent): nested tool calls + what the sub-agent said ---- */
+.tone-agent {
+  --tone: var(--agent-2);
+  --tone-2: var(--agent-3);
+}
+.subagent-body {
+  margin: 0 var(--space-2) var(--space-2) calc(var(--space-3) + 2px);
+  padding-left: var(--space-3);
+  border-left: 2px solid color-mix(in srgb, var(--agent-2) 45%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.subagent-tools {
+  gap: var(--space-1);
+}
+.subagent-text {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The Allow / Deny box stays in view while the chat is scrolled */
+.chat-scroll .permission-card,
+main .permission-card {
+  position: sticky;
+  bottom: var(--space-2);
+  z-index: 5;
+}
+
+/* ---- Effects: Full / Fast (Settings, <html data-effects>) ----
+   Measured on a mid-range phone: decorative loops (busy edges, ribbons, blob drift, glows)
+   each re-raster a large layer, together dropping streaming to ~15 fps; pausing them gives
+   60+. Full keeps them; Fast parks them on their first frame (entry animations still play,
+   being the first animation in each list) and drops the glass blur. */
+@media (max-width: 899px) {
+  /* Off-screen drawer: nothing to animate (both modes) */
+  .drawer:not(.drawer-open),
+  .drawer:not(.drawer-open)::before,
+  .drawer:not(.drawer-open)::after {
+    animation-play-state: paused;
+  }
+}
+:root[data-effects='fast'] .topbar::before,
+:root[data-effects='fast'] .topbar::after,
+:root[data-effects='fast'] .composer::before,
+:root[data-effects='fast'] .composer::after,
+:root[data-effects='fast'] .drawer,
+:root[data-effects='fast'] .drawer::before,
+:root[data-effects='fast'] .drawer::after,
+:root[data-effects='fast'] .dir-picker,
+:root[data-effects='fast'] .ve-findbar,
+:root[data-effects='fast'] .step-badge,
+:root[data-effects='fast'] .permission-icon,
+:root[data-effects='fast'] .slash-menu::before,
+:root[data-effects='fast'] .modal-sheet-top::after {
+  animation-play-state: paused;
+}
+/* Entry pop + blob drift: keep the pop, park the drift */
+:root[data-effects='fast'] .workspace-popover,
+:root[data-effects='fast'] .permission-card,
+:root[data-effects='fast'] .toast {
+  animation-play-state: running, paused;
+}
+:root[data-effects='fast'] *,
+:root[data-effects='fast'] *::before,
+:root[data-effects='fast'] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* Full: blobs drift on the persistent panels too */
+:root[data-effects='full'] .drawer,
+:root[data-effects='full'] .unavailable-callout {
+  animation: menu-blob-drift 13s ease-in-out infinite alternate;
+}
+:root[data-effects='full'] .editor-home-card {
+  animation: menu-blob-drift 14s ease-in-out infinite alternate;
 }
