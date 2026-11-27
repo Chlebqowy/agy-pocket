@@ -177,6 +177,131 @@ pub fn bridge_enable_lan() -> Value {
     obj("bridge:enable_lan", json!({}))
 }
 
+// ---- auth status, pairing, bridge update ----
+
+/// Reply: `auth:status {authStatus}` (also pushed after sign-in as `auth:done`).
+pub fn auth_status() -> Value {
+    obj("auth:status", json!({}))
+}
+
+/// Reply: `bridge:pairing_info {pairing}`.
+pub fn pairing_info() -> Value {
+    obj("bridge:pairing_info", json!({}))
+}
+
+/// Termux only: push the bridge scripts (file name -> base64 bytes; the bridge accepts only
+/// `package.json, server.mjs, pty-helper.py, termux-setup.sh, install-{agy,claude,codex}.sh,
+/// bridge-version.txt`), then it re-runs setup and restarts (the socket drops). Reply
+/// `bridge:update_started {written, buildTag}` or `bridge:error`.
+pub fn bridge_update_files(files_b64: &[(String, String)], build_tag: &str) -> Value {
+    let files: Map<String, Value> = files_b64.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+    obj("bridge:update_files", json!({"files": files, "buildTag": build_tag}))
+}
+
+// ---- Claude Remote Control (PC bridges) ----
+
+/// Reply and broadcast: `claude:rc_status {rc}`.
+pub fn claude_rc_start(cwd: Option<&str>) -> Value {
+    obj("claude:rc_start", json!({"cwd": cwd}))
+}
+
+pub fn claude_rc_stop() -> Value {
+    obj("claude:rc_stop", json!({}))
+}
+
+pub fn claude_rc_status() -> Value {
+    obj("claude:rc_status", json!({}))
+}
+
+// ---- setup sync (agent config dirs through git) ----
+
+/// `sync:configure`: stores the given fields in the bridge's `orbit-config.json` (absent = kept).
+/// Fields: `autoSyncCloud, autoSyncAgentSetup, cloudRepoUrl, cloudBranch, cloudLocations,
+/// activeCloudLocationId, setupRepoUrl, claudeBranch, geminiBranch, syncGemini, setupBaseAgent,
+/// setupTargets`. Prefer `SyncConfig::configure_request` / `CloudConfig::configure_request`.
+/// Reply: `sync:configured`.
+pub fn sync_configure(fields: &Value) -> Value {
+    obj("sync:configure", fields.clone())
+}
+
+/// `sync:status` / `sync:pull` / `sync:push` (`action` = `status|pull|push`). Reply: `sync:result`.
+/// `message` is an optional commit message for push.
+pub fn sync_action(action: &str, cfg: &crate::sync::SyncConfig, message: Option<&str>) -> Value {
+    let t = |k: &str| cfg.targets.get(k).cloned().unwrap_or_default();
+    obj(
+        &format!("sync:{action}"),
+        json!({
+            "repoUrl": cfg.repo_url,
+            "branch": t("claude").branch,
+            "geminiBranch": t("gemini").branch,
+            "syncGemini": t("gemini").enabled,
+            "baseAgent": cfg.base_agent,
+            "targets": cfg.targets,
+            "message": message,
+        }),
+    )
+}
+
+/// `sync:merge_branch`. Reply: `sync:branch_result`.
+pub fn sync_merge_branch(cfg: &crate::sync::SyncConfig, other_branch: &str, direction: crate::sync::BranchSyncDirection) -> Value {
+    let base = cfg.targets.get(&cfg.base_agent).map(|t| t.branch.clone()).unwrap_or_else(|| cfg.branch.clone());
+    obj(
+        "sync:merge_branch",
+        json!({"repoUrl": cfg.repo_url, "baseAgent": cfg.base_agent, "baseBranch": base, "otherBranch": other_branch, "direction": direction.as_str(), "targets": cfg.targets}),
+    )
+}
+
+/// `sync:all`: syncs everything configured on the bridge. Reply: `sync:all_result`
+/// (and a `sync:auto_report` broadcast when something ran).
+pub fn sync_all() -> Value {
+    obj("sync:all", json!({}))
+}
+
+// ---- cloud conversations ----
+
+fn cloud_fields(loc: &crate::sync::CloudLocation, with_repo: bool) -> Value {
+    json!({
+        "locationId": loc.id,
+        "name": loc.name,
+        "localPath": loc.local_path.clone().unwrap_or_default(),
+        "repoUrl": if with_repo { loc.repo_url.as_str() } else { "" },
+        "branch": if loc.branch.is_empty() { "main" } else { loc.branch.as_str() },
+    })
+}
+
+/// `cloud:init`. Reply: `cloud:inited`.
+pub fn cloud_init(loc: &crate::sync::CloudLocation) -> Value {
+    obj("cloud:init", cloud_fields(loc, true))
+}
+
+/// `cloud:status` / `cloud:sync` (`action` = `status|sync`). Reply: `cloud:result`.
+pub fn cloud_action(action: &str, loc: &crate::sync::CloudLocation) -> Value {
+    obj(&format!("cloud:{action}"), cloud_fields(loc, true))
+}
+
+/// `cloud:list`; `location_id` filters (None = all). Reply: `cloud:list {ok, conversations}`.
+pub fn cloud_list(location_id: Option<&str>) -> Value {
+    obj("cloud:list", json!({"locationId": location_id}))
+}
+
+/// `cloud:save`. `push` = the web's `cloudConfig.enabled && loc.enabled && repoUrl` (sets `autoPush`
+/// and sends the repo URL). Reply: `cloud:saved`.
+pub fn cloud_save(id: &str, title: &str, backend: Backend, cwd: &str, messages: &[crate::sync::CloudMessage], loc: &crate::sync::CloudLocation, push: bool) -> Value {
+    let mut v = cloud_fields(loc, push);
+    v["id"] = json!(id);
+    v["title"] = json!(title);
+    v["backend"] = json!(backend.as_str());
+    v["cwd"] = json!(cwd);
+    v["messages"] = json!(messages);
+    v["autoPush"] = json!(push && !loc.repo_url.is_empty());
+    obj("cloud:save", v)
+}
+
+/// `cloud:load`. Reply: `cloud:loaded {conversation}` or `bridge:error`.
+pub fn cloud_load(id: &str, location_id: Option<&str>, local_path: Option<&str>) -> Value {
+    obj("cloud:load", json!({"id": id, "locationId": location_id.unwrap_or(""), "localPath": local_path.unwrap_or("")}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

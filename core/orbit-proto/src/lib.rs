@@ -3,6 +3,7 @@
 //! - [`types`]: what the bridge sends (sessions, permissions, usage), parsed leniently.
 //! - [`event`]: server -> client messages as [`event::ServerEvent`].
 //! - [`request`]: client -> server messages.
+//! - [`sync`]: cloud conversations, setup sync, Claude Remote Control, auth/pairing shapes.
 //! - [`chat`]: folds the event stream into a chat model exactly like the web client
 //!   (`web/src/App.tsx`), filtered to one session.
 //! - [`client`]: the WebSocket connection (tokio), reconnecting, with request/reply matching.
@@ -14,6 +15,7 @@ pub mod client;
 pub mod event;
 pub mod pty;
 pub mod request;
+pub mod sync;
 pub mod types;
 
 pub use chat::{ChatMessage, ChatModel, Role, ToolCallItem, ToolStatus};

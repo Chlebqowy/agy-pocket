@@ -102,3 +102,34 @@ questions/answers, sessionId filtering, reconnect, history replay. Pure helpers 
 - `rawOutput` may be a string or an array of content blocks; `rawInput` is an object.
 - Claude cancel may finish with `error` or `end_turn`.
 - History is the bridge's own event log (≤1500 events); unknown id -> `events: []`.
+
+## 7. Cloud, setup sync, Claude RC, auth, pairing (`core/orbit-proto/src/sync.rs`)
+Request builders in `request.rs`, typed events in `ServerEvent` (all replies carry the request's `reqId`).
+- Cloud (`~/.orbit-cloud[-locations/<id>]/conversations/<id>.json`, a git repo per location):
+  `cloud:init` -> `cloud:inited {ok, location{id,name,rootDir,branch,repoUrl}, log, conversations}`;
+  `cloud:status|sync` -> `cloud:result {action, ok, log, conversations}`; `cloud:list {locationId?}` ->
+  `cloud:list {ok, conversations:[meta]}`; `cloud:save {id,title,backend,cwd,messages,locationId,name,
+  localPath,repoUrl,branch,autoPush}` -> `cloud:saved {ok, conversation, conversations, log}` (ok=false
+  means saved locally but push failed; messages capped to the last 500); `cloud:load {id,locationId,
+  localPath}` -> `cloud:loaded {conversation}` or `bridge:error` (not found).
+- Setup sync (agent config dirs `~/.claude|.gemini|.codex` via git): `sync:status|pull|push {repoUrl,
+  branch,geminiBranch,syncGemini,baseAgent,targets,message?}` -> `sync:result {action, ok, log}` (+
+  `initialized, remote, branch, dirty` on status); `sync:merge_branch {repoUrl, baseAgent, baseBranch,
+  otherBranch, direction, targets}` -> `sync:branch_result {direction, otherBranch, ok, log, conflicts?}`;
+  `sync:all` -> `sync:all_result {ok, summary, details, conversations}` plus a `sync:auto_report`
+  broadcast (same shape, only if `summary` non-empty; the bridge also sends it after auto-syncs).
+- `sync:configure {autoSyncCloud, autoSyncAgentSetup, cloudRepoUrl, cloudBranch, cloudLocations,
+  activeCloudLocationId, setupRepoUrl, claudeBranch, geminiBranch, syncGemini, setupBaseAgent,
+  setupTargets}` (every field optional) -> `sync:configured {ok, syncDefaults, config}`. `syncDefaults`
+  is also in `bridge:hello`; the web adopts it only when its own cloud config has no repo yet.
+- Claude Remote Control (PC only; Termux answers `bridge:error`): `claude:rc_start {cwd?}`,
+  `claude:rc_stop`, `claude:rc_status` -> `claude:rc_status {rc:{available,running,url,log}}` (reply and
+  broadcast while the log/URL changes).
+- `auth:status` -> `auth:status {authStatus:{agy,claude,codex,local}}`; `bridge:pairing_info` ->
+  `bridge:pairing_info {pairing}`; `bridge:update_files {files:{name:base64}, buildTag}` (Termux only) ->
+  `bridge:update_started {written, buildTag}` then the bridge exits and restarts.
+- `setup:install_agy|claude|codex` (existing `setup_install`) -> `setup:accepted`; progress is broadcast:
+  `setup:started {target?, update?}`, `setup:log {text}`, `setup:done {target, ok, exitCode,
+  <target>Available}`; `setup:update {target}` behaves the same with `update:true`.
+- Web client state to mirror (localStorage): `agy-pocket.sync.v1` = `SyncConfig`, `agy-pocket.cloud.v1` =
+  `CloudConfig` (Rust: `sync::SyncConfig`, `sync::CloudConfig`, each with `configure_request()`).

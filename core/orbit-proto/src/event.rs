@@ -1,5 +1,6 @@
 //! Server -> client messages.
 
+use crate::sync::*;
 use crate::types::{Backend, Limits, ModelInfo, Permission, PlanEntry, SessionMeta, Usage};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -82,6 +83,8 @@ pub struct Hello {
     pub version_info: Option<Value>,
     /// Reachable pairing metadata (`pairing`: `pairingUri`, `primaryUrl`, `isLan`, `token`).
     pub pairing: Option<Value>,
+    /// What the bridge has stored for cloud/setup sync (`syncDefaults`).
+    pub sync_defaults: Option<SyncDefaults>,
 }
 
 /// A server -> client message.
@@ -105,6 +108,44 @@ pub enum ServerEvent {
     History { session_id: String, updates: Vec<AcpUpdate>, streaming: Option<bool> },
     Error { message: String },
     Restarting,
+    /// `auth:status` reply.
+    AuthStatus(AuthStatus),
+    /// `auth:done`: sign-in finished; carries the refreshed status when present.
+    AuthDone { ok: bool, auth_status: Option<AuthStatus> },
+    /// `bridge:pairing_info` reply.
+    PairingInfo(Box<PairingInfo>),
+    /// `bridge:update_started` reply to `bridge:update_files` (the bridge then restarts).
+    BridgeUpdateStarted { written: u32, build_tag: String },
+    /// `claude:rc_status` (reply and broadcast).
+    ClaudeRc(ClaudeRcStatus),
+    /// `setup:accepted`: an install/update request was accepted (progress arrives as broadcasts).
+    SetupAccepted,
+    /// `setup:started` broadcast.
+    SetupStarted(SetupStarted),
+    /// `setup:log` broadcast: raw output chunk.
+    SetupLog { text: String },
+    /// `setup:done` broadcast.
+    SetupDone(SetupDone),
+    /// `sync:result` (setup sync status/pull/push).
+    SyncResult(SyncResult),
+    /// `sync:branch_result`.
+    SyncBranchResult(SyncBranchResult),
+    /// `sync:configured`.
+    SyncConfigured(Box<SyncConfigured>),
+    /// `sync:all_result` (reply to `sync:all`).
+    SyncAllResult(SyncReport),
+    /// `sync:auto_report` broadcast (background auto-sync finished; show `summary`).
+    SyncAutoReport(SyncReport),
+    /// `cloud:inited`.
+    CloudInited(CloudInited),
+    /// `cloud:result` (status/sync).
+    CloudResult(CloudResult),
+    /// `cloud:list` reply.
+    CloudList(Vec<CloudConversationMeta>),
+    /// `cloud:saved`.
+    CloudSaved(Box<CloudSaved>),
+    /// `cloud:loaded` (a missing id is a `bridge:error` instead).
+    CloudLoaded(Box<CloudConversation>),
     /// Anything else (kept for request replies and future use).
     Other { kind: String, value: Value },
 }
@@ -160,6 +201,7 @@ impl ServerEvent {
                     auth_status,
                     version_info: v.get("versionInfo").filter(|x| !x.is_null()).cloned(),
                     pairing: v.get("pairing").filter(|x| !x.is_null()).cloned(),
+                    sync_defaults: v.get("syncDefaults").and_then(|d| serde_json::from_value(d.clone()).ok()),
                 }))
             }
             "sessions:list" => ServerEvent::Sessions(serde_json::from_value(de("sessions")).unwrap_or_default()),
@@ -189,6 +231,42 @@ impl ServerEvent {
             },
             "bridge:error" => ServerEvent::Error { message: s("message") },
             "bridge:restarting" => ServerEvent::Restarting,
+            "auth:status" => ServerEvent::AuthStatus(serde_json::from_value(de("authStatus")).unwrap_or_default()),
+            "auth:done" => ServerEvent::AuthDone {
+                ok: v.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                auth_status: v.get("authStatus").and_then(|a| serde_json::from_value(a.clone()).ok()),
+            },
+            "bridge:pairing_info" => ServerEvent::PairingInfo(Box::new(serde_json::from_value(de("pairing")).ok()?)),
+            "bridge:update_started" => ServerEvent::BridgeUpdateStarted {
+                written: v.get("written").and_then(Value::as_u64).unwrap_or(0) as u32,
+                build_tag: s("buildTag"),
+            },
+            "claude:rc_status" => ServerEvent::ClaudeRc(serde_json::from_value(de("rc")).unwrap_or_default()),
+            "setup:accepted" => ServerEvent::SetupAccepted,
+            "setup:started" => ServerEvent::SetupStarted(SetupStarted {
+                target: Backend::parse(&s("target")),
+                update: v.get("update").and_then(Value::as_bool).unwrap_or(false),
+            }),
+            "setup:log" => ServerEvent::SetupLog { text: s("text") },
+            "setup:done" => {
+                let target = Backend::parse(&s("target")).unwrap_or_default();
+                ServerEvent::SetupDone(SetupDone {
+                    target,
+                    ok: v.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                    exit_code: v.get("exitCode").and_then(Value::as_i64),
+                    available: v.get(format!("{}Available", target.as_str())).and_then(Value::as_bool),
+                })
+            }
+            "sync:result" => ServerEvent::SyncResult(serde_json::from_value(v.clone()).ok()?),
+            "sync:branch_result" => ServerEvent::SyncBranchResult(serde_json::from_value(v.clone()).ok()?),
+            "sync:configured" => ServerEvent::SyncConfigured(Box::new(serde_json::from_value(v.clone()).ok()?)),
+            "sync:all_result" => ServerEvent::SyncAllResult(serde_json::from_value(v.clone()).ok()?),
+            "sync:auto_report" => ServerEvent::SyncAutoReport(serde_json::from_value(v.clone()).ok()?),
+            "cloud:inited" => ServerEvent::CloudInited(serde_json::from_value(v.clone()).ok()?),
+            "cloud:result" => ServerEvent::CloudResult(serde_json::from_value(v.clone()).ok()?),
+            "cloud:list" => ServerEvent::CloudList(serde_json::from_value(de("conversations")).unwrap_or_default()),
+            "cloud:saved" => ServerEvent::CloudSaved(Box::new(serde_json::from_value(v.clone()).ok()?)),
+            "cloud:loaded" => ServerEvent::CloudLoaded(Box::new(serde_json::from_value(de("conversation")).ok()?)),
             other => ServerEvent::Other { kind: other.to_owned(), value: v.clone() },
         })
     }
@@ -231,7 +309,7 @@ mod tests {
     fn history_and_unknown() {
         let e = ServerEvent::parse(&json!({"type": "session:history", "sessionId": "s", "events": [{"ts": 1, "update": {"sessionUpdate": "user_message", "content": {"text": "hi"}}}]})).unwrap();
         assert_eq!(e, ServerEvent::History { session_id: "s".into(), updates: vec![AcpUpdate::UserMessage { text: "hi".into() }], streaming: None });
-        assert!(matches!(ServerEvent::parse(&json!({"type": "auth:status"})), Some(ServerEvent::Other { .. })));
+        assert!(matches!(ServerEvent::parse(&json!({"type": "auth:started"})), Some(ServerEvent::Other { .. })));
         assert!(ServerEvent::parse(&json!({"no": "type"})).is_none());
     }
 }
