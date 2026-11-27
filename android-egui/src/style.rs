@@ -520,3 +520,52 @@ pub fn field_box<R>(ui: &mut Ui, focused: bool, pal: &Palette, add: impl FnOnce(
 pub fn field_label(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(12.0).color(TEXT_SECONDARY).strong());
 }
+
+/// Applies the frame's animated [`Palette`] to `egui::Visuals` so standard widgets
+/// (collapsing headers, scrollbars, buttons, hyperlinks, selection) follow agent/link/theme
+/// transitions smoothly every frame.
+pub fn apply_visuals(ctx: &egui::Context, pal: &Palette, light: bool) {
+    let mut v = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
+    v.override_text_color = Some(if light { Color32::from_rgb(0x16, 0x1a, 0x33) } else { TEXT });
+    v.hyperlink_color = pal.ink;
+    v.selection.bg_fill = alpha(pal.agent[1], if light { 0.24 } else { 0.32 });
+    v.selection.stroke = Stroke::new(1.0, pal.agent[0]);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, if light { Color32::from_rgba_unmultiplied(40, 50, 110, 34) } else { BORDER });
+    v.widgets.inactive.bg_fill = if light { Color32::from_rgba_unmultiplied(255, 255, 255, 170) } else { SURFACE_RAISED };
+    v.widgets.inactive.weak_bg_fill = if light { Color32::from_rgba_unmultiplied(255, 255, 255, 140) } else { SURFACE };
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, if light { Color32::from_rgba_unmultiplied(40, 50, 110, 42) } else { BORDER });
+    v.widgets.hovered.bg_fill = pal.soft();
+    v.widgets.hovered.weak_bg_fill = pal.soft();
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.line());
+    v.widgets.active.bg_fill = pal.fill[1];
+    v.widgets.active.weak_bg_fill = pal.fill[0];
+    v.widgets.active.bg_stroke = Stroke::new(1.0, pal.agent[0]);
+    v.window_fill = pal.glass();
+    v.panel_fill = Color32::TRANSPARENT;
+    v.popup_shadow = egui::Shadow::NONE;
+    ctx.set_visuals(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_visuals_tracks_animated_palette() {
+        let ctx = egui::Context::default();
+        let pal = Palette {
+            agent: [Color32::from_rgb(0xf0, 0xa3, 0x5e), Color32::from_rgb(0xed, 0x76, 0x65), Color32::from_rgb(0xd1, 0x79, 0xca)],
+            ink: Color32::from_rgb(0xf6, 0xa9, 0x8f),
+            fill: [Color32::from_rgb(0xad, 0x53, 0x26), Color32::from_rgb(0xb6, 0x3d, 0x4e), Color32::from_rgb(0x94, 0x3d, 0x96)],
+            bg: [Color32::from_rgb(0x2c, 0x0f, 0x33), Color32::from_rgb(0x3d, 0x10, 0x24), Color32::from_rgb(0x1d, 0x13, 0x46)],
+        };
+        apply_visuals(&ctx, &pal, false);
+        let dark = ctx.global_style().visuals.clone();
+        assert_eq!(dark.hyperlink_color, pal.ink);
+        assert_eq!(dark.widgets.active.bg_fill, pal.fill[1]);
+        apply_visuals(&ctx, &pal, true);
+        let light = ctx.global_style().visuals.clone();
+        assert!(!light.dark_mode);
+        assert_eq!(light.hyperlink_color, pal.ink);
+    }
+}

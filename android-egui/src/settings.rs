@@ -333,9 +333,11 @@ mod tests {
         s.target_mut(&id).unwrap().token = "secret".into();
         s.active_target = id.clone();
         s.set_effects(Effects::Fast);
+        s.follow_agent = false;
         s.save(&dir).unwrap();
         let back = Settings::load(&dir);
         assert_eq!(back, s);
+        assert!(!back.follow_agent);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(Settings::load(&dir), Settings::default(), "missing file = defaults");
     }

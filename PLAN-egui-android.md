@@ -243,14 +243,17 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       all bridge options with Allow/Always allow/Deny styling + Approve/Disapprove fallback) and
       AskUserQuestion cards (single/multi-select options, descriptions, Send answers / Skip),
       optimistic dismiss + `permission:respond`. Verified with Rust tests and clippy.
-- [~] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
+- [x] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
       cooldown); Full/Fast effects setting; **"Agent colours" on/off** (user: "make the colors
       changing in response to agents optional"; off = Orbit's default palette for every agent,
-      `Backdrop::set_follow_agent`, already in the spike), persisted with the other settings. (claimed 2026-11-27 23:06)
-- [ ] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
+      `Backdrop::set_follow_agent`, already in the spike), persisted with the other settings.
+      — `style::apply_visuals` applies animated OKLCH palette to `egui::Visuals` every frame;
+      Full mode springs/drifts/pulses busy hairline, Fast mode snaps instantly and parks decor;
+      `effects` and `follow_agent` persist in `settings.json`. Verified with Rust tests & clippy.
+- [~] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
       base palette** used when agent colours are off: user "for aurora the default is local";
       others agy's blues unless the user says otherwise; `Backdrop::set_base_agent`), font, effects,
-      accounts (install/update/sign-in agents), diagnostics.
+      accounts (install/update/sign-in agents), diagnostics. (claimed 2026-11-27 23:11)
   - [ ] Optional Termux appearance setup: configure Starship and ble.sh for interactive Bash,
         and set the terminal background, foreground, and ANSI colors from the Orbit palette.
         Back up each affected config locally before changing it, record files created by the

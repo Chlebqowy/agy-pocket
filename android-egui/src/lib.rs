@@ -314,6 +314,7 @@ impl eframe::App for OrbitApp {
             ctx.request_repaint();
         }
         let pal = Palette::from_tokens(|i| self.backdrop.token(i));
+        style::apply_visuals(&ctx, &pal, false);
         let safe = safe_area(&ctx, screen);
 
         // Back dismisses the open overlay (E2 finishes Back for the rest of the app).
@@ -362,10 +363,17 @@ impl OrbitApp {
         let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
         let painter = ui.painter().clone();
         painter.rect_filled(bar, 0.0, pal.glass());
-        // gradient hairline under the bar (--agent-grad at 70 %)
-        let line = Rect::from_min_max(pos2(bar.left(), bar.bottom() - 1.0), bar.right_bottom());
+        // gradient hairline under the bar (--agent-grad at 70 %; flows while streaming in Full mode)
+        let busy = self.chat.is_streaming() && self.effects() == Effects::Full;
+        let line_h = if busy { 2.0 } else { 1.0 };
+        let line = Rect::from_min_max(pos2(bar.left(), bar.bottom() - line_h), bar.right_bottom());
         let mut mesh = egui::Mesh::default();
-        let (a, b) = (alpha(pal.agent[0], 0.7), alpha(pal.agent[1], 0.7));
+        let (a, b) = if busy {
+            let phase = (self.started.elapsed().as_secs_f32() * 1.4).sin() * 0.5 + 0.5;
+            (style::lerp(pal.agent[0], pal.agent[2], phase), style::lerp(pal.agent[1], pal.agent[0], phase))
+        } else {
+            (alpha(pal.agent[0], 0.7), alpha(pal.agent[1], 0.7))
+        };
         mesh.colored_vertex(line.left_top(), a);
         mesh.colored_vertex(line.right_top(), b);
         mesh.colored_vertex(line.right_bottom(), b);
