@@ -322,16 +322,21 @@ impl eframe::App for OrbitApp {
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
         let safe = safe_area(&ctx, screen);
 
-        // Back dismisses the open overlay (E2 finishes Back for the rest of the app).
-        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
+        // Back dismisses the topmost overlay or keyboard first, else leaves the app (PLAN E2).
+        let (browser_back, escape) = ctx.input(|i| (i.key_pressed(egui::Key::BrowserBack), i.key_pressed(egui::Key::Escape)));
+        if browser_back || escape {
             if self.composer.has_popup() {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
             } else if self.sheet.is_some() {
                 self.close_sheet(&ctx);
-            } else {
-                self.dismiss_drawer();
+            } else if self.drawer_open {
+                if !self.drawer.cancel_rename() {
+                    self.dismiss_drawer();
+                }
+            } else if !platform::hide_keyboard() && browser_back {
+                platform::move_task_to_back();
             }
         }
 

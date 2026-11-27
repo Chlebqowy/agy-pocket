@@ -90,6 +90,10 @@ mod desktop {
     pub fn open_web_tab(_tab: &str, _backend: &str, _file: &str, _editor_mode: &str) -> bool {
         false
     }
+    pub fn hide_keyboard() -> bool {
+        false
+    }
+    pub fn move_task_to_back() {}
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -215,6 +219,17 @@ mod android {
             .z()
         })
         .unwrap_or(false)
+    }
+
+    pub fn hide_keyboard() -> bool {
+        call_bool("hideSoftKeyboard", "()Z", &[])
+    }
+
+    pub fn move_task_to_back() {
+        with_activity("moveAppToBack", |env, activity| {
+            env.call_method(activity, "moveAppToBack", "()V", &[])?;
+            Ok(())
+        });
     }
 
     /// Events from the native fields, collected until the UI reads them.

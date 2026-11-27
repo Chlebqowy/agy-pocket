@@ -23,6 +23,12 @@ pub(crate) struct DrawerState {
     armed_delete: Option<(String, Instant)>,
 }
 
+impl DrawerState {
+    pub(crate) fn cancel_rename(&mut self) -> bool {
+        self.rename.take().is_some()
+    }
+}
+
 struct Rename {
     id: String,
     title: String,

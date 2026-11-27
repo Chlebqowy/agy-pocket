@@ -109,6 +109,23 @@ class EguiActivity : GameActivity() {
         return true
     }
 
+    @Suppress("unused") // called through JNI
+    fun moveAppToBack() {
+        runOnUiThread { moveTaskToBack(true) }
+    }
+
+    /** Rust (PLAN E2): dismiss focused native EditText / soft keyboard; true if one was active. */
+    @Suppress("unused") // called through JNI
+    fun hideSoftKeyboard(): Boolean {
+        val focused = fields.values.firstOrNull { it.hasFocus() } ?: currentFocus
+        if (focused == null) return false
+        runOnUiThread {
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(focused.windowToken, 0)
+            focused.clearFocus()
+        }
+        return true
+    }
+
     /** Rust (PLAN A9): open the hybrid WebView activity for Editor, Shell, or TUI tabs. */
     @Suppress("unused") // called through JNI
     fun openWebTab(tab: String, backend: String, file: String, editorMode: String): Boolean {

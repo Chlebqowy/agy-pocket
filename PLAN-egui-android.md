@@ -285,9 +285,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       Color Emoji PNGs / twemoji in a texture atlas, laid out as inline images) to match the
       web, or a bundled monochrome emoji font (OFL) as the cheap first step. Ask the user if
       unsure; check licences.
-- [~] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
+- [x] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
       topmost thing (toolbar, drawer, sheet, keyboard) first, else leave the app
-      (`moveTaskToBack`) like the WebView app does. (claimed 2026-11-27 23:23)
+      (`moveTaskToBack`) like the WebView app does. — closes composer popups -> workspace picker ->
+      settings sheet -> drawer inline rename -> drawer -> focused keyboard (`hideSoftKeyboard`) ->
+      `moveTaskToBack(true)`.
 
 ### Z. Later / needs the user
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
