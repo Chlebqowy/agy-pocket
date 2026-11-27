@@ -86,6 +86,7 @@ pub struct OrbitApp {
     conn: Connection,
     active_session: Option<String>,
     drawer_open: bool,
+    drawer: drawer::DrawerState,
     backdrop: Backdrop,
     /// Menu-blob tile (`orbit_core::decor::render_blobs`) and the agent-1 colour it was drawn for.
     blobs: Option<(TextureHandle, Color32)>,
@@ -131,6 +132,7 @@ impl OrbitApp {
             conn: Connection::default(),
             active_session: None,
             drawer_open: false,
+            drawer: drawer::DrawerState::default(),
             backdrop,
             blobs: None,
             blob_buf: Vec::new(),
@@ -223,7 +225,7 @@ impl OrbitApp {
         }
         let rgb = |c: Color32| Rgb(c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
         let agent = [0, 1, 2].map(|i| rgb(self.backdrop.token(i)));
-        decor::render_blobs(96, 96, agent, [0.18, 0.15, 0.11], &mut self.blob_buf);
+        decor::render_blobs(96, 96, agent, [0.50, 0.42, 0.28], &mut self.blob_buf);
         let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], &self.blob_buf);
         match &mut self.blobs {
             Some((tex, k)) => {
@@ -237,9 +239,8 @@ impl OrbitApp {
 
     /// A glass panel with the menu blobs drifting under its content (`fx-drift`, 13 s
     /// alternate) in Full mode, parked in Fast mode.
-    fn blob_panel(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
+    fn draw_sidebar_blobs(&mut self, ui: &egui::Ui, r: Rect) {
         let tex = self.blob_texture(ui.ctx());
-        let glass = self.backdrop.token(7).gamma_multiply(0.7);
         let t = match self.effects() {
             Effects::Full => self.started.elapsed().as_secs_f32(),
             Effects::Fast => 0.0,
@@ -255,22 +256,13 @@ impl OrbitApp {
             let k = (p - 0.5) * 2.0;
             (-0.06 + (0.02 + 0.06) * k, 0.02 + (-0.08 - 0.02) * k, 1.06 - 0.06 * k)
         };
-        // Glass + blobs go into a slot reserved before the content, so they paint under it.
-        let slot = ui.painter().add(egui::Shape::Noop);
-        let frame = egui::Frame::new().corner_radius(14).inner_margin(egui::Margin::symmetric(14, 12));
-        let mut prepared = frame.begin(ui);
-        add(self, &mut prepared.content_ui);
-        let r = prepared.end(ui).rect;
         // Oversized tile (170%) centred on the panel, then the drift transform. Instead of
         // clipping, show only the part of the tile under the panel (UV crop).
         let tile = Rect::from_center_size(r.center() + vec2(dx * r.width() * 1.7, dy * r.height() * 1.7), r.size() * 1.7 * s);
         let uv = |p: egui::Pos2| pos2((p.x - tile.min.x) / tile.width(), (p.y - tile.min.y) / tile.height());
         let mut mesh = egui::Mesh::with_texture(tex);
-        let inner = r.shrink(4.0);
-        mesh.add_rect_with_uv(inner, Rect::from_min_max(uv(inner.min), uv(inner.max)), Color32::WHITE);
-        let glass_shape = egui::Shape::rect_filled(r, 14, glass);
-        let border = egui::Shape::rect_stroke(r, 14, egui::Stroke::new(1.0, style::BORDER), egui::StrokeKind::Inside);
-        ui.painter().set(slot, egui::Shape::Vec(vec![glass_shape, egui::Shape::mesh(mesh), border]));
+        mesh.add_rect_with_uv(r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
+        ui.painter().add(egui::Shape::mesh(mesh));
     }
 }
 
@@ -284,6 +276,7 @@ impl eframe::App for OrbitApp {
         if self.sheet.is_none() {
             self.conn.ensure(self.settings.active(), &ctx);
         }
+        self.handle_session_result();
         if self.active_session.as_ref().is_some_and(|id| !self.conn.sessions.iter().any(|session| &session.id == id)) {
             self.active_session = None;
         }
@@ -308,7 +301,7 @@ impl eframe::App for OrbitApp {
             if self.sheet.is_some() {
                 self.close_sheet(&ctx);
             } else {
-                self.drawer_open = false;
+                self.dismiss_drawer();
             }
         }
 
@@ -330,7 +323,7 @@ impl eframe::App for OrbitApp {
 
 impl OrbitApp {
     fn open_sheet(&mut self) {
-        self.drawer_open = false;
+        self.dismiss_drawer();
         self.sheet = Some(Sheet { editing: self.settings.active_target.clone(), pair: String::new(), error: String::new() });
     }
 
@@ -427,11 +420,11 @@ impl OrbitApp {
         }
     }
 
-    /// Connection banners below the top bar. The chat stream is added in A3.
+    /// Empty chat and connection banners below the top bar.
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         match self.conn.status() {
-            Status::Connected => {}
+            Status::Connected => self.empty_chat(ui, pal),
             Status::StartingTermux => {
                 card(ui, pal, Some(style::INFO), |ui| {
                     banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
@@ -446,6 +439,50 @@ impl OrbitApp {
             }
             Status::Offline => self.offline_banner(ui, pal),
         }
+    }
+
+    fn empty_chat(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let agent = self.settings.agent;
+        let name = match agent {
+            Backend::Agy => "Antigravity",
+            Backend::Claude => "Claude Code",
+            Backend::Codex => "Codex",
+            Backend::Local => "Local LLM",
+        };
+        let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
+        let model = self.model_caption(agent, chosen.and_then(|s| s.model.as_deref()));
+        let workspace = chosen.map_or(self.settings.active().default_workspace.as_str(), |s| s.cwd.as_str());
+        if !workspace.is_empty() {
+            egui::Frame::new().fill(pal.glass()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
+                    style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
+                    ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
+                    ui.add(egui::Label::new(RichText::new(workspace).size(11.0).monospace().color(style::TEXT)).truncate());
+                });
+            });
+        }
+        let unavailable = self.agent_unavailable(agent);
+        let size = ui.available_height().mul_add(0.50, -20.0).clamp(72.0, 168.0);
+        let group_height = size + 108.0;
+        ui.add_space(((ui.available_height() - group_height) * 0.31).max(8.0));
+        ui.vertical_centered(|ui| {
+            let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+            style::paint_agent_scene(ui.painter(), scene.center(), size, pal, agent);
+            ui.label(RichText::new(name).size(24.0).strong().color(pal.agent[0]));
+            let caption = style::galley(ui, &model, 12.0, pal.ink);
+            let width = (caption.size().x + 24.0).min(ui.available_width());
+            let (chip, _) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::hover());
+            ui.painter().rect(chip, 12.0, pal.soft(), egui::Stroke::new(1.0, pal.line()), egui::StrokeKind::Inside);
+            ui.painter().with_clip_rect(chip.shrink2(vec2(8.0, 0.0)))
+                .galley(chip.center() - caption.size() / 2.0, caption, pal.ink);
+            if unavailable {
+                ui.label(RichText::new(format!("{name} needs setup on {}", self.settings.active().label)).size(13.0).color(style::TEXT_SECONDARY));
+            } else if button(ui, ButtonKind::Secondary, Some(Icon::Plus), "New session", pal, self.conn.can_change_session()).clicked() {
+                self.new_session();
+            }
+        });
     }
 
     /// Web `ChatView` "Connection lost" banner, with the Termux steps on the phone.

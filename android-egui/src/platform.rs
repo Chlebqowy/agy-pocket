@@ -211,6 +211,12 @@ mod android {
                 Ok(())
             });
         }
+        fn focus(&self, key: i32) {
+            with_activity("focusField", |env, activity| {
+                env.call_method(activity, "focusField", "(I)V", &[JValue::Int(key)])?;
+                Ok(())
+            });
+        }
         fn remove(&self, key: i32) {
             with_activity("removeField", |env, activity| {
                 env.call_method(activity, "removeField", "(I)V", &[JValue::Int(key)])?;

@@ -84,6 +84,8 @@ pub enum ServerEvent {
     Hello(Box<Hello>),
     Sessions(Vec<SessionMeta>),
     SessionCreated(SessionMeta),
+    SessionRenamed(SessionMeta),
+    SessionsDeleted(Vec<String>),
     PromptStarted { session_id: String, text: String },
     Phase { session_id: String, phase: String },
     Update { session_id: String, update: AcpUpdate },
@@ -146,6 +148,8 @@ impl ServerEvent {
             }
             "sessions:list" => ServerEvent::Sessions(serde_json::from_value(de("sessions")).unwrap_or_default()),
             "session:created" => ServerEvent::SessionCreated(serde_json::from_value(de("session")).unwrap_or_default()),
+            "session:renamed" => ServerEvent::SessionRenamed(serde_json::from_value(de("session")).ok()?),
+            "session:deleted" => ServerEvent::SessionsDeleted(serde_json::from_value(de("sessionIds")).ok()?),
             "acp:prompt_started" => ServerEvent::PromptStarted { session_id: s("sessionId"), text: s("text") },
             "acp:phase" => ServerEvent::Phase { session_id: s("sessionId"), phase: s("phase") },
             "acp:update" => ServerEvent::Update { session_id: s("sessionId"), update: AcpUpdate::parse(v.get("update")?) },

@@ -40,6 +40,9 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
 - "Try to avoid writing future code in js"; the PWA / full web app "is not needed".
 - Hue transition must be smooth, retargetable when switching agents again, **no cooldown**.
 - Full / Fast effects modes (moving blobs etc. vs. none) must stay.
+- Codex implements functional prototypes and code. Keep workflows, navigation, labels, feedback,
+  and keyboard behavior consistent with original Orbit and Android. Claude owns the final
+  visual consistency pass, including the finished Termux appearance.
 - Commit often (one commit per finished item).
 - Install tools freely, but **ask first** for anything over ~2 GB, admin, drivers (user CLAUDE.md).
 - 2026-11-27: "you should reimplement the web background, the sol one is different as it's for
@@ -221,9 +224,9 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [x] A1 Connect: targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
       Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI. Verified on the arm64 test phone:
       Termux permission granted, connected chip, live sessions, and native Bridges fields.
-- [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
-  - [x] Hamburger opens the left navigation with bridge and agent pickers and the session list.
-        Selecting a session updates the top bar. The status chip and drawer footer open Bridges.
+- [x] A2 Sessions drawer: list, new, inline rename, confirmed delete, switch, and agent picker.
+      The hamburger opens the left navigation and selecting a session updates the top bar.
+      The drawer and connected empty home are functional prototypes. The final pass is Z4.
 - [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
       `parentToolCallId`), usage pill, streaming batched per frame.
 - [ ] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
@@ -245,7 +248,7 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
-      **2.0.0** (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
+      **2.0.0** after Z4 (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
       different package from the WebView app, so carry settings over (targets, tokens, theme:
       export/import or via the bridge) and ask the user what happens to `com.agypocket.app`.
 
@@ -264,6 +267,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 - [ ] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
       `orbit://pair` format with the reachable URL and pairing token so another device can pair.
+- [ ] Z4 **Claude: final UI consistency pass.** Use the original Orbit UI and its CSS as the
+      reference for the finished app. Check typography, sizes, spacing, colors, and interaction
+      states across the sidebar, home, chat, and settings. Claude also owns the finished Termux
+      appearance (Starship, ble.sh, background, foreground, and ANSI colors). Codex's scope is
+      functional prototypes and code, including Termux configuration and backup/restore mechanics.
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports

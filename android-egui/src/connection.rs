@@ -24,6 +24,13 @@ pub enum Status {
 
 /// How long "Starting · Termux" may show before it counts as offline.
 const TERMUX_START_GRACE: Duration = Duration::from_secs(15);
+const SESSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub enum SessionChange {
+    Created(String),
+    Renamed,
+    Deleted,
+}
 
 #[derive(Default)]
 pub struct Connection {
@@ -38,6 +45,8 @@ pub struct Connection {
     termux_sent: Option<Instant>,
     /// Why the last attempt failed; cleared on connect. Kept while the client retries.
     last_error: Option<String>,
+    session_request: Option<(u64, Instant)>,
+    pub session_result: Option<Result<SessionChange, String>>,
 }
 
 impl Connection {
@@ -58,9 +67,10 @@ impl Connection {
     fn connect_socket(&mut self, target: &BridgeTarget, ctx: &egui::Context, termux_sent: bool) {
         let key = (target.id.clone(), target.ws_target());
         let target_changed = self.key.as_ref() != Some(&key);
+        self.interrupt_session_request();
         self.client = None; // closes the old socket
+        self.hello = None;
         if target_changed {
-            self.hello = None;
             self.sessions.clear();
         }
         self.state = Some(ConnState::Connecting);
@@ -85,9 +95,8 @@ impl Connection {
     /// Takes what arrived: updates the state, hello and sessions; returns the server events
     /// for the rest of the app.
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<ServerEvent> {
-        let Some(client) = &self.client else { return Vec::new() };
         let mut out = Vec::new();
-        for ev in client.poll() {
+        for ev in self.client.as_ref().map_or_else(Vec::new, BridgeClient::poll) {
             match ev {
                 ClientEvent::State(s) => {
                     match &s {
@@ -95,22 +104,55 @@ impl Connection {
                             self.last_error = None;
                             self.termux_sent = None;
                         }
-                        ConnState::Disconnected { error } => self.last_error = Some(error.clone()),
+                        ConnState::Disconnected { error } => {
+                            self.last_error = Some(error.clone());
+                            self.hello = None;
+                            self.interrupt_session_request();
+                        }
                         ConnState::Connecting => {}
                     }
                     self.state = Some(s);
                 }
-                ClientEvent::Event { event, .. } => {
+                ClientEvent::Event { event, req_id } => {
                     match &event {
                         ServerEvent::Hello(h) => {
                             self.sessions = h.sessions.clone();
                             self.hello = Some((**h).clone());
                         }
                         ServerEvent::Sessions(list) => self.sessions = list.clone(),
-                        ServerEvent::SessionCreated(s) if !self.sessions.iter().any(|x| x.id == s.id) => self.sessions.push(s.clone()),
+                        ServerEvent::SessionCreated(s) | ServerEvent::SessionRenamed(s) if !s.id.is_empty() => {
+                            if let Some(existing) = self.sessions.iter_mut().find(|x| x.id == s.id) {
+                                // The list broadcast can contain a more recent update than this reply.
+                                if existing.updated_at < s.updated_at {
+                                    *existing = s.clone();
+                                }
+                            } else {
+                                self.sessions.push(s.clone());
+                            }
+                        }
+                        ServerEvent::SessionsDeleted(ids) => self.sessions.retain(|s| !ids.contains(&s.id)),
+                        ServerEvent::Models { backend, models } => {
+                            if let Some(hello) = &mut self.hello {
+                                hello.models.insert(*backend, models.clone());
+                            }
+                        }
                         _ => {}
                     }
+                    if self.session_request.is_some_and(|(id, _)| req_id == Some(id)) {
+                        let result = match &event {
+                            ServerEvent::SessionCreated(s) if !s.id.is_empty() => Ok(SessionChange::Created(s.id.clone())),
+                            ServerEvent::SessionRenamed(_) => Ok(SessionChange::Renamed),
+                            ServerEvent::SessionsDeleted(_) => Ok(SessionChange::Deleted),
+                            ServerEvent::Error { message } => Err(message.clone()),
+                            _ => Err("Unexpected session reply from the bridge".into()),
+                        };
+                        self.session_request = None;
+                        self.session_result = Some(result);
+                    }
                     out.push(event);
+                }
+                ClientEvent::SendFailed { req_id } if self.session_request.is_some_and(|(id, _)| id == req_id) => {
+                    self.interrupt_session_request();
                 }
                 ClientEvent::SendFailed { .. } => {}
             }
@@ -121,7 +163,35 @@ impl Connection {
         {
             ctx.request_repaint_after(TERMUX_START_GRACE.saturating_sub(t.elapsed()) + Duration::from_millis(50));
         }
+        if let Some((_, sent)) = self.session_request {
+            let left = SESSION_REQUEST_TIMEOUT.saturating_sub(sent.elapsed());
+            if left.is_zero() {
+                self.session_request = None;
+                self.session_result = Some(Err("The bridge did not confirm the session change".into()));
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         out
+    }
+
+    pub fn can_change_session(&self) -> bool {
+        self.status() == Status::Connected && self.hello.is_some() && self.session_request.is_none()
+    }
+
+    pub fn change_session(&mut self, message: serde_json::Value) -> bool {
+        if self.can_change_session() && let Some(id) = self.send(message) {
+            self.session_request = Some((id, Instant::now()));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn interrupt_session_request(&mut self) {
+        if self.session_request.take().is_some() {
+            self.session_result = Some(Err("The connection changed before the bridge confirmed the session change".into()));
+        }
     }
 
     pub fn status(&self) -> Status {

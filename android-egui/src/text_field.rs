@@ -30,6 +30,8 @@ pub struct TextFieldOptions<'a> {
     pub hint: &'a str,
     pub kind: FieldKind,
     pub multiline: bool,
+    /// Request keyboard focus on this frame, for example when entering inline rename.
+    pub request_focus: bool,
     /// Height range in text lines (multiline grows with its content between these).
     pub min_rows: usize,
     pub max_rows: usize,
@@ -47,6 +49,7 @@ impl Default for TextFieldOptions<'_> {
             hint: "",
             kind: FieldKind::Text,
             multiline: false,
+            request_focus: false,
             min_rows: 1,
             max_rows: 1,
             font_size: 15.0,
@@ -97,6 +100,7 @@ pub struct FieldSpec {
 pub trait FieldHost {
     fn update(&self, key: i32, spec: &FieldSpec);
     fn set_text(&self, key: i32, text: &str);
+    fn focus(&self, key: i32);
     fn remove(&self, key: i32);
     fn take_events(&self, key: i32) -> FieldEvents;
 }
@@ -226,6 +230,9 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         host.update(field.key, &spec);
         field.sent = Some(spec);
     }
+    if opts.request_focus {
+        host.focus(field.key);
+    }
 
     field.seen_pass = ctx.cumulative_pass_nr();
     let focused = field.focused;
@@ -252,6 +259,9 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
             .password(opts.kind == FieldKind::Secret)
             .desired_width(f32::INFINITY),
     );
+    if opts.request_focus {
+        response.request_focus();
+    }
     let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), response }
 }
@@ -269,6 +279,7 @@ mod tests {
         pending: RefCell<HashMap<i32, FieldEvents>>,
     }
     impl FieldHost for FakeHost {
+        fn focus(&self, _key: i32) {}
         fn update(&self, key: i32, spec: &FieldSpec) {
             self.updates.borrow_mut().push((key, spec.clone()));
         }

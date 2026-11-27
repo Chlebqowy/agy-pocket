@@ -27,6 +27,8 @@ pub struct BridgeTarget {
     pub label: String,
     pub url: String,
     #[serde(default)]
+    pub hide_url: bool,
+    #[serde(default)]
     pub token: String,
     #[serde(default)]
     pub default_workspace: String,
@@ -43,6 +45,7 @@ impl BridgeTarget {
             kind: TargetKind::Phone,
             label: "Phone".into(),
             url: "http://127.0.0.1:8787".into(),
+            hide_url: false,
             token: String::new(),
             default_workspace: TERMUX_HOME.into(),
         }
@@ -54,6 +57,7 @@ impl BridgeTarget {
             kind: TargetKind::Pc,
             label: "PC".into(),
             url: "http://192.168.1.100:8787".into(),
+            hide_url: false,
             token: String::new(),
             default_workspace: String::new(),
         }
@@ -213,6 +217,7 @@ impl Settings {
             kind,
             label,
             url: init.url.unwrap_or_else(|| "http://192.168.1.100:8787".into()),
+            hide_url: false,
             token: init.token.unwrap_or_default(),
             default_workspace: if kind == TargetKind::Phone { TERMUX_HOME.into() } else { String::new() },
         });

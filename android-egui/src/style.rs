@@ -133,6 +133,14 @@ pub enum Icon {
     Refresh,
     Plus,
     Close,
+    Pencil,
+    Trash,
+    Check,
+    Folder,
+    Terminal,
+    Settings,
+    Eye,
+    EyeOff,
 }
 
 pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, colour: Color32) {
@@ -178,6 +186,44 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, 
             painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
             painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
         }
+        Icon::Pencil => {
+            painter.add(Shape::closed_line(vec![p(4.0, 20.0), p(5.0, 15.0), p(16.0, 4.0), p(20.0, 8.0), p(9.0, 19.0)], stroke));
+            painter.line_segment([p(13.0, 7.0), p(17.0, 11.0)], stroke);
+        }
+        Icon::Trash => {
+            painter.line_segment([p(4.0, 6.0), p(20.0, 6.0)], stroke);
+            painter.add(Shape::line(vec![p(9.0, 6.0), p(9.0, 3.0), p(15.0, 3.0), p(15.0, 6.0)], stroke));
+            painter.add(Shape::line(vec![p(6.0, 6.0), p(7.0, 21.0), p(17.0, 21.0), p(18.0, 6.0)], stroke));
+            for x in [10.0, 14.0] {
+                painter.line_segment([p(x, 10.0), p(x, 17.0)], stroke);
+            }
+        }
+        Icon::Check => {
+            painter.add(Shape::line(vec![p(4.0, 12.0), p(9.0, 17.0), p(20.0, 6.0)], stroke));
+        }
+        Icon::Folder => {
+            painter.add(Shape::closed_line(vec![p(3.0, 5.0), p(9.0, 5.0), p(11.0, 8.0), p(21.0, 8.0), p(21.0, 19.0), p(3.0, 19.0)], stroke));
+        }
+        Icon::Terminal => {
+            painter.add(Shape::line(vec![p(4.0, 6.0), p(11.0, 12.0), p(4.0, 18.0)], stroke));
+            painter.line_segment([p(14.0, 18.0), p(21.0, 18.0)], stroke);
+        }
+        Icon::Settings => {
+            let teeth = (0..32).map(|i| {
+                let angle = i as f32 * std::f32::consts::TAU / 32.0;
+                let r = if matches!(i % 4, 1 | 2) { 10.0 } else { 8.0 };
+                p(12.0 + r * angle.cos(), 12.0 + r * angle.sin())
+            }).collect();
+            painter.add(Shape::closed_line(teeth, stroke));
+            painter.circle_stroke(center, 3.5 * u, stroke);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            painter.add(Shape::closed_line(vec![p(2.0, 12.0), p(7.0, 7.0), p(12.0, 5.5), p(17.0, 7.0), p(22.0, 12.0), p(17.0, 17.0), p(12.0, 18.5), p(7.0, 17.0)], stroke));
+            painter.circle_stroke(center, 3.0 * u, stroke);
+            if icon == Icon::EyeOff {
+                painter.line_segment([p(3.0, 3.0), p(21.0, 21.0)], stroke);
+            }
+        }
     }
 }
 
@@ -219,6 +265,65 @@ pub fn paint_orbit_mark(painter: &egui::Painter, center: Pos2, size: f32, pal: &
         painter.line_segment([w[0].0, w[1].0], Stroke::new(2.0 * u, w[0].1));
     }
     painter.circle_filled(at(27.2, 9.8), 1.8 * u, TEXT);
+}
+
+/// The empty chat's larger planet scene, based on the web OrbitScene colours and tracks.
+pub fn paint_agent_scene(painter: &egui::Painter, center: Pos2, size: f32, pal: &Palette, agent: orbit_proto::Backend) {
+    let claude = agent == orbit_proto::Backend::Claude;
+    let codex = agent == orbit_proto::Backend::Codex;
+    let (light, mid, dark) = if claude {
+        (Color32::from_rgb(255, 224, 154), Color32::from_rgb(240, 149, 82), Color32::from_rgb(94, 29, 82))
+    } else {
+        (lerp(pal.agent[0], Color32::WHITE, 0.46), pal.agent[1], lerp(pal.agent[2], Color32::BLACK, 0.55))
+    };
+    let ellipse = |rx: f32, ry: f32, angle: f32, start: f32, length: f32| -> Vec<Pos2> {
+        let (s, c) = angle.to_radians().sin_cos();
+        (0..=64).map(|i| {
+            let (y, x) = (start + length * i as f32 / 64.0).to_radians().sin_cos();
+            center + size * vec2(c * x * rx - s * y * ry, s * x * rx + c * y * ry)
+        }).collect()
+    };
+    for i in 0..12 {
+        painter.circle_filled(center, size * (0.32 - i as f32 * 0.010), alpha(mid, 0.012));
+    }
+    painter.add(Shape::line(ellipse(0.48, 0.16, 16.0, 0.0, 360.0), Stroke::new(1.0, alpha(mid, 0.30))));
+    painter.add(Shape::line(ellipse(0.37, 0.13, -25.0, 0.0, 360.0), Stroke::new(1.0, alpha(light, 0.36))));
+    if claude || codex {
+        painter.add(Shape::line(ellipse(0.33, 0.14, 27.0, 0.0, 360.0), Stroke::new(1.0, alpha(pal.agent[2], 0.30))));
+    }
+    let sphere = size * 0.20;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, lerp(light, mid, 0.46));
+    const STEPS: u32 = 48;
+    for ring in 1..=12 {
+        let r = ring as f32 / 12.0;
+        for i in 0..STEPS {
+            let angle = i as f32 * std::f32::consts::TAU / STEPS as f32;
+            let (y, x) = angle.sin_cos();
+            let q = vec2(x, y) * r;
+            let depth = (1.0 - r * r).max(0.0).sqrt();
+            let illumination = (-q.x * 0.50 - q.y * 0.62 + depth * 0.60).clamp(0.0, 1.0);
+            let stripe = (q.y * 23.0 - q.x * 10.0).sin() * 0.11;
+            let colour = lerp(lerp(dark, mid, illumination), light, (illumination * illumination + stripe).clamp(0.0, 1.0));
+            mesh.colored_vertex(center + q * sphere, colour);
+            let outer = 1 + (ring - 1) * STEPS;
+            let next = (i + 1) % STEPS;
+            if ring == 1 {
+                mesh.add_triangle(0, outer + i, outer + next);
+            } else {
+                mesh.add_triangle(outer - STEPS + i, outer + i, outer + next);
+                mesh.add_triangle(outer - STEPS + i, outer + next, outer - STEPS + next);
+            }
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.add(Shape::line(ellipse(0.37, 0.13, -25.0, 0.0, 180.0), Stroke::new(1.0, alpha(light, 0.62))));
+    for (offset, radius, colour) in [(vec2(0.05, 0.23), 0.041, light), (vec2(-0.16, 0.22), 0.032, pal.agent[2])] {
+        let moon = center + size * offset;
+        painter.circle_filled(moon, size * radius * 1.45, alpha(colour, 0.22));
+        painter.circle_filled(moon, size * radius, lerp(colour, dark, 0.30));
+        painter.circle_filled(moon - size * vec2(0.007, 0.008), size * radius * 0.52, lerp(colour, Color32::WHITE, 0.38));
+    }
 }
 
 /// A pill chip (`.chip`): optional icon or dot, text, tinted background and border.

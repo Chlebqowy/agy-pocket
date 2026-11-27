@@ -198,6 +198,20 @@ class EguiActivity : GameActivity() {
         }
     }
 
+    /** Rust: focus the new inline rename field and open the Android keyboard. */
+    @Suppress("unused") // called through JNI
+    fun focusField(key: Int) {
+        runOnUiThread {
+            val field = fields[key] ?: return@runOnUiThread
+            field.post {
+                if (fields[key] === field && field.requestFocus()) {
+                    field.setSelection(field.length())
+                    getSystemService(InputMethodManager::class.java)?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
+    }
+
     /** Rust: the field isn't drawn any more. */
     @Suppress("unused") // called through JNI
     fun removeField(key: Int) {
