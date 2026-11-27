@@ -38,6 +38,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var pendingFileJson: String = ""
 
+    /** Hybrid launch request from Orbit Native (`EguiActivity`, PLAN A9) for TUI / Editor / Shell. */
+    @Volatile
+    private var pendingHybridJson: String = ""
+    @Volatile
+    private var hybridMode: Boolean = false
+
     private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             // Keep write access so Save works for picked files
@@ -134,9 +140,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleHybridIntent(intent: Intent?) {
+        val tab = intent?.getStringExtra("orbit_tab") ?: return
+        if (tab.isBlank()) return
+        hybridMode = true
+        val obj = JSONObject().apply {
+            put("tab", tab)
+            put("backend", intent.getStringExtra("orbit_backend") ?: "")
+            put("file", intent.getStringExtra("orbit_file") ?: "")
+            put("editorMode", intent.getStringExtra("orbit_editor_mode") ?: "")
+        }
+        val json = obj.toString()
+        if (pageLoaded) {
+            webView.evaluateJavascript(
+                "window.__orbitHybridLaunch ? window.__orbitHybridLaunch($json) : 0",
+                null
+            )
+        } else {
+            pendingHybridJson = json
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleHybridIntent(intent)
         handleFileIntent(intent)
     }
 
@@ -235,6 +263,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(webView)
         webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+        handleHybridIntent(intent)
         handleFileIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -383,6 +412,22 @@ class MainActivity : AppCompatActivity() {
             val json = act.pendingFileJson
             act.pendingFileJson = ""
             return json
+        }
+
+        @JavascriptInterface
+        fun takeHybridLaunch(): String {
+            val act = ctx as? MainActivity ?: return ""
+            val json = act.pendingHybridJson
+            act.pendingHybridJson = ""
+            return json
+        }
+
+        @JavascriptInterface
+        fun returnToNativeChat(): Boolean {
+            val act = ctx as? MainActivity ?: return false
+            if (!act.hybridMode) return false
+            act.runOnUiThread { act.finish() }
+            return true
         }
 
         @JavascriptInterface

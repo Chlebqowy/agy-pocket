@@ -270,7 +270,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       `~ Home`, `.. Up`, recent workspaces persisted in `settings.json`, `/cd` trigger);
       per-message touched files list in `chat.rs` using `orbit_core::files::extract` with +/- diff
       counts and `EguiActivity.openRemoteFile` via JNI.
-- [~] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid). (claimed 2026-11-27 23:20)
+- [x] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid). — top tab strip
+      (`Chat · TUI · Editor · Shell`), `/tui`, `/shell`, `/edit`, and message file Visual/TUI
+      buttons launch `MainActivity` via `EguiActivity.openWebTab` with target tab/backend/file;
+      tapping `Chat` in hybrid `MainActivity` calls `returnToNativeChat()` (`finish()`) to return
+      to Orbit Native.
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
       **2.0.0** after Z4 (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
       different package from the WebView app, so carry settings over (targets, tokens, theme:
@@ -281,9 +285,9 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       Color Emoji PNGs / twemoji in a texture atlas, laid out as inline images) to match the
       web, or a bundled monochrome emoji font (OFL) as the cheap first step. Ask the user if
       unsure; check licences.
-- [ ] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
+- [~] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
       topmost thing (toolbar, drawer, sheet, keyboard) first, else leave the app
-      (`moveTaskToBack`) like the WebView app does.
+      (`moveTaskToBack`) like the WebView app does. (claimed 2026-11-27 23:23)
 
 ### Z. Later / needs the user
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop

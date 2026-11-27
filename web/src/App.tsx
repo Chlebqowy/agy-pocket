@@ -626,7 +626,11 @@ export const App: React.FC = () => {
     }
   );
   const [tab, setTabState] = useState<ViewTab>(demo?.tab ?? loadTab());
+  const hybridHostRef = useRef(false);
   const setTab = useCallback((t: ViewTab) => {
+    if (t === 'chat' && hybridHostRef.current && window.AndroidBridge?.returnToNativeChat?.()) {
+      return;
+    }
     setTabState(t);
     try {
       localStorage.setItem(STORAGE_TAB, t);
@@ -1552,6 +1556,30 @@ export const App: React.FC = () => {
       if (window.__orbitOpenFile === receive) delete window.__orbitOpenFile;
     };
   }, [setTab, showToast]);
+
+  // Hybrid launch from Orbit Native (EguiActivity) into TUI / Editor / Shell tabs
+  useEffect(() => {
+    const receiveHybrid = (payload: { tab?: string; backend?: string; file?: string; editorMode?: string }) => {
+      if (!payload || !payload.tab) return;
+      hybridHostRef.current = true;
+      if (isAgentBackend(payload.backend)) {
+        setActiveBackend(payload.backend);
+      }
+      if (payload.tab === 'editor' && payload.file) {
+        openInEditor(payload.file, payload.editorMode === 'tui' ? 'tui' : 'visual');
+      } else if (payload.tab === 'tui' || payload.tab === 'editor' || payload.tab === 'shell') {
+        setTabState(payload.tab);
+      }
+    };
+    window.__orbitHybridLaunch = receiveHybrid;
+    try {
+      const pending = window.AndroidBridge?.takeHybridLaunch?.();
+      if (pending) receiveHybrid(JSON.parse(pending));
+    } catch {}
+    return () => {
+      if (window.__orbitHybridLaunch === receiveHybrid) delete window.__orbitHybridLaunch;
+    };
+  }, [openInEditor]);
 
   const handleSelectBackend = (next: AgentBackend) => {
     if (next === 'local' && activeTargetKind !== 'pc') {

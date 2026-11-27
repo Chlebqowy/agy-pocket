@@ -295,9 +295,15 @@ declare global {
       writeContentUri?: (uri: string, text: string) => boolean;
       /** Returns a file shared to Orbit before the page loaded (JSON or ''). */
       takePendingFile?: () => string;
+      /** Returns a hybrid tab launch request from Orbit Native (JSON or ''). */
+      takeHybridLaunch?: () => string;
+      /** Finishes the hybrid WebView activity to return to Orbit Native's Chat tab. */
+      returnToNativeChat?: () => boolean;
     };
     /** Called by the Android app when a file is opened/shared with Orbit. */
     __orbitOpenFile?: (payload: AndroidOpenedFile) => void;
+    /** Called by Orbit Native when opening Editor / Shell / TUI in the hybrid WebView. */
+    __orbitHybridLaunch?: (payload: { tab?: string; backend?: string; file?: string; editorMode?: string }) => void;
     __orbitMicroReady?: () => void;
   }
 }

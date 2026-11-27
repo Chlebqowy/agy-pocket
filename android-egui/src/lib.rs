@@ -498,6 +498,23 @@ impl OrbitApp {
             });
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let mut open_tab: Option<(&str, &str, &str)> = None;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                let _ = style::pill(ui, "Chat", None, true, pal);
+                if style::pill(ui, "TUI", None, false, pal).on_hover_text("Open agent TUI tab").clicked() {
+                    open_tab = Some(("tui", "", ""));
+                }
+                if style::pill(ui, "Editor", None, false, pal).on_hover_text("Open Editor tab").clicked() {
+                    open_tab = Some(("editor", "", "visual"));
+                }
+                if style::pill(ui, "Shell", None, false, pal).on_hover_text("Open Shell tab").clicked() {
+                    open_tab = Some(("shell", "", ""));
+                }
+            });
+            if let Some((tab, file, mode)) = open_tab {
+                self.open_hybrid_tab(tab, file, mode);
+            }
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             match self.conn.status() {
                 Status::Connected => {
@@ -561,9 +578,14 @@ impl OrbitApp {
                     platform::open_url(ctx, &url);
                 }
             }
-            chat::FileOpenMode::Visual | chat::FileOpenMode::Tui => {
-                self.toast("Opening in Editor tab arrives in A9");
-            }
+            chat::FileOpenMode::Visual => self.open_hybrid_tab("editor", &req.path, "visual"),
+            chat::FileOpenMode::Tui => self.open_hybrid_tab("editor", &req.path, "tui"),
+        }
+    }
+
+    fn open_hybrid_tab(&mut self, tab: &str, file: &str, editor_mode: &str) {
+        if !platform::open_web_tab(tab, self.settings.agent.as_str(), file, editor_mode) {
+            self.toast(format!("{tab} tab opens in Android's WebView activity"));
         }
     }
 
@@ -970,9 +992,9 @@ impl OrbitApp {
             "/cloud" | "/sync" | "/rc" => {
                 self.open_settings(SettingsTab::Bridges);
             }
-            "/tui" | "/shell" | "/edit" | "/open" => {
-                self.toast("Opening terminal/editor tabs arrives in A9");
-            }
+            "/tui" => self.open_hybrid_tab("tui", "", ""),
+            "/shell" => self.open_hybrid_tab("shell", "", ""),
+            "/edit" | "/open" => self.open_hybrid_tab("editor", rest_text, "visual"),
             _ => self.send_prompt(trimmed.to_owned(), None),
         }
     }

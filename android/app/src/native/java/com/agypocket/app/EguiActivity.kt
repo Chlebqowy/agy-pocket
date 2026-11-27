@@ -109,6 +109,25 @@ class EguiActivity : GameActivity() {
         return true
     }
 
+    /** Rust (PLAN A9): open the hybrid WebView activity for Editor, Shell, or TUI tabs. */
+    @Suppress("unused") // called through JNI
+    fun openWebTab(tab: String, backend: String, file: String, editorMode: String): Boolean {
+        runOnUiThread {
+            try {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    putExtra("orbit_tab", tab)
+                    putExtra("orbit_backend", backend)
+                    putExtra("orbit_file", file)
+                    putExtra("orbit_editor_mode", editorMode)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Could not open $tab tab: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
     /** Rust (PLAN A8): download a file from the bridge and open it in the default Android app. */
     @Suppress("unused") // called through JNI
     fun openRemoteFile(downloadUrl: String, fileName: String, mimeType: String, authToken: String): Boolean {
