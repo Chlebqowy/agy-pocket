@@ -62,8 +62,9 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
 - 2026-11-27: its launcher name is **"Orbit Native"** ("egui sounds too technical"); at 2.0
   it becomes the only app, named "Orbit".
 - 2026-11-27: Orbit Native and the WebView app must not replace each other ("one can override
-  the other in processes"): `EguiActivity` has its own `taskAffinity` and `android:process`
-  (`:native`). Same APK and package id (in-place updates keep working).
+  the other in processes") -> **separate apps**: "rename it to com.orbit.app without the native
+  part and keep the old one the same". Gradle flavors in `android/app`: `web` =
+  `com.agypocket.app` (Orbit, unchanged id), `native` = `com.orbit.app` (Orbit Native).
 - 2026-11-27: "after the port is finished, bump to 2.0".
 - 2026-11-27: "can you make fast effects instantly transition between colors instead of having
   the fade?" -> **Fast = instant colour switch** (`Backdrop::set(.., snap = true)`); Full keeps
@@ -130,6 +131,13 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 
 ## Decisions
 
+- **Two apps, one Gradle project** (flavors, `android/app/build.gradle.kts`): `web` builds
+  Orbit (`com.agypocket.app`, `src/web`), `native` builds Orbit Native (`com.orbit.app`,
+  `src/native`: `EguiActivity`, the Rust `.so` in `src/native/jniLibs`, the orange icon, label).
+  Shared Kotlin/assets stay in `src/main`; `MainActivity` is in both (launcher only in `web`;
+  in `native` it will host the not-yet-ported tabs, A9). Kotlin package stays
+  `com.agypocket.app` (JNI names depend on it, not on the application id).
+  `build-apk.ps1 [-Install -Serial <adb serial>]` builds and installs both.
 - **egui via eframe 0.37 on Android** (same version as Sol), `android-activity` with
   **GameActivity** (better soft-keyboard/IME support than NativeActivity), renderer **glow**
   (GLES; wgpu only if glow blocks something). Built with `cargo-ndk` into `jniLibs`, packaged by
@@ -229,8 +237,10 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       accounts (install/update/sign-in agents), diagnostics.
 - [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
-- [ ] A10 Make `EguiActivity` the launcher (single icon), measure again on the phone, release
-      as **2.0.0** (user: "after the port is finished, bump to 2.0").
+- [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
+      **2.0.0** (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
+      different package from the WebView app, so carry settings over (targets, tokens, theme:
+      export/import or via the bridge) and ask the user what happens to `com.agypocket.app`.
 
 - [ ] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
       emoji and egui can't draw colour emoji fonts. Options: colour emoji as images (e.g. Noto

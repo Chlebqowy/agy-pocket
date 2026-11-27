@@ -8,11 +8,25 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.agypocket.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 13
         versionName = "1.2.0"
+    }
+
+    // Two apps from one project (PLAN-egui-android.md): "web" = Orbit, the WebView app
+    // (com.agypocket.app, id kept so updates install in place); "native" = Orbit Native, the
+    // Rust-drawn UI (com.orbit.app), installed next to it. Shared code/assets live in src/main.
+    flavorDimensions += "ui"
+    productFlavors {
+        create("web") {
+            dimension = "ui"
+            applicationId = "com.agypocket.app"
+        }
+        create("native") {
+            dimension = "ui"
+            applicationId = "com.orbit.app"
+        }
     }
 
     buildTypes {
@@ -35,7 +49,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")
-    // EguiActivity. Must match android-activity 0.6.1 (via eframe 0.37 / winit 0.30): 4.4.0,
-    // and never enable its prefab C++ glue (android-activity brings its own).
-    implementation("androidx.games:games-activity:4.4.0")
+    // EguiActivity (native flavor). Must match android-activity 0.6.1 (via eframe 0.37 /
+    // winit 0.30): 4.4.0, and never enable its prefab C++ glue (android-activity brings its own).
+    "nativeImplementation"("androidx.games:games-activity:4.4.0")
 }

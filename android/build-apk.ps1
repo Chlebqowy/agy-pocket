@@ -1,10 +1,13 @@
 <#
 .SYNOPSIS
   Builds web/dist, copies it into Android assets, ensures Android SDK + Gradle exist (user-scope),
-  and compiles app-debug.apk. Pass -Install to push via adb to a connected phone.
+  and compiles both apps: app-web-debug.apk (Orbit, com.agypocket.app) and app-native-debug.apk
+  (Orbit Native, com.orbit.app). Pass -Install to push both via adb (-Serial <adb serial> to pick
+  a device).
 #>
 param(
-  [switch]$Install
+  [switch]$Install,
+  [string]$Serial = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -93,31 +96,35 @@ $NdkDir = Get-ChildItem (Join-Path $SdkRoot "ndk") -Directory -ErrorAction Silen
 if (-not $NdkDir) { throw "No Android NDK in $SdkRoot\ndk (see PLAN-egui-android.md S1)" }
 $env:ANDROID_NDK_HOME = $NdkDir.FullName
 Push-Location (Join-Path $RootDir "android-egui")
-cargo ndk -t arm64-v8a -t x86_64 -P 26 -o (Join-Path $AndroidDir "app\src\main\jniLibs") build --release --lib
+cargo ndk -t arm64-v8a -t x86_64 -P 26 -o (Join-Path $AndroidDir "app\src\native\jniLibs") build --release --lib
 $cargoExit = $LASTEXITCODE
 Pop-Location
 if ($cargoExit -ne 0) {
   throw "cargo ndk build failed (exit $cargoExit)"
 }
 
-Write-Host "=== 5. Building debug APK ===" -ForegroundColor Cyan
+Write-Host "=== 5. Building debug APKs (web + native) ===" -ForegroundColor Cyan
 Push-Location $AndroidDir
-& $GradleBin assembleDebug --no-daemon
+& $GradleBin assembleWebDebug assembleNativeDebug --no-daemon
 $gradleExit = $LASTEXITCODE
 Pop-Location
 if ($gradleExit -ne 0) {
   throw "Gradle build failed (exit $gradleExit)"
 }
 
-$ApkPath = Join-Path $AndroidDir "app\build\outputs\apk\debug\app-debug.apk"
-if (-not (Test-Path $ApkPath)) {
-  throw "APK build did not produce $ApkPath"
+$ApkPaths = @(
+  (Join-Path $AndroidDir "app\build\outputs\apk\web\debug\app-web-debug.apk"),
+  (Join-Path $AndroidDir "app\build\outputs\apk\native\debug\app-native-debug.apk")
+)
+foreach ($apk in $ApkPaths) {
+  if (-not (Test-Path $apk)) { throw "APK build did not produce $apk" }
+  Write-Host "APK built successfully: $apk" -ForegroundColor Green
 }
 
-Write-Host ""
-Write-Host "APK built successfully: $ApkPath" -ForegroundColor Green
-
 if ($Install) {
-  Write-Host "Installing APK via adb..." -ForegroundColor Cyan
-  adb install -r $ApkPath
+  $adbArgs = if ($Serial) { @("-s", $Serial) } else { @() }
+  foreach ($apk in $ApkPaths) {
+    Write-Host "Installing $apk via adb..." -ForegroundColor Cyan
+    adb @adbArgs install -r $apk
+  }
 }

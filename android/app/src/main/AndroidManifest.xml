@@ -22,10 +22,8 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- The launcher entry comes from the web flavor (src/web/AndroidManifest.xml); in
+                 Orbit Native (native flavor) this activity hosts the not-yet-ported tabs. -->
             <!-- "Open with Orbit": text, code and config files open in the Editor tab.
                  octet-stream covers code files whose extension the system doesn't know;
                  binary files are refused in MainActivity. -->
@@ -78,30 +76,6 @@
                 <data android:mimeType="application/typescript" />
                 <data android:mimeType="application/x-tex" />
                 <data android:mimeType="application/octet-stream" />
-            </intent-filter>
-        </activity>
-
-        <!-- Rust-drawn UI (egui), second launcher entry while it is being built
-             (PLAN-egui-android.md); becomes the only launcher in A10. Own task and process,
-             so it and the WebView app never replace each other (singleTask + the shared
-             default affinity put both in one task). -->
-
-        <activity
-            android:name=".EguiActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_egui"
-            android:label="Orbit Native"
-            android:process=":native"
-            android:taskAffinity="com.agypocket.app.native"
-            android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize">
-            <meta-data
-                android:name="android.app.lib_name"
-                android:value="orbit_egui" />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 

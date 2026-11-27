@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flavor "native": Orbit Native, the Rust-drawn UI (com.orbit.app), a separate app next to
+     the WebView one. MainActivity (from main) stays in it, not as a launcher, for the tabs that
+     aren't ported yet (PLAN-egui-android.md A9). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:icon="@mipmap/ic_launcher_egui"
+        android:label="Orbit Native"
+        tools:replace="android:icon,android:label">
+        <activity
+            android:name=".EguiActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="orbit_egui" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

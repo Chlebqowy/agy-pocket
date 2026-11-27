@@ -20,4 +20,4 @@ tools/fake-claude/target/
 # egui Android UI: build output
 android-egui/target/
 android-egui/shots/
-android/app/src/main/jniLibs/
+android/app/src/native/jniLibs/
