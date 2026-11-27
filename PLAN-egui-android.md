@@ -231,8 +231,8 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       collapsible thinking and nested tool cards (`parentToolCallId`), usage, and frame-batched
       live updates. Reconnect replays a snapshot and resumes in-progress turns. Verified against
       an isolated Orbit bridge with a scripted backend, and at 320 and 412 points in egui.
-- [ ] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
-      model/mode (auto/manual/accept-edits/plan)/effort pills.
+- [~] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
+      model/mode (auto/manual/accept-edits/plan)/effort pills. (claimed 2026-11-27 22:41)
 - [ ] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards.
 - [ ] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
       cooldown); Full/Fast effects setting; **"Agent colours" on/off** (user: "make the colors
