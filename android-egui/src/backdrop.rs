@@ -1,0 +1,227 @@
+//! Orbit's mobile backdrop, ported from the web UI (not Sol's desktop sky):
+//! - nebula: `orbit_core::fx::render_nebula` into a small texture (one texel per 8 points, like
+//!   `web/src/fx.ts`), scaled up by the GPU with linear filtering;
+//! - starfield: the eight dots of `.app-shell::before` (`web/src/styles.css`), tiled 340x420;
+//! - orbit arc: the faint ellipse of `.app-shell::after`, rotated -24 degrees.
+//!
+//! Colours come from the agent palette (`theme.css` tokens) through one
+//! `orbit_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
+//! mid-flight with no cooldown. The nebula texture is re-rendered only while the springs move.
+
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2, vec2};
+use orbit_core::color::Rgb;
+use orbit_core::fx::{self, NebulaPalette, Transition};
+
+/// Which agent's colours are shown (`<html data-agent>` in the web UI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    Agy,
+    Claude,
+    Codex,
+    Local,
+}
+
+/// What the app is connected to (`<html data-link>`): shifts every agent hue except Local's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Phone,
+    Pc,
+    PeerPhone,
+}
+
+/// The ten `fx::TOKENS` for an agent in the Orbit (dark) theme, from `web/src/theme.css`.
+pub fn agent_tokens(agent: Agent) -> [&'static str; 10] {
+    match agent {
+        //            agent-1    agent-2    agent-3    agent-ink  fill-1     fill-2     fill-3     bg-1       bg-2       bg-3
+        Agent::Agy => ["#36bdd8", "#2887ed", "#6b5cff", "#7fd6ee", "#17739f", "#1f5fcc", "#5240d6", "#0c1a3e", "#07303f", "#221358"],
+        Agent::Claude => ["#f0a35e", "#ed7665", "#d179ca", "#f6a98f", "#ad5326", "#b63d4e", "#943d96", "#2c0f33", "#3d1024", "#1d1346"],
+        Agent::Codex => ["#c084fc", "#d946ef", "#f43f5e", "#e879f9", "#7e22ce", "#a21caf", "#be123c", "#261044", "#3e0f35", "#1b1036"],
+        Agent::Local => ["#5eead4", "#10b981", "#0ea5e9", "#6ee7b7", "#0f766e", "#0d8a61", "#0369a1", "#062c2a", "#08263f", "#10204a"],
+    }
+}
+
+/// `--link-hue` / `--link-sat` (`styles.css`): Local is never shifted.
+pub fn link_shift(agent: Agent, link: Link) -> (f32, f32) {
+    match (agent, link) {
+        (Agent::Local, _) | (_, Link::Phone) => (0.0, 1.0),
+        (_, Link::Pc) => (36.0, 1.14),
+        (_, Link::PeerPhone) => (-34.0, 1.14),
+    }
+}
+
+/// Dark theme glow strengths (`--glow-1..3`).
+const GLOW: [f32; 3] = [0.44, 0.34, 0.24];
+/// One nebula texel per this many points (the nebula is all soft gradients).
+const SCALE: f32 = 8.0;
+/// Starfield dots: (x %, y %, size px, alpha) inside one 340x420 tile.
+const STARS: [(f32, f32, f32, f32); 8] = [
+    (0.12, 0.18, 1.0, 0.7),
+    (0.68, 0.09, 1.0, 0.55),
+    (0.84, 0.34, 1.5, 0.6),
+    (0.31, 0.47, 1.0, 0.4),
+    (0.52, 0.73, 1.0, 0.5),
+    (0.07, 0.82, 1.5, 0.45),
+    (0.91, 0.88, 1.0, 0.5),
+    (0.44, 0.26, 1.0, 0.35),
+];
+const STAR_TILE: egui::Vec2 = vec2(340.0, 420.0);
+const STAR_OPACITY: f32 = 0.8;
+
+pub struct Backdrop {
+    tr: Transition,
+    agent: Agent,
+    link: Link,
+    texture: Option<TextureHandle>,
+    /// Texture size in texels the last render used, and whether the palette changed since.
+    tex_size: [usize; 2],
+    dirty: bool,
+    buf: Vec<u8>,
+}
+
+impl Backdrop {
+    pub fn new(agent: Agent, link: Link) -> Self {
+        let mut tr = Transition::new(fx::TOKENS.len());
+        let (h, s) = link_shift(agent, link);
+        tr.set_targets(&agent_tokens(agent), h, s, true);
+        Self { tr, agent, link, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
+    }
+
+    pub fn agent(&self) -> Agent {
+        self.agent
+    }
+    pub fn link(&self) -> Link {
+        self.link
+    }
+
+    /// Spring towards another agent / link. Safe to call mid-flight (keeps velocity).
+    pub fn set(&mut self, agent: Agent, link: Link) {
+        if (agent, link) == (self.agent, self.link) {
+            return;
+        }
+        self.agent = agent;
+        self.link = link;
+        let (h, s) = link_shift(agent, link);
+        self.tr.set_targets(&agent_tokens(agent), h, s, false);
+    }
+
+    /// Current (animated) value of token `i` of `fx::TOKENS`.
+    pub fn token(&self, i: usize) -> Color32 {
+        self.tr.rgb(i).map(to_color).unwrap_or(Color32::GRAY)
+    }
+
+    /// Advances the springs by `dt` seconds; `true` while colours are still moving (the
+    /// caller keeps repainting).
+    pub fn step(&mut self, dt: f32) -> bool {
+        let moving = self.tr.step(dt);
+        if moving {
+            self.dirty = true;
+        }
+        moving
+    }
+
+    /// Paints nebula, stars and the orbit arc behind everything in `rect`.
+    pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect) {
+        let size = [((rect.width() / SCALE).ceil() as usize).max(1), ((rect.height() / SCALE).ceil() as usize).max(1)];
+        if self.dirty || size != self.tex_size || self.texture.is_none() {
+            self.render_nebula(ctx, size);
+        }
+        if let Some(tex) = &self.texture {
+            painter.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        self.paint_stars(painter, rect);
+        self.paint_orbit(painter, rect);
+    }
+
+    fn render_nebula(&mut self, ctx: &egui::Context, size: [usize; 2]) {
+        let pick = |idx: [usize; 3]| idx.map(|i| self.tr.rgb(i).unwrap_or(Rgb(0.0, 0.0, 0.0)));
+        let pal = NebulaPalette { agent: pick(fx::NEBULA_AGENT), bg: pick(fx::NEBULA_BG), glow: GLOW };
+        fx::render_nebula(size[0] as u32, size[1] as u32, &pal, &mut self.buf);
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &self.buf);
+        match &mut self.texture {
+            Some(t) => t.set(image, TextureOptions::LINEAR),
+            None => self.texture = Some(ctx.load_texture("orbit-nebula", image, TextureOptions::LINEAR)),
+        }
+        self.tex_size = size;
+        self.dirty = false;
+    }
+
+    fn paint_stars(&self, painter: &Painter, rect: Rect) {
+        let mut shapes = Vec::new();
+        let (nx, ny) = ((rect.width() / STAR_TILE.x).ceil() as i32, (rect.height() / STAR_TILE.y).ceil() as i32);
+        for ty in 0..ny {
+            for tx in 0..nx {
+                let origin = rect.min + vec2(tx as f32 * STAR_TILE.x, ty as f32 * STAR_TILE.y);
+                for &(x, y, px, a) in &STARS {
+                    let c = origin + vec2(x * STAR_TILE.x, y * STAR_TILE.y);
+                    // CSS: an ellipse px wide fading to transparent at 60%: a dot of radius ~0.6px
+                    let col = Color32::from_white_alpha((a * STAR_OPACITY * 255.0) as u8);
+                    shapes.push(Shape::circle_filled(c, (px * 0.6).max(0.5), col));
+                }
+            }
+        }
+        painter.extend(shapes);
+    }
+
+    fn paint_orbit(&self, painter: &Painter, rect: Rect) {
+        // 140vmax x 46vmax ellipse, right edge at -62vmax, top at -14vmax, rotated -24deg
+        let vmax = rect.width().max(rect.height()) / 100.0;
+        let (rx, ry) = (70.0 * vmax, 23.0 * vmax);
+        let centre = pos2(rect.max.x + 62.0 * vmax - rx, rect.min.y - 14.0 * vmax + ry);
+        let (s, c) = (-24f32).to_radians().sin_cos();
+        let n = 160;
+        let pts: Vec<Pos2> = (0..=n)
+            .map(|k| {
+                let t = k as f32 / n as f32 * std::f32::consts::TAU;
+                let (x, y) = (rx * t.cos(), ry * t.sin());
+                centre + vec2(x * c - y * s, x * s + y * c)
+            })
+            .collect();
+        let a2 = self.token(1);
+        let col = Color32::from_rgba_unmultiplied(a2.r(), a2.g(), a2.b(), (0.26 * 255.0) as u8);
+        painter.add(Shape::line(pts, Stroke::new(1.0, col)));
+    }
+}
+
+fn to_color(c: Rgb) -> Color32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(q(c.0), q(c.1), q(c.2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_springs_and_settles() {
+        let mut b = Backdrop::new(Agent::Agy, Link::Phone);
+        let before = b.token(1);
+        b.set(Agent::Claude, Link::Pc);
+        assert!(b.step(1.0 / 60.0), "moving after a switch");
+        assert_ne!(b.token(1), before);
+        // retarget mid-flight, then it must settle within a few seconds
+        b.set(Agent::Codex, Link::Pc);
+        let mut frames = 0;
+        while b.step(1.0 / 60.0) {
+            frames += 1;
+            assert!(frames < 300, "never settled");
+        }
+    }
+
+    #[test]
+    fn local_is_never_link_shifted() {
+        assert_eq!(link_shift(Agent::Local, Link::Pc), (0.0, 1.0));
+        assert_ne!(link_shift(Agent::Claude, Link::Pc), (0.0, 1.0));
+    }
+
+    #[test]
+    fn paints_without_panicking() {
+        let mut b = Backdrop::new(Agent::Claude, Link::Phone);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            b.paint(ctx, &p, Rect::from_min_size(Pos2::ZERO, vec2(412.0, 915.0)));
+        });
+        out.textures_delta.clear();
+        assert_eq!(b.tex_size, [52, 115]);
+    }
+}

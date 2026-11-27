@@ -16,3 +16,8 @@ android/local.properties
 Thumbs.db
 .perf-out/
 tools/fake-claude/target/
+
+# egui Android UI: build output
+android-egui/target/
+android-egui/shots/
+android/app/src/main/jniLibs/

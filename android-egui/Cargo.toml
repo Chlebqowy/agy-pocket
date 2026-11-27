@@ -1,0 +1,44 @@
+[package]
+name = "orbit-egui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Orbit's Rust-drawn (egui) Android UI. Also runs on the desktop for quick checks."
+
+[lib]
+name = "orbit_egui"
+# cdylib: liborbit_egui.so loaded by EguiActivity (GameActivity). rlib: the desktop runner.
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "orbit-egui-desktop"
+path = "src/main.rs"
+
+[dependencies]
+# Same egui version as Sol. glow (GLES via glutin/EGL) per PLAN-egui-android.md "Decisions".
+# android-game-activity: GameActivity has IME (soft keyboard) support, NativeActivity has not.
+eframe = { version = "0.37", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "android-game-activity",
+] }
+egui = "0.37"
+log = "0.4"
+# Orbit's shared core: colour springs (fx::Transition), nebula, decor tiles.
+orbit-core = { path = "../core/orbit-core" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+# For `AndroidApp` in `android_main` (eframe doesn't re-export winit). Same version eframe uses.
+winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+# Only for `cargo run --example screenshot` (headless, offscreen wgpu, no window).
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -29,7 +29,9 @@ the GPU**, so colour changes (agent switch, Phone/PC shift) and animations cost 
 code as possible with **Sol** (`~/Projects/sol`, the egui desktop app that replaces Orbit Deck).
 A thin Kotlin layer stays for Android-only things (Termux RUN_COMMAND, file intents, pickers).
 Done = the APK opens straight into the egui UI with chat-tab parity, at 60 fps on the test
-phone, and the web UI is no longer needed for chat.
+phone, and the web UI is no longer needed for chat. **It must look almost identical to the
+web version** (same layout, colours, glass, blobs, ribbons, edges, typography): compare
+side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egui app.
 
 ## What the user said (verbatim where it matters)
 
@@ -40,6 +42,13 @@ phone, and the web UI is no longer needed for chat.
 - Full / Fast effects modes (moving blobs etc. vs. none) must stay.
 - Commit often (one commit per finished item).
 - Install tools freely, but **ask first** for anything over ~2 GB, admin, drivers (user CLAUDE.md).
+- 2026-11-27: "you should reimplement the web background, the sol one is different as it's for
+  PC and not for mobile" -> the backdrop is a port of the web one (`android-egui/src/backdrop.rs`),
+  **not** Sol's `sky.rs`. "make it look almost identical to the web version at the end".
+- "test it in stages": every item checks itself step by step: `cargo test` + clippy -> headless
+  desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> emulator
+  -> test phone. Don't jump straight to the phone.
+- NDK lives on D: (user's choice), linked into the SDK.
 
 ## Global info
 
@@ -115,6 +124,11 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 - **Fallback if egui IME is unusable** (spike gate S5): composer = native Android `EditText`
   overlaid on the egui surface (Kotlin), everything else egui. If even that fails, stop and ask
   the user about option A (Compose + UniFFI).
+- **Look = the web UI, not Sol.** Visuals (backdrop, glass, decor, spacing, fonts) are ported
+  from `web/src/styles.css` + `theme.css`; Sol's code is reused for logic/widgets, restyled.
+  The backdrop: `orbit_core::fx::render_nebula` texture (1 texel / 8 pt) + the 8-dot starfield
+  tile + orbit arc (`android-egui/src/backdrop.rs`). Panel decor: `orbit_core::decor` tiles
+  moved by transforms/UV (blob drift = `fx-drift`).
 - **Colours/effects:** palette transitions use `orbit_core::fx::Transition` (spring, OKLCH,
   retargetable, no cooldown) and are applied to egui visuals every frame; Full = sky/nebula +
   decor motion, Fast = static. Same modes and storage key semantics as the web app.
@@ -127,9 +141,12 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
       `30.0.16248370` in `D:\Android\ndk` (user asked for D:), linked into the SDK.
 - [x] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
       cargo-ndk`; log both. — S2 commit: both targets + cargo-ndk 4.1.2 installed, logged.
-- [~] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field, (claimed 2026-11-27 18:50)
-      a long scrolling list and Sol's `sky.rs` copied in; builds with
-      `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release`.
+- [x] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field,
+      a long scrolling list and the backdrop; builds with
+      `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release`. — S3 commit:
+      crate `orbit-egui` (lib `orbit_egui`), web backdrop port + blob panel + fps/IME log;
+      desktop tests/clippy/screenshot OK, arm64 + x86_64 `.so` build (needs `ANDROID_HOME`,
+      `-P 26`). Not run on a device yet (S4).
 - [ ] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
       second launcher entry "Orbit (egui)"), APK installs and runs on the test phone.
 - [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
@@ -141,7 +158,8 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 - [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
       `orbit/acp/*`, checked against `bridge/server.mjs`), tokio; unit tests with
       `tools/fake-claude` + a local bridge.
-- [ ] P2 `core/orbit-ui`: theme/style/markdown/stream/sky from Sol + `orbit-core` fx glue
+- [ ] P2 `core/orbit-ui`: theme/style/markdown/stream from Sol (restyled to the web look; the
+      backdrop from `android-egui/src/backdrop.rs`, not Sol's sky) + `orbit-core` fx glue
       (palette springs applied to `egui::Visuals` per frame); `cargo test`, `cargo clippy`
       clean; headless screenshot test like Sol's `examples/screenshot.rs`.
 
@@ -169,6 +187,11 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27: eframe 0.37 -> winit 0.30.13 -> android-activity 0.6.1, which needs the Gradle
+  dependency `androidx.games:games-activity:4.4.0` (do NOT enable its prefab/C++ glue).
+  eframe doesn't re-export winit: `android_main` takes `winit::platform::android::activity::AndroidApp`
+  (direct `winit = 0.30` dep, feature `android-game-activity`). eframe 0.37's `App` trait is
+  `fn ui(&mut self, ui, frame)`; `CentralPanel::show_inside` is deprecated (use `show`).
 - 2026-11-27: WebView colour change = whole-document restyle + repaint + re-raster, 100–150 ms
   per change on the test phone; decorations animating `background-position` each re-raster big
   layers (Full streaming 21 fps → 60 fps after moving them to Rust tiles + GPU transforms).
