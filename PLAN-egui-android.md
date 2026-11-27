@@ -103,10 +103,9 @@ Measuring: WebView profiling scripts in `tools/perf/` (see `tools/README.md`); f
 `adb -s <serial> logcat | grep BufferQueueProducer` (prints fps per surface) and
 `adb shell dumpsys gfxinfo <package>`.
 
-**Termux bridge on the test phone:** not installed yet. New first-run bootstrap (commit
-`4c985f6`, bridge sent inside the RUN_COMMAND as tar.gz) is on the phone; 2026-11-27 the user
-ran it, it asked them to update Termux packages first (still updating then). Check: `adb -s 0004614AK001900 forward tcp:18787 tcp:8787 && curl
-http://127.0.0.1:18787/health`. Without it, test against the PC bridge
+**Termux bridge on the test phone:** installed and working (2026-11-27: "Set up Termux" in
+Orbit, after a Termux package update; `/health` answers `platform: android, arm64`). Check: `adb -s 0004614AK001900 forward tcp:18787 tcp:8787 && curl
+http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 (`node bridge/server.mjs --port 8787` + `adb reverse tcp:8787 tcp:8787`).
 
 ## Decisions
@@ -147,11 +146,11 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
       crate `orbit-egui` (lib `orbit_egui`), web backdrop port + blob panel + fps/IME log;
       desktop tests/clippy/screenshot OK, arm64 + x86_64 `.so` build (needs `ANDROID_HOME`,
       `-P 26`). Not run on a device yet (S4).
-- [?] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
+- [x] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
       second launcher entry "Orbit (egui)"), APK installs and runs on the test phone. — S4 commit:
       `EguiActivity` + games-activity 4.4.0, `build-apk.ps1` runs `cargo ndk` (step 4b); runs on
-      the emulator (launch, render, keyboard opens, safe-area insets). Installed on the test phone;
-      **waiting on the user to unlock it** to check that it launches there (then tick, go to S5).
+      the emulator (launch, render, keyboard opens, safe-area insets) and on the test phone
+      (60 fps Full mode, worst frame 20 ms, first look).
 - [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
       (typing, backspace, autocorrect, emoji, paste, IME composition), back button,
       pause/resume, rotation, memory. Write results under Findings. **Gate:** if the keyboard
