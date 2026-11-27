@@ -42,3 +42,13 @@ Native-only to keep: Termux appearance/rice, QR pairing, Agent colours toggle.
 **TUI/Shell/Editor**: EditorHome phone-file picker (`pickFile`) MISSING; find bar (count,
 prev/next) reduced; status bar differs (syntect vs micro is fine).
 **Toasts/banners/scrims**: present, restyle with presence animations.
+
+## Protocol for the missing features (orbit-proto 7d331a1, see `tools/protocol-notes.md` §7)
+`orbit_proto::sync` types (`CloudConfig`, `CloudLocation`, `SyncConfig`, replies) + request builders
+(`sync_configure`, `sync_action`, `sync_merge_branch`, `sync_all`, `cloud_init`, `cloud_action`,
+`cloud_list`, `cloud_save`, `cloud_load`, `claude_rc_start|stop|status`, `auth_status`,
+`pairing_info`) + `ServerEvent` variants. Persist natively like web localStorage:
+`agy-pocket.sync.v1` = `SyncConfig`, `agy-pocket.cloud.v1` = `CloudConfig` (saving either also sends
+`configure_request()`); on `bridge:hello` adopt `syncDefaults` into the cloud config only if it has
+no repo URL. `sync:auto_report` broadcast -> toast its `summary`. Claude RC is PC-only (Termux
+answers `bridge:error`); link type is not persisted.
