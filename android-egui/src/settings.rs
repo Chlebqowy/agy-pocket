@@ -112,6 +112,96 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(prefix).then_some(tail)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    BlackHole,
+    Light,
+    LightColor,
+    Slate,
+    Custom,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 6] = [
+        ThemeMode::Dark,
+        ThemeMode::BlackHole,
+        ThemeMode::Light,
+        ThemeMode::LightColor,
+        ThemeMode::Slate,
+        ThemeMode::Custom,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ThemeMode::Dark => "dark",
+            ThemeMode::BlackHole => "black-hole",
+            ThemeMode::Light => "light",
+            ThemeMode::LightColor => "light-color",
+            ThemeMode::Slate => "slate",
+            ThemeMode::Custom => "custom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::Dark => "Orbit (Dark)",
+            ThemeMode::BlackHole => "Black Hole",
+            ThemeMode::Light => "Starlight (Light)",
+            ThemeMode::LightColor => "Aurora Light",
+            ThemeMode::Slate => "Slate (Dark Gray)",
+            ThemeMode::Custom => "Custom",
+        }
+    }
+
+    pub fn is_light(self) -> bool {
+        matches!(self, ThemeMode::Light | ThemeMode::LightColor)
+    }
+
+    /// Base agent palette used when "Agent colours" is off (user: "for aurora the default is local").
+    pub fn base_agent(self) -> crate::backdrop::Agent {
+        match self {
+            ThemeMode::LightColor => crate::backdrop::Agent::Local,
+            _ => crate::backdrop::Agent::Agy,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontMode {
+    #[default]
+    Default,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomPalette {
+    pub bg: String,
+    pub surface: String,
+    pub accent: String,
+    pub text: String,
+}
+
+impl Default for CustomPalette {
+    fn default() -> Self {
+        Self {
+            bg: "#32303c".into(),
+            surface: "#423f50".into(),
+            accent: "#a855f7".into(),
+            text: "#f3effa".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -122,6 +212,10 @@ pub struct Settings {
     pub effects: String,
     /// Agent colours on (the palette follows the agent) or off (the theme's base palette).
     pub follow_agent: bool,
+    pub theme: ThemeMode,
+    pub font: FontMode,
+    pub custom_palette: CustomPalette,
+    pub recent_cwds: Vec<String>,
 }
 
 impl Default for Settings {
@@ -132,6 +226,10 @@ impl Default for Settings {
             agent: Backend::Claude,
             effects: "full".into(),
             follow_agent: true,
+            theme: ThemeMode::Dark,
+            font: FontMode::Default,
+            custom_palette: CustomPalette::default(),
+            recent_cwds: Vec::new(),
         }
     }
 }

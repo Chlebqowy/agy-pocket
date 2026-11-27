@@ -250,16 +250,22 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       — `style::apply_visuals` applies animated OKLCH palette to `egui::Visuals` every frame;
       Full mode springs/drifts/pulses busy hairline, Fast mode snaps instantly and parks decor;
       `effects` and `follow_agent` persist in `settings.json`. Verified with Rust tests & clippy.
-- [~] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
+- [x] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
       base palette** used when agent colours are off: user "for aurora the default is local";
       others agy's blues unless the user says otherwise; `Backdrop::set_base_agent`), font, effects,
-      accounts (install/update/sign-in agents), diagnostics. (claimed 2026-11-27 23:11)
-  - [ ] Optional Termux appearance setup: configure Starship and ble.sh for interactive Bash,
+      accounts (install/update/sign-in agents), diagnostics. — tabbed `settings_ui.rs` (Accounts,
+      Bridges, Look, Diagnostics), all 6 themes with Aurora Light -> Local base palette, custom hex
+      palette, font/effects/agent-colours persisted in `settings.json`, `EguiActivity.openUrl`,
+      account install/update/sign-in & interactive auth input, diagnostics event/terminal logs &
+      version refresh.
+  - [x] Optional Termux appearance setup: configure Starship and ble.sh for interactive Bash,
         and set the terminal background, foreground, and ANSI colors from the Orbit palette.
         Back up each affected config locally before changing it, record files created by the
         setup, and provide a restore action. Reapplying the setup should preserve the original
-        backup and avoid duplicate shell startup entries.
-- [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
+        backup and avoid duplicate shell startup entries. — bridge handlers
+        `termux:appearance_status|apply|restore` + Look tab controls; preserves original backups
+        on reapply via manifest and marked `.bashrc` block.
+- [~] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`). (claimed 2026-11-27 23:16)
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
       **2.0.0** after Z4 (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a

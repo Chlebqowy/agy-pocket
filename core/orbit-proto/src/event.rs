@@ -76,6 +76,10 @@ pub struct Hello {
     pub models: HashMap<Backend, Vec<ModelInfo>>,
     /// Which agents are usable here (`agyAvailable`, ...).
     pub available: HashMap<Backend, bool>,
+    /// Which agents are signed in (`authStatus`).
+    pub auth_status: HashMap<Backend, bool>,
+    /// Detected app/bridge/Termux/CLI version snapshot (`versionInfo`).
+    pub version_info: Option<Value>,
 }
 
 /// A server -> client message.
@@ -135,6 +139,13 @@ impl ServerEvent {
                     .filter_map(|b| Some((b, v.get(format!("{}Available", b.as_str()))?.as_bool()?)))
                     .collect();
                 let limits_v = v.get("usageLimits").map(|l| l.get("limits").unwrap_or(l));
+                let auth_status = match v.get("authStatus") {
+                    Some(Value::Object(o)) => o
+                        .iter()
+                        .filter_map(|(k, b)| Some((Backend::parse(k)?, b.as_bool()?)))
+                        .collect(),
+                    _ => HashMap::new(),
+                };
                 ServerEvent::Hello(Box::new(Hello {
                     version: s("version"),
                     platform: s("platform"),
@@ -144,6 +155,8 @@ impl ServerEvent {
                     limits: limits_map(limits_v),
                     models,
                     available,
+                    auth_status,
+                    version_info: v.get("versionInfo").filter(|x| !x.is_null()).cloned(),
                 }))
             }
             "sessions:list" => ServerEvent::Sessions(serde_json::from_value(de("sessions")).unwrap_or_default()),

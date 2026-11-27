@@ -4041,6 +4041,245 @@ function getLocalLanIps() {
   return out;
 }
 
+// --- Optional Termux appearance setup (Starship + ble.sh + Orbit terminal palette) ---
+// Prototype backup/apply/restore mechanics; Claude owns final rice styling (PLAN Z4).
+const ORBIT_TERMUX_BLOCK_START = '# >>> orbit-termux-appearance >>>';
+const ORBIT_TERMUX_BLOCK_END = '# <<< orbit-termux-appearance <<<';
+
+function termuxAppearancePaths(homeDir = os.homedir()) {
+  const stateDir = path.join(homeDir, '.agy-pocket', 'termux-appearance');
+  return {
+    homeDir,
+    stateDir,
+    backupsDir: path.join(stateDir, 'backups'),
+    manifestPath: path.join(stateDir, 'manifest.json'),
+    bashrc: path.join(homeDir, '.bashrc'),
+    starshipToml: path.join(homeDir, '.config', 'starship.toml'),
+    termuxColors: path.join(homeDir, '.termux', 'colors.properties'),
+  };
+}
+
+function readAppearanceManifest(manifestPath) {
+  try {
+    if (fs.existsSync(manifestPath)) {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.files)) return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function getTermuxAppearanceStatus(homeDir = os.homedir()) {
+  const p = termuxAppearancePaths(homeDir);
+  const manifest = readAppearanceManifest(p.manifestPath);
+  return {
+    supported: process.platform !== 'win32',
+    isTermux: isTermuxEnv,
+    applied: Boolean(manifest?.applied),
+    hasBackup: Boolean(manifest && manifest.files.length > 0),
+    appliedAt: manifest?.appliedAt || null,
+    theme: manifest?.theme || null,
+    files: manifest ? manifest.files.map((f) => ({ path: f.path, existed: f.existed })) : [],
+  };
+}
+
+function upsertMarkedBlock(content, startMarker, endMarker, body) {
+  const block = `${startMarker}\n${body.trimEnd()}\n${endMarker}\n`;
+  const startIdx = content.indexOf(startMarker);
+  const endIdx = content.indexOf(endMarker);
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const afterEnd = endIdx + endMarker.length;
+    const trailingNewline = content[afterEnd] === '\n' ? afterEnd + 1 : afterEnd;
+    return content.slice(0, startIdx) + block + content.slice(trailingNewline);
+  }
+  const sep = content.length > 0 && !content.endsWith('\n') ? '\n\n' : content.length > 0 ? '\n' : '';
+  return content + sep + block;
+}
+
+function orbitTermuxColors(theme) {
+  const isLight = theme === 'light' || theme === 'light-color';
+  if (isLight) {
+    return [
+      '# Orbit Light terminal palette (managed by Orbit appearance setup)',
+      'background=#eceffb',
+      'foreground=#161a33',
+      'cursor=#2887ed',
+      'color0=#161a33',
+      'color1=#bd382b',
+      'color2=#1c7a45',
+      'color3=#8f6000',
+      'color4=#14639e',
+      'color5=#86198f',
+      'color6=#0d7590',
+      'color7=#d9e0f5',
+      'color8=#5a6185',
+      'color9=#ef7b6b',
+      'color10=#5ad08a',
+      'color11=#f0b54a',
+      'color12=#2887ed',
+      'color13=#d179ca',
+      'color14=#36bdd8',
+      'color15=#ffffff',
+      '',
+    ].join('\n');
+  }
+  return [
+    '# Orbit Dark terminal palette (managed by Orbit appearance setup)',
+    'background=#0b0d1c',
+    'foreground=#e6ebff',
+    'cursor=#36bdd8',
+    'color0=#16192c',
+    'color1=#ef7b6b',
+    'color2=#5ad08a',
+    'color3=#f0b54a',
+    'color4=#2887ed',
+    'color5=#d179ca',
+    'color6=#36bdd8',
+    'color7=#bcc4e4',
+    'color8=#5a6282',
+    'color9=#f6a98f',
+    'color10=#6ee7b7',
+    'color11=#f8c684',
+    'color12=#7fd6ee',
+    'color13=#e879f9',
+    'color14=#5eead4',
+    'color15=#ffffff',
+    '',
+  ].join('\n');
+}
+
+function orbitStarshipConfig() {
+  return [
+    '# Orbit Starship prototype config (managed by Orbit appearance setup)',
+    'add_newline = false',
+    'format = "$directory$git_branch$git_status$character"',
+    '',
+    '[directory]',
+    'style = "bold cyan"',
+    'truncation_length = 3',
+    '',
+    '[git_branch]',
+    'style = "bold purple"',
+    'format = "[$symbol$branch]($style) "',
+    '',
+    '[character]',
+    'success_symbol = "[❯](bold cyan)"',
+    'error_symbol = "[❯](bold red)"',
+    '',
+  ].join('\n');
+}
+
+function orbitBashBlock() {
+  return [
+    'if [[ $- == *i* ]]; then',
+    '  if [ -f "$HOME/.local/share/blesh/ble.sh" ]; then',
+    '    source "$HOME/.local/share/blesh/ble.sh" --noattach',
+    '  fi',
+    '  if command -v starship >/dev/null 2>&1; then',
+    '    eval "$(starship init bash)"',
+    '  fi',
+    '  if [ -n "${BLE_VERSION-}" ]; then',
+    '    ble-attach',
+    '  fi',
+    'fi',
+  ].join('\n');
+}
+
+function applyTermuxAppearance(theme = 'dark', homeDir = os.homedir()) {
+  if (process.platform === 'win32') {
+    return { ok: false, log: 'Termux appearance setup is only supported on Termux/Linux.', ...getTermuxAppearanceStatus(homeDir) };
+  }
+  const p = termuxAppearancePaths(homeDir);
+  fs.mkdirSync(p.backupsDir, { recursive: true });
+  const logs = [];
+  let manifest = readAppearanceManifest(p.manifestPath);
+  const preservingBackup = Boolean(manifest && manifest.files.length > 0);
+  if (!manifest) {
+    manifest = { version: 1, createdAt: new Date().toISOString(), applied: false, files: [] };
+  }
+
+  const recordBackup = (key, targetPath) => {
+    if (manifest.files.some((f) => f.key === key)) {
+      return; // Preserve original backup on reapply
+    }
+    const existed = fs.existsSync(targetPath);
+    const entry = { key, path: targetPath, existed, backup: null };
+    if (existed) {
+      const backupFile = path.join(p.backupsDir, `${key}.bak`);
+      fs.copyFileSync(targetPath, backupFile);
+      entry.backup = backupFile;
+      logs.push(`Backed up ${targetPath}`);
+    } else {
+      logs.push(`Recorded newly created ${targetPath}`);
+    }
+    manifest.files.push(entry);
+  };
+
+  recordBackup('bashrc', p.bashrc);
+  recordBackup('starship', p.starshipToml);
+  recordBackup('colors', p.termuxColors);
+
+  const prevBashrc = fs.existsSync(p.bashrc) ? fs.readFileSync(p.bashrc, 'utf8') : '';
+  const nextBashrc = upsertMarkedBlock(prevBashrc, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashBlock());
+  fs.writeFileSync(p.bashrc, nextBashrc, 'utf8');
+  logs.push(`Updated ${p.bashrc} (Starship + ble.sh interactive Bash block)`);
+
+  fs.mkdirSync(path.dirname(p.starshipToml), { recursive: true });
+  fs.writeFileSync(p.starshipToml, orbitStarshipConfig(), 'utf8');
+  logs.push(`Wrote ${p.starshipToml}`);
+
+  fs.mkdirSync(path.dirname(p.termuxColors), { recursive: true });
+  fs.writeFileSync(p.termuxColors, orbitTermuxColors(theme), 'utf8');
+  logs.push(`Wrote ${p.termuxColors} (${theme})`);
+
+  manifest.applied = true;
+  manifest.appliedAt = new Date().toISOString();
+  manifest.theme = theme;
+  fs.writeFileSync(p.manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+  if (preservingBackup) {
+    logs.push('Preserved original config backups from first setup.');
+  }
+  if (isTermuxEnv) {
+    try {
+      execFileSync('termux-reload-settings', [], { timeout: 5000, stdio: 'ignore' });
+      logs.push('Reloaded Termux settings.');
+    } catch {
+      logs.push('Note: restart Termux or run termux-reload-settings to see color changes.');
+    }
+  }
+  return { ok: true, log: logs.join('\n'), ...getTermuxAppearanceStatus(homeDir) };
+}
+
+function restoreTermuxAppearance(homeDir = os.homedir()) {
+  const p = termuxAppearancePaths(homeDir);
+  const manifest = readAppearanceManifest(p.manifestPath);
+  if (!manifest || manifest.files.length === 0) {
+    return { ok: false, log: 'No Orbit Termux appearance backup found to restore.', ...getTermuxAppearanceStatus(homeDir) };
+  }
+  const logs = [];
+  for (const entry of manifest.files) {
+    if (entry.existed && entry.backup && fs.existsSync(entry.backup)) {
+      fs.mkdirSync(path.dirname(entry.path), { recursive: true });
+      fs.copyFileSync(entry.backup, entry.path);
+      logs.push(`Restored ${entry.path}`);
+    } else if (!entry.existed && fs.existsSync(entry.path)) {
+      fs.unlinkSync(entry.path);
+      logs.push(`Removed created file ${entry.path}`);
+    }
+  }
+  try {
+    fs.unlinkSync(p.manifestPath);
+  } catch {}
+  if (isTermuxEnv) {
+    try {
+      execFileSync('termux-reload-settings', [], { timeout: 5000, stdio: 'ignore' });
+      logs.push('Reloaded Termux settings.');
+    } catch {}
+  }
+  return { ok: true, log: logs.join('\n'), ...getTermuxAppearanceStatus(homeDir) };
+}
+
 const activeAuthProcs = new Map();
 let activeClaudeRc = { proc: null, running: false, url: '', log: '' };
 
@@ -5377,6 +5616,20 @@ wssAcp.on('connection', (ws) => {
             activeAuthProcs.delete(b);
           }
           reply({ type: 'auth:cancelled', backend: b });
+          break;
+        }
+        case 'termux:appearance_status': {
+          reply({ type: 'termux:appearance_status', ...getTermuxAppearanceStatus() });
+          break;
+        }
+        case 'termux:appearance_apply': {
+          const res = applyTermuxAppearance(typeof msg.theme === 'string' ? msg.theme : 'dark');
+          reply({ type: 'termux:appearance_result', ...res });
+          break;
+        }
+        case 'termux:appearance_restore': {
+          const res = restoreTermuxAppearance();
+          reply({ type: 'termux:appearance_result', ...res });
           break;
         }
         case 'claude:rc_status': {

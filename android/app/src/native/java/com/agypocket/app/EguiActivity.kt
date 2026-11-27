@@ -1,10 +1,12 @@
 package com.agypocket.app
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -87,6 +89,18 @@ class EguiActivity : GameActivity() {
     @Suppress("unused") // called through JNI
     fun copyToClipboard(text: String) {
         runOnUiThread { Termux.copyToClipboard(this, text) }
+    }
+
+    @Suppress("unused") // called through JNI
+    fun openUrl(url: String): Boolean {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        }
+        return true
     }
 
     private fun createField(key: Int): EditText = EditText(this).apply {

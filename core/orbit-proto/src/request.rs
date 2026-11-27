@@ -110,6 +110,50 @@ pub fn bridge_run_setup() -> Value {
     obj("bridge:run_setup", json!({}))
 }
 
+pub fn setup_install(backend: Backend) -> Value {
+    obj(&format!("setup:install_{}", backend.as_str()), json!({}))
+}
+
+pub fn setup_update(backend: Backend) -> Value {
+    obj("setup:update", json!({"target": backend.as_str()}))
+}
+
+pub fn auth_start(backend: Backend) -> Value {
+    obj("auth:start", json!({"backend": backend.as_str()}))
+}
+
+pub fn auth_input(backend: Backend, text: &str) -> Value {
+    obj("auth:input", json!({"backend": backend.as_str(), "text": text}))
+}
+
+pub fn auth_cancel(backend: Backend) -> Value {
+    obj("auth:cancel", json!({"backend": backend.as_str()}))
+}
+
+pub fn logs_read() -> Value {
+    obj("logs:read", json!({}))
+}
+
+pub fn logs_set_terminal(enabled: bool) -> Value {
+    obj("logs:set_terminal", json!({"enabled": enabled}))
+}
+
+pub fn versions_refresh() -> Value {
+    obj("versions:refresh", json!({}))
+}
+
+pub fn termux_appearance_status() -> Value {
+    obj("termux:appearance_status", json!({}))
+}
+
+pub fn termux_appearance_apply(theme: &str) -> Value {
+    obj("termux:appearance_apply", json!({"theme": theme}))
+}
+
+pub fn termux_appearance_restore() -> Value {
+    obj("termux:appearance_restore", json!({}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

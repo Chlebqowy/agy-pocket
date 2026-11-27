@@ -202,7 +202,7 @@ impl OrbitApp {
             self.mark_dirty();
         }
         if link {
-            self.open_sheet();
+            self.open_settings(crate::settings_ui::SettingsTab::Bridges);
         }
 
         ui.add_space(GAP);
@@ -366,7 +366,7 @@ impl OrbitApp {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), egui::Sense::hover());
         let settings = Rect::from_min_max(row.right_top() - vec2(36.0, 0.0), row.right_bottom());
         if icon_button(ui, settings, "Settings", Icon::Settings, true, style::TEXT_SECONDARY).clicked() {
-            self.open_sheet();
+            self.open_settings(crate::settings_ui::SettingsTab::Accounts);
             return;
         }
         let target = self.settings.active().clone();

@@ -8,6 +8,7 @@
 //! `orbit_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
 //! mid-flight with no cooldown. The nebula texture is re-rendered only while the springs move.
 
+use crate::settings::{CustomPalette, ThemeMode};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2, vec2};
 use orbit_core::color::Rgb;
 use orbit_core::fx::{self, NebulaPalette, Transition};
@@ -40,6 +41,91 @@ pub fn agent_tokens(agent: Agent) -> [&'static str; 10] {
     }
 }
 
+/// Theme-aware 10 `fx::TOKENS` for an agent, matching `web/src/theme.css`.
+pub fn theme_tokens(theme: ThemeMode, agent: Agent, custom: &CustomPalette) -> [String; 10] {
+    let mut t: [String; 10] = agent_tokens(agent).map(str::to_owned);
+    match theme {
+        ThemeMode::Dark => {}
+        ThemeMode::BlackHole => {
+            t[7] = "#000000".into();
+            t[8] = "#000000".into();
+            t[9] = "#000000".into();
+        }
+        ThemeMode::Light => {
+            t[3] = match agent {
+                Agent::Agy => "#14639e",
+                Agent::Claude => "#a8402c",
+                Agent::Codex => "#86198f",
+                Agent::Local => "#0c6e52",
+            }
+            .into();
+            let bgs = match agent {
+                Agent::Agy => ["#ddf1fb", "#e6e7ff", "#f1e3fb"],
+                Agent::Claude => ["#ffeedd", "#ffe3ea", "#f1e4fb"],
+                Agent::Local => ["#dcf6ec", "#def0fb", "#e8e9ff"],
+                Agent::Codex => ["#f1e3ff", "#ffe3f2", "#ffe6e8"],
+            };
+            t[7] = bgs[0].into();
+            t[8] = bgs[1].into();
+            t[9] = bgs[2].into();
+        }
+        ThemeMode::LightColor => {
+            t[3] = match agent {
+                Agent::Agy => "#0c5d99",
+                Agent::Claude => "#9e3522",
+                Agent::Codex => "#7d158a",
+                Agent::Local => "#08684d",
+            }
+            .into();
+            let bgs = match agent {
+                Agent::Agy => ["#b9e6ff", "#c9d4ff", "#e3c9ff"],
+                Agent::Claude => ["#ffd8b8", "#ffc7dc", "#e5c9ff"],
+                Agent::Local => ["#b8f2dc", "#bde6ff", "#cfd6ff"],
+                Agent::Codex => ["#e4c4ff", "#ffc4e4", "#ffd0d6"],
+            };
+            t[7] = bgs[0].into();
+            t[8] = bgs[1].into();
+            t[9] = bgs[2].into();
+        }
+        ThemeMode::Slate => {
+            let bgs = match agent {
+                Agent::Agy => ["#1c2026", "#20242c", "#242832"],
+                Agent::Claude => ["#261f22", "#292125", "#27222b"],
+                Agent::Local => ["#1c2423", "#1f2726", "#20262b"],
+                Agent::Codex => ["#231e28", "#28202b", "#26202a"],
+            };
+            t[7] = bgs[0].into();
+            t[8] = bgs[1].into();
+            t[9] = bgs[2].into();
+        }
+        ThemeMode::Custom => {
+            let bg = if custom.bg.starts_with('#') { custom.bg.as_str() } else { "#32303c" };
+            let surface = if custom.surface.starts_with('#') { custom.surface.as_str() } else { "#423f50" };
+            let accent = if custom.accent.starts_with('#') { custom.accent.as_str() } else { "#a855f7" };
+            t[7] = bg.into();
+            t[8] = surface.into();
+            t[9] = bg.into();
+            if agent == Agent::Agy {
+                t[0] = accent.into();
+                t[1] = accent.into();
+                t[3] = accent.into();
+            }
+        }
+    }
+    t
+}
+
+fn theme_glow(theme: ThemeMode) -> [f32; 3] {
+    match theme {
+        ThemeMode::Dark => [0.44, 0.34, 0.24],
+        ThemeMode::BlackHole => [0.0, 0.0, 0.0],
+        ThemeMode::Light => [0.30, 0.22, 0.16],
+        ThemeMode::LightColor => [0.48, 0.38, 0.28],
+        ThemeMode::Slate => [0.16, 0.11, 0.08],
+        ThemeMode::Custom => [0.24, 0.18, 0.12],
+    }
+}
+
 /// `--link-hue` / `--link-sat` (`styles.css`): Local is never shifted.
 pub fn link_shift(agent: Agent, link: Link) -> (f32, f32) {
     match (agent, link) {
@@ -49,8 +135,6 @@ pub fn link_shift(agent: Agent, link: Link) -> (f32, f32) {
     }
 }
 
-/// Dark theme glow strengths (`--glow-1..3`).
-const GLOW: [f32; 3] = [0.44, 0.34, 0.24];
 /// One nebula texel per this many points (the nebula is all soft gradients).
 const SCALE: f32 = 8.0;
 /// Starfield dots: (x %, y %, size px, alpha) inside one 340x420 tile.
@@ -71,6 +155,8 @@ pub struct Backdrop {
     tr: Transition,
     agent: Agent,
     link: Link,
+    theme: ThemeMode,
+    custom: CustomPalette,
     /// Colours follow the active agent (user setting; off = the theme's base palette for all).
     follow_agent: bool,
     /// The theme's base palette, shown when colours don't follow the agent (Orbit: agy's
@@ -88,13 +174,37 @@ impl Backdrop {
         let mut tr = Transition::new(fx::TOKENS.len());
         let (h, s) = link_shift(agent, link);
         tr.set_targets(&agent_tokens(agent), h, s, true);
-        Self { tr, agent, link, follow_agent: true, base_agent: Agent::Agy, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
+        Self {
+            tr,
+            agent,
+            link,
+            theme: ThemeMode::Dark,
+            custom: CustomPalette::default(),
+            follow_agent: true,
+            base_agent: Agent::Agy,
+            texture: None,
+            tex_size: [0, 0],
+            dirty: true,
+            buf: Vec::new(),
+        }
     }
 
     /// The agent whose palette is shown: the active one, or the theme's base when the colours
     /// don't follow the agent.
     fn colour_agent(&self) -> Agent {
         if self.follow_agent { self.agent } else { self.base_agent }
+    }
+
+    /// Updates the theme and custom palette (and switches the base agent for themes like Aurora
+    /// Light whose base is Local). Theme switches snap cleanly like `web/src/App.tsx`.
+    pub fn set_theme(&mut self, theme: ThemeMode, custom: &CustomPalette, snap: bool) {
+        let base = theme.base_agent();
+        if theme != self.theme || *custom != self.custom || base != self.base_agent {
+            self.theme = theme;
+            self.custom = custom.clone();
+            self.base_agent = base;
+            self.retarget(snap);
+        }
     }
 
     /// The theme's base palette (used while colours don't follow the agent).
@@ -112,7 +222,9 @@ impl Backdrop {
         let agent = self.colour_agent();
         // the link shift is by the agent shown, so Local's "never shifted" stays true
         let (h, s) = link_shift(agent, self.link);
-        self.tr.set_targets(&agent_tokens(agent), h, s, snap);
+        let owned = theme_tokens(self.theme, agent, &self.custom);
+        let refs: [&str; 10] = std::array::from_fn(|i| owned[i].as_str());
+        self.tr.set_targets(&refs, h, s, snap);
         self.dirty = true;
     }
 
@@ -180,7 +292,7 @@ impl Backdrop {
 
     fn render_nebula(&mut self, ctx: &egui::Context, size: [usize; 2]) {
         let pick = |idx: [usize; 3]| idx.map(|i| self.tr.rgb(i).unwrap_or(Rgb(0.0, 0.0, 0.0)));
-        let pal = NebulaPalette { agent: pick(fx::NEBULA_AGENT), bg: pick(fx::NEBULA_BG), glow: GLOW };
+        let pal = NebulaPalette { agent: pick(fx::NEBULA_AGENT), bg: pick(fx::NEBULA_BG), glow: theme_glow(self.theme) };
         fx::render_nebula(size[0] as u32, size[1] as u32, &pal, &mut self.buf);
         let image = egui::ColorImage::from_rgba_unmultiplied(size, &self.buf);
         match &mut self.texture {
@@ -192,6 +304,9 @@ impl Backdrop {
     }
 
     fn paint_stars(&self, painter: &Painter, rect: Rect) {
+        if self.theme.is_light() || self.theme == ThemeMode::BlackHole {
+            return;
+        }
         let mut shapes = Vec::new();
         let (nx, ny) = ((rect.width() / STAR_TILE.x).ceil() as i32, (rect.height() / STAR_TILE.y).ceil() as i32);
         for ty in 0..ny {
@@ -275,6 +390,16 @@ mod tests {
         assert_eq!(b.token(1), Backdrop::new(Agent::Local, Link::Phone).token(1));
         b.set_follow_agent(true, true);
         assert_eq!(b.token(1), Backdrop::new(Agent::Claude, Link::Phone).token(1));
+    }
+
+    #[test]
+    fn aurora_light_uses_local_as_base_palette() {
+        let mut b = Backdrop::new(Agent::Claude, Link::Phone);
+        b.set_follow_agent(false, true);
+        b.set_theme(ThemeMode::LightColor, &CustomPalette::default(), true);
+        let mut expected = Backdrop::new(Agent::Local, Link::Phone);
+        expected.set_theme(ThemeMode::LightColor, &CustomPalette::default(), true);
+        assert_eq!(b.token(1), expected.token(1));
     }
 
     #[test]

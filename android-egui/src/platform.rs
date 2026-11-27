@@ -81,6 +81,9 @@ mod desktop {
     pub fn copy_to_clipboard(ctx: &egui::Context, text: &str) {
         ctx.copy_text(text.to_owned());
     }
+    pub fn open_url(ctx: &egui::Context, url: &str) {
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -162,6 +165,14 @@ mod android {
         with_activity("copyToClipboard", |env, activity| {
             let text = env.new_string(text)?;
             env.call_method(activity, "copyToClipboard", "(Ljava/lang/String;)V", &[JValue::Object(&text)])?;
+            Ok(())
+        });
+    }
+
+    pub fn open_url(_ctx: &egui::Context, url: &str) {
+        with_activity("openUrl", |env, activity| {
+            let url = env.new_string(url)?;
+            env.call_method(activity, "openUrl", "(Ljava/lang/String;)Z", &[JValue::Object(&url)])?;
             Ok(())
         });
     }
