@@ -1,13 +1,19 @@
 //! Orbit's mobile backdrop, ported from the web UI (not Sol's desktop sky):
 //! - nebula: `orbit_core::fx::render_nebula` into a small texture (one texel per 8 points, like
 //!   `web/src/fx.ts`), scaled up by the GPU with linear filtering;
-//! - starfield: the eight dots of `.app-shell::before` (`web/src/styles.css`), tiled 340x420;
-//! - orbit arc: the faint ellipse of `.app-shell::after`, rotated -24 degrees.
+//! - starfield: the eight dots of `.app-shell::before` (`web/src/styles.css`), tiled 340x420,
+//!   each a `radial-gradient(Npx Npx, white a, transparent 60%)` cone; opacity .8, .22 in Black
+//!   Hole, hidden in Starlight (`[data-theme='light'] .app-shell::before`);
+//! - orbit arc: the faint ellipse of `.app-shell::after`, rotated -24 degrees (agent-2 26%, 18% in
+//!   Black Hole).
+//!
+//! [`Backdrop::frost`] hands the nebula texture to `crate::fx::glass` for its `backdrop-filter` look.
 //!
 //! Colours come from the agent palette (`theme.css` tokens) through one
 //! `orbit_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
 //! mid-flight with no cooldown. The nebula texture is re-rendered only while the springs move.
 
+use crate::fx as efx;
 use crate::settings::{CustomPalette, ThemeMode};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2, vec2};
 use orbit_core::color::Rgb;
@@ -99,20 +105,33 @@ pub fn theme_tokens(theme: ThemeMode, agent: Agent, custom: &CustomPalette) -> [
             t[9] = bgs[2].into();
         }
         ThemeMode::Custom => {
-            let bg = if custom.bg.starts_with('#') { custom.bg.as_str() } else { "#32303c" };
-            let surface = if custom.surface.starts_with('#') { custom.surface.as_str() } else { "#423f50" };
-            let accent = if custom.accent.starts_with('#') { custom.accent.as_str() } else { "#a855f7" };
-            t[7] = bg.into();
-            t[8] = surface.into();
-            t[9] = bg.into();
+            // `:root[data-theme='custom']` (+ `[data-agent='agy']`) in theme.css
+            let pick = |v: &str, d: &str| if orbit_core::color::parse_css(v).is_some() { v.to_owned() } else { d.to_owned() };
+            let bg = pick(&custom.bg, "#32303c");
+            let surface = pick(&custom.surface, "#423f50");
+            let accent = pick(&custom.accent, "#a855f7");
+            t[7] = bg.clone();
+            t[8] = mix_hex(&bg, 0.84, &accent);
+            t[9] = mix_hex(&bg, 0.76, &surface);
             if agent == Agent::Agy {
-                t[0] = accent.into();
-                t[1] = accent.into();
-                t[3] = accent.into();
+                t[0] = mix_hex(&accent, 0.78, "#ffffff");
+                t[1] = accent.clone();
+                t[2] = mix_hex(&accent, 0.64, "#6366f1");
+                t[3] = mix_hex(&accent, 0.68, "#ffffff");
+                t[4] = mix_hex(&accent, 0.72, "#1e1b2e");
+                t[5] = mix_hex(&accent, 0.60, "#312e81");
+                t[6] = mix_hex(&accent, 0.52, "#4c1d95");
             }
         }
     }
     t
+}
+
+/// `color-mix(in srgb, a p, b)` of two opaque CSS colours, as hex.
+fn mix_hex(a: &str, p: f32, b: &str) -> String {
+    let (Some(x), Some(y)) = (orbit_core::color::parse_css(a), orbit_core::color::parse_css(b)) else { return a.to_owned() };
+    let m = |u: f32, v: f32| u * p + v * (1.0 - p);
+    orbit_core::color::to_hex(Rgb(m(x.0, y.0), m(x.1, y.1), m(x.2, y.2)))
 }
 
 fn theme_glow(theme: ThemeMode) -> [f32; 3] {
@@ -149,7 +168,15 @@ const STARS: [(f32, f32, f32, f32); 8] = [
     (0.44, 0.26, 1.0, 0.35),
 ];
 const STAR_TILE: egui::Vec2 = vec2(340.0, 420.0);
-const STAR_OPACITY: f32 = 0.8;
+
+/// `.app-shell::before` opacity per theme (0 = hidden).
+fn star_opacity(theme: ThemeMode) -> f32 {
+    match theme {
+        ThemeMode::Light => 0.0,
+        ThemeMode::BlackHole => 0.22,
+        _ => 0.8,
+    }
+}
 
 pub struct Backdrop {
     tr: Transition,
@@ -163,6 +190,8 @@ pub struct Backdrop {
     /// blues; Aurora: Local's greens; see PLAN A7).
     base_agent: Agent,
     texture: Option<TextureHandle>,
+    /// The screen rect the nebula was last painted over (for [`Self::frost`]).
+    painted: Rect,
     /// Texture size in texels the last render used, and whether the palette changed since.
     tex_size: [usize; 2],
     dirty: bool,
@@ -183,6 +212,7 @@ impl Backdrop {
             follow_agent: true,
             base_agent: Agent::Agy,
             texture: None,
+            painted: Rect::NOTHING,
             tex_size: [0, 0],
             dirty: true,
             buf: Vec::new(),
@@ -286,8 +316,15 @@ impl Backdrop {
         if let Some(tex) = &self.texture {
             painter.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
+        self.painted = rect;
         self.paint_stars(painter, rect);
         self.paint_orbit(painter, rect);
+    }
+
+    /// The nebula as a `backdrop-filter` source for `crate::fx::glass` (after the first [`Self::paint`]).
+    pub fn frost(&self) -> Option<efx::Frost> {
+        let tex = self.texture.as_ref()?;
+        self.painted.is_positive().then(|| efx::Frost { texture: tex.id(), screen: self.painted, tint: None })
     }
 
     fn render_nebula(&mut self, ctx: &egui::Context, size: [usize; 2]) {
@@ -304,23 +341,24 @@ impl Backdrop {
     }
 
     fn paint_stars(&self, painter: &Painter, rect: Rect) {
-        if self.theme.is_light() || self.theme == ThemeMode::BlackHole {
+        let opacity = star_opacity(self.theme);
+        if opacity <= 0.0 {
             return;
         }
-        let mut shapes = Vec::new();
+        let mut cones = Vec::new();
         let (nx, ny) = ((rect.width() / STAR_TILE.x).ceil() as i32, (rect.height() / STAR_TILE.y).ceil() as i32);
         for ty in 0..ny {
             for tx in 0..nx {
                 let origin = rect.min + vec2(tx as f32 * STAR_TILE.x, ty as f32 * STAR_TILE.y);
                 for &(x, y, px, a) in &STARS {
-                    let c = origin + vec2(x * STAR_TILE.x, y * STAR_TILE.y);
-                    // CSS: an ellipse px wide fading to transparent at 60%: a dot of radius ~0.6px
-                    let col = Color32::from_white_alpha((a * STAR_OPACITY * 255.0) as u8);
-                    shapes.push(Shape::circle_filled(c, (px * 0.6).max(0.5), col));
+                    // radial-gradient(px px at x y, white a, transparent 60%)
+                    let centre = origin + vec2(x * STAR_TILE.x, y * STAR_TILE.y);
+                    let colour = Color32::from_white_alpha((a * opacity * 255.0).round() as u8);
+                    cones.push(efx::Cone { centre, radii: egui::Vec2::splat(px * 0.6), colour });
                 }
             }
         }
-        painter.extend(shapes);
+        efx::fill_cones(painter, &efx::rrect_path(rect, 0.0), &cones);
     }
 
     fn paint_orbit(&self, painter: &Painter, rect: Rect) {
@@ -338,7 +376,8 @@ impl Backdrop {
             })
             .collect();
         let a2 = self.token(1);
-        let col = Color32::from_rgba_unmultiplied(a2.r(), a2.g(), a2.b(), (0.26 * 255.0) as u8);
+        let strength = if self.theme == ThemeMode::BlackHole { 0.18 } else { 0.26 };
+        let col = Color32::from_rgba_unmultiplied(a2.r(), a2.g(), a2.b(), (strength * 255.0f32).round() as u8);
         painter.add(Shape::line(pts, Stroke::new(1.0, col)));
     }
 }
@@ -403,6 +442,26 @@ mod tests {
     }
 
     #[test]
+    fn custom_theme_mixes_like_theme_css() {
+        let t = theme_tokens(ThemeMode::Custom, Agent::Agy, &CustomPalette::default());
+        // --bg-2: color-mix(#32303c 84%, #a855f7); --agent-1: color-mix(#a855f7 78%, white)
+        assert_eq!(t[8], "#45365a");
+        assert_eq!(t[0], "#bb7af9");
+        assert_eq!(t[1], "#a855f7");
+        // other agents keep their own ramp, but take the custom backdrop
+        let c = theme_tokens(ThemeMode::Custom, Agent::Claude, &CustomPalette::default());
+        assert_eq!(c[0], "#f0a35e");
+        assert_eq!(c[7], "#32303c");
+    }
+
+    #[test]
+    fn stars_follow_the_theme() {
+        assert_eq!(star_opacity(ThemeMode::Light), 0.0);
+        assert_eq!(star_opacity(ThemeMode::LightColor), 0.8);
+        assert_eq!(star_opacity(ThemeMode::BlackHole), 0.22);
+    }
+
+    #[test]
     fn local_is_never_link_shifted() {
         assert_eq!(link_shift(Agent::Local, Link::Pc), (0.0, 1.0));
         assert_ne!(link_shift(Agent::Claude, Link::Pc), (0.0, 1.0));
@@ -418,5 +477,6 @@ mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(b.tex_size, [52, 115]);
+        assert!(b.frost().is_some());
     }
 }

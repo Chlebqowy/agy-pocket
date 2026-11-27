@@ -12,8 +12,10 @@ mod composer;
 pub mod connection;
 mod drawer;
 mod editor;
+pub mod fx;
 mod markdown;
 mod permissions;
+pub mod planet;
 pub mod platform;
 pub mod settings;
 mod settings_ui;
@@ -25,8 +27,7 @@ mod workspace;
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{Connection, Status};
-use egui::{Color32, Rect, RichText, TextureHandle, TextureOptions, pos2, vec2};
-use orbit_core::{color::Rgb, decor};
+use egui::{Color32, Rect, RichText, pos2, vec2};
 use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
 use settings_ui::{SettingsLive, SettingsSheet, SettingsTab};
@@ -109,9 +110,6 @@ pub struct OrbitApp {
     drawer_open: bool,
     drawer: drawer::DrawerState,
     backdrop: Backdrop,
-    /// Menu-blob tile (`orbit_core::decor::render_blobs`) and the agent-1 colour it was drawn for.
-    blobs: Option<(TextureHandle, Color32)>,
-    blob_buf: Vec<u8>,
     sheet: Option<SettingsSheet>,
     settings_live: SettingsLive,
     last_termux_sync: Option<(settings::ThemeMode, Backend)>,
@@ -170,8 +168,6 @@ impl OrbitApp {
             drawer_open: false,
             drawer: drawer::DrawerState::default(),
             backdrop,
-            blobs: None,
-            blob_buf: Vec::new(),
             sheet: None,
             settings_live: SettingsLive::default(),
             last_termux_sync: None,
@@ -254,54 +250,12 @@ impl OrbitApp {
         (self.frame_dts.len() as f32 / sum, worst * 1000.0)
     }
 
-    /// The blob tile in the current (animated) agent colours; redrawn only when they change.
-    fn blob_texture(&mut self, ctx: &egui::Context) -> egui::TextureId {
-        let key = self.backdrop.token(0);
-        if let Some((tex, k)) = &self.blobs
-            && *k == key
-        {
-            return tex.id();
-        }
-        let rgb = |c: Color32| Rgb(c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
-        let agent = [0, 1, 2].map(|i| rgb(self.backdrop.token(i)));
-        decor::render_blobs(96, 96, agent, [0.50, 0.42, 0.28], &mut self.blob_buf);
-        let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], &self.blob_buf);
-        match &mut self.blobs {
-            Some((tex, k)) => {
-                tex.set(image, TextureOptions::LINEAR);
-                *k = key;
-            }
-            None => self.blobs = Some((ctx.load_texture("orbit-blobs", image, TextureOptions::LINEAR), key)),
-        }
-        self.blobs.as_ref().map(|(t, _)| t.id()).unwrap_or_default()
-    }
-
-    /// A glass panel with the menu blobs drifting under its content (`fx-drift`, 13 s
-    /// alternate) in Full mode, parked in Fast mode.
+    /// The drawer's decor blobs (`FxDecor kind="blobs"`, `fx-drift` 13 s alternate) in the
+    /// theme's `--blob-*` strengths; drifting in Full, parked in Fast (`fx::decor_blobs`).
     fn draw_sidebar_blobs(&mut self, ui: &egui::Ui, r: Rect) {
-        let tex = self.blob_texture(ui.ctx());
-        let t = match self.effects() {
-            Effects::Full => self.started.elapsed().as_secs_f32(),
-            Effects::Fast => 0.0,
-        };
-        // ease-in-out alternate over 13 s through three keyframes (as fx-drift)
-        let phase = (t / 13.0) % 2.0;
-        let p = if phase < 1.0 { phase } else { 2.0 - phase };
-        let p = p * p * (3.0 - 2.0 * p);
-        let (dx, dy, s) = if p < 0.5 {
-            let k = p * 2.0;
-            (0.08 + (-0.06 - 0.08) * k, 0.06 + (0.02 - 0.06) * k, 1.0 + 0.06 * k)
-        } else {
-            let k = (p - 0.5) * 2.0;
-            (-0.06 + (0.02 + 0.06) * k, 0.02 + (-0.08 - 0.02) * k, 1.06 - 0.06 * k)
-        };
-        // Oversized tile (170%) centred on the panel, then the drift transform. Instead of
-        // clipping, show only the part of the tile under the panel (UV crop).
-        let tile = Rect::from_center_size(r.center() + vec2(dx * r.width() * 1.7, dy * r.height() * 1.7), r.size() * 1.7 * s);
-        let uv = |p: egui::Pos2| pos2((p.x - tile.min.x) / tile.width(), (p.y - tile.min.y) / tile.height());
-        let mut mesh = egui::Mesh::with_texture(tex);
-        mesh.add_rect_with_uv(r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
-        ui.painter().add(egui::Shape::mesh(mesh));
+        let agent = [0, 1, 2].map(|i| self.backdrop.token(i));
+        let colours = fx::blob_colours(agent, fx::FxTheme::of(self.settings.theme).blob);
+        fx::decor_blobs(ui.painter(), r, 0.0, colours, fx::Fx::new(ui.ctx(), self.effects()));
     }
 }
 
@@ -1118,7 +1072,7 @@ impl OrbitApp {
         ui.add_space(((ui.available_height() - group_height) * 0.31).max(8.0));
         ui.vertical_centered(|ui| {
             let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-            style::paint_agent_scene(ui.painter(), scene.center(), size, pal, agent);
+            planet::paint(ui.painter(), scene.center(), size, size < planet::LARGE, agent, pal, fx::Fx::new(ui.ctx(), self.effects()));
             ui.label(RichText::new(name).size(24.0).strong().color(pal.agent[0]));
             let caption = style::galley(ui, &model, 12.0, pal.ink);
             let width = (caption.size().x + 24.0).min(ui.available_width());
