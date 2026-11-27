@@ -86,6 +86,20 @@ if (-not (Test-Path $GradleBin)) {
 $escapedSdk = $SdkRoot.Replace("\", "\\")
 Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$escapedSdk"
 
+# 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones + x86_64 emulators.
+# Needs the NDK (Sdk\ndk\<ver>), rustup targets aarch64/x86_64-linux-android and cargo-ndk.
+Write-Host "=== 4b. Building the egui UI (cargo ndk) ===" -ForegroundColor Cyan
+$NdkDir = Get-ChildItem (Join-Path $SdkRoot "ndk") -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+if (-not $NdkDir) { throw "No Android NDK in $SdkRoot\ndk (see PLAN-egui-android.md S1)" }
+$env:ANDROID_NDK_HOME = $NdkDir.FullName
+Push-Location (Join-Path $RootDir "android-egui")
+cargo ndk -t arm64-v8a -t x86_64 -P 26 -o (Join-Path $AndroidDir "app\src\main\jniLibs") build --release --lib
+$cargoExit = $LASTEXITCODE
+Pop-Location
+if ($cargoExit -ne 0) {
+  throw "cargo ndk build failed (exit $cargoExit)"
+}
+
 Write-Host "=== 5. Building debug APK ===" -ForegroundColor Cyan
 Push-Location $AndroidDir
 & $GradleBin assembleDebug --no-daemon

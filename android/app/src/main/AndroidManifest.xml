@@ -81,6 +81,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Rust-drawn UI (egui), second launcher entry while it is being built
+             (PLAN-egui-android.md); becomes the only launcher in A10. -->
+        <activity
+            android:name=".EguiActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
+            android:exported="true"
+            android:label="Orbit (egui)"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="orbit_egui" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

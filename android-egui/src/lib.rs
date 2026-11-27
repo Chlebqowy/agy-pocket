@@ -7,6 +7,7 @@
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
+pub mod platform;
 
 use backdrop::{Agent, Backdrop, Link};
 use egui::{Color32, Rect, RichText, TextureHandle, TextureOptions, pos2, vec2};
@@ -38,8 +39,19 @@ pub struct SpikeApp {
     last_frame: Option<Instant>,
 }
 
+/// The safe content area in points: the screen minus the host's insets (system bars, cutout,
+/// soft keyboard; see `platform`). The backdrop still fills the whole screen. Not an
+/// `egui::Margin`: its fields are `i8` and a keyboard inset is taller than 127 pt.
+fn safe_area(ctx: &egui::Context, screen: Rect) -> Rect {
+    let ppp = ctx.pixels_per_point();
+    let [l, t, r, b] = platform::insets_px().map(|v| v / ppp);
+    let safe = Rect::from_min_max(pos2(screen.min.x + l, screen.min.y + t), pos2(screen.max.x - r, screen.max.y - b));
+    if safe.width() < 100.0 || safe.height() < 100.0 { screen } else { safe }
+}
+
 impl SpikeApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        platform::attach(&cc.egui_ctx);
         Self {
             started: Instant::now(),
             effects: Effects::Full,
@@ -169,8 +181,16 @@ impl eframe::App for SpikeApp {
         }
 
         let accent = self.backdrop.token(1);
-        let panel = egui::Frame::new().inner_margin(egui::Margin::same(12));
-        egui::CentralPanel::default().frame(panel).show(ui, |ui| {
+        let area = safe_area(&ctx, screen).shrink(12.0);
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.spike_ui(ui, accent));
+        });
+    }
+}
+
+impl SpikeApp {
+    fn spike_ui(&mut self, ui: &mut egui::Ui, accent: Color32) {
+        {
             ui.visuals_mut().selection.bg_fill = accent;
             let (fps, worst) = self.frame_stats();
             ui.horizontal_wrapped(|ui| {
@@ -232,7 +252,7 @@ impl eframe::App for SpikeApp {
                         });
                 }
             });
-        });
+        }
     }
 }
 

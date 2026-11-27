@@ -147,8 +147,11 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
       crate `orbit-egui` (lib `orbit_egui`), web backdrop port + blob panel + fps/IME log;
       desktop tests/clippy/screenshot OK, arm64 + x86_64 `.so` build (needs `ANDROID_HOME`,
       `-P 26`). Not run on a device yet (S4).
-- [~] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now, (claimed 2026-11-27 19:30)
-      second launcher entry "Orbit (egui)"), APK installs and runs on the test phone.
+- [?] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
+      second launcher entry "Orbit (egui)"), APK installs and runs on the test phone. — S4 commit:
+      `EguiActivity` + games-activity 4.4.0, `build-apk.ps1` runs `cargo ndk` (step 4b); runs on
+      the emulator (launch, render, keyboard opens, safe-area insets). Installed on the test phone;
+      **waiting on the user to unlock it** to check that it launches there (then tick, go to S5).
 - [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
       (typing, backspace, autocorrect, emoji, paste, IME composition), back button,
       pause/resume, rotation, memory. Write results under Findings. **Gate:** if the keyboard
@@ -187,6 +190,21 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27 (S4): **GameActivity always draws edge-to-edge**; `content_rect()` covers the status
+  bar, and neither the theme's `windowOptOutEdgeToEdgeEnforcement` nor
+  `WindowCompat.setDecorFitsSystemWindows(window, true)` changes that. Working fix:
+  `EguiActivity.onApplyWindowInsets` (GameActivity is the insets listener) sends system bars +
+  cutout + IME insets to Rust via JNI `nativeOnInsets` (`android-egui/src/platform.rs`, raw
+  `jint` args, no jni crate); the UI lays out in screen minus insets, the backdrop fills the screen.
+- 2026-11-27 (S4, emulator): tapping a `TextEdit` **opens the soft keyboard**, but **typed text
+  never reaches egui** (`adb shell input text` lands in the IME, egui gets no `Text`/`Ime`/`Key`
+  events): winit 0.30's Android backend drops GameActivity's text-input events. S5 plan: when a
+  TextEdit has focus, mirror it into GameTextInput (`AndroidApp::set_text_input_state`) and read
+  `AndroidApp::text_input_state()` back each frame (text + selection + compose region) into the
+  field; else the EditText-overlay fallback (Decisions).
+- 2026-11-27: PowerShell `>` corrupts binary output (`adb exec-out screencap -p > x.png`); use
+  the Bash tool for screenshots. Emulator (swiftshader) runs the spike at ~40-47 fps: not a
+  measurement, use the phone.
 - 2026-11-27: eframe 0.37 -> winit 0.30.13 -> android-activity 0.6.1, which needs the Gradle
   dependency `androidx.games:games-activity:4.4.0` (do NOT enable its prefab/C++ glue).
   eframe doesn't re-export winit: `android_main` takes `winit::platform::android::activity::AndroidApp`
