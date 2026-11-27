@@ -2,6 +2,12 @@
 //!
 //! cargo run --example screenshot -- --out shots/main.png [--size 412x915] [--scale 2.625]
 //!     [--click "Codex"]... [--type "text"] [--frames 30]
+//!
+//! Demo states (same as the web's `#state=...` hash, see `src/demo.rs`; no bridge needed):
+//!     --hash "state=populated&open=drawer"        one string, parsed like the web
+//!     --state populated --agent claude --target pc --open drawer|settings --theme light
+//!     --font system --effects fast --unavailable agy,codex --settings-tab look --time 3.0
+//! The separate flags are joined into a hash; `--time` fixes the animation clock (seconds).
 //! Steps run in order; after each one the app runs `--frames` frames (Full mode never settles,
 //! so this counts frames instead of waiting for idle).
 
@@ -20,6 +26,7 @@ fn main() -> Result<(), String> {
     let mut scale = 1.0f32;
     let mut frames = 30usize;
     let mut steps = Vec::new();
+    let mut hash: Vec<String> = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
@@ -34,10 +41,18 @@ fn main() -> Result<(), String> {
             "--frames" => frames = value()?.parse().map_err(|_| "bad frame count")?,
             "--click" => steps.push(Step::Click(value()?)),
             "--type" => steps.push(Step::Type(value()?)),
+            "--hash" => hash.push(value()?.trim_start_matches('#').to_owned()),
+            "--state" | "--agent" | "--target" | "--open" | "--theme" | "--font" | "--effects" | "--unavailable"
+            | "--settings-tab" | "--time" | "--perf" => hash.push(format!("{}={}", &flag[2..], value()?)),
             other => return Err(format!("unknown flag {other}")),
         }
     }
 
+    let demo = if hash.is_empty() {
+        None
+    } else {
+        Some(orbit_egui::DemoOptions::from_hash(&hash.join("&")).ok_or("demo hash needs state=...")?)
+    };
     let mut harness = Harness::builder()
         .with_size(size)
         .with_pixels_per_point(scale)
@@ -46,7 +61,10 @@ fn main() -> Result<(), String> {
         .allow_missing_glyphs()
         .with_render_cursor(false)
         .wgpu()
-        .build_eframe(|cc| orbit_egui::OrbitApp::new(cc));
+        .build_eframe(move |cc| match demo {
+            Some(opts) => orbit_egui::OrbitApp::with_demo(cc, opts),
+            None => orbit_egui::OrbitApp::new(cc),
+        });
     harness.run_steps(frames);
     for step in &steps {
         match step {

@@ -1,0 +1,515 @@
+//! Demo states: a Rust port of `web/src/api/demoStates.ts` so the native app can show the same
+//! state as the web UI's `#state=...` hash without a bridge (parity screenshots, PLAN Z4).
+//!
+//! The data is fed through the same types a bridge would send (`ServerEvent`s into
+//! `orbit_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
+//! Hash keys (same as the web): `state=populated|empty|loading|error|permission|question|
+//! launching|tui|shell|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
+//! `open=drawer|settings`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
+//! Native-only extras: `settings-tab=accounts|bridges|look|diagnostics`, `time=<secs>`.
+
+use crate::OrbitApp;
+use crate::ViewTab;
+use crate::connection::Status;
+use crate::editor::EditorMode;
+use crate::settings::{FontMode, Settings, TargetKind, ThemeMode};
+use crate::settings_ui::SettingsTab;
+use orbit_proto::event::Hello;
+use orbit_proto::{AcpUpdate, Backend, ClientEvent, Permission, ServerEvent, SessionMeta};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoOpen {
+    Drawer,
+    Settings,
+}
+
+/// What `#state=...&...` selects.
+#[derive(Debug, Clone)]
+pub struct DemoOptions {
+    pub state: String,
+    pub agent: Option<Backend>,
+    pub target: Option<TargetKind>,
+    pub open: Option<DemoOpen>,
+    pub theme: Option<ThemeMode>,
+    pub font: Option<FontMode>,
+    /// `Some(true)` = fast.
+    pub fast: Option<bool>,
+    pub unavailable: Vec<Backend>,
+    pub perf_stream: bool,
+    pub settings_tab: Option<SettingsTab>,
+    /// Fixed animation clock in seconds (reproducible animated shots).
+    pub time: Option<f32>,
+}
+
+impl DemoOptions {
+    /// Parses the same string the web takes after `#` (`state=populated&open=drawer`).
+    /// `None` without `state=` (like the web: no demo).
+    pub fn from_hash(hash: &str) -> Option<Self> {
+        let hash = hash.trim().trim_start_matches('#');
+        let mut o = DemoOptions {
+            state: String::new(),
+            agent: None,
+            target: None,
+            open: None,
+            theme: None,
+            font: None,
+            fast: None,
+            unavailable: Vec::new(),
+            perf_stream: false,
+            settings_tab: None,
+            time: None,
+        };
+        let mut have_state = false;
+        for part in hash.split('&') {
+            let Some((k, v)) = part.split_once('=') else { continue };
+            let v = v.trim().to_ascii_lowercase();
+            match k.trim().to_ascii_lowercase().as_str() {
+                "state" => {
+                    have_state = true;
+                    o.state = v;
+                }
+                "agent" => o.agent = Backend::parse(&v),
+                "target" => {
+                    o.target = match v.as_str() {
+                        "phone" => Some(TargetKind::Phone),
+                        "pc" => Some(TargetKind::Pc),
+                        _ => None,
+                    }
+                }
+                "open" => {
+                    o.open = match v.as_str() {
+                        "drawer" => Some(DemoOpen::Drawer),
+                        "settings" => Some(DemoOpen::Settings),
+                        _ => None,
+                    }
+                }
+                "theme" => o.theme = ThemeMode::ALL.into_iter().find(|t| t.id() == v),
+                "font" => {
+                    o.font = match v.as_str() {
+                        "system" => Some(FontMode::System),
+                        "default" => Some(FontMode::Default),
+                        _ => None,
+                    }
+                }
+                "effects" => o.fast = Some(v == "fast"),
+                "unavailable" => o.unavailable = v.split(',').filter_map(Backend::parse).collect(),
+                "perf" => o.perf_stream = v == "stream",
+                "settings-tab" => {
+                    o.settings_tab = match v.as_str() {
+                        "accounts" => Some(SettingsTab::Accounts),
+                        "bridges" => Some(SettingsTab::Bridges),
+                        "look" => Some(SettingsTab::Look),
+                        "diagnostics" => Some(SettingsTab::Diagnostics),
+                        _ => None,
+                    }
+                }
+                "time" => o.time = v.parse().ok(),
+                _ => {}
+            }
+        }
+        have_state.then_some(o)
+    }
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0
+}
+
+/// Everything one state sets (`DemoSnapshot` in the web).
+struct Snapshot {
+    status: Status,
+    error: Option<String>,
+    target: TargetKind,
+    tab: ViewTab,
+    sessions: Vec<Value>,
+    active_session: Option<String>,
+    /// Chat events in the order a bridge would send them.
+    chat: Vec<ServerEvent>,
+    /// Agent the state itself selects (`backend` in the web snapshot).
+    backend: Option<Backend>,
+    terminal: Option<String>,
+    editing_file: Option<(String, String)>,
+    limits: Value,
+}
+
+fn sample_sessions(now: f64) -> Vec<Value> {
+    let home = "/data/data/com.termux/files/home/projects";
+    vec![
+        json!({"id": "sess-metrics", "title": "Fix SQLite lock contention in metrics collector",
+            "cwd": format!("{home}/metrics-collector-service"), "mode": "auto", "model": "gemini-4-neon",
+            "createdAt": now - 1000.0 * 60.0 * 42.0, "updatedAt": now - 1000.0 * 18.0}),
+        json!({"id": "sess-dsp", "title": "Add SIMD filter pass to audio DSP loop",
+            "cwd": format!("{home}/audio-dsp-engine"), "mode": "plan", "model": "opus", "backend": "claude",
+            "createdAt": now - 1000.0 * 60.0 * 190.0, "updatedAt": now - 1000.0 * 60.0 * 115.0}),
+        json!({"id": "sess-dotfiles", "title": "Sync workspace keybindings across monitors",
+            "cwd": format!("{home}/dotfiles"), "mode": "accept-edits", "model": "gemini-3-flash",
+            "createdAt": now - 1000.0 * 60.0 * 640.0, "updatedAt": now - 1000.0 * 60.0 * 520.0}),
+    ]
+}
+
+fn sample_steps() -> Vec<orbit_proto::types::PlanEntry> {
+    [
+        ("Inspect SQLite WAL pragma and busy timeout", "completed"),
+        ("Batch metric inserts inside a single transaction", "in_progress"),
+        ("Run concurrency stress test with 1,234,567 rows", "pending"),
+    ]
+    .into_iter()
+    .map(|(c, s)| orbit_proto::types::PlanEntry { content: c.into(), status: s.into() })
+    .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tool(id: &str, title: &str, kind: Option<&str>, input: Option<&str>, output: Option<&str>, parent: Option<&str>) -> AcpUpdate {
+    AcpUpdate::ToolCall {
+        id: id.into(),
+        create: true,
+        title: Some(title.into()),
+        kind: kind.map(Into::into),
+        status: Some("completed".into()),
+        raw_input: input.map(|s| Value::String(s.into())),
+        raw_output: output.map(|s| Value::String(s.into())),
+        parent_id: parent.map(Into::into),
+    }
+}
+
+const USER_1: &str = "The metrics collector drops writes when two workers finish together. Can you switch it to WAL mode and batch inserts?";
+const ASSISTANT_1: &str = "I enabled **WAL mode** and a `5000 ms` busy timeout on connection open, and wrapped the collector flush in a single transaction:\n\n```rust\nconn.execute_batch(\"\n  PRAGMA journal_mode = WAL;\n  PRAGMA synchronous = NORMAL;\n  PRAGMA busy_timeout = 5000;\n\")?;\n```\n\nNext I can run `cargo test --release` to verify concurrent writers across 1,234,567 rows.";
+
+/// `sampleMessages` as the updates a bridge would replay.
+fn sample_updates() -> Vec<AcpUpdate> {
+    vec![
+        AcpUpdate::UserMessage { text: USER_1.into() },
+        AcpUpdate::ThoughtChunk { text: "Checking src/db/writer.rs first to see how connections are opened. If busy_timeout is unset, concurrent writers fail immediately with SQLITE_BUSY. Enabling PRAGMA journal_mode=WAL and batching per 250ms tick will fix contention.".into() },
+        tool("tc-1", "Read src/db/writer.rs", Some("read"), Some("path: src/db/writer.rs (lines 1-92)"), Some("Opened Connection::open(path) without WAL pragma or busy_timeout."), None),
+        tool("tc-2", "Edit src/db/writer.rs", Some("edit"), Some("Enable WAL mode, synchronous=NORMAL, busy_timeout(5000ms), and transactional flush."), Some("Updated 24 lines in src/db/writer.rs"), None),
+        tool("tc-sub", "Sub-agent (Explore): find other writers of the metrics table", Some("agent"), Some("{\"description\":\"find other writers of the metrics table\",\"subagent_type\":\"Explore\"}"), None, None),
+        AcpUpdate::SubagentMessage { parent_id: "tc-sub".into(), text: "Only src/db/writer.rs and src/bin/backfill.rs write to `metrics`; backfill already uses one transaction.".into() },
+        tool("tc-sub-1", "Grep: INSERT INTO metrics in src", None, None, Some("2 files"), Some("tc-sub")),
+        tool("tc-sub-2", "Glob: src/**/*.rs", None, None, Some("14 files"), Some("tc-sub")),
+        AcpUpdate::AgentChunk { text: ASSISTANT_1.into() },
+    ]
+}
+
+fn history(updates: Vec<AcpUpdate>, session: &str, streaming: bool) -> ServerEvent {
+    ServerEvent::History { session_id: session.into(), updates, streaming: Some(streaming) }
+}
+
+fn permission_json(v: Value) -> ServerEvent {
+    ServerEvent::PermissionRequest(Box::new(serde_json::from_value::<Permission>(v).unwrap_or_default()))
+}
+
+const VISUAL_RUST: &str = r#"// SQLite WAL batch writer for metrics-collector
+use rusqlite::{params, Connection, Result};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_BUSY_TIMEOUT_MS: u64 = 5000;
+pub const MAX_BATCH_ROWS: usize = 2048;
+
+#[derive(Debug, Clone)]
+pub struct MetricRow {
+  pub session_id: String,
+  pub timestamp_ms: i64,
+  pub input_tokens: u64,
+  pub output_tokens: u64,
+}
+
+pub fn open_writer(path: &str) -> Result<Connection> {
+  let conn = Connection::open(path)?;
+  conn.execute_batch("
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA temp_store = MEMORY;
+  ")?;
+  Ok(conn)
+}
+
+pub fn flush_batch(conn: &mut Connection, rows: &[MetricRow]) -> Result<Duration> {
+  let started = Instant::now();
+  let tx = conn.transaction()?;
+  {
+    let mut stmt = tx.prepare_cached(
+      "INSERT INTO metrics (session_id, ts, in_tok, out_tok) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for row in rows.iter().take(MAX_BATCH_ROWS) {
+      stmt.execute(params![row.session_id, row.timestamp_ms, row.input_tokens, row.output_tokens])?;
+    }
+  }
+  tx.commit()?;
+  Ok(started.elapsed())
+}
+"#;
+
+const TUI_LINES: &[&str] = &[
+    "agy v2.4.1  ·  workspace: ~/projects/metrics-collector  ·  model: gemini-4-neon",
+    "────────────────────────────────────────────────────────────────────────",
+    "● Connected to Antigravity ACP session (Termux arm64)",
+    "> cargo test --release --test sqlite_concurrency",
+    "   Compiling metrics-collector v0.4.2",
+    "    Finished `release` profile in 3.41s",
+    "     Running tests/sqlite_concurrency.rs",
+    "test concurrent_wal_writers ... ok (1,234,567 rows in 1.84s)",
+    "",
+    "› _",
+];
+
+const SHELL_LINES: &[&str] = &[
+    "\x1b[32m~/projects/metrics-collector\x1b[0m $ git status -sb",
+    "## main...origin/main",
+    " M src/db/writer.rs",
+    "\x1b[32m~/projects/metrics-collector\x1b[0m $ ls",
+    "Cargo.lock  Cargo.toml  README.md  src  tests",
+    "\x1b[32m~/projects/metrics-collector\x1b[0m $ _",
+];
+
+fn build(state: &str, now: f64) -> Snapshot {
+    let sessions = sample_sessions(now);
+    let first = sessions[0]["id"].as_str().unwrap_or_default().to_owned();
+    let mut s = Snapshot {
+        status: Status::Connected,
+        error: None,
+        target: TargetKind::Phone,
+        tab: ViewTab::Chat,
+        sessions,
+        active_session: Some(first.clone()),
+        chat: vec![history(sample_updates(), &first, false)],
+        backend: None,
+        terminal: None,
+        editing_file: None,
+        limits: json!({}),
+    };
+    // The plan (steps) arrives as an update after the history.
+    let plan = ServerEvent::Update { session_id: first.clone(), update: AcpUpdate::Plan { entries: sample_steps() } };
+    match state {
+        "empty" => {
+            s.sessions.clear();
+            s.active_session = None;
+            s.chat.clear();
+        }
+        "loading" => {
+            s.status = Status::StartingTermux;
+            s.chat.clear();
+        }
+        "error" => {
+            s.status = Status::Offline;
+            s.error = Some("Could not reach agy-pocket bridge at http://127.0.0.1:8787. Start Termux or run ~/.agy-pocket/start-bridge.sh, then retry.".into());
+        }
+        "permission" => {
+            s.target = TargetKind::Pc;
+            s.chat = vec![history(sample_updates(), &first, true), plan];
+            s.chat.push(permission_json(json!({
+                "rpcId": 42, "sessionId": first, "createdAt": now,
+                "toolCall": {"toolCallId": "tc-3", "title": "Run shell command: cargo test --release --test sqlite_concurrency",
+                    "kind": "execute", "rawInput": {"command": "cargo test --release --test sqlite_concurrency"}},
+                "options": [
+                    {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+                    {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}]
+            })));
+        }
+        "question" => {
+            s.backend = Some(Backend::Claude);
+            s.chat = vec![history(sample_updates(), &first, true), plan];
+            s.chat.push(permission_json(json!({
+                "rpcId": "demo-q", "sessionId": first, "kind": "question", "createdAt": now,
+                "toolCall": {"title": "Claude has a question"},
+                "options": [],
+                "questions": [
+                    {"question": "Which storage engine should the collector use?", "header": "Storage",
+                     "options": [{"label": "SQLite WAL", "description": "Keep the current file, enable WAL + batching"},
+                                 {"label": "DuckDB", "description": "Columnar, better for the analytics queries"}]},
+                    {"question": "Which checks should run after the change?", "header": "Checks", "multiSelect": true,
+                     "options": [{"label": "cargo test"}, {"label": "clippy"}, {"label": "bench"}]}]
+            })));
+        }
+        "launching" => {
+            s.target = TargetKind::Pc;
+            s.backend = Some(Backend::Local);
+            s.chat = vec![
+                history(vec![AcpUpdate::UserMessage { text: "Write a function that dedupes metric rows by (session, ts).".into() }], &first, true),
+                ServerEvent::Phase { session_id: first.clone(), phase: "launching".into() },
+            ];
+        }
+        "tui" => {
+            s.tab = ViewTab::Tui;
+            s.chat.push(plan);
+            s.terminal = Some(TUI_LINES.join("\r\n"));
+        }
+        "shell" => {
+            s.tab = ViewTab::Shell;
+            s.chat.push(plan);
+            s.terminal = Some(SHELL_LINES.join("\r\n"));
+        }
+        "editor-home" => {
+            s.tab = ViewTab::Editor;
+            s.chat.push(plan);
+        }
+        "visual" => {
+            s.tab = ViewTab::Editor;
+            s.chat.push(plan);
+            s.editing_file = Some(("/data/data/com.termux/files/home/projects/metrics-collector/src/db/writer.rs".into(), VISUAL_RUST.into()));
+        }
+        "limit" | "warn" => {
+            let hit = state == "limit";
+            s.backend = Some(Backend::Claude);
+            s.sessions[0]["backend"] = json!("claude");
+            s.sessions[0]["model"] = json!("claude-opus-5-5");
+            s.sessions[0]["usage"] = json!({
+                "inputTokens": 48210, "outputTokens": 2210, "cacheReadTokens": 40100, "contextWindow": 200000,
+                "totalInputTokens": 61200, "totalOutputTokens": 9400, "totalCacheReadTokens": 310000, "turns": 7});
+            s.chat.push(plan);
+            let mins = if hit { 72.0 } else { 95.0 };
+            s.limits = json!({"claude": {
+                "pct5h": if hit { 1.0 } else { 0.93 }, "pct7d": if hit { 0.71 } else { 0.64 }, "exact": true,
+                "resets5hAt": now + mins * 60_000.0, "resets7dAt": now + 3.0 * 86_400_000.0,
+                "limitHit": hit, "limitResetsAt": if hit { json!(now + 72.0 * 60_000.0) } else { Value::Null },
+                "limitMessage": if hit { "Claude usage limit reached" } else { "" }}});
+        }
+        _ => {
+            // populated
+            s.chat.push(plan);
+            s.limits = json!({"agy": {"pct5h": 0, "pct7d": 0, "tokens5h": 482100, "tokens7d": 3240000, "exact": false}});
+        }
+    }
+    s
+}
+
+fn version_info(target: TargetKind) -> Value {
+    let mut v = json!({
+        "appVersion": "1.2.0", "appBuildTag": "1.2.0-demo", "bridgeVersion": "1.2.0", "bridgeBuildTag": "1.2.0-demo",
+        "hostKind": "termux", "nodeVersion": "v22.14.0", "termuxVersion": "0.118.1", "termuxSetupVersion": "1.2.0",
+        "agents": {
+            "agy": {"installed": true, "version": "2.4.1"},
+            "claude": {"installed": true, "version": "2.1.112"},
+            "codex": {"installed": true, "version": "0.25.0"},
+            "local": {"installed": false, "version": null}},
+        "editors": {"micro": "2.0.14"}});
+    if target == TargetKind::Pc {
+        v["agents"]["local"] = json!({"installed": true, "version": "ollama 0.6.2 · coder 0.2.0"});
+        v["hostKind"] = json!("pc");
+        v["termuxVersion"] = Value::Null;
+        v["termuxSetupVersion"] = json!("win32/x64");
+    }
+    v
+}
+
+impl OrbitApp {
+    /// The app showing a demo state (no bridge): `#state=...` of the web UI.
+    pub fn with_demo(cc: &eframe::CreationContext<'_>, opts: DemoOptions) -> Self {
+        let now = now_ms();
+        let mut snap = build(&opts.state, now);
+        let mut settings = Settings { agent: opts.agent.or(snap.backend).unwrap_or(Backend::Agy), ..Settings::default() };
+        if let Some(t) = opts.target {
+            snap.target = t;
+        }
+        if settings.agent == Backend::Local {
+            snap.target = TargetKind::Pc; // Local LLM only runs on the PC
+        }
+        settings.active_target = if snap.target == TargetKind::Pc { crate::settings::PC_ID } else { crate::settings::PHONE_ID }.into();
+        if let Some(t) = opts.theme {
+            settings.theme = t;
+        }
+        if let Some(f) = opts.font {
+            settings.font = f;
+        }
+        if let Some(fast) = opts.fast {
+            settings.effects = if fast { "fast" } else { "full" }.into();
+        }
+        let mut app = Self::with_settings(cc, settings, None);
+        app.demo_clock = opts.time;
+
+        // The connection: what `bridge:hello` carries.
+        let mut available: HashMap<Backend, bool> = Backend::ALL.into_iter().map(|b| (b, true)).collect();
+        for b in &opts.unavailable {
+            available.insert(*b, false);
+        }
+        let sessions: Vec<SessionMeta> = serde_json::from_value(Value::Array(snap.sessions.clone())).unwrap_or_default();
+        let limits = snap.limits.as_object().map_or_else(HashMap::new, |o| {
+            o.iter().filter_map(|(k, l)| Some((Backend::parse(k)?, serde_json::from_value(l.clone()).ok()?))).collect()
+        });
+        let hello = Hello {
+            version: "1.2.0".into(),
+            platform: if snap.target == TargetKind::Pc { "win32" } else { "android" }.into(),
+            host: String::new(),
+            sessions: sessions.clone(),
+            pending_permissions: Vec::new(),
+            limits,
+            models: HashMap::new(),
+            available,
+            auth_status: HashMap::new(),
+            version_info: Some(version_info(snap.target)),
+            pairing: None,
+        };
+        let target = app.settings.active().clone();
+        app.conn.demo_set(snap.status, hello.clone(), snap.error.clone(), &target);
+        app.settings_live.ingest(&[ClientEvent::Event { event: ServerEvent::Hello(Box::new(hello)), req_id: None }]);
+
+        // The selected session and its chat.
+        app.active_session = snap.active_session.clone();
+        if let Some(id) = &snap.active_session {
+            let mut events = std::mem::take(&mut snap.chat);
+            if opts.perf_stream {
+                // ~80 messages of history (`perf=stream` in the web); the token stream isn't simulated.
+                let base = sample_updates();
+                let updates: Vec<AcpUpdate> = (0..40).flat_map(|_| base.iter().cloned()).collect();
+                events.insert(0, history(updates, id, false));
+            }
+            let meta = sessions.iter().find(|m| &m.id == id);
+            let backend = meta.map_or(Backend::Agy, SessionMeta::backend);
+            app.chat.demo_load(app.conn.origin, id, backend, meta.and_then(|m| m.usage.clone()), &events);
+        }
+
+        // Tab content.
+        app.active_tab = snap.tab;
+        if let Some(text) = &snap.terminal {
+            match snap.tab {
+                ViewTab::Shell => app.shell_term.demo_feed(text.as_bytes()),
+                _ => app.tui_term.demo_feed(text.as_bytes()),
+            }
+        }
+        if let Some((path, content)) = &snap.editing_file {
+            app.editor.demo_open(path, EditorMode::Visual, content);
+        } else if snap.tab == ViewTab::Editor {
+            app.editor.initialized_browser_demo();
+        }
+
+        match opts.open {
+            Some(DemoOpen::Drawer) => app.drawer_open = true,
+            Some(DemoOpen::Settings) => app.open_settings(opts.settings_tab.unwrap_or(SettingsTab::Accounts)),
+            None => {
+                if let Some(tab) = opts.settings_tab {
+                    app.open_settings(tab);
+                }
+            }
+        }
+        app
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_web_hash() {
+        let o = DemoOptions::from_hash("#state=Populated&agent=claude&open=drawer&theme=light-color&unavailable=agy,codex&effects=fast").unwrap();
+        assert_eq!(o.state, "populated");
+        assert_eq!(o.agent, Some(Backend::Claude));
+        assert_eq!(o.open, Some(DemoOpen::Drawer));
+        assert_eq!(o.theme, Some(ThemeMode::LightColor));
+        assert_eq!(o.unavailable, vec![Backend::Agy, Backend::Codex]);
+        assert_eq!(o.fast, Some(true));
+        assert!(DemoOptions::from_hash("agent=agy").is_none());
+    }
+
+    #[test]
+    fn every_state_builds() {
+        for s in ["populated", "empty", "loading", "error", "permission", "question", "launching", "tui", "shell", "editor-home", "visual", "limit", "warn"] {
+            let snap = build(s, 1.0e12);
+            assert_eq!(snap.sessions.is_empty(), s == "empty", "{s}");
+        }
+    }
+}
