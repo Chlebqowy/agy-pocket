@@ -87,6 +87,7 @@
             android:name=".EguiActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher_egui"
             android:label="Orbit (egui)"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
