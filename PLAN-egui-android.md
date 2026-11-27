@@ -147,7 +147,7 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
       crate `orbit-egui` (lib `orbit_egui`), web backdrop port + blob panel + fps/IME log;
       desktop tests/clippy/screenshot OK, arm64 + x86_64 `.so` build (needs `ANDROID_HOME`,
       `-P 26`). Not run on a device yet (S4).
-- [ ] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
+- [~] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now, (claimed 2026-11-27 19:30)
       second launcher entry "Orbit (egui)"), APK installs and runs on the test phone.
 - [ ] S5 Measure + test on the phone: fps idle/scroll/animating (target 60+), soft keyboard
       (typing, backspace, autocorrect, emoji, paste, IME composition), back button,
