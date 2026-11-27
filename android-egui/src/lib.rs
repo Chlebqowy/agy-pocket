@@ -129,6 +129,7 @@ impl OrbitApp {
     /// The app with given settings, saved to `store` when it changes (`None`: never saved).
     pub fn with_settings(cc: &eframe::CreationContext<'_>, settings: Settings, store: Option<PathBuf>) -> Self {
         platform::attach(&cc.egui_ctx);
+        style::install_fonts(&cc.egui_ctx);
         let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
         backdrop.set_theme(settings.theme, &settings.custom_palette, true);
         backdrop.set_follow_agent(settings.follow_agent, true);

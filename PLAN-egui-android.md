@@ -282,11 +282,13 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       (Orbit Web) intact alongside it until the user says otherwise; carry settings over
       (targets, tokens, theme: export/import or via the bridge).
 
-- [ ] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
+- [x] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
       emoji and egui can't draw colour emoji fonts. Options: colour emoji as images (e.g. Noto
       Color Emoji PNGs / twemoji in a texture atlas, laid out as inline images) to match the
       web, or a bundled monochrome emoji font (OFL) as the cheap first step. Ask the user if
-      unsure; check licences.
+      unsure; check licences. — bundled Google Noto Emoji (`NotoEmoji.ttf`, SIL OFL 1.1, logged in
+      `THIRD_PARTY_NOTICES.md`) as Proportional & Monospace fallback font via `style::install_fonts`.
+      Verified with glyph rasterization test (`🚀 🔥 😀`).
 - [x] E2 Back button: reaches egui as `Key::BrowserBack` and the activity stays. Close the
       topmost thing (toolbar, drawer, sheet, keyboard) first, else leave the app
       (`moveTaskToBack`) like the WebView app does. — closes composer popups -> workspace picker ->

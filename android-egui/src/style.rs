@@ -521,6 +521,23 @@ pub fn field_label(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(12.0).color(TEXT_SECONDARY).strong());
 }
 
+/// Installs bundled fallback fonts, including Noto Emoji (SIL OFL 1.1) so emojis typed in
+/// native Android text fields render inline across every egui label and chat message (PLAN E1).
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "noto_emoji".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf")).into(),
+    );
+    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        family.push("noto_emoji".to_owned());
+    }
+    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        family.push("noto_emoji".to_owned());
+    }
+    ctx.set_fonts(fonts);
+}
+
 /// Applies the frame's animated [`Palette`] to `egui::Visuals` so standard widgets
 /// (collapsing headers, scrollbars, buttons, hyperlinks, selection) follow agent/link/theme
 /// transitions smoothly every frame.
@@ -567,5 +584,23 @@ mod tests {
         let light = ctx.global_style().visuals.clone();
         assert!(!light.dark_mode);
         assert_eq!(light.hyperlink_color, pal.ink);
+    }
+
+    #[test]
+    fn noto_emoji_font_resolves_emoji_glyphs() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            let galley = ctx.fonts_mut(|f| f.layout_no_wrap("🚀 🔥 😀".into(), FontId::proportional(16.0), TEXT));
+            assert!(galley.size().x > 30.0, "emoji glyphs should have non-zero width");
+            let glyphs = galley.rows.first().map(|r| r.glyphs.len()).unwrap_or(0);
+            assert!(glyphs >= 3);
+            for g in &galley.rows[0].glyphs {
+                if g.chr != ' ' {
+                    assert!(g.uv_rect.size.x > 0.0 && g.uv_rect.size.y > 0.0, "missing glyph for {:?}", g.chr);
+                }
+            }
+        });
+        out.textures_delta.clear();
     }
 }
