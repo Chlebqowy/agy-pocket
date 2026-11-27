@@ -276,9 +276,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       tapping `Chat` in hybrid `MainActivity` calls `returnToNativeChat()` (`finish()`) to return
       to Orbit Native.
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
-      **2.0.0** after Z4 (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
-      different package from the WebView app, so carry settings over (targets, tokens, theme:
-      export/import or via the bridge) and ask the user what happens to `com.agypocket.app`.
+      **2.0.0** after the user's manually-written Z4 (user: "after the port is finished, bump to
+      2.0", "I want to write Z4 myself. And I don't want to replace orbit web yet. And I still
+      want to do A10 after the manually-written Z4"), named "Orbit". Keep `com.agypocket.app`
+      (Orbit Web) intact alongside it until the user says otherwise; carry settings over
+      (targets, tokens, theme: export/import or via the bridge).
 
 - [ ] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
       emoji and egui can't draw colour emoji fonts. Options: colour emoji as images (e.g. Noto
@@ -297,11 +299,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 - [ ] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
       `orbit://pair` format with the reachable URL and pairing token so another device can pair.
-- [ ] Z4 **Claude: final UI consistency pass.** Use the original Orbit UI and its CSS as the
-      reference for the finished app. Check typography, sizes, spacing, colors, and interaction
-      states across the sidebar, home, chat, and settings. Claude also owns the finished Termux
-      appearance (Starship, ble.sh, background, foreground, and ANSI colors). Codex's scope is
-      functional prototypes and code, including Termux configuration and backup/restore mechanics.
+- [ ] Z4 **User (manual): final UI consistency pass.** (2026-11-27: user chose to write Z4
+      themselves before A10; do not auto-run Z4 without asking.) Use the original Orbit UI and its
+      CSS as the reference for the finished app (typography, sizes, spacing, colors, interaction
+      states across sidebar, home, chat, and settings) and final Termux appearance (Starship,
+      ble.sh, background, foreground, and ANSI colors).
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports
