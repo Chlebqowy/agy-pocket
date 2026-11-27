@@ -77,7 +77,8 @@ Android shell: `android/app/src/main/java/com/agypocket/app/MainActivity.kt`
 
 **Toolchain on this PC.** Rust 1.100 (`rustup`, targets: msvc + `wasm32-unknown-unknown`).
 Android SDK user-scope at `%LOCALAPPDATA%\Android\Sdk` (platforms, build-tools, emulator,
-cmdline-tools) — **no NDK installed yet**. Gradle 8.11.1 at `%LOCALAPPDATA%\gradle-8.11.1`;
+cmdline-tools); **NDK r30** at `Sdk\ndk\30.0.16248370` (`Sdk\ndk` is a junction to
+`D:\Android\ndk`). Gradle 8.11.1 at `%LOCALAPPDATA%\gradle-8.11.1`;
 current APK build: `powershell -ExecutionPolicy Bypass -File android/build-apk.ps1`.
 Node via fnm (`C:\Users\Chlebqowy\AppData\Roaming\fnm\aliases\default` on PATH). Log every
 install in `~/.claude/installed-tools.md`.
@@ -93,8 +94,8 @@ Measuring: WebView profiling scripts in `tools/perf/` (see `tools/README.md`); f
 `adb shell dumpsys gfxinfo <package>`.
 
 **Termux bridge on the test phone:** not installed yet. New first-run bootstrap (commit
-`4c985f6`, bridge sent inside the RUN_COMMAND as tar.gz) is on the phone but the user hasn't
-run it yet. Check: `adb -s 0004614AK001900 forward tcp:18787 tcp:8787 && curl
+`4c985f6`, bridge sent inside the RUN_COMMAND as tar.gz) is on the phone; 2026-11-27 the user
+ran it, it asked them to update Termux packages first (still updating then). Check: `adb -s 0004614AK001900 forward tcp:18787 tcp:8787 && curl
 http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 (`node bridge/server.mjs --port 8787` + `adb reverse tcp:8787 tcp:8787`).
 
@@ -120,8 +121,9 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 ## Checklist
 
 ### S. Toolchain + spike (go/no-go)
-- [~] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via (claimed 2026-11-27 18:35; user OK: r30 on D: + link)
-      `cmdline-tools\latest\bin\sdkmanager "ndk;<version>"`; install, log it.
+- [x] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via
+      `cmdline-tools\latest\bin\sdkmanager "ndk;<version>"`; install, log it. — S1 commit: NDK r30
+      `30.0.16248370` in `D:\Android\ndk` (user asked for D:), linked into the SDK.
 - [ ] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
       cargo-ndk`; log both.
 - [ ] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field,
