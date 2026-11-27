@@ -12,10 +12,23 @@
 
 use std::collections::HashMap;
 
+/// What a field holds: picks the Android keyboard and, for secrets, hides the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldKind {
+    /// Prose: sentence caps, autocorrect.
+    #[default]
+    Text = 0,
+    /// URLs and paths: no caps or autocorrect.
+    Url = 1,
+    /// Tokens, passwords: dots, no suggestions.
+    Secret = 2,
+}
+
 /// How a field looks and behaves.
 #[derive(Debug, Clone)]
 pub struct TextFieldOptions<'a> {
     pub hint: &'a str,
+    pub kind: FieldKind,
     pub multiline: bool,
     /// Height range in text lines (multiline grows with its content between these).
     pub min_rows: usize,
@@ -32,6 +45,7 @@ impl Default for TextFieldOptions<'_> {
     fn default() -> Self {
         Self {
             hint: "",
+            kind: FieldKind::Text,
             multiline: false,
             min_rows: 1,
             max_rows: 1,
@@ -70,6 +84,7 @@ pub struct FieldSpec {
     /// Visible part (top, bottom) when the field is partly scrolled out; equal = hidden.
     pub visible_y: [i32; 2],
     pub multiline: bool,
+    pub kind: FieldKind,
     pub hint: String,
     pub text_size_px: f32,
     /// ARGB.
@@ -200,6 +215,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         rect: [px(rect.left()), px(rect.top()), px(rect.width()), px(rect.height())],
         visible_y: [px(vis_top), px(vis_bottom)],
         multiline: opts.multiline,
+        kind: opts.kind,
         hint: opts.hint.to_owned(),
         text_size_px: opts.font_size * ppp,
         text_colour: argb(opts.text_colour),
@@ -233,6 +249,7 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
             .text_color(opts.text_colour)
             .hint_text(egui::RichText::new(opts.hint).color(opts.hint_colour))
             .frame(egui::Frame::NONE)
+            .password(opts.kind == FieldKind::Secret)
             .desired_width(f32::INFINITY),
     );
     let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

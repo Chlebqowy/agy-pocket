@@ -1,5 +1,6 @@
 package com.agypocket.app
 
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
@@ -9,6 +10,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -17,14 +19,17 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.androidgamesdk.GameActivity
 
 /**
  * Hosts the Rust-drawn (egui) UI: android-activity's GameActivity glue loads
  * `liborbit_egui.so` (manifest meta-data `android.app.lib_name`) and runs `android_main` on its
- * own thread. Android-only features (Termux RUN_COMMAND, file intents, pickers) are called from
- * Rust through JNI into small Kotlin helpers here (PLAN-egui-android.md A1, A8).
+ * own thread. Android-only features are called from Rust through JNI into small Kotlin helpers
+ * here: Termux control ([startTermuxBridge], [bootstrapTermux], [openTermux], shared with the
+ * WebView app through [Termux]), the clipboard; later file intents and pickers (PLAN A8).
  *
  * Text input: every text field is a native [EditText] in [fieldLayer], laid over the egui
  * surface and positioned/styled by Rust (`android-egui/src/text_field.rs`) through
@@ -57,6 +62,31 @@ class EguiActivity : GameActivity() {
         super.onCreate(savedInstanceState)
         fieldLayer = FrameLayout(this)
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Orbit Native is its own app (com.orbit.app): it needs its own RUN_COMMAND grant.
+        if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
+        }
+    }
+
+    /** Rust: start (or restart) the Termux bridge. False if the command couldn't be sent. */
+    @Suppress("unused") // called through JNI
+    fun startTermuxBridge(restart: Boolean): Boolean = Termux.startBridge(this, restart)
+
+    /** Rust: first-time Termux setup with the bundled bridge; opens Termux. */
+    @Suppress("unused") // called through JNI
+    fun bootstrapTermux(): Boolean = Termux.bootstrap(this)
+
+    @Suppress("unused") // called through JNI
+    fun openTermux(): Boolean = Termux.open(this)
+
+    /** Rust: whether this app may send Termux RUN_COMMAND intents. */
+    @Suppress("unused") // called through JNI
+    fun hasTermuxPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) == PackageManager.PERMISSION_GRANTED
+
+    @Suppress("unused") // called through JNI
+    fun copyToClipboard(text: String) {
+        runOnUiThread { Termux.copyToClipboard(this, text) }
     }
 
     private fun createField(key: Int): EditText = EditText(this).apply {
@@ -94,6 +124,7 @@ class EguiActivity : GameActivity() {
     fun updateField(
         key: Int, left: Int, top: Int, width: Int, height: Int, visibleTop: Int, visibleBottom: Int,
         multiline: Boolean, hint: String, textSizePx: Float, textColour: Int, hintColour: Int, accent: Int,
+        kind: Int,
     ) {
         runOnUiThread {
             val field = fields.getOrPut(key) { createField(key) }
@@ -113,11 +144,18 @@ class EguiActivity : GameActivity() {
                 null
             }
             field.visibility = if (visibleBottom > visibleTop) View.VISIBLE else View.INVISIBLE
-            val type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
-                InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            // kind (Rust `FieldKind`): 0 text, 1 URL, 2 secret (token/password)
+            val type = when (kind) {
+                1 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                2 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                    InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            }
             if (field.inputType != type) {
                 field.inputType = type
                 field.isSingleLine = !multiline
+                // setSingleLine replaces the transformation, so the dots go back on after it
+                field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
                 field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
             }
             if (field.hint?.toString() != hint) field.hint = hint

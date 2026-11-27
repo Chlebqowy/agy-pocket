@@ -2,7 +2,8 @@
 //! values keep their defaults and nothing is called.
 //!
 //! In: safe-area insets, native text field events. Out: native text fields (create, move,
-//! style, set text, remove). Kotlin side: `android/app/src/main/java/com/agypocket/app/EguiActivity.kt`.
+//! style, set text, remove), Termux control, clipboard. Kotlin side:
+//! `android/app/src/native/java/com/agypocket/app/EguiActivity.kt` (+ `Termux.kt` in `src/main`).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -37,6 +38,53 @@ fn set_insets(v: [i32; 4]) {
     wake();
 }
 
+/// Where the app keeps its settings: the app's internal files dir on Android, the user's
+/// config dir on the desktop (`ORBIT_NATIVE_DATA` overrides both). `None` = don't persist.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("ORBIT_NATIVE_DATA") {
+        return Some(dir.into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        android::internal_data_path()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(Into::into))
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+        Some(base.join("orbit-native"))
+    }
+}
+
+/// Termux control, the clipboard: Kotlin on Android; on the desktop there's no Termux and
+/// egui's own clipboard is used.
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    pub fn start_termux_bridge(_restart: bool) -> bool {
+        false
+    }
+    pub fn bootstrap_termux() -> bool {
+        false
+    }
+    pub fn open_termux() -> bool {
+        false
+    }
+    pub fn has_termux_permission() -> bool {
+        false
+    }
+    /// Whether this platform can start a bridge itself (Termux).
+    pub fn can_start_termux() -> bool {
+        false
+    }
+    pub fn copy_to_clipboard(ctx: &egui::Context, text: &str) {
+        ctx.copy_text(text.to_owned());
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;
+
 #[cfg(target_os = "android")]
 pub use android::*;
 
@@ -61,9 +109,9 @@ mod android {
     /// Runs `f` with a JNI env and the running activity. The activity comes from
     /// `AndroidApp::activity_as_ptr` (ndk-context's context is the `Application`). A Java
     /// exception is described and cleared: left pending, the next JNI call aborts the process.
-    fn with_activity(what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
-        let Some(app) = ANDROID_APP.get() else { return };
-        let run = || -> jni::errors::Result<()> {
+    fn with_activity<T>(what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
+        let app = ANDROID_APP.get()?;
+        let run = || -> jni::errors::Result<T> {
             // Safety: android-activity initialised ndk-context with the process VM; the activity
             // pointer is a global reference android-activity holds while the activity lives.
             let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast()) }?;
@@ -76,9 +124,46 @@ mod android {
             }
             result
         };
-        if let Err(e) = run() {
-            log::warn!("{what}: {e}");
-        }
+        run().map_err(|e| log::warn!("{what}: {e}")).ok()
+    }
+
+    pub(super) fn internal_data_path() -> Option<std::path::PathBuf> {
+        ANDROID_APP.get()?.internal_data_path()
+    }
+
+    /// A no-argument (or simple) `EguiActivity` method returning `boolean`.
+    fn call_bool(name: &str, sig: &str, args: &[JValue]) -> bool {
+        with_activity(name, |env, activity| env.call_method(activity, name, sig, args)?.z()).unwrap_or(false)
+    }
+
+    /// Starts (or restarts) the Termux bridge through RUN_COMMAND. False if it couldn't be sent.
+    pub fn start_termux_bridge(restart: bool) -> bool {
+        call_bool("startTermuxBridge", "(Z)Z", &[JValue::Bool(restart.into())])
+    }
+
+    /// First-time Termux setup with the bundled bridge; opens Termux.
+    pub fn bootstrap_termux() -> bool {
+        call_bool("bootstrapTermux", "()Z", &[])
+    }
+
+    pub fn open_termux() -> bool {
+        call_bool("openTermux", "()Z", &[])
+    }
+
+    pub fn has_termux_permission() -> bool {
+        call_bool("hasTermuxPermission", "()Z", &[])
+    }
+
+    pub fn can_start_termux() -> bool {
+        true
+    }
+
+    pub fn copy_to_clipboard(_ctx: &egui::Context, text: &str) {
+        with_activity("copyToClipboard", |env, activity| {
+            let text = env.new_string(text)?;
+            env.call_method(activity, "copyToClipboard", "(Ljava/lang/String;)V", &[JValue::Object(&text)])?;
+            Ok(())
+        });
     }
 
     /// Events from the native fields, collected until the UI reads them.
@@ -113,8 +198,9 @@ mod android {
                     JValue::Int(s.text_colour),
                     JValue::Int(s.hint_colour),
                     JValue::Int(s.accent),
+                    JValue::Int(s.kind as i32),
                 ];
-                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIII)V", &args)?;
+                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIII)V", &args)?;
                 Ok(())
             });
         }

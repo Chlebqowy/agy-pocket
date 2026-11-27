@@ -1,21 +1,29 @@
-//! Orbit's Rust-drawn Android UI (egui). For now the S3 spike from `PLAN-egui-android.md`:
-//! Orbit's mobile backdrop (nebula, stars, orbit arc), agent/link colour switching, a text
-//! field, a composer, a long scrolling list and an fps readout, so S5 can measure frame rate
-//! and test the soft keyboard on the phone.
+//! Orbit Native: Orbit's Rust-drawn Android UI (egui), replacing the WebView app screen by
+//! screen (`PLAN-egui-android.md`). So far (A1): the backdrop, the top bar with the bridge
+//! status chip and agent chip, the connection to the active bridge (Termux auto-start on this
+//! phone) and its session list, and the Bridges sheet (targets, tokens, pairing, Termux).
 //!
 //! Android: `EguiActivity` (GameActivity) loads `liborbit_egui.so` and calls [`android_main`].
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
+pub mod connection;
 pub mod platform;
+pub mod settings;
+pub mod style;
 pub mod text_field;
 
-use backdrop::{Agent, Backdrop, Link};
+use backdrop::{Agent, Backdrop};
+use connection::{Connection, Status};
 use egui::{Color32, Rect, RichText, TextureHandle, TextureOptions, pos2, vec2};
 use orbit_core::{color::Rgb, decor};
+use orbit_proto::Backend;
+use settings::{Settings, TargetKind};
 use std::collections::VecDeque;
-use text_field::{TextFieldOptions, text_field};
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use style::{ButtonKind, Chip, Icon, Palette, alpha, button, card, field_box, field_label, pill};
+use text_field::{FieldKind, TextFieldOptions, text_field};
 
 /// Full = decorations move (blobs drift); Fast = everything parked, repaint only on input or
 /// while a colour transition runs. Same meaning as `<html data-effects>` in the web UI.
@@ -25,18 +33,65 @@ pub enum Effects {
     Fast,
 }
 
-pub struct SpikeApp {
+/// The command that lets other apps run Termux commands (web `TERMUX_ALLOW_CMD`).
+const TERMUX_ALLOW_CMD: &str = "mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties && termux-reload-settings";
+
+fn agent_of(b: Backend) -> Agent {
+    match b {
+        Backend::Agy => Agent::Agy,
+        Backend::Claude => Agent::Claude,
+        Backend::Codex => Agent::Codex,
+        Backend::Local => Agent::Local,
+    }
+}
+
+/// Short name on the agent chip (`agents.tsx` `short`).
+fn agent_short(b: Backend) -> &'static str {
+    match b {
+        Backend::Agy => "agy",
+        Backend::Claude => "Claude",
+        Backend::Codex => "Codex",
+        Backend::Local => "Local",
+    }
+}
+
+/// The next agent on the chip (web `nextAgent`): Local only on PC bridges.
+fn next_agent(b: Backend, kind: TargetKind) -> Backend {
+    let list: &[Backend] = if kind == TargetKind::Pc { &Backend::ALL } else { &Backend::ALL[..3] };
+    let i = list.iter().position(|x| *x == b).map_or(0, |i| i + 1);
+    list[i % list.len()]
+}
+
+/// The Bridges sheet (web Settings → Bridges, opened from the status chip).
+struct Sheet {
+    /// Which target the fields edit (not necessarily the active one).
+    editing: String,
+    pair: String,
+    error: String,
+}
+
+/// A short message at the bottom (web `showToast`).
+struct Toast {
+    text: String,
+    until: Instant,
+}
+
+pub struct OrbitApp {
     started: Instant,
-    effects: Effects,
+    settings: Settings,
+    /// Where settings are saved; `None` = not persisted (screenshots, tests).
+    store: Option<PathBuf>,
+    dirty_since: Option<Instant>,
+    conn: Connection,
     backdrop: Backdrop,
     /// Menu-blob tile (`orbit_core::decor::render_blobs`) and the agent-1 colour it was drawn for.
     blobs: Option<(TextureHandle, Color32)>,
     blob_buf: Vec<u8>,
-    field: String,
-    composer: String,
-    /// Recent text/IME events, newest last: shows what the soft keyboard actually delivers.
-    input_log: VecDeque<String>,
-    /// Frame-to-frame intervals (seconds) for the fps readout.
+    sheet: Option<Sheet>,
+    toast: Option<Toast>,
+    /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
+    termux_permission: Option<(bool, Instant)>,
+    /// Frame-to-frame intervals (seconds) for the fps log.
     frame_dts: VecDeque<f32>,
     last_frame: Option<Instant>,
     frames_since_log: u32,
@@ -52,21 +107,73 @@ fn safe_area(ctx: &egui::Context, screen: Rect) -> Rect {
     if safe.width() < 100.0 || safe.height() < 100.0 { screen } else { safe }
 }
 
-impl SpikeApp {
+impl OrbitApp {
+    /// The app with the user's saved settings.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let store = platform::data_dir();
+        let settings = store.as_deref().map(Settings::load).unwrap_or_default();
+        Self::with_settings(cc, settings, store)
+    }
+
+    /// The app with given settings, saved to `store` when it changes (`None`: never saved).
+    pub fn with_settings(cc: &eframe::CreationContext<'_>, settings: Settings, store: Option<PathBuf>) -> Self {
         platform::attach(&cc.egui_ctx);
+        let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
+        backdrop.set_follow_agent(settings.follow_agent, true);
         Self {
             started: Instant::now(),
-            effects: Effects::Full,
-            backdrop: Backdrop::new(Agent::Claude, Link::Phone),
+            settings,
+            store,
+            dirty_since: None,
+            conn: Connection::default(),
+            backdrop,
             blobs: None,
             blob_buf: Vec::new(),
-            field: String::new(),
-            composer: String::new(),
-            input_log: VecDeque::new(),
+            sheet: None,
+            toast: None,
+            termux_permission: None,
             frame_dts: VecDeque::new(),
             last_frame: None,
             frames_since_log: 0,
+        }
+    }
+
+    fn effects(&self) -> Effects {
+        self.settings.effects()
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty_since.get_or_insert_with(Instant::now);
+    }
+
+    /// Saves settings ~0.4 s after the last change (text fields change on every key).
+    fn save_if_due(&mut self, ctx: &egui::Context, force: bool) {
+        let Some(since) = self.dirty_since else { return };
+        let wait = Duration::from_millis(400);
+        if force || since.elapsed() >= wait {
+            self.dirty_since = None;
+            if let Some(dir) = &self.store
+                && let Err(e) = self.settings.save(dir)
+            {
+                log::warn!("saving settings: {e}");
+            }
+        } else {
+            ctx.request_repaint_after(wait - since.elapsed());
+        }
+    }
+
+    fn toast(&mut self, text: impl Into<String>) {
+        self.toast = Some(Toast { text: text.into(), until: Instant::now() + Duration::from_millis(2600) });
+    }
+
+    fn termux_permission(&mut self) -> bool {
+        match self.termux_permission {
+            Some((ok, at)) if at.elapsed() < Duration::from_secs(3) => ok,
+            _ => {
+                let ok = platform::has_termux_permission();
+                self.termux_permission = Some((ok, Instant::now()));
+                ok
+            }
         }
     }
 
@@ -84,7 +191,7 @@ impl SpikeApp {
             if self.frames_since_log >= 120 {
                 self.frames_since_log = 0;
                 let (fps, worst) = self.frame_stats();
-                log::info!("fps {fps:.1} worst {worst:.1} ms effects {:?}", self.effects);
+                log::info!("fps {fps:.1} worst {worst:.1} ms effects {:?}", self.effects());
             }
         }
         self.last_frame = Some(now);
@@ -99,28 +206,6 @@ impl SpikeApp {
         let sum: f32 = self.frame_dts.iter().sum();
         let worst = self.frame_dts.iter().copied().fold(0.0, f32::max);
         (self.frame_dts.len() as f32 / sum, worst * 1000.0)
-    }
-
-    fn log_input(&mut self, ctx: &egui::Context) {
-        let events = ctx.input(|i| i.events.clone());
-        for ev in events {
-            let line = match ev {
-                egui::Event::Text(t) => format!("Text {t:?}"),
-                egui::Event::Ime(ime) => format!("Ime {ime:?}"),
-                egui::Event::Paste(t) => format!("Paste {t:?}"),
-                egui::Event::Key { key, pressed: true, .. } => format!("Key {key:?}"),
-                _ => continue,
-            };
-            self.note_input(line);
-        }
-    }
-
-    fn note_input(&mut self, line: String) {
-        log::info!("input: {line}");
-        self.input_log.push_back(line);
-        while self.input_log.len() > 8 {
-            self.input_log.pop_front();
-        }
     }
 
     /// The blob tile in the current (animated) agent colours; redrawn only when they change.
@@ -150,7 +235,7 @@ impl SpikeApp {
     fn blob_panel(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
         let tex = self.blob_texture(ui.ctx());
         let glass = self.backdrop.token(7).gamma_multiply(0.7);
-        let t = match self.effects {
+        let t = match self.effects() {
             Effects::Full => self.started.elapsed().as_secs_f32(),
             Effects::Fast => 0.0,
         };
@@ -167,7 +252,7 @@ impl SpikeApp {
         };
         // Glass + blobs go into a slot reserved before the content, so they paint under it.
         let slot = ui.painter().add(egui::Shape::Noop);
-        let frame = egui::Frame::new().corner_radius(14).inner_margin(egui::Margin::same(10));
+        let frame = egui::Frame::new().corner_radius(14).inner_margin(egui::Margin::symmetric(14, 12));
         let mut prepared = frame.begin(ui);
         add(self, &mut prepared.content_ui);
         let r = prepared.end(ui).rect;
@@ -176,129 +261,562 @@ impl SpikeApp {
         let tile = Rect::from_center_size(r.center() + vec2(dx * r.width() * 1.7, dy * r.height() * 1.7), r.size() * 1.7 * s);
         let uv = |p: egui::Pos2| pos2((p.x - tile.min.x) / tile.width(), (p.y - tile.min.y) / tile.height());
         let mut mesh = egui::Mesh::with_texture(tex);
-        mesh.add_rect_with_uv(r.shrink(4.0), Rect::from_min_max(uv(r.shrink(4.0).min), uv(r.shrink(4.0).max)), Color32::WHITE);
+        let inner = r.shrink(4.0);
+        mesh.add_rect_with_uv(inner, Rect::from_min_max(uv(inner.min), uv(inner.max)), Color32::WHITE);
         let glass_shape = egui::Shape::rect_filled(r, 14, glass);
-        ui.painter().set(slot, egui::Shape::Vec(vec![glass_shape, egui::Shape::mesh(mesh)]));
+        let border = egui::Shape::rect_stroke(r, 14, egui::Stroke::new(1.0, style::BORDER), egui::StrokeKind::Inside);
+        ui.painter().set(slot, egui::Shape::Vec(vec![glass_shape, egui::Shape::mesh(mesh), border]));
     }
 }
 
-impl eframe::App for SpikeApp {
+impl eframe::App for OrbitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = self.note_frame();
-        self.log_input(&ctx);
 
+        // Connection: events in, and (re)connect unless the user is editing targets.
+        let _events = self.conn.poll(&ctx); // chat events: A2/A3
+        if self.sheet.is_none() {
+            self.conn.ensure(self.settings.active(), &ctx);
+        }
+
+        // Colours follow the agent and the target (Fast: snap).
+        let snap = self.effects() == Effects::Fast;
+        self.backdrop.set(agent_of(self.settings.agent), self.settings.active().link(), snap);
+        if self.backdrop.follow_agent() != self.settings.follow_agent {
+            self.backdrop.set_follow_agent(self.settings.follow_agent, snap);
+        }
         let moving = self.backdrop.step(dt);
         let screen = ctx.content_rect();
         self.backdrop.paint(&ctx, &ctx.layer_painter(egui::LayerId::background()), screen);
-        if moving || self.effects == Effects::Full {
+        if moving || self.effects() == Effects::Full {
             ctx.request_repaint();
         }
+        let pal = Palette::from_tokens(|i| self.backdrop.token(i));
+        let safe = safe_area(&ctx, screen);
 
-        let accent = self.backdrop.token(1);
-        let area = safe_area(&ctx, screen).shrink(12.0);
+        // Back closes the sheet first (E2 finishes Back for the rest of the app).
+        if self.sheet.is_some() && ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
+            self.close_sheet(&ctx);
+        }
+
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.spike_ui(ui, accent));
+            let bar = self.top_bar(ui, screen, safe, &pal);
+            let body = Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 12.0), pos2(safe.right() - 12.0, safe.bottom() - 12.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal));
         });
+        if self.sheet.is_some() {
+            self.bridges_sheet(&ctx, screen, safe, &pal);
+        }
+        self.paint_toast(&ctx, safe, &pal);
         text_field::end_frame(&ctx);
+        self.save_if_due(&ctx, false);
     }
 }
 
-impl SpikeApp {
-    fn spike_ui(&mut self, ui: &mut egui::Ui, accent: Color32) {
-        {
-            ui.visuals_mut().selection.bg_fill = accent;
-            let (fps, worst) = self.frame_stats();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("{fps:.0} fps · worst {worst:.0} ms")).monospace().strong());
-                let label = match self.effects {
-                    Effects::Full => "Effects: Full",
-                    Effects::Fast => "Effects: Fast",
-                };
-                if ui.button(label).clicked() {
-                    self.effects = if self.effects == Effects::Full { Effects::Fast } else { Effects::Full };
-                }
-                let mut follow = self.backdrop.follow_agent();
-                if ui.checkbox(&mut follow, "Agent colours").changed() {
-                    self.backdrop.set_follow_agent(follow, self.effects == Effects::Fast);
-                }
+impl OrbitApp {
+    fn open_sheet(&mut self) {
+        self.sheet = Some(Sheet { editing: self.settings.active_target.clone(), pair: String::new(), error: String::new() });
+    }
+
+    fn close_sheet(&mut self, ctx: &egui::Context) {
+        self.sheet = None;
+        self.save_if_due(ctx, true);
+        // a changed URL/token of the active target reconnects in the next frame (`ensure`)
+    }
+
+    /// The top bar (`.topbar`): glass, gradient hairline, menu, Orbit mark, title, chips.
+    /// Returns its rectangle.
+    fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette) -> Rect {
+        let height = 64.0;
+        let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
+        let painter = ui.painter().clone();
+        painter.rect_filled(bar, 0.0, pal.glass());
+        // gradient hairline under the bar (--agent-grad at 70 %)
+        let line = Rect::from_min_max(pos2(bar.left(), bar.bottom() - 1.0), bar.right_bottom());
+        let mut mesh = egui::Mesh::default();
+        let (a, b) = (alpha(pal.agent[0], 0.7), alpha(pal.agent[1], 0.7));
+        mesh.colored_vertex(line.left_top(), a);
+        mesh.colored_vertex(line.right_top(), b);
+        mesh.colored_vertex(line.right_bottom(), b);
+        mesh.colored_vertex(line.left_bottom(), a);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(egui::Shape::mesh(mesh));
+
+        let inner = Rect::from_min_max(pos2(safe.left() + 12.0, safe.top() + 8.0), pos2(safe.right() - 12.0, bar.bottom() - 8.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            // menu (sessions drawer comes with A2; until then it opens Bridges)
+            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::click());
+            if resp.is_pointer_button_down_on() {
+                ui.painter().rect_filled(r, 10.0, style::SURFACE_RAISED);
+            }
+            style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, style::TEXT_SECONDARY);
+            if resp.on_hover_text("Bridges").clicked() {
+                self.open_sheet();
+            }
+            let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+            style::paint_orbit_mark(ui.painter(), r.center(), 30.0, pal);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                let title = style::galley(ui, "New session", 16.0, style::TEXT);
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), title.size().y), egui::Sense::hover());
+                style::paint_text(ui.painter(), r.min, title, style::TEXT, true);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                    self.status_chip(ui, pal);
+                    self.agent_chip(ui, pal);
+                });
             });
-            ui.horizontal_wrapped(|ui| {
-                let (mut agent, mut link) = (self.backdrop.agent(), self.backdrop.link());
-                for (a, name) in [(Agent::Agy, "agy"), (Agent::Claude, "Claude"), (Agent::Codex, "Codex"), (Agent::Local, "Local")] {
-                    if ui.selectable_label(agent == a, name).clicked() {
-                        agent = a;
-                    }
-                }
-                ui.separator();
-                for (l, name) in [(Link::Phone, "Phone"), (Link::Pc, "PC")] {
-                    if ui.selectable_label(link == l, name).clicked() {
-                        link = l;
-                    }
-                }
-                self.backdrop.set(agent, link, self.effects == Effects::Fast);
-            });
-            ui.add_space(6.0);
-            self.blob_panel(ui, |app, ui| {
-                ui.set_width(ui.available_width());
-                let field = TextFieldOptions { hint: "Single-line field", accent, ..Default::default() };
-                let out = field_box(ui, |ui| text_field(ui, "spike-field", &mut app.field, &field));
-                if out.changed {
-                    app.note_input(format!("field {:?}", app.field));
-                }
-                if out.submitted {
-                    app.note_input("field: Done".to_owned());
-                }
-                ui.add_space(4.0);
-                let composer = TextFieldOptions {
-                    hint: "Composer: type, select, paste, emoji",
-                    multiline: true,
-                    min_rows: 2,
-                    max_rows: 6,
-                    accent,
-                    ..Default::default()
-                };
-                if field_box(ui, |ui| text_field(ui, "spike-composer", &mut app.composer, &composer)).changed {
-                    app.note_input(format!("composer {:?}", app.composer));
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new("Input events (newest last)").small());
-                if app.input_log.is_empty() {
-                    ui.label(RichText::new("none yet").small().weak());
-                }
-                for line in &app.input_log {
-                    ui.label(RichText::new(line).small().monospace());
-                }
-            });
-            ui.add_space(6.0);
-            let row_h = 44.0;
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, 2000, |ui, rows| {
-                for i in rows {
-                    egui::Frame::new()
-                        .fill(Color32::from_black_alpha(if i % 2 == 0 { 70 } else { 40 }))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.set_min_size(vec2(ui.available_width(), row_h - 16.0));
-                            ui.label(format!("Message {i}: scroll test row with some text to wrap on a narrow phone screen"));
-                        });
-                }
-            });
+        });
+        bar
+    }
+
+    /// `Connected · Phone` etc.; on phones (< 420 pt) the web shows `Phone ✓` instead.
+    fn status_chip(&mut self, ui: &mut egui::Ui, _pal: &Palette) {
+        let target = self.settings.active();
+        let (state, label, fg, glyph) = match self.conn.status() {
+            Status::Connected => ("Connected", target.label.as_str(), style::SUCCESS, "✓"),
+            Status::StartingTermux => ("Starting", "Termux", style::INFO, "…"),
+            Status::Connecting => ("Connecting", target.label.as_str(), style::INFO, "…"),
+            Status::Offline => ("Offline", target.label.as_str(), style::DANGER, "!"),
+        };
+        let narrow = ui.ctx().content_rect().width() <= 420.0;
+        let text = if narrow { format!("{label} {glyph}") } else { format!("{state} · {label}") };
+        let icon = if target.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
+        let chip = Chip { icon: Some(icon), dot: None, text: &text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width: 200.0 };
+        if chip.show(ui).on_hover_text(format!("{state} · {label} (tap for Bridges)")).clicked() {
+            self.open_sheet();
         }
     }
+
+    fn agent_chip(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let b = self.settings.agent;
+        let unavailable =
+            self.conn.status() == Status::Connected && self.conn.hello.as_ref().is_some_and(|h| h.available.get(&b) == Some(&false));
+        let fade = if unavailable { 0.55 } else { 1.0 };
+        let chip = Chip {
+            icon: None,
+            dot: Some((pal.agent[0], pal.agent[1])),
+            text: agent_short(b),
+            fg: pal.ink.gamma_multiply(fade),
+            bg: pal.soft(),
+            border: pal.line(),
+            max_width: 190.0,
+        };
+        let hint = if unavailable { format!("Agent: {} (unavailable here; tap to switch)", agent_short(b)) } else { format!("Agent: {} (tap to switch)", agent_short(b)) };
+        if chip.show(ui).on_hover_text(hint).clicked() {
+            self.settings.agent = next_agent(b, self.settings.active().kind);
+            self.mark_dirty();
+        }
+    }
+
+    /// Below the top bar: the connection banner, or (connected) the bridge's sessions.
+    fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        match self.conn.status() {
+            Status::Connected => self.sessions_panel(ui),
+            Status::StartingTermux => {
+                card(ui, pal, Some(style::INFO), |ui| {
+                    banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
+                    ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
+                });
+            }
+            Status::Connecting => {
+                let label = self.settings.active().label.clone();
+                card(ui, pal, Some(style::INFO), |ui| {
+                    banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
+                });
+            }
+            Status::Offline => self.offline_banner(ui, pal),
+        }
+    }
+
+    fn sessions_panel(&mut self, ui: &mut egui::Ui) {
+        self.blob_panel(ui, |app, ui| {
+            ui.set_width(ui.available_width());
+            let (version, host) = app.conn.hello.as_ref().map(|h| (h.version.clone(), h.host.clone())).unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Sessions").size(15.0).strong().color(style::TEXT));
+                let meta = [if host.is_empty() { None } else { Some(host) }, if version.is_empty() { None } else { Some(format!("bridge {version}")) }];
+                let meta: Vec<String> = meta.into_iter().flatten().collect();
+                ui.label(RichText::new(meta.join(" · ")).size(12.0).color(style::TEXT_MUTED));
+            });
+            if app.conn.sessions.is_empty() {
+                ui.label(RichText::new("No sessions on this bridge yet.").size(13.0).color(style::TEXT_SECONDARY));
+                return;
+            }
+            let mut sessions = app.conn.sessions.clone();
+            sessions.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                for s in &sessions {
+                    session_row(ui, s);
+                }
+            });
+        });
+    }
+
+    /// Web `ChatView` "Connection lost" banner, with the Termux steps on the phone.
+    fn offline_banner(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let target = self.settings.active().clone();
+        let this_phone = target.is_this_phone() && platform::can_start_termux();
+        let permission = !this_phone || self.termux_permission();
+        let (text, raw) = self.conn.error_text().unwrap_or_else(|| ("Could not reach the Orbit bridge.".into(), String::new()));
+        let mut retry = false;
+        let mut setup = false;
+        let mut start = false;
+        let mut copy = false;
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            card(ui, pal, Some(style::DANGER), |ui| {
+                banner_head(ui, Icon::Alert, style::DANGER, "Connection lost");
+                ui.label(RichText::new(&text).size(13.0).color(style::TEXT_SECONDARY));
+                if !raw.is_empty() {
+                    ui.label(RichText::new(&raw).size(11.0).monospace().color(style::TEXT_MUTED));
+                }
+                if this_phone && !permission {
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Orbit Native may not run Termux commands yet: allow it when Android asks, or in App info → Permissions → Additional permissions.")
+                            .size(13.0)
+                            .color(style::DANGER),
+                    );
+                }
+                if target.kind == TargetKind::Phone && this_phone {
+                    egui::Frame::new()
+                        .fill(Color32::from_black_alpha(60))
+                        .stroke(egui::Stroke::new(1.0, style::BORDER))
+                        .corner_radius(10)
+                        .inner_margin(egui::Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new("First time on this phone? Set up Termux once:").size(13.0).strong().color(style::TEXT));
+                            let step = |ui: &mut egui::Ui, n: u32, text: &str| {
+                                ui.horizontal_top(|ui| {
+                                    ui.label(RichText::new(format!("{n}.")).size(13.0).color(style::TEXT_MUTED));
+                                    ui.label(RichText::new(text).size(13.0).color(style::TEXT_SECONDARY));
+                                });
+                            };
+                            step(ui, 1, "Install Termux from F-Droid or its GitHub releases (not Google Play) and open it once.");
+                            step(ui, 2, "In Termux, paste this to let Orbit run its setup there:");
+                            ui.label(RichText::new(TERMUX_ALLOW_CMD).size(11.5).monospace().color(style::TEXT));
+                            copy = button(ui, ButtonKind::Secondary, None, "Copy", pal, true).clicked();
+                            step(ui, 3, "Tap Set up Termux. Termux opens and installs the bridge (a few minutes), then come back and tap Retry.");
+                            step(ui, 4, "The setup also asks once for access to your files, so agents can reach them (you can deny).");
+                        });
+                }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    retry = button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Retry", pal, true).clicked();
+                    if this_phone {
+                        setup = button(ui, ButtonKind::Primary, None, "Set up Termux", pal, true).clicked();
+                        start = button(ui, ButtonKind::Ghost, None, "Start Termux bridge", pal, true).clicked();
+                    }
+                });
+            });
+        });
+        let ctx = ui.ctx().clone();
+        if retry {
+            self.conn.connect(&target, &ctx);
+        }
+        if copy {
+            platform::copy_to_clipboard(&ctx, TERMUX_ALLOW_CMD);
+            self.toast("Copied Termux command");
+        }
+        if setup {
+            let ok = platform::bootstrap_termux();
+            self.toast(if ok { "Setting up Termux: watch it in Termux, then come back and tap Retry" } else { "Could not start the Termux setup" });
+        }
+        if start {
+            if self.conn.start_termux(&target, &ctx, true) {
+                self.toast("Sent start command to Termux");
+            } else {
+                platform::copy_to_clipboard(&ctx, "~/.agy-pocket/start-bridge.sh --restart");
+                platform::open_termux();
+                self.toast("Copied start command & opened Termux");
+            }
+        }
+    }
+
+    /// The Bridges sheet: targets, pairing, URL/token, Termux, effects.
+    fn bridges_sheet(&mut self, ctx: &egui::Context, screen: Rect, safe: Rect, pal: &Palette) {
+        // dim the app; a tap outside the sheet closes it
+        let top = safe.top() + (screen.height() * 0.08).max(8.0);
+        let sheet_rect = Rect::from_min_max(pos2((screen.center().x - 260.0).max(screen.left()), top), pos2((screen.center().x + 260.0).min(screen.right()), safe.bottom()));
+        let dim = egui::Area::new(egui::Id::unique("sheet-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(120));
+            resp
+        });
+        if dim.inner.clicked() {
+            self.close_sheet(ctx);
+            return;
+        }
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("bridges-sheet")).order(egui::Order::Foreground).fixed_pos(sheet_rect.min).show(ctx, |ui| {
+            ui.set_clip_rect(sheet_rect.expand(2.0));
+            let painter = ui.painter().clone();
+            let r = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
+            painter.rect_filled(sheet_rect, r, style::lerp(pal.bg[0], Color32::from_rgb(0x0b, 0x0d, 0x1c), 0.35));
+            painter.rect_stroke(sheet_rect, r, egui::Stroke::new(1.0, style::BORDER), egui::StrokeKind::Inside);
+            // prism line along the top edge (`.modal-sheet::before`)
+            style::gradient_rect(&painter, Rect::from_min_size(sheet_rect.min + vec2(18.0, 0.0), vec2(sheet_rect.width() - 36.0, 2.0)), 1.0, pal.agent[0], pal.agent[2]);
+            let inner = sheet_rect.shrink2(vec2(16.0, 0.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.add_space(10.0);
+                let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
+                ui.painter().rect_filled(Rect::from_center_size(h.center(), vec2(40.0, 4.0)), 2.0, style::BORDER_STRONG);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Bridges").size(21.0).strong().color(style::TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::click());
+                        style::paint_icon(ui.painter(), Icon::Close, r.center(), 16.0, style::TEXT_SECONDARY);
+                        close = resp.on_hover_text("Close").clicked();
+                    });
+                });
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    self.bridges_body(ui, pal);
+                    ui.add_space(24.0);
+                });
+            });
+        });
+        if close {
+            self.close_sheet(ctx);
+        }
+    }
+
+    fn bridges_body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let ctx = ui.ctx().clone();
+        let Some(sheet) = self.sheet.as_mut() else { return };
+        if self.settings.target(&sheet.editing).is_none() {
+            sheet.editing = self.settings.active_target.clone();
+        }
+        let editing = sheet.editing.clone();
+        let mut changed = false;
+
+        card(ui, pal, None, |ui| {
+            ui.label(RichText::new("Bridge peers & pairing auth").size(14.0).strong().color(style::TEXT));
+            // targets as pills, + PC / + Phone
+            let mut pick = None;
+            let mut add = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for t in &self.settings.targets {
+                    let icon = if t.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
+                    if pill(ui, &t.label, Some(icon), t.id == editing, pal).clicked() {
+                        pick = Some(t.id.clone());
+                    }
+                }
+                if pill(ui, "PC", Some(Icon::Plus), false, pal).on_hover_text("Add another PC bridge").clicked() {
+                    add = Some(TargetKind::Pc);
+                }
+                if pill(ui, "Phone", Some(Icon::Plus), false, pal).on_hover_text("Add another Phone bridge (Phone↔Phone via --lan)").clicked() {
+                    add = Some(TargetKind::Phone);
+                }
+            });
+            let sheet = self.sheet.as_mut().expect("sheet open");
+            if let Some(id) = pick {
+                sheet.editing = id;
+                sheet.error.clear();
+            }
+            if let Some(kind) = add {
+                sheet.editing = self.settings.add_peer(kind, None);
+                changed = true;
+            }
+        });
+        let editing = self.sheet.as_ref().map(|s| s.editing.clone()).unwrap_or_default();
+        let Some(target) = self.settings.target(&editing).cloned() else { return };
+        let is_active = target.id == self.settings.active_target;
+
+        // which bridge Orbit uses
+        card(ui, pal, None, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if is_active {
+                    let (state, colour) = match self.conn.status() {
+                        Status::Connected => ("Connected", style::SUCCESS),
+                        Status::StartingTermux => ("Starting Termux…", style::INFO),
+                        Status::Connecting => ("Connecting…", style::INFO),
+                        Status::Offline => ("Offline", style::DANGER),
+                    };
+                    ui.label(RichText::new(format!("In use · {state}")).size(13.0).strong().color(colour));
+                    if self.conn.status() == Status::Connected
+                        && let Some(h) = &self.conn.hello
+                    {
+                        let what = [h.host.as_str(), h.platform.as_str(), h.version.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+                        ui.label(RichText::new(what).size(12.0).color(style::TEXT_MUTED));
+                    }
+                } else {
+                    ui.label(RichText::new("Not in use").size(13.0).color(style::TEXT_MUTED));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if !is_active && button(ui, ButtonKind::Primary, None, &format!("Use {}", target.label), pal, true).clicked() {
+                    self.settings.active_target = target.id.clone();
+                    self.conn.connect(&target, &ctx);
+                    changed = true;
+                }
+                if is_active && button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Reconnect", pal, true).clicked() {
+                    self.conn.connect(&target, &ctx);
+                }
+            });
+        });
+
+        card(ui, pal, None, |ui| {
+            let sheet = self.sheet.as_mut().expect("sheet open");
+            field_label(ui, "Quick pair (paste a pairing link from another Phone or PC)");
+            let opts = TextFieldOptions { hint: "orbit://pair?url=http://...&token=...", kind: FieldKind::Url, accent: pal.agent[1], font_size: 14.0, ..Default::default() };
+            let out = field_box(ui, false, pal, |ui| text_field(ui, "pair", &mut sheet.pair, &opts));
+            let apply = button(ui, ButtonKind::Secondary, None, "Apply", pal, !sheet.pair.trim().is_empty()).clicked() || out.submitted;
+            if apply {
+                match settings::parse_pairing(&sheet.pair) {
+                    Some(p) if p.url.is_some() => {
+                        sheet.editing = self.settings.apply_pairing(&editing, p);
+                        sheet.pair.clear();
+                        sheet.error.clear();
+                        changed = true;
+                    }
+                    _ => sheet.error = "Paste an orbit://pair?... link or a \"<url> <token>\" line.".into(),
+                }
+            }
+            if !sheet.error.is_empty() {
+                ui.label(RichText::new(&sheet.error).size(12.0).color(style::DANGER));
+            }
+        });
+
+        let editing = self.sheet.as_ref().map(|s| s.editing.clone()).unwrap_or_default();
+        card(ui, pal, None, |ui| {
+            let Some(t) = self.settings.target_mut(&editing) else { return };
+            let builtin = t.is_builtin();
+            let phone = t.id == settings::PHONE_ID;
+            let field = |ui: &mut egui::Ui, salt: &str, label: &str, hint: &str, kind: FieldKind, value: &mut String| {
+                field_label(ui, label);
+                let opts = TextFieldOptions { hint, kind, accent: pal.agent[1], font_size: 14.0, ..Default::default() };
+                let id = format!("{salt}-{editing}");
+                field_box(ui, false, pal, |ui| text_field(ui, id, value, &opts)).changed
+            };
+            if !builtin {
+                changed |= field(ui, "label", "Peer name", "Work PC / Second Phone", FieldKind::Text, &mut t.label);
+            }
+            let url_hint = if phone { "http://127.0.0.1:8787" } else { "http://100.64.0.12:8787" };
+            changed |= field(ui, "url", "Bridge URL", url_hint, FieldKind::Url, &mut t.url);
+            let token_label = if phone { "Auth token (optional on localhost; filled in by a pairing link)" } else { "Auth token (printed by start-pc.ps1 or in the pairing link)" };
+            changed |= field(ui, "token", token_label, "Paste bearer token", FieldKind::Secret, &mut t.token);
+            changed |= field(ui, "cwd", "Default workspace path (optional: the bridge's default if blank)", "/home/you/project", FieldKind::Url, &mut t.default_workspace);
+            if !builtin && button(ui, ButtonKind::Danger, None, "Remove this peer", pal, true).clicked() {
+                let id = t.id.clone();
+                self.settings.remove(&id);
+                if let Some(s) = self.sheet.as_mut() {
+                    s.editing = self.settings.active_target.clone();
+                }
+                changed = true;
+            }
+        });
+
+        if editing == settings::PHONE_ID && platform::can_start_termux() {
+            let target = self.settings.active().clone();
+            card(ui, pal, None, |ui| {
+                ui.label(RichText::new("Termux").size(14.0).strong().color(style::TEXT));
+                ui.label(RichText::new("The Phone bridge runs in Termux. Orbit starts it when it connects.").size(12.5).color(style::TEXT_SECONDARY));
+                ui.horizontal_wrapped(|ui| {
+                    if button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Restart bridge", pal, true).clicked() {
+                        let ok = target.id == settings::PHONE_ID && self.conn.start_termux(&target, &ctx, true);
+                        let ok = ok || platform::start_termux_bridge(true);
+                        self.toast = Some(Toast { text: if ok { "Sent restart command to Termux".into() } else { "Could not reach Termux".into() }, until: Instant::now() + Duration::from_millis(2600) });
+                    }
+                    if button(ui, ButtonKind::Secondary, None, "Set up Termux", pal, true).clicked() {
+                        let ok = platform::bootstrap_termux();
+                        self.toast = Some(Toast { text: if ok { "Setting up Termux: watch it in Termux".into() } else { "Could not start the Termux setup".into() }, until: Instant::now() + Duration::from_millis(2600) });
+                    }
+                    if button(ui, ButtonKind::Ghost, None, "Open Termux", pal, true).clicked() {
+                        platform::open_termux();
+                    }
+                });
+            });
+        }
+
+        // Look (moves to Settings → Look with A6/A7)
+        card(ui, pal, None, |ui| {
+            ui.label(RichText::new("Look").size(14.0).strong().color(style::TEXT));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.label(RichText::new("Effects").size(12.5).color(style::TEXT_SECONDARY));
+                for (e, name) in [(Effects::Full, "Full"), (Effects::Fast, "Fast")] {
+                    if pill(ui, name, None, self.settings.effects() == e, pal).clicked() {
+                        self.settings.set_effects(e);
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.label(RichText::new("Agent colours").size(12.5).color(style::TEXT_SECONDARY));
+                for (on, name) in [(true, "On"), (false, "Off")] {
+                    if pill(ui, name, None, self.settings.follow_agent == on, pal).clicked() {
+                        self.settings.follow_agent = on;
+                        changed = true;
+                    }
+                }
+            });
+            let (fps, worst) = self.frame_stats();
+            ui.label(RichText::new(format!("{fps:.0} fps · worst frame {worst:.0} ms")).size(11.5).monospace().color(style::TEXT_MUTED));
+        });
+
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    fn paint_toast(&mut self, ctx: &egui::Context, safe: Rect, pal: &Palette) {
+        let Some(t) = &self.toast else { return };
+        let left = t.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.toast = None;
+            return;
+        }
+        ctx.request_repaint_after(left);
+        let text = t.text.clone();
+        egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -(ctx.content_rect().bottom() - safe.bottom()) - 24.0)).show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(style::lerp(pal.bg[0], Color32::BLACK, 0.3))
+                .stroke(egui::Stroke::new(1.0, pal.line()))
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_max_width(safe.width() - 48.0);
+                    ui.label(RichText::new(text).size(13.0).color(style::TEXT));
+                });
+        });
+    }
 }
 
-/// The dark rounded box a text field sits in (the native field itself is transparent).
-fn field_box<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(Color32::from_black_alpha(170))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
+fn banner_head(ui: &mut egui::Ui, icon: Icon, colour: Color32, title: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+        ui.painter().rect_filled(r, 9.0, alpha(colour, 0.15));
+        style::paint_icon(ui.painter(), icon, r.center(), 16.0, colour);
+        ui.label(RichText::new(title).size(15.0).strong().color(style::TEXT));
+    });
+}
+
+/// One session in the list: agent dot, title, cwd.
+fn session_row(ui: &mut egui::Ui, s: &orbit_proto::SessionMeta) {
+    let colours = backdrop::agent_tokens(agent_of(s.backend()));
+    let dot = Color32::from_hex(colours[1]).unwrap_or(style::TEXT_MUTED);
+    egui::Frame::new().fill(style::SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(r.center(), 4.0, dot);
+            let title = if s.title.trim().is_empty() { "Untitled session" } else { s.title.as_str() };
+            ui.add(egui::Label::new(RichText::new(title).size(14.0).color(style::TEXT)).truncate());
+        });
+        if !s.cwd.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&s.cwd).size(11.5).monospace().color(style::TEXT_MUTED)).truncate());
+        }
+    });
 }
 
 /// Window title / app id used by both entry points.
@@ -315,7 +833,19 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    if let Err(e) = eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(SpikeApp::new(cc))))) {
+    if let Err(e) = eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(OrbitApp::new(cc))))) {
         log::error!("eframe failed: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_chip_skips_local_on_phones() {
+        assert_eq!(next_agent(Backend::Codex, TargetKind::Phone), Backend::Agy);
+        assert_eq!(next_agent(Backend::Codex, TargetKind::Pc), Backend::Local);
+        assert_eq!(next_agent(Backend::Local, TargetKind::Phone), Backend::Agy);
     }
 }

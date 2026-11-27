@@ -7,7 +7,7 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native(orbit_egui::APP_NAME, options, Box::new(|cc| Ok(Box::new(orbit_egui::SpikeApp::new(cc)))))
+    eframe::run_native(orbit_egui::APP_NAME, options, Box::new(|cc| Ok(Box::new(orbit_egui::OrbitApp::new(cc)))))
 }
 
 #[cfg(target_os = "android")]

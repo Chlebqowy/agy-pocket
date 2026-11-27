@@ -1,0 +1,160 @@
+package com.agypocket.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+
+/**
+ * Termux control shared by both apps: the WebView app (`MainActivity.AndroidBridgeImpl`, for
+ * `window.AndroidBridge`) and Orbit Native (`EguiActivity`, called from Rust over JNI).
+ *
+ * Everything goes through Termux's `RUN_COMMAND` service, which needs the
+ * `com.termux.permission.RUN_COMMAND` runtime grant for this app and
+ * `allow-external-apps = true` in `~/.termux/termux.properties`.
+ */
+object Termux {
+    const val PERMISSION_RUN = "com.termux.permission.RUN_COMMAND"
+    const val BRIDGE_SCRIPT = "/data/data/com.termux/files/home/.agy-pocket/start-bridge.sh"
+    const val SETUP_SCRIPT = "/data/data/com.termux/files/home/.agy-pocket/bridge/termux-setup.sh"
+    private const val BASH = "/data/data/com.termux/files/usr/bin/bash"
+
+    /** Starts the bridge (or, with [restart], restarts it); `--keep-alive` holds Termux's service. */
+    fun startBridge(ctx: Context, restart: Boolean = false): Boolean {
+        val args = if (restart) arrayOf("--restart", "--keep-alive") else arrayOf("--keep-alive")
+        return runScript(ctx, BRIDGE_SCRIPT, args)
+    }
+
+    /** Re-runs the installed termux-setup.sh (never a /sdcard staging copy: it can be stale). */
+    fun runSetup(ctx: Context): Boolean = runScript(
+        ctx,
+        BASH,
+        arrayOf("-lc", "if [ -f $SETUP_SCRIPT ]; then bash $SETUP_SCRIPT; else $BRIDGE_SCRIPT --restart; fi"),
+    )
+
+    /** The bundled bridge's build tag (`assets/bridge/bridge-version.txt`), or "". */
+    fun bundledBuildTag(ctx: Context): String = try {
+        ctx.assets.open("bridge/bridge-version.txt").bufferedReader().use { it.readText().trim() }
+    } catch (_: Exception) {
+        ""
+    }
+
+    /**
+     * First-time setup on a fresh Termux: there is no bridge in Termux yet, and Orbit can't
+     * write into Termux's private home. So the bundled bridge files travel inside the
+     * RUN_COMMAND itself: a gzipped tar, base64-encoded, split into arguments below Linux's
+     * 128 KiB per-argument limit (~85 KiB today). One visible Termux session unpacks them
+     * with its built-in tar and runs termux-setup.sh.
+     * (It used to serve them from a loopback server in Orbit, but Android freezes Orbit's
+     * process once Termux is in front, so curl timed out.)
+     * Returns false if the command couldn't be sent.
+     */
+    fun bootstrap(ctx: Context): Boolean {
+        val names = try {
+            ctx.assets.list("bridge")?.filter { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (names.isEmpty()) return false
+        val payload = try {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.util.zip.GZIPOutputStream(bytes).use { gz ->
+                for (name in names) {
+                    val data = ctx.assets.open("bridge/$name").use { it.readBytes() }
+                    val exec = name.endsWith(".sh") || name.endsWith(".py") || name.endsWith(".mjs")
+                    writeTarEntry(gz, name, data, if (exec) "755" else "644")
+                }
+                gz.write(ByteArray(1024)) // end-of-archive: two empty blocks
+            }
+            android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return false
+        }
+        val chunks = payload.chunked(100_000)
+        val setup = "set -e; echo 'Orbit: unpacking bridge files…'; " +
+            "B=\"\$HOME/.agy-pocket/bridge-bootstrap\"; mkdir -p \"\$B\"; cd \"\$B\"; " +
+            "printf '%s' \"\$@\" | base64 -d | tar -xzf -; bash termux-setup.sh"
+        val session = "if bash -c \"\$1\" orbit-setup \"\${@:2}\"; then " +
+            "echo 'Orbit: setup finished. Switch back to Orbit and tap Retry.'; else " +
+            "echo 'Orbit: setup failed. See the error above, then try again from Orbit.'; fi; exec bash -i"
+        val started = runScript(
+            ctx,
+            BASH,
+            arrayOf("-c", session, "orbit-session", setup) + chunks.toTypedArray(),
+            background = false,
+        )
+        if (started) {
+            // Orbit can open the activity even when Android blocks Termux's service from doing so.
+            Handler(ctx.mainLooper).postDelayed({ open(ctx) }, 700)
+        }
+        return started
+    }
+
+    /** One ustar entry (header block + data padded to 512 bytes). */
+    private fun writeTarEntry(out: java.io.OutputStream, name: String, data: ByteArray, mode: String) {
+        val h = ByteArray(512)
+        fun put(off: Int, len: Int, text: String) {
+            val b = text.toByteArray(Charsets.US_ASCII)
+            System.arraycopy(b, 0, h, off, minOf(b.size, len))
+        }
+        fun octal(off: Int, len: Int, v: Long) = put(off, len, v.toString(8).padStart(len - 1, '0'))
+        put(0, 100, name)
+        octal(100, 8, mode.toLong(8))
+        octal(108, 8, 0)
+        octal(116, 8, 0)
+        octal(124, 12, data.size.toLong())
+        octal(136, 12, System.currentTimeMillis() / 1000)
+        for (i in 148 until 156) h[i] = ' '.code.toByte()
+        h[156] = '0'.code.toByte()
+        put(257, 6, "ustar")
+        put(263, 2, "00")
+        val sum = h.sumOf { it.toInt() and 0xff }
+        put(148, 8, sum.toString(8).padStart(6, '0') + "\u0000 ")
+        out.write(h)
+        out.write(data)
+        val pad = (512 - data.size % 512) % 512
+        if (pad > 0) out.write(ByteArray(pad))
+    }
+
+    fun runScript(ctx: Context, path: String, args: Array<String>?, background: Boolean = true): Boolean {
+        return try {
+            val intent = Intent().apply {
+                setClassName("com.termux", "com.termux.app.RunCommandService")
+                action = "com.termux.RUN_COMMAND"
+                putExtra("com.termux.RUN_COMMAND_PATH", path)
+                if (args != null) {
+                    putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
+                }
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+                putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun open(ctx: Context): Boolean {
+        return try {
+            val launch = ctx.packageManager.getLaunchIntentForPackage("com.termux") ?: return false
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(launch)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun copyToClipboard(ctx: Context, text: String) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Orbit", text))
+    }
+}

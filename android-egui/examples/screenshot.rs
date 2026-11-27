@@ -46,7 +46,7 @@ fn main() -> Result<(), String> {
         .allow_missing_glyphs()
         .with_render_cursor(false)
         .wgpu()
-        .build_eframe(|cc| orbit_egui::SpikeApp::new(cc));
+        .build_eframe(|cc| orbit_egui::OrbitApp::new(cc));
     harness.run_steps(frames);
     for step in &steps {
         match step {
