@@ -219,7 +219,7 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       clean; headless screenshot test like Sol's `examples/screenshot.rs`.
 
 ### A. Android app (chat parity), one item per commit
-- [ ] A1 Connect: targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
+- [~] A1 Connect (claimed 2026-11-27 21:20): targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
       Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI.
 - [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
 - [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
