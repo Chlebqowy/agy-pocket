@@ -12,6 +12,7 @@ mod composer;
 pub mod connection;
 mod drawer;
 mod markdown;
+mod permissions;
 pub mod platform;
 pub mod settings;
 pub mod style;
@@ -91,6 +92,7 @@ pub struct OrbitApp {
     active_session: Option<String>,
     chat: chat::Chat,
     composer: ComposerState,
+    permissions: permissions::PermissionState,
     pending_prompt: Option<(Backend, String)>,
     pending_prompt_req: Option<u64>,
     pending_cmd: Option<(u64, usize)>,
@@ -142,6 +144,7 @@ impl OrbitApp {
             active_session: None,
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
+            permissions: permissions::PermissionState::default(),
             pending_prompt: None,
             pending_prompt_req: None,
             pending_cmd: None,
@@ -446,12 +449,19 @@ impl OrbitApp {
         let connected = self.conn.status() == Status::Connected;
         let show_native_fields = self.sheet.is_none() && !self.drawer_open;
         let mut composer_actions = Vec::new();
+        let mut perm_action = None;
 
         egui::Panel::bottom("composer-panel")
             .frame(egui::Frame::NONE)
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.add_space(4.0);
+                if connected
+                    && let Some(perm) = self.chat.active_permission().cloned()
+                {
+                    perm_action = self.permissions.show(ui, pal, &perm);
+                    ui.add_space(6.0);
+                }
                 let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
                 let agent = self.settings.agent;
                 let unavailable = self.agent_unavailable(agent);
@@ -513,8 +523,40 @@ impl OrbitApp {
         });
 
         let ctx = ui.ctx().clone();
+        if let Some(action) = perm_action {
+            self.handle_permission_action(action);
+        }
         for action in composer_actions {
             self.handle_composer_action(action, &ctx);
+        }
+    }
+
+    fn handle_permission_action(&mut self, action: permissions::PermissionAction) {
+        match action {
+            permissions::PermissionAction::Option { rpc_id, option_id, cancelled } => {
+                self.chat.resolve_permission(&rpc_id);
+                let msg = if cancelled {
+                    request::permission_cancelled(&rpc_id, &option_id)
+                } else {
+                    request::permission(&rpc_id, &option_id)
+                };
+                self.conn.send(msg);
+                self.toast(if cancelled || option_id.starts_with("reject") {
+                    "Denied tool call".into()
+                } else {
+                    format!("Approved ({option_id})")
+                });
+            }
+            permissions::PermissionAction::Answers { rpc_id, answers } => {
+                self.chat.resolve_permission(&rpc_id);
+                self.conn.send(request::answer_questions(&rpc_id, &answers));
+                self.toast("Sent answers");
+            }
+            permissions::PermissionAction::Skip { rpc_id } => {
+                self.chat.resolve_permission(&rpc_id);
+                self.conn.send(request::skip_questions(&rpc_id));
+                self.toast("Skipped question");
+            }
         }
     }
 

@@ -130,6 +130,16 @@ impl Chat {
         self.model.as_ref().and_then(|m| m.usage.as_ref())
     }
 
+    pub(crate) fn active_permission(&self) -> Option<&orbit_proto::Permission> {
+        self.model.as_ref().and_then(|m| m.permissions.first())
+    }
+
+    pub(crate) fn resolve_permission(&mut self, rpc_id: &serde_json::Value) {
+        if let Some(model) = self.model.as_mut() {
+            model.permissions.retain(|p| &p.rpc_id != rpc_id);
+        }
+    }
+
     pub(crate) fn attach_new_session(&mut self, origin: u64, session_id: &str, backend: orbit_proto::Backend) {
         self.origin = origin;
         let mut model = ChatModel::new(session_id);
@@ -209,9 +219,6 @@ impl Chat {
         }
         if let Some(usage) = &model.usage {
             usage_pill(ui, usage);
-        }
-        if connected && !model.permissions.is_empty() {
-            ui.label(RichText::new("Waiting for approval").color(style::INFO));
         }
         if !model.steps.is_empty() {
             egui::CollapsingHeader::new(format!("Plan ({})", model.steps.len())).show(ui, |ui| {

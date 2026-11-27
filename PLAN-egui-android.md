@@ -238,11 +238,15 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       `/halt`, `/backend`, `/claude`, `/codex`, `/local`, `/model`, `/mode`, `/effort`, etc.),
       mode/effort/model pills with effort-variant grouping, custom model ID, usage pill & notices.
       Verified with Rust tests, clippy, and 320/412pt screenshots.
-- [~] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards. (claimed 2026-11-27 23:02)
-- [ ] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
+- [x] A5 Permissions: Allow / Always allow / Deny box, AskUserQuestion cards. — prototype in
+      `permissions.rs` kept in view directly above the composer: tool approval cards (rawInput,
+      all bridge options with Allow/Always allow/Deny styling + Approve/Disapprove fallback) and
+      AskUserQuestion cards (single/multi-select options, descriptions, Send answers / Skip),
+      optimistic dismiss + `permission:respond`. Verified with Rust tests and clippy.
+- [~] A6 Agent/link colour transitions with `orbit_core::fx` (smooth, retargetable, no
       cooldown); Full/Fast effects setting; **"Agent colours" on/off** (user: "make the colors
       changing in response to agents optional"; off = Orbit's default palette for every agent,
-      `Backdrop::set_follow_agent`, already in the spike), persisted with the other settings.
+      `Backdrop::set_follow_agent`, already in the spike), persisted with the other settings. (claimed 2026-11-27 23:06)
 - [ ] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
       base palette** used when agent colours are off: user "for aurora the default is local";
       others agy's blues unless the user says otherwise; `Backdrop::set_base_agent`), font, effects,

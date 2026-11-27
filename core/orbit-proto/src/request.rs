@@ -80,6 +80,10 @@ pub fn permission(rpc_id: &Value, option_id: &str) -> Value {
     obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id}))
 }
 
+pub fn permission_cancelled(rpc_id: &Value, option_id: &str) -> Value {
+    obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id, "cancelled": true}))
+}
+
 /// Answer an AskUserQuestion card: question text -> chosen label(s), comma-joined for multi-select.
 pub fn answer_questions(rpc_id: &Value, answers: &[(String, Vec<String>)]) -> Value {
     let answers: Map<String, Value> = answers.iter().map(|(q, labels)| (q.clone(), Value::String(labels.join(", ")))).collect();
