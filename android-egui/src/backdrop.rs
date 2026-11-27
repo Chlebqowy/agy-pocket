@@ -71,8 +71,11 @@ pub struct Backdrop {
     tr: Transition,
     agent: Agent,
     link: Link,
-    /// Colours follow the active agent (user setting; off = Orbit's default palette for all).
+    /// Colours follow the active agent (user setting; off = the theme's base palette for all).
     follow_agent: bool,
+    /// The theme's base palette, shown when colours don't follow the agent (Orbit: agy's
+    /// blues; Aurora: Local's greens; see PLAN A7).
+    base_agent: Agent,
     texture: Option<TextureHandle>,
     /// Texture size in texels the last render used, and whether the palette changed since.
     tex_size: [usize; 2],
@@ -85,13 +88,24 @@ impl Backdrop {
         let mut tr = Transition::new(fx::TOKENS.len());
         let (h, s) = link_shift(agent, link);
         tr.set_targets(&agent_tokens(agent), h, s, true);
-        Self { tr, agent, link, follow_agent: true, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
+        Self { tr, agent, link, follow_agent: true, base_agent: Agent::Agy, texture: None, tex_size: [0, 0], dirty: true, buf: Vec::new() }
     }
 
-    /// The agent whose palette is shown: the active one, or agy (Orbit's default) when the
-    /// colours don't follow the agent.
+    /// The agent whose palette is shown: the active one, or the theme's base when the colours
+    /// don't follow the agent.
     fn colour_agent(&self) -> Agent {
-        if self.follow_agent { self.agent } else { Agent::Agy }
+        if self.follow_agent { self.agent } else { self.base_agent }
+    }
+
+    /// The theme's base palette (used while colours don't follow the agent).
+    pub fn set_base_agent(&mut self, base: Agent, snap: bool) {
+        if base != self.base_agent {
+            let before = self.colour_agent();
+            self.base_agent = base;
+            if self.colour_agent() != before {
+                self.retarget(snap);
+            }
+        }
     }
 
     fn retarget(&mut self, snap: bool) {
@@ -257,6 +271,8 @@ mod tests {
         assert!(!b.step(1.0 / 60.0), "nothing to animate");
         assert_eq!(b.token(1), agy, "still Orbit's default palette");
         assert_eq!(b.agent(), Agent::Claude);
+        b.set_base_agent(Agent::Local, true); // e.g. the Aurora theme
+        assert_eq!(b.token(1), Backdrop::new(Agent::Local, Link::Phone).token(1));
         b.set_follow_agent(true, true);
         assert_eq!(b.token(1), Backdrop::new(Agent::Claude, Link::Phone).token(1));
     }

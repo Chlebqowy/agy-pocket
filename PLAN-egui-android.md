@@ -215,7 +215,9 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       cooldown); Full/Fast effects setting; **"Agent colours" on/off** (user: "make the colors
       changing in response to agents optional"; off = Orbit's default palette for every agent,
       `Backdrop::set_follow_agent`, already in the spike), persisted with the other settings.
-- [ ] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`), font, effects,
+- [ ] A7 Settings: targets/bridges, theme (themes from `web/src/theme.css`; **each theme has a
+      base palette** used when agent colours are off: user "for aurora the default is local";
+      others agy's blues unless the user says otherwise; `Backdrop::set_base_agent`), font, effects,
       accounts (install/update/sign-in agents), diagnostics.
 - [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
