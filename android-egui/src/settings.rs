@@ -104,7 +104,8 @@ impl BridgeTarget {
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    (s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)).then(|| &s[prefix.len()..])
+    let (head, tail) = s.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(tail)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -344,6 +345,8 @@ mod tests {
         pc.token = " t0k ".into();
         assert_eq!(pc.ws_target(), Target { base_url: "wss://box.lan:9000".into(), token: Some("t0k".into()) });
         assert_eq!(pc.link(), Link::Pc);
+        pc.url = "serveré.local:9000".into();
+        assert_eq!(pc.ws_target().base_url, "ws://serveré.local:9000");
         let mut other_phone = BridgeTarget::phone();
         other_phone.url = "192.168.1.7:8787".into();
         assert_eq!(other_phone.ws_target().base_url, "ws://192.168.1.7:8787");

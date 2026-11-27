@@ -51,8 +51,13 @@ impl Connection {
 
     /// Drops any connection and connects to `target` now (Retry, target switch).
     pub fn connect(&mut self, target: &BridgeTarget, ctx: &egui::Context) {
+        let termux_sent = target.is_this_phone() && platform::can_start_termux() && platform::start_termux_bridge(false);
+        self.connect_socket(target, ctx, termux_sent);
+    }
+
+    fn connect_socket(&mut self, target: &BridgeTarget, ctx: &egui::Context, termux_sent: bool) {
         let key = (target.id.clone(), target.ws_target());
-        let target_changed = self.key.as_ref().is_none_or(|(id, _)| *id != key.0);
+        let target_changed = self.key.as_ref() != Some(&key);
         self.client = None; // closes the old socket
         if target_changed {
             self.hello = None;
@@ -60,10 +65,7 @@ impl Connection {
         }
         self.state = Some(ConnState::Connecting);
         self.last_error = None;
-        self.termux_sent = None;
-        if target.is_this_phone() && platform::can_start_termux() && platform::start_termux_bridge(false) {
-            self.termux_sent = Some(Instant::now());
-        }
+        self.termux_sent = termux_sent.then(Instant::now);
         let wake_ctx = ctx.clone();
         self.client = Some(BridgeClient::connect(key.1.clone(), move || wake_ctx.request_repaint()));
         self.key = Some(key);
@@ -75,8 +77,7 @@ impl Connection {
     pub fn start_termux(&mut self, target: &BridgeTarget, ctx: &egui::Context, restart: bool) -> bool {
         let sent = platform::start_termux_bridge(restart);
         if sent {
-            self.connect(target, ctx);
-            self.termux_sent = Some(Instant::now());
+            self.connect_socket(target, ctx, true);
         }
         sent
     }

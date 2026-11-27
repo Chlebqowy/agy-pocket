@@ -352,6 +352,7 @@ impl OrbitApp {
             if resp.is_pointer_button_down_on() {
                 ui.painter().rect_filled(r, 10.0, style::SURFACE_RAISED);
             }
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Bridges"));
             style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, style::TEXT_SECONDARY);
             if resp.on_hover_text("Bridges").clicked() {
                 self.open_sheet();
@@ -373,19 +374,18 @@ impl OrbitApp {
         bar
     }
 
-    /// `Connected · Phone` etc.; on phones (< 420 pt) the web shows `Phone ✓` instead.
     fn status_chip(&mut self, ui: &mut egui::Ui, _pal: &Palette) {
         let target = self.settings.active();
-        let (state, label, fg, glyph) = match self.conn.status() {
-            Status::Connected => ("Connected", target.label.as_str(), style::SUCCESS, "✓"),
-            Status::StartingTermux => ("Starting", "Termux", style::INFO, "…"),
-            Status::Connecting => ("Connecting", target.label.as_str(), style::INFO, "…"),
-            Status::Offline => ("Offline", target.label.as_str(), style::DANGER, "!"),
+        let (state, label, fg) = match self.conn.status() {
+            Status::Connected => ("Connected", target.label.as_str(), style::SUCCESS),
+            Status::StartingTermux => ("Starting", "Termux", style::INFO),
+            Status::Connecting => ("Connecting", target.label.as_str(), style::INFO),
+            Status::Offline => ("Offline", target.label.as_str(), style::DANGER),
         };
-        let narrow = ui.ctx().content_rect().width() <= 420.0;
-        let text = if narrow { format!("{label} {glyph}") } else { format!("{state} · {label}") };
+        let text = format!("{state} · {label}");
         let icon = if target.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
-        let chip = Chip { icon: Some(icon), dot: None, text: &text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width: 200.0 };
+        let max_width = (ui.available_width() - 76.0).clamp(80.0, 200.0);
+        let chip = Chip { icon: Some(icon), dot: None, text: &text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
         if chip.show(ui).on_hover_text(format!("{state} · {label} (tap for Bridges)")).clicked() {
             self.open_sheet();
         }

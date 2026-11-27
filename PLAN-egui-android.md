@@ -46,8 +46,8 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   PC and not for mobile" -> the backdrop is a port of the web one (`android-egui/src/backdrop.rs`),
   **not** Sol's `sky.rs`. "make it look almost identical to the web version at the end".
 - "test it in stages": every item checks itself step by step: `cargo test` + clippy -> headless
-  desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> emulator
-  -> test phone. Don't jump straight to the phone.
+  desktop screenshot (`cargo run --example screenshot`) -> `cargo ndk` build -> arm64 test phone.
+  Run x86_64 Android tests only at major milestones. Release packaging still builds both ABIs.
 - NDK lives on D: (user's choice), linked into the SDK.
 - 2026-11-27: Android text fields must behave exactly like Android's ("the android menu with
   the copy button", "the regular selection with the extension bars", double-tap, cursor handle,
@@ -55,8 +55,7 @@ side-by-side screenshots of the web UI (`npm run dev` / demo states) and the egu
   kept differing in details, the user asked: "why can't you just use regular android text
   boxes?" -> native `EditText` for all text input (Decisions). Sol (desktop) keeps egui
   `TextEdit`, whose keyboard selection already matches desktop conventions.
-- "Why do you test on emulator instead of on the phone?" -> for anything about input or feel,
-  test on the **test phone** (Gboard, real touch); the emulator only for quick crash checks.
+- Check input and feel on the **test phone** with Gboard and real touch.
 - 2026-11-27: the egui app gets its own icon: the Orbit icon with **orange instead of blue**
   ("rust is orange").
 - 2026-11-27: its launcher name is **"Orbit Native"** ("egui sounds too technical"); at 2.0
@@ -118,8 +117,8 @@ emulator (user request). Physical test phone: adb serial **`0004614AK001900`** (
 arm64-v8a, Android 15, 120 Hz). It has a fingerprint lock: **never try to unlock it**, ask the
 user. During measurements keep the screen on with `adb -s 0004614AK001900 shell svc power
 stayon usb` and restore `... stayon false` afterwards. The user's personal phone is also on
-adb (`f4fdebc`): never use it. Emulator AVD `orbit-test` (x86_64, swiftshader GPU, slow
-rendering) for quick checks: `powershell -File ~/VMs/start-android-test.ps1`.
+adb (`f4fdebc`): never use it. At major milestones, use emulator AVD `orbit-test` (x86_64,
+swiftshader GPU) with adb serial `emulator-5554`: `powershell -File ~/VMs/start-android-test.ps1`.
 Measuring: WebView profiling scripts in `tools/perf/` (see `tools/README.md`); for egui use
 `adb -s <serial> logcat | grep BufferQueueProducer` (prints fps per surface) and
 `adb shell dumpsys gfxinfo <package>`.
@@ -219,8 +218,9 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       clean; headless screenshot test like Sol's `examples/screenshot.rs`.
 
 ### A. Android app (chat parity), one item per commit
-- [~] A1 Connect (claimed 2026-11-27 21:20): targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
-      Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI.
+- [x] A1 Connect: targets (Phone 127.0.0.1:8787, PC, peers with token), status chip, reconnect;
+      Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI. Verified on the arm64 test phone:
+      Termux permission granted, connected chip, live sessions, and native Bridges fields.
 - [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
 - [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
       `parentToolCallId`), usage pill, streaming batched per frame.
@@ -235,6 +235,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       base palette** used when agent colours are off: user "for aurora the default is local";
       others agy's blues unless the user says otherwise; `Backdrop::set_base_agent`), font, effects,
       accounts (install/update/sign-in agents), diagnostics.
+  - [ ] Optional Termux appearance setup: configure Starship and ble.sh for interactive Bash,
+        and set the terminal background, foreground, and ANSI colors from the Orbit palette.
+        Back up each affected config locally before changing it, record files created by the
+        setup, and provide a restore action. Reapplying the setup should preserve the original
+        backup and avoid duplicate shell startup entries.
 - [ ] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`).
 - [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
