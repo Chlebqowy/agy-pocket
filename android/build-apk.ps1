@@ -22,7 +22,11 @@ if (Test-Path $FnmDefault) { $env:Path = "$FnmDefault;$env:Path" }
 Write-Host "=== 1. Building web UI & bundling bridge assets ===" -ForegroundColor Cyan
 Push-Location $WebDir
 npm run build
+$webBuildExit = $LASTEXITCODE
 Pop-Location
+if ($webBuildExit -ne 0) {
+  throw "Web build failed (exit $webBuildExit)"
+}
 
 Remove-Item -Recurse -Force $AssetsWeb -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $AssetsWeb | Out-Null
@@ -85,7 +89,11 @@ Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$es
 Write-Host "=== 5. Building debug APK ===" -ForegroundColor Cyan
 Push-Location $AndroidDir
 & $GradleBin assembleDebug --no-daemon
+$gradleExit = $LASTEXITCODE
 Pop-Location
+if ($gradleExit -ne 0) {
+  throw "Gradle build failed (exit $gradleExit)"
+}
 
 $ApkPath = Join-Path $AndroidDir "app\build\outputs\apk\debug\app-debug.apk"
 if (-not (Test-Path $ApkPath)) {

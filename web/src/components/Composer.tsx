@@ -59,7 +59,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/codex', description: 'Switch to OpenAI Codex (optional prompt)', hint: '/codex ' },
   { name: '/local', description: 'Switch to Local LLM on PC (optional prompt)', hint: '/local ' },
   { name: '/cloud', description: 'Global cloud conversations (sync|save|list)', hint: '/cloud sync' },
-  { name: '/rc', description: 'Start/stop Claude Remote Control on PC (start|stop)', hint: '/rc start' },
+  { name: '/rc', description: 'Join a Claude Remote Control session or manage it on PC', hint: '/rc <link>' },
   { name: '/model', description: 'Switch model', hint: '/model opus' },
   { name: '/mode', description: 'Switch mode (auto, accept-edits, plan)', hint: '/mode plan' },
   { name: '/effort', description: 'Set effort (low, medium, high, max)', hint: '/effort high' },

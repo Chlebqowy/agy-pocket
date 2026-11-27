@@ -22,7 +22,7 @@ import {
 } from './components/Icons';
 import { WorkspaceBar } from './components/WorkspaceBar';
 import { usePresentValue } from './hooks/usePresence';
-import { SettingsSheet, SettingsTab } from './components/SettingsSheet';
+import { BridgeLinkType, SettingsSheet, SettingsTab } from './components/SettingsSheet';
 import { TuiTerminalHandle, TuiView } from './components/TuiView';
 import { VisualEditorView } from './components/VisualEditorView';
 import {
@@ -449,6 +449,7 @@ export const App: React.FC = () => {
     [targets, activeTargetId]
   );
   const activeTargetKind: TargetKind = currentTarget.kind || (currentTarget.id === 'phone' ? 'phone' : 'pc');
+  const lastBridgeTarget = useRef('');
 
   // Load config-gated chezmoi stylesheet dynamically from bridge only when enabled on that host
   useEffect(() => {
@@ -547,7 +548,8 @@ export const App: React.FC = () => {
     codex: [],
     local: [],
   });
-  const [setupRunning, setSetupRunning] = useState(false);
+  const [setupStatus, setSetupStatus] = useState<'idle' | 'running' | 'succeeded' | 'failed'>('idle');
+  const setupRunning = setupStatus === 'running';
   const [setupLogs, setSetupLogs] = useState('');
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     agy: false,
@@ -559,6 +561,7 @@ export const App: React.FC = () => {
   const [authBackend, setAuthBackend] = useState<AgentBackend | null>(null);
   const [authUrl, setAuthUrl] = useState('');
   const [authUrls, setAuthUrls] = useState<{ auto?: string; manual?: string }>({});
+  const [authPrompt, setAuthPrompt] = useState<'theme' | 'method' | 'code' | 'retry' | null>(null);
   const [authLogs, setAuthLogs] = useState('');
   const [pairingInfo, setPairingInfo] = useState<PairingInfo | null>(null);
   const [claudeRc, setClaudeRc] = useState<ClaudeRcStatus | null>(null);
@@ -597,9 +600,11 @@ export const App: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(demo?.open === 'drawer');
   const [settingsOpen, setSettingsOpen] = useState(demo?.open === 'settings');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
+  const [settingsLinkType, setSettingsLinkType] = useState<BridgeLinkType>('bridge');
   /** Opens Settings on the tab that matches what the user tapped */
-  const openSettings = useCallback((t: SettingsTab = 'accounts') => {
+  const openSettings = useCallback((t: SettingsTab = 'accounts', linkType: BridgeLinkType = 'bridge') => {
     setSettingsTab(t);
+    setSettingsLinkType(linkType);
     setSettingsOpen(true);
   }, []);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
@@ -945,6 +950,7 @@ export const App: React.FC = () => {
             const appTag = window.AndroidBridge?.getAppBuildTag?.() || '';
             const runningTag = String(msg.bridgeBuildTag || msg.version || '');
             if (
+              currentTarget.id === 'phone' &&
               appTag &&
               appTag !== runningTag &&
               // one push per tag, retried if the bridge still runs other code 90 s later
@@ -961,7 +967,7 @@ export const App: React.FC = () => {
                   clientRef.current
                     ?.send('bridge:update_files', { files, buildTag: appTag })
                     .then(() => {
-                      window.setTimeout(() => clientRef.current?.connect(false), 3200);
+                      window.setTimeout(() => clientRef.current?.connect(), 3200);
                     })
                     .catch(() => {});
                 }
@@ -1109,7 +1115,7 @@ export const App: React.FC = () => {
           break;
         }
         case 'setup:started': {
-          setSetupRunning(true);
+          setSetupStatus('running');
           const name = msg.target === 'claude' ? 'Claude Code' : msg.target === 'codex' ? 'OpenAI Codex CLI' : 'Antigravity CLI';
           setSetupLogs(`${msg.update ? 'Updating' : 'Installing'} ${name}…\n`);
           break;
@@ -1119,17 +1125,19 @@ export const App: React.FC = () => {
           break;
         }
         case 'setup:done': {
-          setSetupRunning(false);
-          if (msg.target === 'claude' && typeof msg.claudeAvailable === 'boolean') {
-            setAgentAvailable((prev) => ({ ...prev, claude: Boolean(msg.claudeAvailable) }));
-          } else if (msg.target === 'codex' && typeof msg.codexAvailable === 'boolean') {
-            setAgentAvailable((prev) => ({ ...prev, codex: Boolean(msg.codexAvailable) }));
-          } else if (msg.target === 'agy' && typeof msg.agyAvailable === 'boolean') {
-            setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
-          } else if (typeof msg.agyAvailable === 'boolean') {
-            setAgentAvailable((prev) => ({ ...prev, agy: Boolean(msg.agyAvailable) }));
+          const target = msg.target === 'claude' || msg.target === 'codex' ? msg.target : 'agy';
+          const available = msg[`${target}Available`];
+          const succeeded = msg.ok === true && available !== false;
+          setSetupStatus(succeeded ? 'succeeded' : 'failed');
+          if (typeof available === 'boolean') {
+            setAgentAvailable((prev) => ({ ...prev, [target]: available }));
           }
-          showToast(msg.ok ? 'Setup finished' : `Setup failed (code ${msg.exitCode})`);
+          if (succeeded) {
+            if (target === 'claude') setClaudeError(null);
+            else if (target === 'codex') setCodexError(null);
+            else setAgyError(null);
+          }
+          showToast(succeeded ? 'Setup finished' : `Setup failed (code ${msg.exitCode})`);
           break;
         }
         case 'auth:started': {
@@ -1138,11 +1146,23 @@ export const App: React.FC = () => {
           setAuthBackend(b);
           setAuthUrl('');
           setAuthUrls({});
+          setAuthPrompt(null);
           setAuthLogs(`Running ${msg.command || 'auth'}…\n`);
           break;
         }
         case 'auth:log': {
           setAuthLogs((prev) => (prev + String(msg.text || '')).slice(-6000));
+          break;
+        }
+        case 'auth:prompt': {
+          const prompt = msg.prompt;
+          if (prompt === 'theme' || prompt === 'method' || prompt === 'code' || prompt === 'retry') {
+            setAuthPrompt(prompt);
+            if (prompt === 'retry') {
+              setAuthUrl('');
+              setAuthUrls({});
+            }
+          }
           break;
         }
         case 'auth:url': {
@@ -1157,6 +1177,7 @@ export const App: React.FC = () => {
         }
         case 'auth:done': {
           setAuthRunning(false);
+          setAuthPrompt(null);
           if (msg.authStatus && typeof msg.authStatus === 'object') {
             setAuthStatus((prev) => ({ ...prev, ...(msg.authStatus as Partial<AuthStatus>) }));
           }
@@ -1259,12 +1280,23 @@ export const App: React.FC = () => {
         }
       }
     },
-    [applyAcpUpdate, loadSessionHistory, refreshCloudList, showToast]
+    [applyAcpUpdate, currentTarget.id, loadSessionHistory, refreshCloudList, showToast]
   );
 
   // Connect whenever target changes (skip in demo hash mode)
   useEffect(() => {
     if (demo) return;
+    const bridgeTarget = `${currentTarget.id}:${currentTarget.url}`;
+    if (lastBridgeTarget.current && lastBridgeTarget.current !== bridgeTarget) {
+      setSessions([]);
+      setActiveSessionId('');
+      setMessages([]);
+      setSteps([]);
+      setPendingPermission(null);
+      setIsStreaming(false);
+      setBridgeWorkspaceRoot('');
+    }
+    lastBridgeTarget.current = bridgeTarget;
     // Availability, errors, models and limits belong to one bridge: forget the previous
     // target's answers so another host (or an unreachable PC) never shows its "needs setup".
     setAgentAvailable({ agy: true, claude: true, codex: true, local: true });
@@ -1272,6 +1304,7 @@ export const App: React.FC = () => {
     setClaudeError(null);
     setCodexError(null);
     setLocalError(null);
+    setClaudeRc(null);
     setModelsByBackend({ agy: [], claude: [], codex: [], local: [] });
     setLimitsByBackend({ agy: null, claude: null, codex: null, local: null });
     setUsageByBackend({ agy: null, claude: null, codex: null, local: null });
@@ -2110,16 +2143,24 @@ export const App: React.FC = () => {
         return;
       }
       case '/rc': {
-        if (activeTargetKind !== 'pc') {
-          showToast('Claude Remote Control (`claude rc`) is only available on PC');
+        const arg = rest[0];
+        if (arg && /^https?:/i.test(arg)) {
+          handleOpenClaudeRc(arg);
           return;
         }
-        const sub = (rest[0] || 'start').toLowerCase();
+        const sub = (arg || '').toLowerCase();
+        if (sub === 'open' && claudeRc?.url) {
+          handleOpenClaudeRc(claudeRc.url);
+          return;
+        }
         if (sub === 'stop') {
-          handleStopClaudeRc();
+          if (activeTargetKind === 'pc' && claudeRc?.available) handleStopClaudeRc();
+          else showToast('Select a PC bridge that supports Claude Remote Control');
         } else {
-          handleStartClaudeRc();
-          openSettings('bridges');
+          if ((!sub || sub === 'start') && activeTargetKind === 'pc' && claudeRc?.available && !claudeRc.running) {
+            handleStartClaudeRc();
+          }
+          openSettings('bridges', 'claude');
         }
         return;
       }
@@ -2247,12 +2288,12 @@ export const App: React.FC = () => {
       showToast(`${update ? 'Updating' : 'Installing'} ${SETUP_LABEL[target]} (demo)`);
       return;
     }
-    setSetupRunning(true);
+    setSetupStatus('running');
     setSetupLogs(`${update ? 'Updating' : 'Installing'} ${SETUP_LABEL[target]}…\n`);
     clientRef.current
       ?.send(update ? 'setup:update' : `setup:install_${target}`, update ? { target } : {})
       .catch((err) => {
-        setSetupRunning(false);
+        setSetupStatus('failed');
         showToast(err instanceof Error ? err.message : 'Failed to start setup');
       });
   };
@@ -2266,6 +2307,7 @@ export const App: React.FC = () => {
     setAuthBackend(backend);
     setAuthUrl('');
     setAuthUrls({});
+    setAuthPrompt(null);
     setAuthLogs(`Starting ${backend} sign-in…\n`);
     clientRef.current?.send('auth:start', { backend }).catch((err) => {
       setAuthRunning(false);
@@ -2286,12 +2328,23 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSendAuthInput = (backend: 'agy' | 'claude' | 'codex', text: string) => {
-    clientRef.current?.send('auth:input', { backend, text }).catch(() => {});
+  const handleSendAuthInput = async (backend: 'agy' | 'claude' | 'codex', text: string) => {
+    const client = clientRef.current;
+    if (!client) return false;
+    setAuthPrompt(null);
+    try {
+      await client.send('auth:input', { backend, text: text.trim() });
+      return true;
+    } catch (err) {
+      setAuthPrompt(authPrompt);
+      showToast(err instanceof Error ? err.message : 'Could not send sign-in input');
+      return false;
+    }
   };
 
   const handleCancelAuth = (backend: 'agy' | 'claude' | 'codex') => {
     setAuthRunning(false);
+    setAuthPrompt(null);
     clientRef.current?.send('auth:cancel', { backend }).catch(() => {});
   };
 
@@ -2331,6 +2384,23 @@ export const App: React.FC = () => {
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Could not start claude rc');
       });
+  };
+
+  const handleOpenClaudeRc = (rawUrl: string) => {
+    try {
+      const url = new URL(rawUrl.trim());
+      if (
+        url.origin === 'https://claude.ai' &&
+        !url.username &&
+        !url.password &&
+        (url.pathname === '/code' || url.pathname.startsWith('/code/'))
+      ) {
+        openUrl(url.href);
+        return true;
+      }
+    } catch {}
+    showToast('Paste the https://claude.ai/code link from Claude Code');
+    return false;
   };
 
   const handleStopClaudeRc = () => {
@@ -2373,6 +2443,13 @@ export const App: React.FC = () => {
     } else {
       showToast('Run ~/.agy-pocket/start-bridge.sh --restart in Termux');
     }
+  };
+
+  // First run on a fresh Termux: Orbit pushes its bundled bridge into Termux and opens a
+  // Termux session running termux-setup.sh (MainActivity.bootstrapTermux).
+  const handleBootstrapTermux = () => {
+    const ok = window.AndroidBridge?.bootstrapTermux?.();
+    showToast(ok ? 'Setting up Termux: watch it in Termux, then come back and tap Retry' : 'Could not start the Termux setup');
   };
 
   const handleRunTermuxSetup = () => {
@@ -2783,7 +2860,7 @@ export const App: React.FC = () => {
               >
                 {activeTargetKind === 'phone' ? <PhoneIcon size={11} /> : <LaptopIcon size={11} />}
                 <span className="chip-state">{statusChip.state} · </span>
-                <span>{statusChip.target}</span>
+                <span className="chip-target">{statusChip.target}</span>
                 <span className="chip-state-glyph" aria-hidden="true">
                   {statusChip.cls === 'chip-completed' ? '✓' : statusChip.cls === 'chip-failed' ? '!' : '…'}
                 </span>
@@ -2880,7 +2957,7 @@ export const App: React.FC = () => {
               steps={steps}
               pendingPermission={pendingPermission}
               isStreaming={isStreaming}
-              onRetryConnect={() => clientRef.current?.connect(false)}
+              onRetryConnect={() => clientRef.current?.connect()}
               onDismissAgyError={() => {
                 if (activeBackend === 'claude') setClaudeError(null);
                 else if (activeBackend === 'codex') setCodexError(null);
@@ -2892,8 +2969,10 @@ export const App: React.FC = () => {
                 if (activeBackend !== 'local') runAgentSetup(activeBackend);
               }}
               setupRunning={setupRunning}
-              setupLogs={setupLogs}
+              setupLogs={setupStatus === 'succeeded' ? undefined : setupLogs}
               onStartTermux={handleStartTermux}
+              onBootstrapTermux={window.AndroidBridge?.bootstrapTermux ? handleBootstrapTermux : undefined}
+              onCopyText={handleCopyText}
               onNewSession={handleNewSession}
               onSuggest={(text) => setPrefill({ text, nonce: Date.now() })}
               onRespondPermission={handleRespondPermission}
@@ -3002,6 +3081,7 @@ export const App: React.FC = () => {
       <SettingsSheet
         open={settingsOpen}
         initialTab={settingsTab}
+        initialLinkType={settingsLinkType}
         onClose={() => setSettingsOpen(false)}
         targets={targets}
         activeTargetId={currentTarget.id}
@@ -3019,10 +3099,12 @@ export const App: React.FC = () => {
         authBackend={authBackend}
         authUrl={authUrl}
         authUrls={authUrls}
+        authPrompt={authPrompt}
         preferAutoAuthUrl={linkMode === 'local'}
         authLogs={authLogs}
         pairingInfo={pairingInfo}
         claudeRc={claudeRc}
+        onOpenClaudeRc={handleOpenClaudeRc}
         editorPref={editorPref}
         editorInfo={editorInfo}
         syncBusy={syncBusy}

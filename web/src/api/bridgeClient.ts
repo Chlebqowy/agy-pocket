@@ -78,17 +78,16 @@ export class BridgeClient {
       this.target.kind === 'phone' &&
       this.target.id === 'phone' &&
       autoStartTermux &&
-      window.AndroidBridge?.startTermuxBridge &&
-      // Only wake Termux when the bridge isn't already answering: switching to the Phone used
-      // to wait ~1 s on every switch even with the bridge running.
-      !(await this.bridgeAnswers())
+      window.AndroidBridge?.startTermuxBridge
     ) {
+      const alreadyRunning = await this.bridgeAnswers();
       if (this.disposed) return;
-      this.onState('starting_termux');
+      if (!alreadyRunning) this.onState('starting_termux');
       try {
+        // Register the Termux command even if an existing bridge is answering.
         window.AndroidBridge.startTermuxBridge();
       } catch {}
-      await new Promise((r) => setTimeout(r, 900));
+      if (!alreadyRunning) await new Promise((r) => setTimeout(r, 900));
     }
     if (this.disposed) return;
 

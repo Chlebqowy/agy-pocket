@@ -259,12 +259,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun startTermuxBridge(): Boolean {
-            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, null)
+            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, arrayOf("--keep-alive"))
         }
 
         @JavascriptInterface
         fun restartTermuxBridge(): Boolean {
-            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, arrayOf("--restart"))
+            return runTermuxScript(TERMUX_BRIDGE_SCRIPT, arrayOf("--restart", "--keep-alive"))
         }
 
         @JavascriptInterface
@@ -303,7 +303,93 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        private fun runTermuxScript(path: String, args: Array<String>?): Boolean {
+        /**
+         * First-time setup on a fresh Termux: there is no bridge in Termux yet, and Orbit can't
+         * write into Termux's private home. So Orbit serves its bundled bridge files once on
+         * 127.0.0.1 (random port, random token, 10 minutes max). One visible Termux
+         * session downloads them with curl, then runs termux-setup.sh.
+         * Needs allow-external-apps = true in ~/.termux/termux.properties (the web UI gives
+         * the one-line command for that). Returns false if the server couldn't start.
+         */
+        @JavascriptInterface
+        fun bootstrapTermux(): Boolean {
+            val names = try {
+                ctx.assets.list("bridge")?.filter { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (names.isEmpty()) return false
+            val token = java.util.UUID.randomUUID().toString().replace("-", "")
+            val server = try {
+                java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+            } catch (_: Exception) {
+                return false
+            }
+            val port = server.localPort
+            Thread {
+                val deadline = System.currentTimeMillis() + 10 * 60 * 1000L
+                try {
+                    while (!server.isClosed && System.currentTimeMillis() < deadline) {
+                        server.soTimeout = 15_000
+                        val sock = try { server.accept() } catch (_: java.net.SocketTimeoutException) { continue }
+                        sock.use { s ->
+                            s.soTimeout = 5_000
+                            val reader = s.getInputStream().bufferedReader()
+                            val requestLine = reader.readLine() ?: ""
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                            }
+                            val path = requestLine.split(" ").getOrNull(1) ?: ""
+                            val out = s.getOutputStream()
+                            val prefix = "/$token/"
+                            val name = if (path.startsWith(prefix)) path.removePrefix(prefix) else null
+                            val body: ByteArray? = when {
+                                name == "done" -> "ok".toByteArray()
+                                name != null && name in names ->
+                                    ctx.assets.open("bridge/$name").use { it.readBytes() }
+                                else -> null
+                            }
+                            val status = if (body != null) "200 OK" else "404 Not Found"
+                            val payload = body ?: ByteArray(0)
+                            out.write(
+                                ("HTTP/1.1 $status\r\nContent-Type: application/octet-stream\r\n" +
+                                    "Content-Length: ${payload.size}\r\nConnection: close\r\n\r\n").toByteArray()
+                            )
+                            out.write(payload)
+                            out.flush()
+                            if (name == "done") server.close()
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { server.close() } catch (_: Exception) {}
+                }
+            }.apply { isDaemon = true }.start()
+
+            val base = "http://127.0.0.1:$port/$token"
+            val setup = "set -e; echo 'Orbit: downloading bridge files…'; " +
+                "B=\"\$HOME/.agy-pocket/bridge-bootstrap\"; mkdir -p \"\$B\"; cd \"\$B\"; " +
+                "for f in ${names.joinToString(" ")}; do curl -fsS --max-time 15 \"$base/\$f\" -o \"\$f\"; done; " +
+                "curl -fsS --max-time 15 \"$base/done\" >/dev/null; bash termux-setup.sh"
+            val session = "if bash -c \"\$1\"; then " +
+                "echo 'Orbit: setup finished. Switch back to Orbit and tap Retry.'; else " +
+                "echo 'Orbit: setup failed. See the error above, then try again from Orbit.'; fi; exec bash -i"
+            val started = runTermuxScript(
+                "/data/data/com.termux/files/usr/bin/bash",
+                arrayOf("-c", session, "orbit-setup", setup),
+                background = false
+            )
+            if (started) {
+                // Orbit can open the activity even when Android blocks Termux's service from doing so.
+                android.os.Handler(ctx.mainLooper).postDelayed({ openTermux() }, 700)
+            } else {
+                server.close()
+            }
+            return started
+        }
+
+        private fun runTermuxScript(path: String, args: Array<String>?, background: Boolean = true): Boolean {
             return try {
                 val intent = Intent().apply {
                     setClassName("com.termux", "com.termux.app.RunCommandService")
@@ -313,7 +399,7 @@ class MainActivity : AppCompatActivity() {
                         putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
                     }
                     putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
-                    putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                    putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                     putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

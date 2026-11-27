@@ -6,6 +6,11 @@ export TERMUX_VERSION="${TERMUX_VERSION:-0.118.3}"
 export PATH="$PREFIX/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 export DEBIAN_FRONTEND=noninteractive
 
+case "$(uname -m)" in
+  aarch64|arm64) ;;
+  *) echo "This Termux Antigravity build requires ARM64. Detected $(uname -m)." >&2; exit 1 ;;
+esac
+
 APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 TMP_DIR="${PREFIX}/tmp"
 mkdir -p "$TMP_DIR"
@@ -73,8 +78,8 @@ rm -rf "$EXTRACT_DIR" "$ARCHIVE"
 echo "Verifying agy..."
 export PATH="$PREFIX/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 if command -v agy >/dev/null 2>&1; then
+  agy --version
   echo "Done! Installed agy at: $(command -v agy)"
-  agy --version || true
   echo "Next: open the TUI tab (with CLI: agy) or Termux and run 'agy acp --login' to sign in."
 else
   echo "Installer finished, but 'agy' was not found on PATH."

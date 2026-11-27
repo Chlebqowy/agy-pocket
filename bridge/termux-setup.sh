@@ -33,7 +33,8 @@ chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/install-codex.s
 # Reinstall dependencies whenever package.json changed (new optional deps arrive with updates)
 PKG_SUM="$(md5sum "$DEST/package.json" 2>/dev/null | cut -d' ' -f1)"
 if [ ! -d "$DEST/node_modules/ws" ] || [ "$PKG_SUM" != "$(cat "$DEST/.package.sum" 2>/dev/null)" ]; then
-  (cd "$DEST" && npm install --omit=dev) && echo "$PKG_SUM" > "$DEST/.package.sum"
+  (cd "$DEST" && npm install --omit=dev)
+  echo "$PKG_SUM" > "$DEST/.package.sum"
 fi
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot
@@ -49,17 +50,36 @@ TOKENFILE="$HOME/.agy-pocket/lan.token"
 
 RESTART=0
 LAN=0
+KEEP_ALIVE=0
 PORT=8787
 TOKEN=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --restart) RESTART=1 ;;
     --lan) LAN=1; RESTART=1 ;;
+    --keep-alive) KEEP_ALIVE=1 ;;
     --port) shift; PORT="${1:-8787}" ;;
     --token) shift; TOKEN="${1:-}" ;;
   esac
   shift || true
 done
+
+# Keep Termux's command service active while its detached bridge is running.
+# Follow its PID file across bridge restarts and allow a short gap during setup.
+keep_termux_service() {
+  [ "$KEEP_ALIVE" -eq 1 ] || return 0
+  exec 9>"$HOME/.agy-pocket/bridge-service.lock"
+  flock -n 9 || return 0
+  local misses=0
+  while [ "$misses" -lt 4 ]; do
+    if [ -s "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      misses=0
+    else
+      misses=$((misses + 1))
+    fi
+    sleep 5
+  done
+}
 
 if [ "$RESTART" -eq 1 ]; then
   if [ -f "$PIDFILE" ]; then
@@ -68,6 +88,7 @@ if [ "$RESTART" -eq 1 ]; then
   pkill -f "node server.mjs" 2>/dev/null || true
   sleep 1
 elif [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+  keep_termux_service
   exit 0
 fi
 
@@ -89,6 +110,7 @@ else
   nohup node server.mjs --host 127.0.0.1 --port "$PORT" > "$LOGFILE" 2>&1 &
 fi
 echo $! > "$PIDFILE"
+keep_termux_service
 EOF
 chmod +x "$LAUNCHER"
 
@@ -113,8 +135,16 @@ else
 fi
 
 echo ""
-echo "Setup complete! Restarting bridge now..."
+echo "Starting bridge..."
 "$LAUNCHER" --restart
-sleep 1
-curl -s http://127.0.0.1:8787/health || true
-echo ""
+for _ in {1..10}; do
+  if curl -fs --max-time 1 http://127.0.0.1:8787/health; then
+    echo ""
+    echo "Setup complete!"
+    exit 0
+  fi
+  sleep 1
+done
+echo "The bridge did not become ready. Recent output from $HOME/.agy-pocket/bridge.log:" >&2
+tail -n 20 "$HOME/.agy-pocket/bridge.log" >&2
+exit 1

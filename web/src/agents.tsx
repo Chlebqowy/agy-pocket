@@ -106,6 +106,9 @@ export const AGENTS: Record<AgentBackend, AgentInfo> = {
     efforts: ['low', 'medium', 'high'],
     models: [
       { id: 'default', label: 'Codex default' },
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
+      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
       { id: 'o4-mini', label: 'o4-mini' },
       { id: 'o3', label: 'o3' },
       { id: 'gpt-5-codex', label: 'GPT-5 Codex' },

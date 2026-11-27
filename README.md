@@ -10,7 +10,7 @@ A mobile-first Android & Web client + lightweight bridge for **Antigravity (`agy
   - **Phone ↔ PC** over LAN or Tailscale using the included PC bridge (`bridge/start-pc.ps1` / `node server.mjs --lan`) or the companion **Orbit Deck** desktop TUI *(not publicly released yet)*
   - **Phone ↔ Phone** (`~/.agy-pocket/start-bridge.sh --lan` or one-tap **Enable LAN hosting** in Settings)
   - **PC ↔ PC** (add multiple PC bridge peers in Settings, or via Orbit Deck once released)
-- **Claude Remote Control (`claude rc`)**: Start/stop official `claude remote-control` sessions on your PC bridge right from Orbit Settings or `/rc`.
+- **Claude Remote Control (`claude rc`)**: Start or stop `claude remote-control` on a supported PC bridge. To join an existing session, paste its Claude Code link in Settings → Bridges or run `/rc <link>` in Orbit. The session opens in Claude Code on the web.
 - **In-app Auth**: Sign in to agent CLIs (`agy`, `claude`, `codex`) and pair devices with `orbit://pair?...` links directly inside Settings.
 - **Global Cloud Conversations**: Optionally sync conversations across your devices via your own private Git repository (`~/.orbit-cloud/conversations/*.json`).
 - **Interactive files, Visual Editor & TUI Editor**: Tap files produced or edited by agents to see `+N/-M` diff summaries, open them in your default Android/desktop app, edit them in the built-in **Visual GUI editor** (line numbers, syntax highlighting, undo/redo, wrap, `Ctrl+S`), or switch 1-tap side-by-side to the real **`xterm.js` Terminal Editor** (`$VISUAL` / `$EDITOR` / `micro` / `nano` / `nvim`) selectable in Settings.
@@ -21,12 +21,8 @@ A mobile-first Android & Web client + lightweight bridge for **Antigravity (`agy
 Running Orbit locally on Android requires:
 
 1. **Termux from F-Droid** (or [Termux GitHub Releases](https://github.com/termux/termux-app/releases)) — **do not install Termux from Google Play** (the Play Store build is outdated and breaks `pkg`, glibc, and `RUN_COMMAND`).
-2. **Termux storage access** — open Termux and run:
-   ```bash
-   termux-setup-storage
-   ```
-   and grant Android storage permission so Termux can read `/sdcard/agy-pocket-bridge` and your project files.
-3. **Allow External Apps & Termux `RUN_COMMAND` permission** — `termux-setup.sh` sets `allow-external-apps = true` in `~/.termux/termux.properties` automatically; grant Orbit the *Run commands in Termux* permission when Android prompts on first launch.
+2. **Termux command access** — grant Orbit the *Run commands in Termux* permission when Android prompts. The first-time setup in Orbit provides a command to enable `allow-external-apps` in Termux.
+3. **Optional shared storage access** — run `termux-setup-storage` in Termux and grant storage permission if you want agents to work with shared files.
 
 > **Automatic bridge updates:** Orbit bundles the matching `bridge/` scripts inside the Android APK. After initial setup, whenever you update Orbit to a newer version, it automatically syncs the updated bridge files into Termux and restarts `termux-setup.sh` for you.
 
@@ -51,19 +47,14 @@ Open the printed URL in your browser or add it as a PC peer in the Orbit Android
 
 ### 2. Run on Android (Termux + Orbit APK)
 
-1. Install **Termux** from F-Droid or GitHub Releases (not Google Play).
-2. Copy `bridge/` to your phone and run:
-   ```bash
-   bash termux-setup.sh
-   ```
-   To let another phone or PC connect to this phone (**Phone ↔ Phone**):
-   ```bash
-   ~/.agy-pocket/start-bridge.sh --lan
-   ```
-3. Build & install the Android APK:
+1. Install **Termux** from F-Droid or GitHub Releases and open it once.
+2. Build and install the Android APK:
    ```powershell
    powershell -ExecutionPolicy Bypass -File android/build-apk.ps1 -Install
    ```
+3. Open Orbit, grant the Termux command permission, and select the phone connection. Copy the setup command from Orbit's chat screen, run it in Termux, then return to Orbit and tap **Set up Termux**. When setup finishes, return to Orbit and tap **Retry**.
+
+To let another phone or PC connect to this phone, run `~/.agy-pocket/start-bridge.sh --lan` in Termux.
 
 ### 3. Build the Web UI
 

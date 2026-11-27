@@ -420,6 +420,9 @@ function refreshClaudeModels(force = false) {
 }
 
 const CODEX_DEFAULT_MODELS = [
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+  { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
   { id: 'o4-mini', name: 'o4-mini' },
   { id: 'o3', name: 'o3' },
   { id: 'gpt-5-codex', name: 'GPT-5 Codex' },
@@ -431,6 +434,7 @@ const LOCAL_DEFAULT_MODELS = [
 ];
 
 const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
+const termuxAgyArchitectureHint = 'The bundled Termux Antigravity installer requires ARM64.';
 
 let cachedLocalModels = [...LOCAL_DEFAULT_MODELS];
 
@@ -1902,7 +1906,9 @@ class AcpManager {
   _classifyAgyError(message, stderrText = '') {
     const combined = `${message}\n${stderrText}`.toLowerCase();
     let hint = 'Check ~/.agy-pocket/bridge.log in Termux or run `agy acp --help` manually to inspect.';
-    if (combined.includes('enoent') || combined.includes('not found')) {
+    if (isTermuxEnv && process.arch !== 'arm64') {
+      hint = termuxAgyArchitectureHint;
+    } else if (combined.includes('enoent') || combined.includes('not found')) {
       hint = 'The `agy` binary was not found on PATH. Install it in Termux and restart ~/.agy-pocket/start-bridge.sh.';
     } else if (combined.includes('ld-linux') || combined.includes('glibc')) {
       hint = 'Missing Termux glibc loader. Install glibc via Termux pacman (`gpkg` repo) and re-run the agy installer.';
@@ -2679,13 +2685,14 @@ ${msg}`);
       'danger-full-access': 'danger-full-access',
     };
     const sandboxMode = modeMap[session.mode] || 'workspace-write';
-    const args = ['exec'];
+    // Resume accepts its own flags, but --sandbox belongs to the parent exec command.
+    const args = ['exec', '--sandbox', sandboxMode];
     if (session.codexThreadId) {
       args.push('resume', session.codexThreadId);
     }
     // The folder was chosen in Orbit: don't make Codex refuse it as "untrusted" (not a git
     // repo / not in its trusted-projects list). The sandbox mode still limits what it can do.
-    args.push('--json', '--skip-git-repo-check', '--sandbox', sandboxMode);
+    args.push('--json', '--skip-git-repo-check');
     if (session.model && session.model !== 'default') {
       args.push('-m', session.model);
     }
@@ -4867,7 +4874,7 @@ wssAcp.on('connection', (ws) => {
               acp.lastAgyError = errObj;
               acp.broadcast({ type: 'bridge:agy_error', error: errObj });
             }
-            acp.broadcast({ type: 'setup:done', ok, exitCode: code, agyAvailable: nowAvailable });
+            acp.broadcast({ type: 'setup:done', target: 'agy', ok: ok && nowAvailable, exitCode: code, agyAvailable: nowAvailable });
             collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
           });
           reply({ type: 'setup:accepted' });
@@ -5120,14 +5127,23 @@ wssAcp.on('connection', (ws) => {
         }
         case 'auth:start': {
           const b = msg.backend === 'claude' ? 'claude' : msg.backend === 'codex' ? 'codex' : 'agy';
+          if (b === 'agy' && isTermuxEnv && process.arch !== 'arm64' &&
+              !(await probeAgentCli(config.agyBin, ['--help'])).available) {
+            reply({ type: 'bridge:error', message: termuxAgyArchitectureHint });
+            break;
+          }
           const prev = activeAuthProcs.get(b);
           if (prev) {
             try { prev.kill(); } catch {}
             activeAuthProcs.delete(b);
           }
+          const helperPath = path.join(__dirname, 'pty-helper.py');
+          const usePty = process.platform !== 'win32' && fs.existsSync(helperPath);
+          // The interactive Claude login reads pasted codes. `claude auth login` only waits for a browser callback.
+          const claudeCodeLogin = b === 'claude' && usePty;
           const cmdSpec =
             b === 'claude'
-              ? [config.claudeBin, ['auth', 'login']]
+              ? [config.claudeBin, claudeCodeLogin ? ['/login'] : ['auth', 'login']]
               : b === 'codex'
                 ? [config.codexBin, ['login']]
                 : [config.agyBin, ['acp', '--login']];
@@ -5135,6 +5151,14 @@ wssAcp.on('connection', (ws) => {
           acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
           const seenUrls = new Set();
           let urlScan = '';
+          let claudeScreen = '';
+          let claudePrompt = null;
+          let finishClaudeLogin;
+          const showClaudePrompt = (prompt) => {
+            if (claudePrompt === prompt) return;
+            claudePrompt = prompt;
+            acp.broadcast({ type: 'auth:prompt', backend: b, prompt });
+          };
           const emitUrl = (raw) => {
             const trimmedUrl = raw.replace(/[.,;:]+$/, '');
             if (!/^https?:\/\/[^/\s]+\.[^/\s]+/.test(trimmedUrl) || seenUrls.has(trimmedUrl)) return;
@@ -5150,7 +5174,18 @@ wssAcp.on('connection', (ws) => {
             const clean = rawText
               .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
               .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
-            if (clean) acp.broadcast({ type: 'auth:log', backend: b, text: clean });
+            if (claudeCodeLogin) {
+              // Terminal redraws can include account details and pasted input. Only send known prompts.
+              claudeScreen = (claudeScreen + clean).slice(-8000);
+              const screen = claudeScreen.toLowerCase().replace(/\s/g, '');
+              if (screen.includes('loginsuccessful')) finishClaudeLogin?.(0);
+              else if (screen.includes('oautherror:')) showClaudePrompt('retry');
+              else if (screen.includes('pastecodehereifprompted')) showClaudePrompt('code');
+              else if (screen.includes('selectloginmethod:')) showClaudePrompt('method');
+              else if (screen.includes('choosethetextstyle')) showClaudePrompt('theme');
+            } else if (clean) {
+              acp.broadcast({ type: 'auth:log', backend: b, text: clean });
+            }
             // URLs can arrive split across output chunks: only take ones that have ended.
             urlScan = (urlScan + clean).slice(-8000);
             let lastEnd = 0;
@@ -5160,9 +5195,6 @@ wssAcp.on('connection', (ws) => {
             }
             if (lastEnd > 0) urlScan = urlScan.slice(lastEnd);
           };
-
-          const helperPath = path.join(__dirname, 'pty-helper.py');
-          const usePty = process.platform !== 'win32' && fs.existsSync(helperPath);
 
           if (usePty) {
             const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
@@ -5182,6 +5214,7 @@ wssAcp.on('connection', (ws) => {
               kill: () => { try { proc.kill('SIGTERM'); } catch {} },
               sendInput: (txt) => {
                 if (proc.stdin && proc.stdin.writable) {
+                  if (claudeCodeLogin) claudeScreen = '';
                   // Text and Enter go separately: TUIs treat one chunk as a paste and would
                   // swallow a trailing \r instead of submitting it.
                   proc.stdin.write(JSON.stringify({ type: 'input', data: String(txt) }) + '\n');
@@ -5202,6 +5235,10 @@ wssAcp.on('connection', (ws) => {
               bridgeLog('auth', `${b} login finished`);
               refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
             };
+            finishClaudeLogin = (code) => {
+              finish(code);
+              proc.stdin.end();
+            };
             proc.stdout.setEncoding('utf8');
             proc.stdout.on('data', (chunk) => {
               buf += chunk;
@@ -5215,17 +5252,17 @@ wssAcp.on('connection', (ws) => {
                   if (parsed.type === 'output' && parsed.data) {
                     emitCleanText(Buffer.from(parsed.data, 'base64').toString('utf8'));
                   } else if (parsed.type === 'exit') {
-                    finish(Number(parsed.code ?? 0));
+                    finish(claudeCodeLogin ? 1 : Number(parsed.code ?? 1));
                   }
                 } catch {}
               }
             });
             proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
             proc.on('error', (err) => {
-              emitCleanText(`\nFailed to start auth PTY: ${err.message}\n`);
+              acp.broadcast({ type: 'auth:log', backend: b, text: `\nFailed to start auth PTY: ${err.message}\n` });
               finish(1);
             });
-            proc.on('close', (code) => finish(Number(code ?? 0)));
+            proc.on('close', (code) => finish(claudeCodeLogin ? 1 : code ?? 1));
           } else {
             const proc = spawn(cmdSpec[0], cmdSpec[1], {
               cwd: config.workspaceRoot,

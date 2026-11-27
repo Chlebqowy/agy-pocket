@@ -34,6 +34,7 @@ import { usePresence } from '../hooks/usePresence';
 import type { CustomPalette, ThemeMode } from '../App';
 
 export type SettingsTab = 'accounts' | 'bridges' | 'editor' | 'look' | 'sync' | 'about';
+export type BridgeLinkType = 'bridge' | 'claude';
 
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'accounts', label: 'Accounts' },
@@ -47,6 +48,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
 interface SettingsSheetProps {
   /** Tab to show when the sheet opens (links into Settings pick the relevant one) */
   initialTab?: SettingsTab;
+  initialLinkType?: BridgeLinkType;
   open: boolean;
   onClose: () => void;
   targets: BridgeTarget[];
@@ -65,11 +67,13 @@ interface SettingsSheetProps {
   authUrl: string;
   /** Sign-in links by kind: 'auto' finishes via a localhost callback on the bridge host, 'manual' shows a code */
   authUrls?: { auto?: string; manual?: string };
+  authPrompt: 'theme' | 'method' | 'code' | 'retry' | null;
   /** The bridge runs on this device, so the localhost-callback link works */
   preferAutoAuthUrl?: boolean;
   authLogs: string;
   pairingInfo: PairingInfo | null;
   claudeRc: ClaudeRcStatus | null;
+  onOpenClaudeRc: (url: string) => boolean;
   editorPref: string;
   editorInfo: EditorInfo | null;
   versionInfo?: SystemVersionInfo | null;
@@ -87,7 +91,7 @@ interface SettingsSheetProps {
   onRefreshVersions?: () => void;
   onStartAuth: (backend: 'agy' | 'claude' | 'codex') => void;
   onOpenAuthTui: (backend: 'agy' | 'claude' | 'codex') => void;
-  onSendAuthInput: (backend: 'agy' | 'claude' | 'codex', text: string) => void;
+  onSendAuthInput: (backend: 'agy' | 'claude' | 'codex', text: string) => Promise<boolean>;
   onCancelAuth: (backend: 'agy' | 'claude' | 'codex') => void;
   onEnableLan: () => void;
   onStartClaudeRc: () => void;
@@ -223,6 +227,7 @@ function parsePairingInput(raw: string): Partial<BridgeTarget> | null {
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   open,
   initialTab = 'accounts',
+  initialLinkType = 'bridge',
   onClose,
   targets,
   activeTargetId,
@@ -239,10 +244,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   authBackend,
   authUrl,
   authUrls = {},
+  authPrompt,
   preferAutoAuthUrl = false,
   authLogs,
   pairingInfo,
   claudeRc,
+  onOpenClaudeRc,
   editorPref,
   editorInfo,
   versionInfo,
@@ -284,6 +291,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [paletteDraft, setPaletteDraft] = useState<CustomPalette>(customPalette);
   const [editorDraft, setEditorDraft] = useState<string>(editorPref);
   const [pairInput, setPairInput] = useState('');
+  const [claudeRcInput, setClaudeRcInput] = useState('');
+  const [linkType, setLinkType] = useState<BridgeLinkType>(initialLinkType);
   const [authReply, setAuthReply] = useState('');
   const [urlError, setUrlError] = useState('');
 
@@ -292,6 +301,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
+  useEffect(() => {
+    if (open) setLinkType(initialLinkType);
+  }, [open, initialLinkType]);
   const [logs, setLogs] = useState<{ events: string; terminal: string; terminalEnabled: boolean } | null>(null);
   const [logView, setLogView] = useState<'events' | 'terminal' | null>(null);
   const [logBusy, setLogBusy] = useState(false);
@@ -702,23 +714,34 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               authBackend &&
               (authBackend === 'agy' || authBackend === 'claude' || authBackend === 'codex') && (
                 <div className="auth-inline-form">
-                  <input
-                    type="text"
-                    className="text-input mono-input"
-                    value={authReply}
-                    onChange={(e) => setAuthReply(e.target.value)}
-                    placeholder="Paste auth code (if prompted)…"
-                  />
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    onClick={() => {
-                      onSendAuthInput(authBackend, authReply);
-                      setAuthReply('');
-                    }}
-                  >
-                    Send
-                  </button>
+                  {authBackend === 'claude' && authPrompt && authPrompt !== 'code' && (
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => void onSendAuthInput('claude', '')}>
+                      {authPrompt === 'theme' ? 'Use default theme' : authPrompt === 'method' ? 'Use Claude subscription' : 'Retry Claude sign-in'}
+                    </button>
+                  )}
+                  {(authBackend !== 'claude' || authPrompt === 'code') && (
+                    <>
+                      <input
+                        type="password"
+                        className="text-input mono-input"
+                        value={authReply}
+                        onChange={(e) => setAuthReply(e.target.value)}
+                        aria-label="Authorization code"
+                        placeholder="Paste auth code (if prompted)…"
+                        autoComplete="off"
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={!authReply.trim()}
+                        onClick={async () => {
+                          if (await onSendAuthInput(authBackend, authReply)) setAuthReply('');
+                        }}
+                      >
+                        Send
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="btn-ghost btn-sm"
@@ -779,12 +802,30 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </div>
 
           <div className="field">
+            <label className="field-label" htmlFor="bridge-link-type">Link type</label>
+            <select
+              id="bridge-link-type"
+              className="text-input"
+              value={linkType}
+              onChange={(event) => setLinkType(event.target.value === 'claude' ? 'claude' : 'bridge')}
+            >
+              <option value="bridge">Orbit bridge</option>
+              <option value="claude">Claude Remote Control</option>
+            </select>
+          </div>
+
+          {linkType === 'bridge' ? (
+          <div className="field">
             <label htmlFor="pair-paste" className="field-label">
               Quick pair (paste pairing link from another Phone or PC)
             </label>
+            <p id="pc-link-hint" className="field-hint">
+              PC linking requires the Sol app or Orbit Dock. Both are unreleased.
+            </p>
             <div className="auth-inline-form">
               <input
                 id="pair-paste"
+                aria-describedby="pc-link-hint"
                 type="text"
                 className="text-input mono-input"
                 value={pairInput}
@@ -796,6 +837,29 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </button>
             </div>
           </div>
+          ) : (
+          <div className="pairing-box">
+            <label className="field-label" htmlFor="claude-rc-link">Claude Remote Control link</label>
+            <p className="field-hint">Run /rc in Claude Code on your PC, then paste the session link to join in Claude Code on the web.</p>
+            <form
+              className="auth-inline-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (onOpenClaudeRc(claudeRcInput)) setClaudeRcInput('');
+              }}
+            >
+              <input
+                id="claude-rc-link"
+                type="url"
+                className="text-input"
+                value={claudeRcInput}
+                onChange={(event) => setClaudeRcInput(event.target.value)}
+                placeholder="https://claude.ai/code/…"
+              />
+              <button type="submit" className="btn-secondary btn-sm" disabled={!claudeRcInput.trim()}>Join session</button>
+            </form>
+          </div>
+          )}
 
           {connected && pairingInfo && (
             <div className="pairing-box">
@@ -942,14 +1006,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 )}
                 {claudeRc.url && (
                   <>
-                    <a
-                      href={claudeRc.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => onOpenClaudeRc(claudeRc.url)}
                       className="btn-secondary btn-sm"
                     >
-                      Open RC link
-                    </a>
+                      Join session
+                    </button>
                     <button
                       type="button"
                       className="btn-ghost btn-sm"

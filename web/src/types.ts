@@ -273,6 +273,8 @@ declare global {
       startTermuxBridge: () => boolean;
       restartTermuxBridge?: () => boolean;
       runTermuxSetup?: () => boolean;
+      /** First-time setup: sends the bundled bridge into a fresh Termux and runs termux-setup.sh there. */
+      bootstrapTermux?: () => boolean;
       getAppBuildTag?: () => string;
       getBundledBridgeJson?: () => string;
       openTermux: () => boolean;

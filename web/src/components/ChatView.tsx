@@ -35,6 +35,10 @@ export interface AgyCliError {
   hint?: string;
 }
 
+/** Pasted once into a fresh Termux so Orbit may run commands there (RUN_COMMAND). */
+const TERMUX_ALLOW_CMD =
+  "mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties && termux-reload-settings";
+
 interface ChatViewProps {
   connectionState: ConnectionState;
   errorText?: string;
@@ -55,6 +59,9 @@ interface ChatViewProps {
   setupRunning?: boolean;
   setupLogs?: string;
   onStartTermux: () => void;
+  /** Android app only: first-time setup of a fresh Termux */
+  onBootstrapTermux?: () => void;
+  onCopyText?: (text: string, label: string) => void;
   onNewSession: () => void;
   onSuggest?: (text: string) => void;
   onRespondPermission: RespondPermission;
@@ -349,6 +356,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   setupRunning,
   setupLogs,
   onStartTermux,
+  onBootstrapTermux,
+  onCopyText,
   onNewSession,
   onSuggest,
   onRespondPermission,
@@ -384,11 +393,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <p>{errorText || 'Could not reach the Orbit bridge.'}</p>
               {activeTarget === 'phone' && (
                 <div className="termux-req-box">
-                  <strong>Android Termux requirements:</strong>
+                  <strong>First time on this phone? Set up Termux once:</strong>
                   <ol>
-                    <li>Install <strong>Termux from F-Droid</strong> (not Google Play).</li>
-                    <li>In Termux, run <code>termux-setup-storage</code> and grant storage access.</li>
-                    <li>Run <code>bash /sdcard/agy-pocket-bridge/termux-setup.sh</code> once (future Orbit updates auto-sync &amp; restart it).</li>
+                    <li>
+                      Install <strong>Termux from F-Droid</strong> or its GitHub releases (not Google Play) and open it
+                      once.
+                    </li>
+                    <li>
+                      In Termux, paste this to let Orbit run its setup there:{' '}
+                      <code>{TERMUX_ALLOW_CMD}</code>
+                      {onCopyText && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs termux-copy-btn"
+                          onClick={() => onCopyText(TERMUX_ALLOW_CMD, 'Termux command')}
+                        >
+                          Copy
+                        </button>
+                      )}
+                    </li>
+                    <li>
+                      {onBootstrapTermux ? (
+                        <>
+                          Tap <strong>Set up Termux</strong>. Termux opens and installs the bridge (a few minutes), then
+                          come back and tap <strong>Retry</strong>. Later Orbit updates sync it automatically.
+                        </>
+                      ) : (
+                        <>
+                          Copy Orbit&apos;s <code>bridge/</code> folder to the phone and run{' '}
+                          <code>bash termux-setup.sh</code> from it in Termux.
+                        </>
+                      )}
+                    </li>
+                    <li>
+                      Optional: run <code>termux-setup-storage</code> so agents can reach your shared files.
+                    </li>
                   </ol>
                 </div>
               )}
@@ -399,6 +438,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <RefreshIcon size={14} />
               <span>Retry</span>
             </button>
+            {activeTarget === 'phone' && onBootstrapTermux && (
+              <button type="button" className="btn-primary btn-sm" onClick={onBootstrapTermux}>
+                <span>Set up Termux</span>
+              </button>
+            )}
             {activeTarget === 'phone' && (
               <button type="button" className="btn-ghost btn-sm" onClick={onStartTermux}>
                 <span>Start Termux bridge</span>
