@@ -17,6 +17,7 @@ pub mod platform;
 pub mod settings;
 mod settings_ui;
 pub mod style;
+mod terminal;
 pub mod text_field;
 mod workspace;
 
@@ -70,6 +71,16 @@ fn next_agent(b: Backend, kind: TargetKind) -> Backend {
     list[i % list.len()]
 }
 
+/// Active main view tab (PLAN Z2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewTab {
+    #[default]
+    Chat,
+    Tui,
+    Editor,
+    Shell,
+}
+
 /// A short message at the bottom (web `showToast`).
 struct Toast {
     text: String,
@@ -83,10 +94,13 @@ pub struct OrbitApp {
     store: Option<PathBuf>,
     dirty_since: Option<Instant>,
     conn: Connection,
+    active_tab: ViewTab,
     active_session: Option<String>,
     chat: chat::Chat,
     composer: ComposerState,
     permissions: permissions::PermissionState,
+    tui_term: terminal::TerminalSession,
+    shell_term: terminal::TerminalSession,
     pending_prompt: Option<(Backend, String)>,
     pending_prompt_req: Option<u64>,
     pending_cmd: Option<(u64, usize)>,
@@ -139,10 +153,13 @@ impl OrbitApp {
             store,
             dirty_since: None,
             conn: Connection::default(),
+            active_tab: ViewTab::Chat,
             active_session: None,
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
             permissions: permissions::PermissionState::default(),
+            tui_term: terminal::TerminalSession::new(),
+            shell_term: terminal::TerminalSession::new(),
             pending_prompt: None,
             pending_prompt_req: None,
             pending_cmd: None,
@@ -336,6 +353,8 @@ impl eframe::App for OrbitApp {
                 if !self.drawer.cancel_rename() {
                     self.dismiss_drawer();
                 }
+            } else if self.active_tab != ViewTab::Chat {
+                self.active_tab = ViewTab::Chat;
             } else if !platform::hide_keyboard() && browser_back {
                 platform::move_task_to_back();
             }
@@ -464,91 +483,152 @@ impl OrbitApp {
         let mut perm_action = None;
         let mut open_file = None;
 
-        egui::Panel::bottom("composer-panel")
-            .frame(egui::Frame::NONE)
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                if connected
-                    && let Some(perm) = self.chat.active_permission().cloned()
-                {
-                    perm_action = self.permissions.show(ui, pal, &perm);
-                    ui.add_space(6.0);
-                }
-                let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
-                let agent = self.settings.agent;
-                let unavailable = self.agent_unavailable(agent);
-                let disabled_reason = match self.conn.status() {
-                    Status::Connected if unavailable => Some("Agent needs setup on this bridge"),
-                    Status::Connected => None,
-                    Status::StartingTermux => Some("Starting Termux bridge…"),
-                    Status::Connecting => Some("Connecting to bridge…"),
-                    Status::Offline => Some("Connect to send a prompt…"),
-                };
-                let available_models = self.conn.models_for(agent, active);
-                let props = ComposerProps {
-                    disabled: !connected || unavailable,
-                    disabled_reason,
-                    is_streaming: self.chat.is_streaming(),
-                    backend: agent,
-                    agent_unavailable: unavailable,
-                    session_mode: active.and_then(|s| s.mode.as_deref()),
-                    session_effort: active.and_then(|s| s.effort.as_deref()),
-                    session_model: active.and_then(|s| s.model.as_deref()),
-                    available_models: &available_models,
-                    usage: self.chat.usage(),
-                    limits: self.conn.limits_for(agent),
-                    show_native_fields,
-                };
-                composer_actions = self.composer.show(ui, pal, &props);
-            });
+        if self.active_tab == ViewTab::Chat {
+            egui::Panel::bottom("composer-panel")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    if connected
+                        && let Some(perm) = self.chat.active_permission().cloned()
+                    {
+                        perm_action = self.permissions.show(ui, pal, &perm);
+                        ui.add_space(6.0);
+                    }
+                    let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
+                    let agent = self.settings.agent;
+                    let unavailable = self.agent_unavailable(agent);
+                    let disabled_reason = match self.conn.status() {
+                        Status::Connected if unavailable => Some("Agent needs setup on this bridge"),
+                        Status::Connected => None,
+                        Status::StartingTermux => Some("Starting Termux bridge…"),
+                        Status::Connecting => Some("Connecting to bridge…"),
+                        Status::Offline => Some("Connect to send a prompt…"),
+                    };
+                    let available_models = self.conn.models_for(agent, active);
+                    let props = ComposerProps {
+                        disabled: !connected || unavailable,
+                        disabled_reason,
+                        is_streaming: self.chat.is_streaming(),
+                        backend: agent,
+                        agent_unavailable: unavailable,
+                        session_mode: active.and_then(|s| s.mode.as_deref()),
+                        session_effort: active.and_then(|s| s.effort.as_deref()),
+                        session_model: active.and_then(|s| s.model.as_deref()),
+                        available_models: &available_models,
+                        usage: self.chat.usage(),
+                        limits: self.conn.limits_for(agent),
+                        show_native_fields,
+                    };
+                    composer_actions = self.composer.show(ui, pal, &props);
+                });
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let mut open_tab: Option<(&str, &str, &str)> = None;
+            let mut open_hybrid_editor = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                let _ = style::pill(ui, "Chat", None, true, pal);
-                if style::pill(ui, "TUI", None, false, pal).on_hover_text("Open agent TUI tab").clicked() {
-                    open_tab = Some(("tui", "", ""));
+                if style::pill(ui, "Chat", None, self.active_tab == ViewTab::Chat, pal).clicked() {
+                    self.active_tab = ViewTab::Chat;
                 }
-                if style::pill(ui, "Editor", None, false, pal).on_hover_text("Open Editor tab").clicked() {
-                    open_tab = Some(("editor", "", "visual"));
+                if style::pill(ui, "TUI", None, self.active_tab == ViewTab::Tui, pal)
+                    .on_hover_text("Native agent TUI terminal")
+                    .clicked()
+                {
+                    self.active_tab = ViewTab::Tui;
                 }
-                if style::pill(ui, "Shell", None, false, pal).on_hover_text("Open Shell tab").clicked() {
-                    open_tab = Some(("shell", "", ""));
+                if style::pill(ui, "Editor", None, self.active_tab == ViewTab::Editor, pal)
+                    .on_hover_text("Open Editor tab")
+                    .clicked()
+                {
+                    open_hybrid_editor = true;
+                }
+                if style::pill(ui, "Shell", None, self.active_tab == ViewTab::Shell, pal)
+                    .on_hover_text("Native interactive shell")
+                    .clicked()
+                {
+                    self.active_tab = ViewTab::Shell;
                 }
             });
-            if let Some((tab, file, mode)) = open_tab {
-                self.open_hybrid_tab(tab, file, mode);
+            if open_hybrid_editor {
+                self.open_hybrid_tab("editor", "", "visual");
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            match self.conn.status() {
-                Status::Connected => {
-                    self.workspace_bar(ui, pal);
-                    if self.chat.has_messages() || self.chat.needs_feedback() {
-                        open_file = self.chat.show(ui, true);
-                    } else {
-                        self.empty_chat(ui, pal);
+            match self.active_tab {
+                ViewTab::Chat => match self.conn.status() {
+                    Status::Connected => {
+                        self.workspace_bar(ui, pal);
+                        if self.chat.has_messages() || self.chat.needs_feedback() {
+                            open_file = self.chat.show(ui, true);
+                        } else {
+                            self.empty_chat(ui, pal);
+                        }
+                    }
+                    Status::StartingTermux => {
+                        card(ui, pal, Some(style::INFO), |ui| {
+                            banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
+                            ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
+                        });
+                    }
+                    Status::Connecting => {
+                        let label = self.settings.active().label.clone();
+                        card(ui, pal, Some(style::INFO), |ui| {
+                            banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
+                        });
+                    }
+                    Status::Offline => {
+                        self.offline_banner(ui, pal);
+                        if self.chat.has_messages() {
+                            open_file = self.chat.show(ui, false);
+                        }
+                    }
+                },
+                ViewTab::Tui => {
+                    let cwd = self.current_cwd();
+                    let target = self.settings.active().ws_target();
+                    let backend = match self.settings.agent {
+                        Backend::Local => Backend::Agy,
+                        other => other,
+                    };
+                    if connected {
+                        self.tui_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Agent, backend, &cwd, ui.ctx());
+                    }
+                    let (act, restart) = self.tui_term.show(
+                        ui,
+                        pal,
+                        &orbit_proto::PtyKind::Agent,
+                        backend,
+                        connected,
+                        show_native_fields,
+                        "tui",
+                    );
+                    if restart && connected {
+                        self.tui_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Agent, backend, &cwd, ui.ctx());
+                    }
+                    if let Some(terminal::TerminalAction::CycleBackend(next)) = act {
+                        self.switch_backend(next);
                     }
                 }
-                Status::StartingTermux => {
-                    card(ui, pal, Some(style::INFO), |ui| {
-                        banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
-                        ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
-                    });
-                }
-                Status::Connecting => {
-                    let label = self.settings.active().label.clone();
-                    card(ui, pal, Some(style::INFO), |ui| {
-                        banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
-                    });
-                }
-                Status::Offline => {
-                    self.offline_banner(ui, pal);
-                    if self.chat.has_messages() {
-                        open_file = self.chat.show(ui, false);
+                ViewTab::Shell => {
+                    let cwd = self.current_cwd();
+                    let target = self.settings.active().ws_target();
+                    if connected {
+                        self.shell_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                    }
+                    let (_act, restart) = self.shell_term.show(
+                        ui,
+                        pal,
+                        &orbit_proto::PtyKind::Shell,
+                        self.settings.agent,
+                        connected,
+                        show_native_fields,
+                        "shell",
+                    );
+                    if restart && connected {
+                        self.shell_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
                     }
                 }
+                ViewTab::Editor => {}
             }
         });
 
@@ -692,6 +772,8 @@ impl OrbitApp {
                 ClientEvent::State(orbit_proto::ConnState::Disconnected { .. }) => {
                     self.pending_prompt_req = None;
                     self.pending_prompt = None;
+                    self.tui_term.disconnect();
+                    self.shell_term.disconnect();
                 }
                 _ => {}
             }
@@ -998,8 +1080,8 @@ impl OrbitApp {
             "/cloud" | "/sync" | "/rc" => {
                 self.open_settings(SettingsTab::Bridges);
             }
-            "/tui" => self.open_hybrid_tab("tui", "", ""),
-            "/shell" => self.open_hybrid_tab("shell", "", ""),
+            "/tui" => self.active_tab = ViewTab::Tui,
+            "/shell" => self.active_tab = ViewTab::Shell,
             "/edit" | "/open" => self.open_hybrid_tab("editor", rest_text, "visual"),
             _ => self.send_prompt(trimmed.to_owned(), None),
         }

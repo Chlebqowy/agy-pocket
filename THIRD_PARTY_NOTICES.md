@@ -24,4 +24,5 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 - **pulldown-cmark** — MIT License — CommonMark parsing.
 - **syntect** — MIT License — syntax and theme assets for fenced code.
 - **qrcode** — MIT / Apache-2.0 License — QR code matrix generation for pairing links.
+- **vt100** — MIT License — VT100/ANSI terminal emulation for native Shell, TUI, and terminal editor tabs.
 - **Noto Emoji** (`android-egui/assets/fonts/NotoEmoji.ttf`) — SIL Open Font License 1.1 — Copyright Google LLC. Full text: `android-egui/assets/fonts/NOTO_EMOJI_OFL.txt`.

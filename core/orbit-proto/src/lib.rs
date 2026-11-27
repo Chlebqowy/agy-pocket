@@ -12,10 +12,12 @@
 pub mod chat;
 pub mod client;
 pub mod event;
+pub mod pty;
 pub mod request;
 pub mod types;
 
 pub use chat::{ChatMessage, ChatModel, Role, ToolCallItem, ToolStatus};
 pub use client::{BridgeClient, ClientEvent, ConnState, Target};
 pub use event::{AcpUpdate, ServerEvent};
+pub use pty::{PtyClient, PtyEvent, PtyKind, PtySpec};
 pub use types::{Backend, Permission, SessionMeta};
