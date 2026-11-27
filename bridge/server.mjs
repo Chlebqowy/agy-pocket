@@ -266,16 +266,17 @@ const CLAUDE_CURRENT_MODELS = [
   { id: 'claude-sonnet-5-5', family: 'Sonnet', version: '5.5' },
   { id: 'claude-opus-5-5', family: 'Opus', version: '5.5' },
   { id: 'claude-haiku-5-5', family: 'Haiku', version: '5.5' },
-  { id: 'claude-fable-5-2', family: 'Fable', version: '5.2' },
+  // Usable, but billed from usage credits rather than the plan's included usage.
+  { id: 'claude-fable-5-2', family: 'Fable', version: '5.2', note: 'requires usage credits' },
   // Only for organizations Anthropic has verified; other accounts get an error from the API.
-  { id: 'claude-mythos-5-2', family: 'Mythos', version: '5.2', note: 'verified organizations only' },
+  { id: 'claude-mythos-5-2', family: 'Mythos', version: '5.2', note: 'verified organizations only', restricted: true },
 ];
 const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-5-5';
 const CLAUDE_DEFAULT_MODELS = CLAUDE_CURRENT_MODELS.map((m) => ({
   id: m.id,
   name: m.note ? `${m.family} (latest, ${m.note})` : `${m.family} (latest)`,
   description: m.note ? `${m.family} ${m.version} · ${m.note}` : `${m.family} ${m.version}`,
-  restricted: Boolean(m.note),
+  restricted: Boolean(m.restricted),
 }));
 
 let liveClaudeModels = []; // reported by the installed Claude Code (initialize request)
