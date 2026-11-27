@@ -462,7 +462,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       )}
                     </li>
                     <li>
-                      Optional: run <code>termux-setup-storage</code> so agents can reach your shared files.
+                      The setup also asks once for access to your files, so agents can reach them (you can deny).
                     </li>
                   </ol>
                 </div>
