@@ -75,7 +75,8 @@ Android shell: `android/app/src/main/java/com/agypocket/app/MainActivity.kt`
 (`window.AndroidBridge` methods: `startTermuxBridge`, `bootstrapTermux`, `runTermuxScript`,
 `openRemoteFile`, `copyToClipboard`, file intents) — port these to plain Kotlin/JNI calls.
 
-**Toolchain on this PC.** Rust 1.100 (`rustup`, targets: msvc + `wasm32-unknown-unknown`).
+**Toolchain on this PC.** Rust 1.100 (`rustup`, targets: msvc, `wasm32-unknown-unknown`,
+`aarch64-linux-android`, `x86_64-linux-android`; `cargo-ndk` 4.1.2).
 Android SDK user-scope at `%LOCALAPPDATA%\Android\Sdk` (platforms, build-tools, emulator,
 cmdline-tools); **NDK r30** at `Sdk\ndk\30.0.16248370` (`Sdk\ndk` is a junction to
 `D:\Android\ndk`). Gradle 8.11.1 at `%LOCALAPPDATA%\gradle-8.11.1`;
@@ -124,8 +125,8 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 - [x] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via
       `cmdline-tools\latest\bin\sdkmanager "ndk;<version>"`; install, log it. — S1 commit: NDK r30
       `30.0.16248370` in `D:\Android\ndk` (user asked for D:), linked into the SDK.
-- [ ] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
-      cargo-ndk`; log both.
+- [x] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
+      cargo-ndk`; log both. — S2 commit: both targets + cargo-ndk 4.1.2 installed, logged.
 - [ ] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field,
       a long scrolling list and Sol's `sky.rs` copied in; builds with
       `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release`.
