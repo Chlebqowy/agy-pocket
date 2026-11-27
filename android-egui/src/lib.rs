@@ -238,22 +238,11 @@ impl SpikeApp {
             ui.add_space(6.0);
             self.blob_panel(ui, |app, ui| {
                 ui.set_width(ui.available_width());
-                let (field_id, composer_id) = (egui::Id::unique("spike-field"), egui::Id::unique("spike-composer"));
-                let r = ui.add(egui::TextEdit::singleline(&mut app.field).id(field_id).hint_text("Single-line field").desired_width(f32::INFINITY));
-                ime::long_press_selects_word(&r, &app.field);
-                if app.ime.sync(ui.ctx(), field_id, &mut app.field, &platform::PlatformIme) {
+                if app.ime.show(ui, &mut app.field, spike_field, &platform::PlatformIme).1 {
                     app.note_input(format!("IME field {:?}", app.field));
                 }
                 ui.add_space(4.0);
-                let r = ui.add(
-                    egui::TextEdit::multiline(&mut app.composer)
-                        .id(composer_id)
-                        .hint_text("Composer: type, backspace, autocorrect, emoji, paste")
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY),
-                );
-                ime::long_press_selects_word(&r, &app.composer);
-                if app.ime.sync(ui.ctx(), composer_id, &mut app.composer, &platform::PlatformIme) {
+                if app.ime.show(ui, &mut app.composer, spike_composer, &platform::PlatformIme).1 {
                     app.note_input(format!("IME composer {:?}", app.composer));
                 }
                 ui.add_space(4.0);
@@ -281,6 +270,18 @@ impl SpikeApp {
             });
         }
     }
+}
+
+fn spike_field(t: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(t).id(egui::Id::unique("spike-field")).hint_text("Single-line field").desired_width(f32::INFINITY)
+}
+
+fn spike_composer(t: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(t)
+        .id(egui::Id::unique("spike-composer"))
+        .hint_text("Composer: type, backspace, autocorrect, emoji, paste")
+        .desired_rows(3)
+        .desired_width(f32::INFINITY)
 }
 
 /// Window title / app id used by both entry points.
