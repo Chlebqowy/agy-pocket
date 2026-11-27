@@ -24,7 +24,11 @@ pub struct ImeState {
 pub trait ImeHost {
     /// Current state, or `None` when there is no IME (desktop).
     fn get(&self) -> Option<ImeState>;
+    /// Replace the whole state. On Android this restarts the input connection (the keyboard
+    /// drops key repeat and composition), so only for focus changes and app-side text edits.
     fn set(&self, state: ImeState);
+    /// Move the IME's selection (UTF-16 indices) without restarting it: cursor moves.
+    fn set_selection(&self, start: usize, end: usize);
 }
 
 /// Mirrors one focused `TextEdit` at a time into the IME.
@@ -52,6 +56,7 @@ impl ImeBridge {
         if self.focused != Some(id) {
             // Focus arrived: hand the field to the IME.
             self.focused = Some(id);
+            log::info!("ime: focus, push text");
             self.push(host, text, cursor.unwrap_or((char_len(text), char_len(text))));
             return false;
         }
@@ -65,10 +70,17 @@ impl ImeBridge {
             ctx.request_repaint();
             return true;
         }
-        if *text != self.last_text || (cursor.is_some() && cursor != self.last_cursor) {
-            // egui or the app changed the text (hardware key, send clears it) or the user moved
-            // the cursor with a tap: tell the IME (this ends any composition).
+        if *text != self.last_text {
+            // egui or the app changed the text (hardware key, send clears it): replace the
+            // IME's state (this ends any composition).
+            log::info!("ime: app/egui edit, push text");
             self.push(host, text, cursor.unwrap_or((char_len(text), char_len(text))));
+        } else if let Some(sel) = cursor.filter(|c| Some(*c) != self.last_cursor) {
+            // The user moved the cursor or selected (tap, drag, long-press): move the IME's
+            // selection only, so the keyboard isn't restarted.
+            log::info!("ime: cursor moved to {sel:?}");
+            host.set_selection(char_to_utf16(text, sel.0), char_to_utf16(text, sel.1));
+            self.last_cursor = Some(sel);
         }
         false
     }
@@ -78,6 +90,35 @@ impl ImeBridge {
         self.last_text = text.to_owned();
         self.last_cursor = Some(sel);
     }
+}
+
+/// Long-press on a touch screen selects the word under the finger (the Android convention;
+/// egui itself only selects a word on double-tap). Call right after adding the `TextEdit`,
+/// before [`ImeBridge::sync`], which then hands the selection to the keyboard.
+pub fn long_press_selects_word(response: &egui::Response, text: &str) {
+    if !response.long_touched() {
+        return;
+    }
+    // egui already put the cursor where the finger went down
+    let Some((at, _)) = egui_cursor(&response.ctx, response.id) else { return };
+    set_egui_cursor(&response.ctx, response.id, word_at(text, at));
+}
+
+/// The word (letters, digits, `_`) touching char index `at`, as a char range; an empty range
+/// at `at` when there is none.
+pub fn word_at(text: &str, at: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let at = at.min(chars.len());
+    let mut start = at;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = at;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    (start, end)
 }
 
 fn char_len(s: &str) -> usize {
@@ -128,6 +169,9 @@ mod tests {
             *self.0.borrow_mut() = state;
             *self.1.borrow_mut() += 1;
         }
+        fn set_selection(&self, start: usize, end: usize) {
+            self.0.borrow_mut().selection = (start, end);
+        }
     }
 
     #[test]
@@ -168,6 +212,32 @@ mod tests {
         text.clear();
         bridge.sync(&ctx, id, &mut text, &ime);
         assert_eq!(ime.0.borrow().text, "");
+    }
+
+    #[test]
+    fn word_at_finds_the_touched_word() {
+        assert_eq!(word_at("alpha beta gamma", 7), (6, 10));
+        assert_eq!(word_at("alpha beta gamma", 6), (6, 10), "at the word's start");
+        assert_eq!(word_at("alpha beta gamma", 10), (6, 10), "at the word's end");
+        assert_eq!(word_at("zażółć gęślą", 2), (0, 6), "non-ASCII letters");
+        assert_eq!(word_at("a  b", 2), (2, 2), "between spaces: nothing");
+        assert_eq!(word_at("", 5), (0, 0));
+    }
+
+    #[test]
+    fn cursor_moves_only_move_the_selection() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("field");
+        let ime = FakeIme::default();
+        let mut bridge = ImeBridge::default();
+        let mut text = String::from("a😀bc");
+        ctx.memory_mut(|m| m.request_focus(id));
+        bridge.sync(&ctx, id, &mut text, &ime);
+        let pushes = *ime.1.borrow();
+        set_egui_cursor(&ctx, id, (2, 2)); // after the emoji (UTF-16 index 3)
+        bridge.sync(&ctx, id, &mut text, &ime);
+        assert_eq!(*ime.1.borrow(), pushes, "no full state update (no IME restart)");
+        assert_eq!(ime.0.borrow().selection, (3, 3));
     }
 
     #[test]

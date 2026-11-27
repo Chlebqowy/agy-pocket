@@ -30,12 +30,19 @@ orbit-core = { path = "../core/orbit-core" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
+# Calling Kotlin (EguiActivity) from Rust; android-activity fills ndk-context with the VM + activity.
+jni = "0.21"
+ndk-context = "0.1"
 # For `AndroidApp` in `android_main` (eframe doesn't re-export winit). Same version eframe uses.
 winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 # Only for `cargo run --example screenshot` (headless, offscreen wgpu, no window).
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+
+[patch.crates-io]
+# Android keyboard fix, see vendor/README.md (ORBIT PATCH).
+egui-winit = { path = "vendor/egui-winit" }
 
 [profile.release]
 opt-level = 3

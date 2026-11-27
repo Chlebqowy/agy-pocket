@@ -64,6 +64,31 @@ impl crate::ime::ImeHost for PlatformIme {
             });
         }
     }
+    fn set_selection(&self, start: usize, end: usize) {
+        if let Err(e) = call_activity_int2("setImeSelection", start as i32, end as i32) {
+            log::warn!("setImeSelection: {e}");
+        }
+    }
+}
+
+/// Calls `EguiActivity.<method>(Int, Int)` (returns Unit) on the running activity.
+/// The activity comes from `AndroidApp::activity_as_ptr` (ndk-context's context is the
+/// `Application`, which doesn't have the method). A Java exception is logged and cleared:
+/// left pending, the next JNI call aborts the process.
+#[cfg(target_os = "android")]
+fn call_activity_int2(method: &str, a: i32, b: i32) -> Result<(), jni::errors::Error> {
+    let Some(app) = ANDROID_APP.get() else { return Ok(()) };
+    // Safety: android-activity initialised ndk-context with the process VM; the activity
+    // pointer is a global reference held by android-activity while the activity lives.
+    let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast()) }?;
+    let mut env = vm.attach_current_thread()?;
+    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let result = env.call_method(&activity, method, "(II)V", &[a.into(), b.into()]);
+    if env.exception_check()? {
+        env.exception_describe()?;
+        env.exception_clear()?;
+    }
+    result.map(|_| ())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -72,6 +97,7 @@ impl crate::ime::ImeHost for PlatformIme {
         None
     }
     fn set(&self, _state: crate::ime::ImeState) {}
+    fn set_selection(&self, _start: usize, _end: usize) {}
 }
 
 /// `EguiActivity.nativeWake()`: the IME edited the text (GameActivity `stateChanged`); repaint
