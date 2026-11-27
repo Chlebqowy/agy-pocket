@@ -120,7 +120,7 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
 ## Checklist
 
 ### S. Toolchain + spike (go/no-go)
-- [ ] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via
+- [~] S1 Ask the user to OK the Android NDK install (r27+, roughly 2–3 GB unpacked) via (claimed 2026-11-27 18:35; user OK: r30 on D: + link)
       `cmdline-tools\latest\bin\sdkmanager "ndk;<version>"`; install, log it.
 - [ ] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
       cargo-ndk`; log both.
