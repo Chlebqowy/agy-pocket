@@ -23,3 +23,4 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 ## Orbit Native chat (`android-egui/Cargo.toml`)
 - **pulldown-cmark** — MIT License — CommonMark parsing.
 - **syntect** — MIT License — syntax and theme assets for fenced code.
+- **qrcode** — MIT / Apache-2.0 License — QR code matrix generation for pairing links.

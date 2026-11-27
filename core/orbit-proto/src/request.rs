@@ -162,6 +162,10 @@ pub fn termux_appearance_restore() -> Value {
     obj("termux:appearance_restore", json!({}))
 }
 
+pub fn bridge_enable_lan() -> Value {
+    obj("bridge:enable_lan", json!({}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

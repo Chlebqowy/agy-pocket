@@ -80,6 +80,8 @@ pub struct Hello {
     pub auth_status: HashMap<Backend, bool>,
     /// Detected app/bridge/Termux/CLI version snapshot (`versionInfo`).
     pub version_info: Option<Value>,
+    /// Reachable pairing metadata (`pairing`: `pairingUri`, `primaryUrl`, `isLan`, `token`).
+    pub pairing: Option<Value>,
 }
 
 /// A server -> client message.
@@ -157,6 +159,7 @@ impl ServerEvent {
                     available,
                     auth_status,
                     version_info: v.get("versionInfo").filter(|x| !x.is_null()).cloned(),
+                    pairing: v.get("pairing").filter(|x| !x.is_null()).cloned(),
                 }))
             }
             "sessions:list" => ServerEvent::Sessions(serde_json::from_value(de("sessions")).unwrap_or_default()),

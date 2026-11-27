@@ -79,11 +79,20 @@ pub struct SettingsLive {
     pub termux_theme: Option<String>,
     pub termux_busy: bool,
     pub termux_log: String,
+    pub pairing_uri: Option<String>,
+    pub pairing_is_lan: bool,
+    pub pairing_primary_url: Option<String>,
 }
 
 impl SettingsLive {
     pub fn reset_for_target(&mut self) {
         *self = Self::default();
+    }
+
+    fn ingest_pairing(&mut self, p: &Value) {
+        self.pairing_is_lan = p.get("isLan").and_then(Value::as_bool).unwrap_or(false);
+        self.pairing_primary_url = p.get("primaryUrl").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+        self.pairing_uri = p.get("pairingUri").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
     }
 
     pub fn ingest(&mut self, events: &[ClientEvent]) {
@@ -96,6 +105,9 @@ impl SettingsLive {
                         self.version_info = h.version_info.clone();
                     }
                     self.termux_supported = h.platform != "win32";
+                    if let Some(p) = &h.pairing {
+                        self.ingest_pairing(p);
+                    }
                 }
                 ServerEvent::Other { kind, value } => match kind.as_str() {
                     "bridge:versions" => {
@@ -171,6 +183,11 @@ impl SettingsLive {
                     }
                     "logs:terminal_state" => {
                         self.terminal_log_enabled = value.get("terminalLogEnabled").and_then(Value::as_bool).unwrap_or(false);
+                    }
+                    "bridge:pairing_info" | "bridge:lan_enabling" => {
+                        if let Some(p) = value.get("pairing") {
+                            self.ingest_pairing(p);
+                        }
                     }
                     "termux:appearance_status" | "termux:appearance_result" => {
                         self.termux_busy = false;
@@ -556,6 +573,40 @@ impl OrbitApp {
         });
 
         card(ui, pal, None, |ui| {
+            ui.label(RichText::new("Pair another device (QR code)").size(14.0).strong());
+            let live_uri = (is_active && self.conn.status() == Status::Connected)
+                .then_some(self.settings_live.pairing_uri.as_deref())
+                .flatten();
+            let pairing_uri = live_uri.map(str::to_owned).unwrap_or_else(|| target.pairing_link());
+            if target.is_localhost() && live_uri.is_none() {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("This target uses localhost. Enable LAN hosting or set a LAN/Tailscale URL so another device can reach it.")
+                            .size(11.5)
+                            .color(style::TEXT_MUTED),
+                    )
+                    .wrap(),
+                );
+            }
+            paint_qr_code(ui, &pairing_uri);
+            ui.add(egui::Label::new(RichText::new(&pairing_uri).size(10.5).monospace().color(style::TEXT_MUTED)).wrap());
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, ButtonKind::Secondary, None, "Copy pairing link", pal, true).clicked() {
+                    platform::copy_to_clipboard(&ctx, &pairing_uri);
+                    self.toast("Copied pairing link");
+                }
+                if is_active
+                    && self.conn.status() == Status::Connected
+                    && !self.settings_live.pairing_is_lan
+                    && button(ui, ButtonKind::Primary, None, "Enable LAN hosting", pal, true).clicked()
+                {
+                    self.conn.send(request::bridge_enable_lan());
+                    self.toast("Enabling LAN hosting…");
+                }
+            });
+        });
+
+        card(ui, pal, None, |ui| {
             let sheet = self.sheet.as_mut().expect("sheet open");
             field_label(ui, "Quick pair (paste a pairing link from another Phone or PC)");
             let opts = TextFieldOptions { hint: "orbit://pair?url=http://...&token=...", kind: FieldKind::Url, accent: pal.agent[1], font_size: 14.0, ..Default::default() };
@@ -854,5 +905,30 @@ impl OrbitApp {
             let (fps, worst) = self.frame_stats();
             ui.label(RichText::new(format!("Renderer: {fps:.0} fps · worst frame {worst:.0} ms")).size(11.5).monospace().color(style::TEXT_MUTED));
         });
+    }
+}
+
+/// Draws a crisp, scanner-friendly QR code (dark modules on a white quiet zone) for `data`.
+fn paint_qr_code(ui: &mut Ui, data: &str) {
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        ui.label(RichText::new("Could not encode QR code").size(12.0).color(style::DANGER));
+        return;
+    };
+    let n = code.width();
+    let quiet = 4usize;
+    let total = n + quiet * 2;
+    let side = ui.available_width().clamp(140.0, 210.0);
+    let cell = (side / total as f32).floor().max(2.0);
+    let exact = cell * total as f32;
+    let (rect, _) = ui.allocate_exact_size(vec2(exact, exact), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, Color32::WHITE);
+    for y in 0..n {
+        for x in 0..n {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let min = pos2(rect.left() + (x + quiet) as f32 * cell, rect.top() + (y + quiet) as f32 * cell);
+                painter.rect_filled(Rect::from_min_size(min, vec2(cell, cell)), 0.0, Color32::BLACK);
+            }
+        }
     }
 }

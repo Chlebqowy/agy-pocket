@@ -297,8 +297,11 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
       its copies)? Coordinate with whoever owns Sol's uncommitted work.
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
-- [ ] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
+- [x] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
       `orbit://pair` format with the reachable URL and pairing token so another device can pair.
+      — `qrcode` crate in `settings_ui.rs` (Bridges tab) draws a crisp vector QR matrix for the
+      active bridge's reachable `pairingUri` (or selected target's `pairing_link()`), plus Copy
+      pairing link and Enable LAN hosting (`bridge:enable_lan`).
 - [ ] Z4 **User (manual): final UI consistency pass.** (2026-11-27: user chose to write Z4
       themselves before A10; do not auto-run Z4 without asking.) Use the original Orbit UI and its
       CSS as the reference for the finished app (typography, sizes, spacing, colors, interaction

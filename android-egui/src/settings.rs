@@ -105,6 +105,38 @@ impl BridgeTarget {
         let token = self.token.trim();
         Target { base_url: ws, token: (!token.is_empty()).then(|| token.to_owned()) }
     }
+
+    /// Encodes this target in Orbit's `orbit://pair?...` format so another device can pair
+    /// by scanning the QR code or pasting the link (PLAN Z3).
+    pub fn pairing_link(&self) -> String {
+        let mut qs = format!("url={}", percent_encode(self.url.trim()));
+        let tok = self.token.trim();
+        if !tok.is_empty() {
+            qs.push_str(&format!("&token={}", percent_encode(tok)));
+        }
+        let kind = match self.kind {
+            TargetKind::Phone => "phone",
+            TargetKind::Pc => "pc",
+        };
+        qs.push_str(&format!("&kind={kind}"));
+        let label = self.label.trim();
+        if !label.is_empty() {
+            qs.push_str(&format!("&label={}", percent_encode(label)));
+        }
+        format!("orbit://pair?{qs}")
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -483,5 +515,19 @@ mod tests {
     #[test]
     fn percent_decoding() {
         assert_eq!(percent_decode("a%20b+c%zz%").as_deref(), Some("a b c%zz%"));
+    }
+
+    #[test]
+    fn pairing_link_round_trips() {
+        let mut pc = BridgeTarget::pc();
+        pc.url = "http://100.64.0.12:8787".into();
+        pc.token = "tok+1/2=3".into();
+        let link = pc.pairing_link();
+        assert!(link.starts_with("orbit://pair?url="));
+        let parsed = parse_pairing(&link).unwrap();
+        assert_eq!(parsed.url.as_deref(), Some("http://100.64.0.12:8787"));
+        assert_eq!(parsed.token.as_deref(), Some("tok+1/2=3"));
+        assert_eq!(parsed.kind, Some(TargetKind::Pc));
+        assert_eq!(parsed.label.as_deref(), Some("PC"));
     }
 }
