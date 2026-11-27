@@ -442,6 +442,7 @@ impl OrbitApp {
             auth_status: HashMap::new(),
             version_info: Some(version_info(snap.target)),
             pairing: None,
+            sync_defaults: None,
         };
         let target = app.settings.active().clone();
         app.conn.demo_set(snap.status, hello.clone(), snap.error.clone(), &target);
