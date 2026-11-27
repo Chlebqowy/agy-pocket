@@ -18,6 +18,7 @@ pub mod settings;
 mod settings_ui;
 pub mod style;
 pub mod text_field;
+mod workspace;
 
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
@@ -97,6 +98,7 @@ pub struct OrbitApp {
     blob_buf: Vec<u8>,
     sheet: Option<SettingsSheet>,
     settings_live: SettingsLive,
+    workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
     termux_permission: Option<(bool, Instant)>,
@@ -150,6 +152,7 @@ impl OrbitApp {
             blob_buf: Vec::new(),
             sheet: None,
             settings_live: SettingsLive::default(),
+            workspace: workspace::WorkspacePicker::default(),
             toast: None,
             termux_permission: None,
             frame_dts: VecDeque::new(),
@@ -292,6 +295,10 @@ impl eframe::App for OrbitApp {
         self.handle_session_result();
         self.handle_composer_events(&events);
         self.settings_live.ingest(&events);
+        if let Some(created) = self.workspace.ingest(&events) {
+            self.toast("Created folder");
+            self.browse_workspace(Some(&created));
+        }
         let selected = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
         if selected.is_none() {
             self.active_session = None;
@@ -319,6 +326,8 @@ impl eframe::App for OrbitApp {
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
             if self.composer.has_popup() {
                 self.composer.close_popups();
+            } else if self.workspace.open {
+                self.workspace.close();
             } else if self.sheet.is_some() {
                 self.close_sheet(&ctx);
             } else {
@@ -333,6 +342,8 @@ impl eframe::App for OrbitApp {
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
+        } else if self.workspace.open {
+            self.workspace_modal(&ctx, screen, safe, &pal);
         } else if self.drawer_open {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
@@ -442,9 +453,10 @@ impl OrbitApp {
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
-        let show_native_fields = self.sheet.is_none() && !self.drawer_open;
+        let show_native_fields = self.sheet.is_none() && !self.drawer_open && !self.workspace.open;
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
+        let mut open_file = None;
 
         egui::Panel::bottom("composer-panel")
             .frame(egui::Frame::NONE)
@@ -491,7 +503,7 @@ impl OrbitApp {
                 Status::Connected => {
                     self.workspace_bar(ui, pal);
                     if self.chat.has_messages() || self.chat.needs_feedback() {
-                        self.chat.show(ui, true);
+                        open_file = self.chat.show(ui, true);
                     } else {
                         self.empty_chat(ui, pal);
                     }
@@ -511,18 +523,47 @@ impl OrbitApp {
                 Status::Offline => {
                     self.offline_banner(ui, pal);
                     if self.chat.has_messages() {
-                        self.chat.show(ui, false);
+                        open_file = self.chat.show(ui, false);
                     }
                 }
             }
         });
 
         let ctx = ui.ctx().clone();
+        if let Some(req) = open_file {
+            self.handle_open_file(req, &ctx);
+        }
         if let Some(action) = perm_action {
             self.handle_permission_action(action);
         }
         for action in composer_actions {
             self.handle_composer_action(action, &ctx);
+        }
+    }
+
+    fn handle_open_file(&mut self, req: chat::FileOpenRequest, ctx: &egui::Context) {
+        let cwd = self.current_cwd();
+        match req.mode {
+            chat::FileOpenMode::Default => {
+                let target = self.settings.active();
+                let base = target.url.trim_end_matches('/');
+                let mut url = format!("{base}/api/file?path={}&cwd={}", pct_encode(&req.path), pct_encode(&cwd));
+                if !target.token.trim().is_empty() {
+                    url.push_str(&format!("&token={}", pct_encode(target.token.trim())));
+                }
+                let name = req.path.split('#').next().unwrap_or(&req.path).rsplit(['/', '\\']).next().unwrap_or("file.txt");
+                if platform::open_remote_file(&url, name, target.token.trim()) {
+                    self.toast(format!("Opening {name}…"));
+                } else if self.conn.status() == Status::Connected {
+                    self.conn.send(request::file_open(&req.path, (!cwd.is_empty()).then_some(cwd.as_str())));
+                    self.toast(format!("Opening {name}…"));
+                } else {
+                    platform::open_url(ctx, &url);
+                }
+            }
+            chat::FileOpenMode::Visual | chat::FileOpenMode::Tui => {
+                self.toast("Opening in Editor tab arrives in A9");
+            }
         }
     }
 
@@ -818,9 +859,9 @@ impl OrbitApp {
             }
             "/cd" | "/workspace" => {
                 if rest_text.is_empty() {
-                    self.toast("Usage: /cd <path>");
+                    self.open_workspace_picker();
                 } else {
-                    self.conn.send(request::set_cwd(self.active_session.as_deref(), rest_text, false, self.settings.agent));
+                    self.change_directory(rest_text);
                 }
             }
             "/pwd" => {
@@ -968,21 +1009,36 @@ impl OrbitApp {
         });
     }
 
-    fn workspace_bar(&self, ui: &mut egui::Ui, pal: &Palette) {
-        let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
-        let workspace = chosen.map_or(self.settings.active().default_workspace.as_str(), |s| s.cwd.as_str());
-        if workspace.is_empty() {
-            return;
-        }
-        egui::Frame::new().fill(pal.glass()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
-                style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
-                ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
-                ui.add(egui::Label::new(RichText::new(workspace).size(11.0).monospace().color(style::TEXT)).truncate());
+    fn workspace_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let workspace = self.current_cwd();
+        let display = if workspace.is_empty() { "~" } else { workspace.as_str() };
+        let mut open = false;
+        egui::Frame::new()
+            .fill(pal.glass())
+            .stroke(egui::Stroke::new(1.0, style::BORDER))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
+                    style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
+                    ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
+                    ui.add(egui::Label::new(RichText::new(display).size(11.0).monospace()).truncate());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(if self.workspace.open { "Close" } else { "Change" }).clicked() {
+                            open = true;
+                        }
+                    });
+                });
             });
-        });
+        if open {
+            if self.workspace.open {
+                self.workspace.close();
+            } else {
+                self.open_workspace_picker();
+            }
+        }
     }
 
     /// Web `ChatView` "Connection lost" banner, with the Termux steps on the phone.
@@ -1087,6 +1143,18 @@ impl OrbitApp {
                 });
         });
     }
+}
+
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn banner_head(ui: &mut egui::Ui, icon: Icon, colour: Color32, title: &str) {

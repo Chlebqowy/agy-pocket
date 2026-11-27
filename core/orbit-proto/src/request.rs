@@ -75,6 +75,14 @@ pub fn list_dirs(path: Option<&str>, base_cwd: Option<&str>, include_files: bool
     obj("fs:list_dirs", json!({"path": path, "baseCwd": base_cwd, "includeFiles": include_files}))
 }
 
+pub fn fs_create(dir: &str, name: &str, kind: &str, base_cwd: Option<&str>) -> Value {
+    obj("fs:create", json!({"dir": dir, "name": name, "kind": kind, "baseCwd": base_cwd}))
+}
+
+pub fn file_open(path: &str, cwd: Option<&str>) -> Value {
+    obj("file:open", json!({"path": path, "cwd": cwd}))
+}
+
 /// Answer a permission request. `rpc_id` exactly as received.
 pub fn permission(rpc_id: &Value, option_id: &str) -> Value {
     obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id}))

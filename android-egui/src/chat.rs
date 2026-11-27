@@ -26,6 +26,19 @@ enum HistoryState {
     Ready,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOpenMode {
+    Default,
+    Visual,
+    Tui,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileOpenRequest {
+    pub path: String,
+    pub mode: FileOpenMode,
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     origin: u64,
@@ -197,8 +210,9 @@ impl Chat {
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, connected: bool) {
-        let Some(model) = &self.model else { return };
+    pub(crate) fn show(&mut self, ui: &mut Ui, connected: bool) -> Option<FileOpenRequest> {
+        let Some(model) = &self.model else { return None };
+        let mut open_file = None;
         if connected {
             match &self.history {
                 HistoryState::Needed | HistoryState::Requested { .. } => {
@@ -234,7 +248,11 @@ impl Chat {
         let output = egui::ScrollArea::vertical().id_salt(id).stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
             self.markdown.resize_with(model.messages.len(), || None);
             for (index, message) in model.messages.iter().enumerate() {
-                ui.push_id(index, |ui| message_view(ui, message, model, connected, &mut self.markdown[index]));
+                ui.push_id(index, |ui| {
+                    if let Some(req) = message_view(ui, message, model, connected, &mut self.markdown[index]) {
+                        open_file = Some(req);
+                    }
+                });
             }
             if jump {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
@@ -242,6 +260,7 @@ impl Chat {
         });
         let near_end = output.content_size.y - output.state.clamped_offset().y - output.inner_rect.height() <= 24.0;
         ui.ctx().data_mut(|data| data.insert_temp(scroll_position, near_end));
+        open_file
     }
 }
 
@@ -251,7 +270,8 @@ impl HistoryState {
     }
 }
 
-fn message_view(ui: &mut Ui, message: &ChatMessage, model: &ChatModel, connected: bool, cache: &mut Option<RenderedMessage>) {
+fn message_view(ui: &mut Ui, message: &ChatMessage, model: &ChatModel, connected: bool, cache: &mut Option<RenderedMessage>) -> Option<FileOpenRequest> {
+    let mut open_file = None;
     let role = match message.role {
         Role::User => "You",
         Role::Assistant => agent_short(model.backend),
@@ -286,6 +306,55 @@ fn message_view(ui: &mut Ui, message: &ChatMessage, model: &ChatModel, connected
                 ui.add(egui::Label::new(&message.text).wrap());
             }
         }
+        if message.role == Role::Assistant {
+            let calls: Vec<orbit_core::files::ToolCall<'_>> = message
+                .tool_calls
+                .iter()
+                .map(|tc| orbit_core::files::ToolCall {
+                    title: &tc.title,
+                    input: tc.input.as_deref().unwrap_or(""),
+                    output: tc.output.as_deref().unwrap_or(""),
+                })
+                .collect();
+            let touched = orbit_core::files::extract(&calls, &message.text);
+            if !touched.is_empty() {
+                ui.add_space(6.0);
+                for f in touched {
+                    egui::Frame::new()
+                        .fill(style::SURFACE_RAISED)
+                        .stroke(egui::Stroke::new(1.0, style::BORDER))
+                        .corner_radius(8)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                let badge_col = match f.action {
+                                    "Written" | "Edited" => style::SUCCESS,
+                                    "Read" => style::INFO,
+                                    _ => style::TEXT_SECONDARY,
+                                };
+                                ui.label(RichText::new(f.action).size(10.5).strong().color(badge_col));
+                                if ui.link(RichText::new(&f.name).size(12.5).strong()).on_hover_text(format!("Open {} in default app", f.path)).clicked() {
+                                    open_file = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
+                                }
+                                if f.added > 0 {
+                                    ui.label(RichText::new(format!("+{}", f.added)).size(11.0).monospace().color(style::SUCCESS));
+                                }
+                                if f.removed > 0 {
+                                    ui.label(RichText::new(format!("-{}", f.removed)).size(11.0).monospace().color(style::DANGER));
+                                }
+                                if ui.small_button("Visual").on_hover_text(format!("Open {} in Visual editor", f.name)).clicked() {
+                                    open_file = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
+                                }
+                                if ui.small_button("TUI").on_hover_text(format!("Open {} in TUI editor", f.name)).clicked() {
+                                    open_file = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Tui });
+                                }
+                            });
+                            ui.add(egui::Label::new(RichText::new(&f.path).size(10.5).monospace().color(style::TEXT_MUTED)).truncate());
+                        });
+                }
+            }
+        }
         if connected && message.streaming {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -303,6 +372,7 @@ fn message_view(ui: &mut Ui, message: &ChatMessage, model: &ChatModel, connected
             ui.label(RichText::new(error).color(style::DANGER));
         }
     });
+    open_file
 }
 
 fn tool_tree(calls: &[ToolCallItem]) -> Vec<Vec<usize>> {

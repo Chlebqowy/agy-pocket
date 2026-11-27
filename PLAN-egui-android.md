@@ -265,8 +265,12 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
         backup and avoid duplicate shell startup entries. — bridge handlers
         `termux:appearance_status|apply|restore` + Look tab controls; preserves original backups
         on reapply via manifest and marked `.bashrc` block.
-- [~] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`). (claimed 2026-11-27 23:16)
-- [ ] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid).
+- [x] A8 Workspace/cwd picker, files list per message (open via Kotlin `openRemoteFile`). —
+      `workspace.rs` interactive folder browser (`fs:list_dirs`, `fs:create`, `session:set_cwd`,
+      `~ Home`, `.. Up`, recent workspaces persisted in `settings.json`, `/cd` trigger);
+      per-message touched files list in `chat.rs` using `orbit_core::files::extract` with +/- diff
+      counts and `EguiActivity.openRemoteFile` via JNI.
+- [~] A9 Open the WebView activity for Editor / Shell / TUI tabs (hybrid). (claimed 2026-11-27 23:20)
 - [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
       **2.0.0** after Z4 (user: "after the port is finished, bump to 2.0"), named "Orbit". It is a
       different package from the WebView app, so carry settings over (targets, tokens, theme:
