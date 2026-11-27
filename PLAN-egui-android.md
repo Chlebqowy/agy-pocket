@@ -194,9 +194,14 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       toolbar, double-tap, held backspace, keyboard selection); 60 fps with the keyboard up.
 
 ### P. Shared crates
-- [~] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`, (claimed 2026-11-27 20:20)
-      `orbit/acp/*`, checked against `bridge/server.mjs`), tokio; unit tests with
-      `tools/fake-claude` + a local bridge.
+- [x] P1 `core/orbit-proto`: bridge WS client + message/ACP types, checked against
+      `bridge/server.mjs` (reference: `tools/protocol-notes.md`). — P1 commit: `types`, `event`
+      (`ServerEvent`, `AcpUpdate`), `request`, `chat::ChatModel` (the web fold, filtered by
+      session), `client::BridgeClient` (own tokio thread, poll + wake callback, reqId matching,
+      reconnect 4.5 s, ping 15 s; tokio-tungstenite, no TLS). 16 tests incl. an in-process WS
+      server; `cargo run -p orbit-proto --example smoke -- ws://127.0.0.1:8790` against the PC
+      bridge + tools/fake-claude: permission, sub-agent nesting, streamed answer all correct.
+      Not taken from Sol: its client hand-rolls WebSocket framing (see protocol notes §5).
 - [ ] P2 `core/orbit-ui`: theme/style/markdown/stream from Sol (restyled to the web look; the
       backdrop from `android-egui/src/backdrop.rs`, not Sol's sky) + `orbit-core` fx glue
       (palette springs applied to `egui::Visuals` per frame); `cargo test`, `cargo clippy`
