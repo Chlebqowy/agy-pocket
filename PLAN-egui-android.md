@@ -194,7 +194,7 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       toolbar, double-tap, held backspace, keyboard selection); 60 fps with the keyboard up.
 
 ### P. Shared crates
-- [ ] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`,
+- [~] P1 `core/orbit-proto`: bridge WS client + message/ACP types (from Sol `orbit/remote.rs`, (claimed 2026-11-27 20:20)
       `orbit/acp/*`, checked against `bridge/server.mjs`), tokio; unit tests with
       `tools/fake-claude` + a local bridge.
 - [ ] P2 `core/orbit-ui`: theme/style/markdown/stream from Sol (restyled to the web look; the
