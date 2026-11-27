@@ -108,6 +108,22 @@ impl EditorState {
         self.term.disconnect();
     }
 
+    /// demo: an open file without asking a bridge.
+    pub(crate) fn demo_open(&mut self, path: &str, mode: EditorMode, content: &str) {
+        self.initialized_browser = true;
+        self.open_path = Some(path.to_owned());
+        self.mode = mode;
+        self.saved_content = content.to_owned();
+        self.draft = content.to_owned();
+        self.loading_file = false;
+        self.reset_history(content);
+    }
+
+    /// demo: the Open-a-file card without listing a directory.
+    pub(crate) fn initialized_browser_demo(&mut self) {
+        self.initialized_browser = true;
+    }
+
     pub fn reset_for_connection(&mut self) {
         self.initialized_browser = false;
         self.term.disconnect();
@@ -414,6 +430,9 @@ impl OrbitApp {
         if self.conn.status() != Status::Connected {
             return;
         }
+        if self.conn.is_demo() {
+            return; // demo
+        }
         let base = self.current_cwd();
         self.editor.loading_dir = true;
         self.editor.dir_error.clear();
@@ -439,6 +458,9 @@ impl OrbitApp {
         if self.conn.status() != Status::Connected {
             self.editor.file_error = Some("Connect to a bridge to load this file.".into());
             return;
+        }
+        if self.conn.is_demo() {
+            return; // demo
         }
         let cwd = self.current_cwd();
         self.editor.loading_file = true;

@@ -51,11 +51,16 @@ pub struct Connection {
     last_error: Option<String>,
     session_request: Option<(u64, Instant)>,
     pub session_result: Option<Result<SessionChange, String>>,
+    /// demo: fixed status, no socket (`demo.rs`)
+    demo: Option<Status>,
 }
 
 impl Connection {
     /// Connects to `target` unless already connected (or connecting) to exactly that.
     pub fn ensure(&mut self, target: &BridgeTarget, ctx: &egui::Context) {
+        if self.demo.is_some() {
+            return; // demo
+        }
         let key = (target.id.clone(), target.ws_target());
         if self.key.as_ref() != Some(&key) {
             self.connect(target, ctx);
@@ -64,6 +69,9 @@ impl Connection {
 
     /// Drops any connection and connects to `target` now (Retry, target switch).
     pub fn connect(&mut self, target: &BridgeTarget, ctx: &egui::Context) {
+        if self.demo.is_some() {
+            return; // demo
+        }
         let termux_sent = target.is_this_phone() && platform::can_start_termux() && platform::start_termux_bridge(false);
         self.connect_socket(target, ctx, termux_sent);
     }
@@ -186,6 +194,10 @@ impl Connection {
         events
     }
 
+    pub(crate) fn is_demo(&self) -> bool {
+        self.demo.is_some()
+    }
+
     pub fn can_change_session(&self) -> bool {
         self.status() == Status::Connected && self.hello.is_some() && self.session_request.is_none()
     }
@@ -205,7 +217,22 @@ impl Connection {
         }
     }
 
+    /// demo: pretends to be in `status` without a socket.
+    pub(crate) fn demo_set(&mut self, status: Status, hello: Hello, error: Option<String>, target: &BridgeTarget) {
+        self.demo = Some(status);
+        self.url = target.url.clone();
+        self.kind = Some(target.kind);
+        self.last_error = error;
+        self.sessions = hello.sessions.clone();
+        self.limits = hello.limits.clone();
+        // Offline states keep the session list but have no `bridge:hello`.
+        self.hello = (status == Status::Connected).then_some(hello);
+    }
+
     pub fn status(&self) -> Status {
+        if let Some(s) = self.demo {
+            return s; // demo
+        }
         match &self.state {
             Some(ConnState::Connected) => Status::Connected,
             None => Status::Offline,

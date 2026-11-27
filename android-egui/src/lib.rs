@@ -10,6 +10,7 @@ pub mod backdrop;
 mod chat;
 mod composer;
 pub mod connection;
+mod demo;
 mod drawer;
 mod editor;
 mod markdown;
@@ -22,6 +23,7 @@ mod terminal;
 pub mod text_field;
 mod workspace;
 
+pub use demo::DemoOptions;
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{Connection, Status};
@@ -90,6 +92,8 @@ struct Toast {
 
 pub struct OrbitApp {
     started: Instant,
+    /// demo: fixed animation clock (seconds) for reproducible screenshots
+    demo_clock: Option<f32>,
     settings: Settings,
     /// Where settings are saved; `None` = not persisted (screenshots, tests).
     store: Option<PathBuf>,
@@ -152,6 +156,7 @@ impl OrbitApp {
         backdrop.set_follow_agent(settings.follow_agent, true);
         Self {
             started: Instant::now(),
+            demo_clock: None,
             settings,
             store,
             dirty_since: None,
@@ -182,6 +187,11 @@ impl OrbitApp {
             last_frame: None,
             frames_since_log: 0,
         }
+    }
+
+    /// Animation clock in seconds (fixed in demo mode with `--time`).
+    fn clock(&self) -> f32 {
+        self.demo_clock.unwrap_or_else(|| self.started.elapsed().as_secs_f32())
     }
 
     fn effects(&self) -> Effects {
@@ -225,6 +235,9 @@ impl OrbitApp {
 
     /// Records the frame interval; returns it (seconds) for the springs.
     fn note_frame(&mut self) -> f32 {
+        if self.demo_clock.is_some() {
+            return 0.1; // demo
+        }
         let now = Instant::now();
         let dt = self.last_frame.map(|p| (now - p).as_secs_f32()).unwrap_or(0.0);
         if self.last_frame.is_some() {
@@ -281,7 +294,7 @@ impl OrbitApp {
     fn draw_sidebar_blobs(&mut self, ui: &egui::Ui, r: Rect) {
         let tex = self.blob_texture(ui.ctx());
         let t = match self.effects() {
-            Effects::Full => self.started.elapsed().as_secs_f32(),
+            Effects::Full => self.clock(),
             Effects::Fast => 0.0,
         };
         // ease-in-out alternate over 13 s through three keyframes (as fx-drift)
@@ -410,7 +423,7 @@ impl OrbitApp {
         let line = Rect::from_min_max(pos2(bar.left(), bar.bottom() - line_h), bar.right_bottom());
         let mut mesh = egui::Mesh::default();
         let (a, b) = if busy {
-            let phase = (self.started.elapsed().as_secs_f32() * 1.4).sin() * 0.5 + 0.5;
+            let phase = (self.clock() * 1.4).sin() * 0.5 + 0.5;
             (style::lerp(pal.agent[0], pal.agent[2], phase), style::lerp(pal.agent[1], pal.agent[0], phase))
         } else {
             (alpha(pal.agent[0], 0.7), alpha(pal.agent[1], 0.7))

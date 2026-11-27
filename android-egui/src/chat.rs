@@ -127,6 +127,20 @@ impl Chat {
         }
     }
 
+    /// demo: the chat of `session_id` as if these events had come from a bridge.
+    pub(crate) fn demo_load(&mut self, origin: u64, session_id: &str, backend: orbit_proto::Backend, usage: Option<Usage>, events: &[ServerEvent]) {
+        let mut model = ChatModel::new(session_id);
+        model.backend = backend;
+        model.usage = usage;
+        for ev in events {
+            model.apply(ev);
+        }
+        self.origin = origin;
+        self.model = Some(model);
+        self.history = HistoryState::Ready;
+        self.markdown.clear();
+    }
+
     pub(crate) fn has_messages(&self) -> bool {
         self.model.as_ref().is_some_and(|model| !model.messages.is_empty())
     }

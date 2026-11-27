@@ -21,3 +21,4 @@ tools/fake-claude/target/
 android-egui/target/
 android-egui/shots/
 android/app/src/native/jniLibs/
+android-egui/shots/parity/

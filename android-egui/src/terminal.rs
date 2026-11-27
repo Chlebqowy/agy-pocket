@@ -95,6 +95,8 @@ pub struct TerminalSession {
     meta_editor: String,
     input: String,
     pub kbd_open: bool,
+    /// demo: fed from `demo.rs`, never connects
+    demo: bool,
 }
 
 impl Default for TerminalSession {
@@ -116,6 +118,7 @@ impl TerminalSession {
             meta_editor: String::new(),
             input: String::new(),
             kbd_open: true,
+            demo: false,
         }
     }
 
@@ -135,6 +138,9 @@ impl TerminalSession {
         cwd: &str,
         ctx: &egui::Context,
     ) {
+        if self.demo {
+            return; // demo
+        }
         let key = BindKey {
             origin,
             kind: kind.clone(),
@@ -155,6 +161,9 @@ impl TerminalSession {
         cwd: &str,
         ctx: &egui::Context,
     ) {
+        if self.demo {
+            return; // demo
+        }
         let key = BindKey {
             origin,
             kind: kind.clone(),
@@ -192,6 +201,13 @@ impl TerminalSession {
         let wake = ctx.clone();
         self.client = Some(PtyClient::connect(spec, move || wake.request_repaint()));
         self.bound = Some(key);
+    }
+
+    /// demo: shows `bytes` as the session output, status Connected.
+    pub(crate) fn demo_feed(&mut self, bytes: &[u8]) {
+        self.demo = true;
+        self.status = TerminalStatus::Connected;
+        self.parser.process(bytes);
     }
 
     pub fn poll(&mut self) {
