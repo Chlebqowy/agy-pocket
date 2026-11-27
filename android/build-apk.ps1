@@ -41,7 +41,10 @@ $bridgeFiles = @("package.json", "server.mjs", "pty-helper.py", "termux-setup.sh
 foreach ($bf in $bridgeFiles) {
   $src = Join-Path $BridgeDir $bf
   if (Test-Path $src) {
-    Copy-Item -Force $src (Join-Path $AssetsBridge $bf)
+    # Bundle with LF line endings: a CRLF working copy (Windows editors, autocrlf) would break
+    # bash on the phone ("set: pipefail: invalid option name").
+    $text = [System.IO.File]::ReadAllText($src) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText((Join-Path $AssetsBridge $bf), $text, (New-Object System.Text.UTF8Encoding($false)))
   }
 }
 $gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }

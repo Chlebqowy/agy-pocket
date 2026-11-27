@@ -257,6 +257,16 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
 
 ## Findings
+- 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports
+  opus 5.5", "make sure it supports both aarch64 and x86_64"): `bridge/install-claude.sh` now
+  installs the **native Linux glibc build** (npm `@anthropic-ai/claude-code-linux-arm64|x64`,
+  dist-tag `stable`, override `CLAUDE_CODE_TERMUX_VERSION`) with its ELF interpreter patched
+  (`patchelf`) to Termux's glibc loader, behind a `$PREFIX/bin/claude` wrapper
+  (DISABLE_AUTOUPDATER, USE_BUILTIN_RIPGREP=0); falls back to the pure-JS 2.1.112 when that
+  fails. Verified on the test phone (arm64): 2.1.326 installs and starts; a dummy-key API call
+  gets the API's 401 (DNS/TLS fine). **x86_64 not verified yet**: the emulator's Termux had
+  `nameserver 8.8.8.8` (unreachable there; set to 10.0.2.3), a rerun was in progress at handoff.
+  Opus 5.5 with a real login on the phone is still untested (Claude isn't signed in there).
 - 2026-11-27 (S6): native `EditText` overlay = a transparent `FrameLayout` added with
   `addContentView` over GameActivity's surface; touches outside its fields fall through to the
   egui surface. GameActivity stays edge-to-edge, so the field layer and the surface share

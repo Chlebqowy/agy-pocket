@@ -3,19 +3,36 @@ set -euo pipefail
 
 export PATH="$PREFIX/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
+export DEBIAN_FRONTEND=noninteractive
 
-# Newer @anthropic-ai/claude-code versions require a Linux glibc/musl native binary
-# that does not ship an android-arm64 build for Termux. Pin to 2.1.112 (last pure-JS build).
-CLAUDE_VERSION="${CLAUDE_CODE_TERMUX_VERSION:-2.1.112}"
+# Claude Code on Termux.
+# Since 2.1.113 @anthropic-ai/claude-code ships only native binaries (no android build). The
+# Linux glibc builds (arm64 and x64) run on Termux once their ELF interpreter points at
+# Termux's glibc loader (glibc-repo, the same loader Orbit installs for agy): a Bun binary must
+# be started directly, not through ld.so, or it can't find its embedded code via
+# /proc/self/exe. Checked 2026-11-27 on Android 15 arm64 (2.1.326/2.1.332: starts, DNS/TLS/API
+# work) and x86_64 (emulator). If that fails (other arch, too little space, it doesn't start),
+# install the last pure-JS build (2.1.112) like before.
+CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-stable}"   # npm dist-tag or exact version
+JS_FALLBACK_VERSION="2.1.112"
+NATIVE_DIR="$PREFIX/lib/orbit-claude"
+case "$(uname -m)" in
+  aarch64) NATIVE_PKG="@anthropic-ai/claude-code-linux-arm64"; GLIBC_LOADER="$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ;;
+  x86_64) NATIVE_PKG="@anthropic-ai/claude-code-linux-x64"; GLIBC_LOADER="$PREFIX/glibc/lib/ld-linux-x86-64.so.2" ;;
+  *) NATIVE_PKG=""; GLIBC_LOADER="" ;;
+esac
+APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+TMP_DIR="${PREFIX}/tmp"
 
-# Keep the pinned build from replacing itself. Claude Code's auto-updater installs the
-# latest (native-only) release, which cannot run on Termux, so the CLI "breaks" until it is
-# reinstalled. Termux sessions are login shells that read $PREFIX/etc/profile.d and
-# ~/.profile but not ~/.bashrc, so set the switch in all of them plus Claude's own config.
+# Keep the installed build from replacing itself: Claude Code's auto-updater would fetch an
+# unpatched native build (or replace the JS one), which can't run on Termux. Termux sessions
+# are login shells that read $PREFIX/etc/profile.d and ~/.profile but not ~/.bashrc, so set the
+# switch in all of them plus Claude's own config. Updates go through this script (Orbit's
+# Update button runs it again).
 harden_claude() {
   mkdir -p "$PREFIX/etc/profile.d"
   {
-    echo '# Added by Orbit: keep the Termux-compatible Claude Code build pinned'
+    echo '# Added by Orbit: Claude Code is updated by Orbit, not by itself'
     echo 'export DISABLE_AUTOUPDATER=1'
   } > "$PREFIX/etc/profile.d/orbit-claude.sh"
   for rc in "$HOME/.bashrc" "$HOME/.profile"; do
@@ -38,32 +55,116 @@ if [ "${1:-}" = "--harden" ]; then
   exit 0
 fi
 
-echo "[1/4] Removing any incompatible Claude Code install..."
-if [ -d "$PREFIX/lib/node_modules/@anthropic-ai/claude-code" ]; then
-  chmod -R u+w "$PREFIX/lib/node_modules/@anthropic-ai/claude-code" 2>/dev/null || true
-fi
-npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
-
-echo "[2/4] Installing Termux-compatible Claude Code (@anthropic-ai/claude-code@${CLAUDE_VERSION})..."
-DISABLE_AUTOUPDATER=1 npm install -g "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
-
-echo "[3/4] Fixing shebang for Termux..."
-CLAUDE_BIN="$(command -v claude || true)"
-CLAUDE_CLI="$PREFIX/lib/node_modules/@anthropic-ai/claude-code/cli.js"
-for f in "$CLAUDE_BIN" "$CLAUDE_CLI"; do
-  if [ -n "$f" ] && [ -f "$f" ]; then
-    if command -v termux-fix-shebang >/dev/null 2>&1; then
-      termux-fix-shebang "$f" || true
-    else
-      sed -i "1s|^#!/usr/bin/env |#!$PREFIX/bin/env |" "$f" || true
-    fi
+ensure_glibc() {
+  if [ -n "$GLIBC_LOADER" ] && [ -e "$GLIBC_LOADER" ]; then
+    return 0
   fi
-done
+  echo "Installing Termux glibc (glibc-repo)..."
+  if ! apt-get install $APT_OPTS glibc-repo; then
+    GLIBC_REPO_DEB="$TMP_DIR/glibc-repo_1.0_all.deb"
+    curl -fsSL "https://packages.termux.dev/apt/termux-main/pool/main/g/glibc-repo/glibc-repo_1.0_all.deb" -o "$GLIBC_REPO_DEB"
+    dpkg -i "$GLIBC_REPO_DEB" || apt-get install -f $APT_OPTS || true
+    rm -f "$GLIBC_REPO_DEB"
+  fi
+  if [ -f "$PREFIX/etc/apt/sources.list.d/glibc.list" ]; then
+    sed -i 's|https\?://[^ ]*/apt/termux-glibc|https://packages.termux.dev/apt/termux-glibc|g' "$PREFIX/etc/apt/sources.list.d/glibc.list" || true
+  else
+    mkdir -p "$PREFIX/etc/apt/sources.list.d"
+    echo "deb https://packages.termux.dev/apt/termux-glibc glibc stable" > "$PREFIX/etc/apt/sources.list.d/glibc.list"
+  fi
+  apt-get update -y
+  apt-get install $APT_OPTS glibc
+  [ -e "$GLIBC_LOADER" ]
+}
 
-# Stop manual Termux runs from self-updating into the unsupported native build
+remove_js_install() {
+  if [ -d "$PREFIX/lib/node_modules/@anthropic-ai/claude-code" ]; then
+    chmod -R u+w "$PREFIX/lib/node_modules/@anthropic-ai/claude-code" 2>/dev/null || true
+  fi
+  npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
+}
+
+# Native build: download, patch the interpreter, check it starts, install a `claude` wrapper.
+install_native() {
+  [ -n "$NATIVE_PKG" ] || { echo "No native build for $(uname -m)."; return 1; }
+  local free_kb
+  free_kb="$(df -Pk "$PREFIX" | awk 'NR==2 {print $4}')"
+  if [ "${free_kb:-0}" -lt 900000 ]; then
+    echo "Less than ~900 MB free: skipping the native build (it needs ~400 MB)."
+    return 1
+  fi
+  ensure_glibc || { echo "Couldn't install Termux glibc."; return 1; }
+  command -v patchelf >/dev/null 2>&1 || apt-get install $APT_OPTS patchelf || return 1
+
+  local work
+  work="$(mktemp -d "$TMP_DIR/orbit-claude.XXXXXX")"
+  (
+    cd "$work"
+    npm pack --silent "${NATIVE_PKG}@${CLAUDE_CHANNEL}" >/dev/null
+    tar xzf ./*.tgz
+  ) || { rm -rf "$work"; return 1; }
+  local version
+  version="$(node -p "require('$work/package/package.json').version")"
+  local dest="$NATIVE_DIR/$version"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  mv "$work/package/claude" "$dest/claude"
+  rm -rf "$work"
+  patchelf --set-interpreter "$GLIBC_LOADER" --set-rpath "$PREFIX/glibc/lib" "$dest/claude"
+  chmod 700 "$dest/claude"
+  if ! DISABLE_AUTOUPDATER=1 "$dest/claude" --version >/dev/null 2>&1; then
+    echo "The native build doesn't start on this device."
+    rm -rf "$dest"
+    return 1
+  fi
+
+  remove_js_install
+  cat > "$PREFIX/bin/claude" <<EOF
+#!$PREFIX/bin/sh
+# Installed by Orbit (bridge/install-claude.sh): Claude Code $version, native ${NATIVE_PKG#*code-} build
+# running on Termux's glibc. Updated by Orbit; the self-updater stays off.
+export DISABLE_AUTOUPDATER=1
+# The bundled ripgrep is a glibc binary Claude can't start here; use Termux's.
+export USE_BUILTIN_RIPGREP=0
+exec "$dest/claude" "\$@"
+EOF
+  chmod 755 "$PREFIX/bin/claude"
+  # keep only this version
+  for d in "$NATIVE_DIR"/*; do
+    [ "$d" = "$dest" ] || rm -rf "$d"
+  done
+  echo "Installed native Claude Code $version."
+}
+
+install_js() {
+  echo "Installing the pure-JS Claude Code ${JS_FALLBACK_VERSION} instead..."
+  rm -f "$PREFIX/bin/claude"
+  rm -rf "$NATIVE_DIR"
+  remove_js_install
+  DISABLE_AUTOUPDATER=1 npm install -g "@anthropic-ai/claude-code@${JS_FALLBACK_VERSION}"
+  local bin cli
+  bin="$(command -v claude || true)"
+  cli="$PREFIX/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+  for f in "$bin" "$cli"; do
+    if [ -n "$f" ] && [ -f "$f" ]; then
+      if command -v termux-fix-shebang >/dev/null 2>&1; then
+        termux-fix-shebang "$f" || true
+      else
+        sed -i "1s|^#!/usr/bin/env |#!$PREFIX/bin/env |" "$f" || true
+      fi
+    fi
+  done
+}
+
+echo "[1/3] Installing Claude Code (${CLAUDE_CHANNEL}, native build)..."
+if ! install_native; then
+  install_js
+fi
+
+echo "[2/3] Turning off Claude Code's self-updater (Orbit updates it)..."
 harden_claude
 
-echo "[4/4] Verifying claude..."
+echo "[3/3] Verifying claude..."
 if command -v claude >/dev/null 2>&1; then
   echo "Done! Installed claude at: $(command -v claude)"
   DISABLE_AUTOUPDATER=1 claude --version
