@@ -1,13 +1,14 @@
 //! Orbit Native: Orbit's Rust-drawn Android UI (egui), replacing the WebView app screen by
 //! screen (`PLAN-egui-android.md`). So far (A1): the backdrop, the top bar with the bridge
 //! status chip and agent chip, the connection to the active bridge (Termux auto-start on this
-//! phone) and its session list, and the Bridges sheet (targets, tokens, pairing, Termux).
+//! phone), the sessions drawer, and the Bridges sheet (targets, tokens, pairing, Termux).
 //!
 //! Android: `EguiActivity` (GameActivity) loads `liborbit_egui.so` and calls [`android_main`].
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
 pub mod connection;
+mod drawer;
 pub mod platform;
 pub mod settings;
 pub mod style;
@@ -83,6 +84,8 @@ pub struct OrbitApp {
     store: Option<PathBuf>,
     dirty_since: Option<Instant>,
     conn: Connection,
+    active_session: Option<String>,
+    drawer_open: bool,
     backdrop: Backdrop,
     /// Menu-blob tile (`orbit_core::decor::render_blobs`) and the agent-1 colour it was drawn for.
     blobs: Option<(TextureHandle, Color32)>,
@@ -126,6 +129,8 @@ impl OrbitApp {
             store,
             dirty_since: None,
             conn: Connection::default(),
+            active_session: None,
+            drawer_open: false,
             backdrop,
             blobs: None,
             blob_buf: Vec::new(),
@@ -279,6 +284,9 @@ impl eframe::App for OrbitApp {
         if self.sheet.is_none() {
             self.conn.ensure(self.settings.active(), &ctx);
         }
+        if self.active_session.as_ref().is_some_and(|id| !self.conn.sessions.iter().any(|session| &session.id == id)) {
+            self.active_session = None;
+        }
 
         // Colours follow the agent and the target (Fast: snap).
         let snap = self.effects() == Effects::Fast;
@@ -295,9 +303,13 @@ impl eframe::App for OrbitApp {
         let pal = Palette::from_tokens(|i| self.backdrop.token(i));
         let safe = safe_area(&ctx, screen);
 
-        // Back closes the sheet first (E2 finishes Back for the rest of the app).
-        if self.sheet.is_some() && ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
-            self.close_sheet(&ctx);
+        // Back dismisses the open overlay (E2 finishes Back for the rest of the app).
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
+            if self.sheet.is_some() {
+                self.close_sheet(&ctx);
+            } else {
+                self.drawer_open = false;
+            }
         }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -307,6 +319,8 @@ impl eframe::App for OrbitApp {
         });
         if self.sheet.is_some() {
             self.bridges_sheet(&ctx, screen, safe, &pal);
+        } else if self.drawer_open {
+            self.sessions_drawer(&ctx, screen, safe, &pal);
         }
         self.paint_toast(&ctx, safe, &pal);
         text_field::end_frame(&ctx);
@@ -316,6 +330,7 @@ impl eframe::App for OrbitApp {
 
 impl OrbitApp {
     fn open_sheet(&mut self) {
+        self.drawer_open = false;
         self.sheet = Some(Sheet { editing: self.settings.active_target.clone(), pair: String::new(), error: String::new() });
     }
 
@@ -347,23 +362,22 @@ impl OrbitApp {
         let inner = Rect::from_min_max(pos2(safe.left() + 12.0, safe.top() + 8.0), pos2(safe.right() - 12.0, bar.bottom() - 8.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-            // menu (sessions drawer comes with A2; until then it opens Bridges)
-            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
             if resp.is_pointer_button_down_on() {
                 ui.painter().rect_filled(r, 10.0, style::SURFACE_RAISED);
             }
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Bridges"));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open navigation"));
             style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, style::TEXT_SECONDARY);
-            if resp.on_hover_text("Bridges").clicked() {
-                self.open_sheet();
+            if resp.on_hover_text("Open navigation").clicked() {
+                self.drawer_open = true;
             }
             let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
             style::paint_orbit_mark(ui.painter(), r.center(), 30.0, pal);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                let title = style::galley(ui, "New session", 16.0, style::TEXT);
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), title.size().y), egui::Sense::hover());
-                style::paint_text(ui.painter(), r.min, title, style::TEXT, true);
+                let title = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
+                let title = title.map_or("New session", drawer::session_title);
+                ui.add(egui::Label::new(RichText::new(title).size(16.0).strong().color(style::TEXT)).truncate());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                     self.status_chip(ui, pal);
@@ -408,15 +422,16 @@ impl OrbitApp {
         let hint = if unavailable { format!("Agent: {} (unavailable here; tap to switch)", agent_short(b)) } else { format!("Agent: {} (tap to switch)", agent_short(b)) };
         if chip.show(ui).on_hover_text(hint).clicked() {
             self.settings.agent = next_agent(b, self.settings.active().kind);
+            self.active_session = None;
             self.mark_dirty();
         }
     }
 
-    /// Below the top bar: the connection banner, or (connected) the bridge's sessions.
+    /// Connection banners below the top bar. The chat stream is added in A3.
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         match self.conn.status() {
-            Status::Connected => self.sessions_panel(ui),
+            Status::Connected => {}
             Status::StartingTermux => {
                 card(ui, pal, Some(style::INFO), |ui| {
                     banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
@@ -431,30 +446,6 @@ impl OrbitApp {
             }
             Status::Offline => self.offline_banner(ui, pal),
         }
-    }
-
-    fn sessions_panel(&mut self, ui: &mut egui::Ui) {
-        self.blob_panel(ui, |app, ui| {
-            ui.set_width(ui.available_width());
-            let (version, host) = app.conn.hello.as_ref().map(|h| (h.version.clone(), h.host.clone())).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Sessions").size(15.0).strong().color(style::TEXT));
-                let meta = [if host.is_empty() { None } else { Some(host) }, if version.is_empty() { None } else { Some(format!("bridge {version}")) }];
-                let meta: Vec<String> = meta.into_iter().flatten().collect();
-                ui.label(RichText::new(meta.join(" · ")).size(12.0).color(style::TEXT_MUTED));
-            });
-            if app.conn.sessions.is_empty() {
-                ui.label(RichText::new("No sessions on this bridge yet.").size(13.0).color(style::TEXT_SECONDARY));
-                return;
-            }
-            let mut sessions = app.conn.sessions.clone();
-            sessions.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                for s in &sessions {
-                    session_row(ui, s);
-                }
-            });
-        });
     }
 
     /// Web `ChatView` "Connection lost" banner, with the Termux steps on the phone.
@@ -798,24 +789,6 @@ fn banner_head(ui: &mut egui::Ui, icon: Icon, colour: Color32, title: &str) {
         ui.painter().rect_filled(r, 9.0, alpha(colour, 0.15));
         style::paint_icon(ui.painter(), icon, r.center(), 16.0, colour);
         ui.label(RichText::new(title).size(15.0).strong().color(style::TEXT));
-    });
-}
-
-/// One session in the list: agent dot, title, cwd.
-fn session_row(ui: &mut egui::Ui, s: &orbit_proto::SessionMeta) {
-    let colours = backdrop::agent_tokens(agent_of(s.backend()));
-    let dot = Color32::from_hex(colours[1]).unwrap_or(style::TEXT_MUTED);
-    egui::Frame::new().fill(style::SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(r.center(), 4.0, dot);
-            let title = if s.title.trim().is_empty() { "Untitled session" } else { s.title.as_str() };
-            ui.add(egui::Label::new(RichText::new(title).size(14.0).color(style::TEXT)).truncate());
-        });
-        if !s.cwd.is_empty() {
-            ui.add(egui::Label::new(RichText::new(&s.cwd).size(11.5).monospace().color(style::TEXT_MUTED)).truncate());
-        }
     });
 }
 

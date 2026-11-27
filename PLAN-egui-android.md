@@ -222,6 +222,8 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       Kotlin `startTermuxBridge` / `bootstrapTermux` via JNI. Verified on the arm64 test phone:
       Termux permission granted, connected chip, live sessions, and native Bridges fields.
 - [ ] A2 Sessions drawer: list, new, rename, delete, switch; agent picker (agy/Claude/Codex/Local).
+  - [x] Hamburger opens the left navigation with bridge and agent pickers and the session list.
+        Selecting a session updates the top bar. The status chip and drawer footer open Bridges.
 - [ ] A3 Chat stream: markdown + syntax highlight, thinking, tool cards (nested sub-agents,
       `parentToolCallId`), usage pill, streaming batched per frame.
 - [ ] A4 Composer: text (native field via `text_field`, S6), send/stop, slash commands,
@@ -260,6 +262,8 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
 - [ ] Z1 Ask the user: should Sol now depend on `core/orbit-proto` + `core/orbit-ui` (and drop
       its copies)? Coordinate with whoever owns Sol's uncommitted work.
 - [ ] Z2 Port Editor (micro) and Shell/TUI tabs to egui, then remove `web/` from the APK.
+- [ ] Z3 Generate a QR code for the selected bridge's pairing link. Encode the existing
+      `orbit://pair` format with the reachable URL and pairing token so another device can pair.
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports
