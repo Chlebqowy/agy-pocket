@@ -5536,7 +5536,8 @@ main .permission-card {
 /* ---- Decorations drawn by the Rust core (components/FxDecor.tsx, orbit-core decor) ----
    Each is a small tile on a canvas, drawn when the palette changes; motion is transform-only
    (compositor), replacing the background-position loops that re-rasterised whole panels.
-   Edge tiles hold two periods and ribbon tiles repeat after half: sliding by -50% loops. */
+   Edge tiles hold two periods (sliding by -50% loops); the ribbon strip is 220% wide and sways
+   back and forth like the CSS sheen did (background-position 0% -> 100%). */
 .fx-decor {
   position: absolute;
   inset: 0;
@@ -5637,9 +5638,12 @@ main .permission-card {
   from { transform: translate3d(0, -50%, 0); }
   to { transform: translate3d(0, 0, 0); }
 }
+.fx-decor-ribbons canvas {
+  width: 220%;
+}
 @keyframes fx-sway {
   from { transform: translate3d(0, 0, 0); }
-  to { transform: translate3d(-25%, 0, 0); }
+  to { transform: translate3d(-54.545%, 0, 0); }
 }
 @keyframes fx-drift {
   0% { transform: translate3d(8%, 6%, 0) scale(1); }

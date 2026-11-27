@@ -11,7 +11,7 @@ import { FxEngine, fxTokens } from './core-wasm/orbit_core_wasm.js';
 import { isCoreReady } from './core';
 
 /** Backdrop buffer: one pixel per SCALE css px (the nebula is all soft gradients) */
-const SCALE = 6;
+const SCALE = 8;
 
 /** Decoration tiles (orbit-core `decor`): drawn when the palette changes, moved by CSS
  * transforms only. Sizes are tile pixels; CSS scales them (all soft gradients). */
@@ -64,15 +64,16 @@ class Fx {
     this.drawDecor(canvas, kind);
   }
 
-  /** Ribbons: half the panel's css resolution over the 200%-wide canvas (two periods), so the
-   * tile keeps the panel's aspect; the others are fixed small tiles. */
+  /** Ribbons: one strip 2.2x the panel's width (like the CSS sheen it replaces) at a quarter of
+   * its css resolution, keeping square pixels so the 115deg bands aren't stretched; the others
+   * are fixed small tiles. */
   private tileSize(canvas: HTMLCanvasElement, kind: DecorKind): [number, number] {
     const d = DECOR[kind];
     if (kind !== 'ribbons') return [d.w, d.h];
     const r = canvas.parentElement?.getBoundingClientRect();
     if (!r || r.width < 2 || r.height < 2) return [d.w, d.h];
-    const w = Math.min(1024, Math.max(64, Math.round(r.width)));
-    const h = Math.min(512, Math.max(8, Math.round((r.height * w) / (2 * r.width))));
+    const w = Math.min(560, Math.max(64, Math.round((r.width * 2.2) / 4)));
+    const h = Math.min(512, Math.max(8, Math.round((r.height * w) / (2.2 * r.width))));
     return [w, h];
   }
 

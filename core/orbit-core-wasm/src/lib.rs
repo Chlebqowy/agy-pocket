@@ -73,7 +73,7 @@ impl FxEngine {
     }
 
     /// Decoration tile from the current (animated) palette, RGBA8 unpremultiplied:
-    /// `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (repeat after `w / 2`), 2 = blobs.
+    /// `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (one 115deg strip), 2 = blobs.
     /// `a1..a3` are the strengths (0..1) for ribbons and blobs.
     #[wasm_bindgen(js_name = renderDecor)]
     pub fn render_decor(&mut self, kind: u8, w: u32, h: u32, a1: f32, a2: f32, a3: f32) -> Vec<u8> {

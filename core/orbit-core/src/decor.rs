@@ -3,8 +3,8 @@
 //! which re-rasterised large layers every frame (Full mode ran at ~15-25 fps while streaming).
 //!
 //! All buffers are RGBA8, row-major, *unpremultiplied* (canvas `ImageData` order).
-//! Horizontal tiles are periodic: `edge` holds exactly two periods and `ribbons` repeats after
-//! half its width, so translating by half the tile loops without a seam.
+//! `edge` holds exactly two periods, so sliding it by half its width loops without a seam;
+//! `ribbons` is one non-repeating strip the front end sways back and forth.
 
 use crate::color::Rgb;
 
@@ -40,25 +40,26 @@ pub fn render_edge(w: u32, agent: [Rgb; 3], out: &mut Vec<u8>) {
     }
 }
 
-/// Three soft diagonal ribbons (115deg, colours agent-1, agent-3, agent-2 with strengths
-/// `alpha`), repeating every `w / 2` pixels horizontally.
+/// Three soft diagonal ribbons exactly like the CSS sheen they replace: one
+/// `linear-gradient(115deg, ...)` across the whole tile with bands at 20%, 54% and 84% of the
+/// gradient line (+-14%), colours agent-1, agent-3, agent-2 with strengths `alpha`. Each band
+/// appears once (no repetition); the front end shows ~45% of the tile and sways it.
 pub fn render_ribbons(w: u32, h: u32, agent: [Rgb; 3], alpha: [f32; 3], out: &mut Vec<u8>) {
     out.clear();
-    let (w, h) = (w.max(2), h.max(1));
-    let period = w as f32 / 2.0;
-    // band centres across one period, as in the CSS sheen (20%, 54%, 84%), half-width 14%
+    let (wf, hf) = (w.max(1) as f32, h.max(1) as f32);
     let bands = [(0.20, agent[0], alpha[0]), (0.54, agent[2], alpha[1]), (0.84, agent[1], alpha[2])];
-    let slope = 115f32.to_radians().tan().recip(); // x shift per y for a 115deg band
-    for j in 0..h {
-        let y = j as f32 + 0.5;
-        for i in 0..w {
-            let x = i as f32 + 0.5 + (y - h as f32 / 2.0) * slope;
-            let u = (x / period).rem_euclid(1.0);
+    // CSS gradient line for an angle: direction (sin, -cos), length |w sin| + |h cos|
+    let ang = 115f32.to_radians();
+    let (dx, dy) = (ang.sin(), -ang.cos());
+    let len = (wf * dx).abs() + (hf * dy).abs();
+    for j in 0..h.max(1) {
+        let y = j as f32 + 0.5 - hf / 2.0;
+        for i in 0..w.max(1) {
+            let x = i as f32 + 0.5 - wf / 2.0;
+            let t = (x * dx + y * dy) / len + 0.5;
             let (mut c, mut a) = (agent[0], 0.0f32);
             for &(centre, col, s) in &bands {
-                let mut d = (u - centre).abs();
-                d = d.min(1.0 - d); // periodic distance
-                let ba = s * (1.0 - d / 0.14).max(0.0);
+                let ba = s * (1.0 - (t - centre).abs() / 0.14).max(0.0);
                 if ba > 0.0 {
                     (c, a) = over(c, a, col, ba);
                 }
@@ -114,19 +115,16 @@ mod tests {
     }
 
     #[test]
-    fn ribbons_repeat_after_half() {
+    fn ribbons_each_band_once() {
         let mut o = Vec::new();
-        render_ribbons(80, 10, A, [0.22, 0.18, 0.15], &mut o);
-        assert_eq!(o.len(), 80 * 10 * 4);
-        for j in 0..10 {
-            for i in 0..40 {
-                let p = (j * 80 + i) * 4;
-                let q = (j * 80 + i + 40) * 4;
-                assert!((o[p + 3] as i32 - o[q + 3] as i32).abs() <= 1, "alpha differs at {i},{j}");
-            }
-        }
-        assert!(o.chunks(4).any(|px| px[3] > 40), "ribbons visible");
-        assert!(o.chunks(4).any(|px| px[3] == 0), "gaps between ribbons");
+        render_ribbons(220, 1, A, [0.5, 0.5, 0.5], &mut o);
+        assert_eq!(o.len(), 220 * 4);
+        // along one row: three separate peaks, nothing past the last band
+        let alpha: Vec<u8> = o.chunks(4).map(|p| p[3]).collect();
+        let peaks = (1..219).filter(|&i| alpha[i] > 100 && alpha[i] >= alpha[i - 1] && alpha[i] > alpha[i + 1]).count();
+        assert_eq!(peaks, 3, "{alpha:?}");
+        assert_eq!(alpha[2], 0, "before the first band");
+        assert_eq!(alpha[217], 0, "after the last band");
     }
 
     #[test]

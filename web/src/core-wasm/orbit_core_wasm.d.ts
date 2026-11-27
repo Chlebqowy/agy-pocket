@@ -25,7 +25,7 @@ export class FxEngine {
     renderBackdrop(w: number, h: number, glow1: number, glow2: number, glow3: number): Uint8Array;
     /**
      * Decoration tile from the current (animated) palette, RGBA8 unpremultiplied:
-     * `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (repeat after `w / 2`), 2 = blobs.
+     * `kind` 0 = edge (`w` x 1, two periods), 1 = ribbons (one 115deg strip), 2 = blobs.
      * `a1..a3` are the strengths (0..1) for ribbons and blobs.
      */
     renderDecor(kind: number, w: number, h: number, a1: number, a2: number, a3: number): Uint8Array;
