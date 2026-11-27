@@ -127,7 +127,7 @@ http://127.0.0.1:18787/health`. Without it, test against the PC bridge
       `30.0.16248370` in `D:\Android\ndk` (user asked for D:), linked into the SDK.
 - [x] S2 `rustup target add aarch64-linux-android x86_64-linux-android`; `cargo install
       cargo-ndk`; log both. — S2 commit: both targets + cargo-ndk 4.1.2 installed, logged.
-- [ ] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field,
+- [~] S3 `android-egui/` crate: minimal eframe app (GameActivity, glow) showing a text field, (claimed 2026-11-27 18:50)
       a long scrolling list and Sol's `sky.rs` copied in; builds with
       `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release`.
 - [ ] S4 Gradle: add a GameActivity-based `EguiActivity` (keep `MainActivity` as is for now,
