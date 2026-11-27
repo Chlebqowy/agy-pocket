@@ -249,6 +249,13 @@ pub struct Settings {
     pub custom_palette: CustomPalette,
     pub recent_cwds: Vec<String>,
     pub recent_files: Vec<String>,
+    /// Cloud conversations (web localStorage `agy-pocket.cloud.v1`); saving also sends
+    /// `configure_request()`. Settings > Sync and the drawer's Cloud section.
+    pub cloud: orbit_proto::sync::CloudConfig,
+    /// Agent config git sync (web `agy-pocket.sync.v1`); saving also sends `configure_request()`.
+    pub sync: orbit_proto::sync::SyncConfig,
+    /// Preferred terminal editor (web `agy-pocket.editor.v1`): `auto` or a command name.
+    pub editor_pref: String,
 }
 
 impl Default for Settings {
@@ -264,6 +271,9 @@ impl Default for Settings {
             custom_palette: CustomPalette::default(),
             recent_cwds: Vec::new(),
             recent_files: Vec::new(),
+            cloud: Default::default(),
+            sync: Default::default(),
+            editor_pref: "auto".into(),
         }
     }
 }
