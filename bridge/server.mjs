@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -4042,7 +4042,8 @@ function getLocalLanIps() {
 }
 
 // --- Optional Termux appearance setup (Starship + ble.sh + Orbit terminal palette) ---
-// Prototype backup/apply/restore mechanics; Claude owns final rice styling (PLAN Z4).
+// Orbit rice (PLAN Z4): capsule Starship prompt, Nerd Font, fastfetch greeting, ble.sh/fzf/bat/ls colours,
+// all generated from the app's theme + agent + palette. Test: node tools/rice-test.mjs
 const ORBIT_TERMUX_BLOCK_START = '# >>> orbit-termux-appearance >>>';
 const ORBIT_TERMUX_BLOCK_END = '# <<< orbit-termux-appearance <<<';
 
@@ -4059,6 +4060,10 @@ function termuxAppearancePaths(homeDir = os.homedir()) {
     starshipToml: path.join(homeDir, '.config', 'starship.toml'),
     termuxColors: path.join(homeDir, '.termux', 'colors.properties'),
     bleshEntry: path.join(homeDir, '.local', 'share', 'blesh', 'ble.sh'),
+    termuxFont: path.join(homeDir, '.termux', 'font.ttf'),
+    fastfetchConfig: path.join(homeDir, '.config', 'fastfetch', 'config.jsonc'),
+    themeSh: path.join(stateDir, 'theme.sh'),
+    starshipPlain: path.join(stateDir, 'starship-plain.toml'),
   };
 }
 
@@ -4080,6 +4085,8 @@ function getTermuxAppearanceStatus(homeDir = os.homedir()) {
     isTermux: isTermuxEnv,
     applied: Boolean(manifest?.applied),
     hasBackup: Boolean(manifest && manifest.files.length > 0),
+    font: Boolean(manifest?.files.some((f) => f.key === 'font')),
+    nerdFontVersion: ORBIT_NERD_FONT_VERSION,
     appliedAt: manifest?.appliedAt || null,
     theme: manifest?.theme || null,
     agent: manifest?.agent || null,
@@ -4185,39 +4192,177 @@ function orbitTermuxColors(theme, agent, palette) {
   ].join('\n');
 }
 
-function orbitStarshipConfig(theme, agent, palette) {
+// ---- colour helpers for the rice ----
+function hexToRgb(h) {
+  const n = parseInt(String(h).slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+}
+
+function mixHex(a, b, t) {
+  const [ar, ag, ab] = hexToRgb(a);
+  const [br, bg, bb] = hexToRgb(b);
+  return rgbToHex(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
+}
+
+function relLuminance(h) {
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const [r, g, b] = hexToRgb(h);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(a, b) {
+  const la = relLuminance(a);
+  const lb = relLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Readable text colour (near-black or white) for a filled capsule of colour `bgHex`. */
+function readableOn(bgHex) {
+  const dark = '#10132a';
+  const light = '#ffffff';
+  return contrastRatio(bgHex, dark) >= contrastRatio(bgHex, light) ? dark : light;
+}
+
+/** Every colour the rice uses, derived from the app palette (dark and light themes). */
+function riceColors(theme, agent, palette) {
   const pal = resolvedAppearancePalette(theme, agent, palette);
-  return [
-    `# Orbit Starship config (${theme} / ${agent}, managed by Orbit appearance setup)`,
-    'add_newline = false',
-    'format = "${env_var.ORBIT_AGENT}$directory$git_branch$git_status$cmd_duration$character"',
+  const err = pal.isLight ? '#bd382b' : '#ef7b6b';
+  const warn = pal.isLight ? '#e0a526' : '#f0b54a';
+  const ok = pal.isLight ? '#1c7a45' : '#5ad08a';
+  return {
+    ...pal,
+    err,
+    warn,
+    ok,
+    onAccent: readableOn(pal.accent),
+    onAccent2: readableOn(pal.accent2),
+    onAccent3: readableOn(pal.accent3),
+    onWarn: readableOn(warn),
+    surface: mixHex(pal.bg, pal.fg, pal.isLight ? 0.13 : 0.16),
+    dim: mixHex(pal.bg, pal.fg, pal.isLight ? 0.55 : 0.5),
+  };
+}
+
+const NF = {
+  capL: '',
+  capR: '',
+  branch: '',
+  node: '',
+  python: '',
+  rust: '',
+  go: '',
+  lock: '',
+  clock: '',
+  hourglass: '',
+  docs: '',
+  down: '',
+  code: '',
+  cog: '',
+};
+
+function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {}) {
+  const c = riceColors(theme, agent, palette);
+  // A rounded powerline capsule: coloured end caps around a filled label.
+  const sfmt = (bg, fg, inner, bold = false) =>
+    `[${NF.capL}](fg:${bg})[ ${inner} ](${bold ? 'bold ' : ''}fg:${fg} bg:${bg})[${NF.capR}](fg:${bg}) `;
+  const lang = () => `'${sfmt(c.surface, c.fg, '$symbol($version)')}'`;
+  const rightMods = '$cmd_duration$status$jobs$time';
+  const left = [
+    `[╭─](fg:${c.dim})`,
+    '${env_var.ORBIT_AGENT}',
+    '$directory',
+    '$git_branch',
+    '$git_status',
+    '$nodejs$python$rust$golang',
+    ...(rightPrompt ? [] : [rightMods]),
+    '$line_break',
+    '$character',
+  ].join('');
+  const lines = [
+    `# Orbit Starship config (${theme} / ${agent}, managed by Orbit appearance setup; needs a Nerd Font)`,
+    'add_newline = true',
+    'command_timeout = 800',
+    'scan_timeout = 30',
+    `format = '${left}'`,
+    ...(rightPrompt ? [`right_format = '${rightMods}'`] : []),
     '',
     '[env_var.ORBIT_AGENT]',
     'variable = "ORBIT_AGENT"',
-    `style = "bold ${pal.accent}"`,
-    'format = "[◈ $env_value]($style) "',
+    `format = '${sfmt(c.accent, c.onAccent, '◈ $env_value', true)}'`,
     '',
     '[directory]',
-    `style = "bold ${pal.accent2}"`,
     'truncation_length = 3',
     'truncate_to_repo = true',
+    'truncation_symbol = "…/"',
+    `read_only = " ${NF.lock}"`,
+    `format = '${sfmt(c.accent2, c.onAccent2, '$path$read_only')}'`,
+    '',
+    '[directory.substitutions]',
+    `"Documents" = "${NF.docs} Documents"`,
+    `"Downloads" = "${NF.down} Downloads"`,
+    `"Projects" = "${NF.code} Projects"`,
+    `".config" = "${NF.cog} .config"`,
     '',
     '[git_branch]',
-    `style = "bold ${pal.accent3}"`,
-    'format = "[$symbol$branch]($style) "',
+    `symbol = "${NF.branch}"`,
+    `format = '${sfmt(c.accent3, c.onAccent3, '$symbol $branch')}'`,
     '',
     '[git_status]',
-    'style = "bold yellow"',
+    `format = '(${sfmt(c.warn, c.onWarn, '$all_status$ahead_behind')})'`,
+    'ahead = "⇡"',
+    'behind = "⇣"',
+    'diverged = "⇕"',
+    '',
+    '[nodejs]',
+    `symbol = "${NF.node}"`,
+    `format = ${lang()}`,
+    '',
+    '[python]',
+    `symbol = "${NF.python}"`,
+    `format = '${sfmt(c.surface, c.fg, '$symbol$pyenv_prefix($version)( \\($virtualenv\\))')}'`,
+    '',
+    '[rust]',
+    `symbol = "${NF.rust}"`,
+    `format = ${lang()}`,
+    '',
+    '[golang]',
+    `symbol = "${NF.go}"`,
+    `format = ${lang()}`,
     '',
     '[cmd_duration]',
     'min_time = 2000',
-    'style = "dimmed white"',
+    `format = '[ ${NF.hourglass} $duration ](fg:${c.dim})'`,
+    '',
+    '[status]',
+    'disabled = false',
+    "symbol = '✘'",
+    `format = '[ $symbol $status ](bold fg:${c.err})'`,
+    '',
+    '[jobs]',
+    'symbol = "✦"',
+    'symbol_threshold = 1',
+    'number_threshold = 1',
+    `format = '[ $symbol$number ](fg:${c.accent2})'`,
+    '',
+    '[time]',
+    'disabled = false',
+    'time_format = "%H:%M"',
+    `format = '[ ${NF.clock} $time ](fg:${c.dim})'`,
     '',
     '[character]',
-    `success_symbol = "[❯](bold ${pal.accent})"`,
-    'error_symbol = "[❯](bold #ef7b6b)"',
+    `success_symbol = '[╰─❯](bold fg:${c.accent})'`,
+    `error_symbol = '[╰─❯](bold fg:${c.err})'`,
+    `vimcmd_symbol = '[╰─❮](bold fg:${c.accent3})'`,
     '',
-  ].join('\n');
+  ];
+  return lines.join('\n');
 }
 
 function orbitStateEnv(theme, agent, palette) {
@@ -4229,6 +4374,108 @@ function orbitStateEnv(theme, agent, palette) {
     `export ORBIT_ACCENT2=${JSON.stringify(pal.accent2)}`,
     '',
   ].join('\n');
+}
+
+const rgbSgr = (hex) => hexToRgb(hex).join(';');
+
+/** Sourced by the marked .bashrc block (interactive shells): ble.sh faces, fzf, bat, ls/eza colours. */
+function orbitShellTheme(theme, agent, palette) {
+  const c = riceColors(theme, agent, palette);
+  const fzf = [
+    `bg+:${c.surface}`, 'bg:-1', `fg:${c.fg}`, `fg+:${c.fg}`,
+    `hl:${c.accent}`, `hl+:${c.accent}`, `prompt:${c.accent}`, `pointer:${c.accent}`,
+    `marker:${c.accent3}`, `spinner:${c.accent2}`, `info:${c.accent2}`, `header:${c.accent3}`,
+    `border:${c.dim}`, `query:${c.fg}`,
+  ].join(',');
+  const lsDir = `1;38;2;${rgbSgr(c.accent2)}`;
+  const lsExe = `1;38;2;${rgbSgr(c.ok)}`;
+  const lsLink = `38;2;${rgbSgr(c.accent3)}`;
+  const lsArc = `38;2;${rgbSgr(c.warn)}`;
+  const lsDim = `38;2;${rgbSgr(c.dim)}`;
+  const faces = {
+    syntax_command: `fg=${c.accent2}`,
+    command_builtin: `fg=${c.accent2}`,
+    command_alias: `fg=${c.accent3}`,
+    command_function: `fg=${c.accent}`,
+    command_file: `fg=${c.accent2}`,
+    command_keyword: `fg=${c.accent},bold`,
+    command_directory: `fg=${c.accent3},underline`,
+    filename_directory: `fg=${c.accent2},underline`,
+    syntax_quotation: `fg=${c.ok}`,
+    syntax_comment: `fg=${c.dim}`,
+    syntax_error: `fg=${c.err},bold`,
+    syntax_varname: `fg=${c.accent}`,
+    syntax_expr: `fg=${c.accent3}`,
+    argument_option: `fg=${c.accent3}`,
+    argument_error: `fg=${c.err},underline`,
+    auto_complete: `fg=${c.dim}`,
+  };
+  return [
+    `# Orbit shell theme (${theme} / ${agent}, managed by Orbit appearance setup; rewritten on every theme/agent change)`,
+    `export ORBIT_BG=${JSON.stringify(c.bg)} ORBIT_FG=${JSON.stringify(c.fg)}`,
+    'export BAT_THEME=ansi',
+    ': "${ORBIT_FZF_USER_OPTS=${FZF_DEFAULT_OPTS-}}"',
+    'export ORBIT_FZF_USER_OPTS',
+    `export FZF_DEFAULT_OPTS="--color=${fzf} --border=rounded --prompt='❯ ' --pointer='◈' --marker='✦' $ORBIT_FZF_USER_OPTS"`,
+    `export LS_COLORS="rs=0:di=${lsDir}:ln=${lsLink}:ex=${lsExe}:*.tar=${lsArc}:*.gz=${lsArc}:*.zip=${lsArc}:*.xz=${lsArc}:*.md=38;2;${rgbSgr(c.fg)}:*~=${lsDim}"`,
+    `export EZA_COLORS="da=${lsDim}:uu=38;2;${rgbSgr(c.accent3)}:sn=38;2;${rgbSgr(c.accent2)}:sb=${lsDim}:ur=38;2;${rgbSgr(c.accent2)}:uw=38;2;${rgbSgr(c.warn)}:ux=38;2;${rgbSgr(c.ok)}:gu=${lsDim}:lp=${lsLink}"`,
+    'if declare -F ble-face >/dev/null 2>&1; then',
+    ...Object.entries(faces).map(([k, v]) => `  ble-face ${k}='${v}' 2>/dev/null || true`),
+    'fi',
+    '',
+  ].join('\n');
+}
+
+// Orbit logo for fastfetch: a ringed planet. $1 = planet, $2 = ring, $3 = stars/moon.
+const ORBIT_FASTFETCH_LOGO = [
+  '$3   .          *         .  ',
+  '$1          ▄▄▄██████▄▄▄      ',
+  '$1       ▄██████████████████▄ $3*',
+  '$1     ▄██████████████████████▄ ',
+  '$2 ═════════$1██████████████████$2═════════',
+  '$1     ▀██████████████████████▀ ',
+  '$1       ▀██████████████████▀ ',
+  '$1          ▀▀▀██████▀▀▀      $3 .',
+  '$3  ◦      .          *       ',
+];
+
+// fastfetch colours are SGR fragments ("38;2;r;g;b"), not hex.
+const truecolorSgr = (hex) => `38;2;${hexToRgb(hex).join(';')}`;
+
+function orbitFastfetchConfig(theme, agent, palette) {
+  const c = riceColors(theme, agent, palette);
+  const mod = (type, icon, name, extra = {}) => ({ type, key: `${icon} ${name}`, ...extra });
+  const cfg = {
+    $schema: 'https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json',
+    logo: {
+      type: 'data',
+      source: ORBIT_FASTFETCH_LOGO.join('\n'),
+      color: { 1: truecolorSgr(c.accent), 2: truecolorSgr(c.accent2), 3: truecolorSgr(c.accent3) },
+      padding: { top: 1, left: 1, right: 3 },
+    },
+    display: {
+      separator: '  ',
+      color: { keys: truecolorSgr(c.accent2), title: truecolorSgr(c.accent), separator: truecolorSgr(c.dim), output: truecolorSgr(c.fg) },
+    },
+    modules: [
+      'title',
+      { type: 'separator', string: '─' },
+      mod('os', '', 'OS'),
+      mod('host', '', 'Host'),
+      mod('kernel', '', 'Kernel'),
+      mod('uptime', NF.clock, 'Uptime'),
+      mod('packages', '', 'Packages'),
+      mod('shell', '', 'Shell'),
+      mod('terminal', '', 'Terminal'),
+      mod('cpu', '', 'CPU'),
+      mod('memory', '', 'Memory'),
+      mod('disk', '', 'Disk', { folders: '/' }),
+      { type: 'custom', key: '◈ Orbit', format: `${agent} · ${theme}`, keyColor: truecolorSgr(c.accent) },
+      'break',
+      { type: 'colors', symbol: 'circle', paddingLeft: 2 },
+    ],
+  };
+  return `// Orbit fastfetch greeting (${theme} / ${agent}, managed by Orbit appearance setup)\n${JSON.stringify(cfg, null, 2)}\n`;
 }
 
 function orbitBashProfileBlock() {
@@ -4253,9 +4500,12 @@ function orbitBashBlock() {
     '  if [ -f "$HOME/.local/share/blesh/ble.sh" ]; then',
     '    source "$HOME/.local/share/blesh/ble.sh" --noattach',
     '  fi',
+    '  if [ -f "$HOME/.agy-pocket/termux-appearance/theme.sh" ]; then',
+    '    source "$HOME/.agy-pocket/termux-appearance/theme.sh"',
+    '  fi',
     '  if command -v eza >/dev/null 2>&1; then',
     '    alias ls="eza --icons=auto --group-directories-first"',
-    '    alias ll="eza -la --icons=auto --group-directories-first"',
+    '    alias ll="eza -la --icons=auto --group-directories-first --git"',
     '    alias la="eza -a --icons=auto --group-directories-first"',
     '    alias lt="eza --tree --level=2 --icons=auto"',
     '  else',
@@ -4268,6 +4518,25 @@ function orbitBashBlock() {
     '  alias grep="grep --color=auto"',
     '  if command -v fzf >/dev/null 2>&1; then',
     '    eval "$(fzf --bash 2>/dev/null)" || true',
+    '  fi',
+    '  # Orbit greeting: once per top-level interactive shell on a TTY. Skip with ORBIT_NO_GREETING=1.',
+    '  # Agent TUI / editor PTYs set ORBIT_NO_GREETING; ORBIT_GREETED stops nested shells repeating it.',
+    '  if [ -z "${ORBIT_NO_GREETING-}" ] && [ -z "${ORBIT_GREETED-}" ] && [ -t 1 ] \\',
+    '     && command -v fastfetch >/dev/null 2>&1 && [ -f "$HOME/.config/fastfetch/config.jsonc" ]; then',
+    '    export ORBIT_GREETED=1',
+    '    _orbit_cols=$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")',
+    '    if [ "${_orbit_cols:-80}" -lt 76 ] 2>/dev/null; then',
+    '      fastfetch -c "$HOME/.config/fastfetch/config.jsonc" --logo-position top 2>/dev/null || true',
+    '    else',
+    '      fastfetch -c "$HOME/.config/fastfetch/config.jsonc" 2>/dev/null || true',
+    '    fi',
+    '    unset _orbit_cols',
+    '  fi',
+    '  # Plain prompt (no right side) unless ble.sh can draw the right prompt.',
+    '  if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.agy-pocket/termux-appearance/starship-plain.toml" ]; then',
+    '    export STARSHIP_CONFIG="$HOME/.agy-pocket/termux-appearance/starship-plain.toml"',
+    '  else',
+    '    unset STARSHIP_CONFIG',
     '  fi',
     '  if command -v starship >/dev/null 2>&1; then',
     '    eval "$(starship init bash)"',
@@ -4408,14 +4677,41 @@ async function installTermuxRicePackages(homeDir, p, logs) {
   }
 }
 
-async function applyTermuxAppearance(opts = {}, homeDir = os.homedir()) {
+// Termux terminal font: JetBrains Mono Nerd Font Mono (Regular, ligatures), single TTF from the
+// official ryanoasis/nerd-fonts repo at a pinned tag (matches Orbit's mono font + Nerd symbols).
+const ORBIT_NERD_FONT_VERSION = 'v3.4.0';
+const ORBIT_NERD_FONT_URL =
+  `https://github.com/ryanoasis/nerd-fonts/raw/${ORBIT_NERD_FONT_VERSION}/patched-fonts/JetBrainsMono/Ligatures/Regular/JetBrainsMonoNerdFontMono-Regular.ttf`;
+
+/** Download the font to a temp file; returns the temp path or null (never throws). */
+async function downloadNerdFont(p, url, logs) {
+  const tmp = path.join(p.stateDir, 'font.ttf.download');
+  try {
+    fs.rmSync(tmp, { force: true });
+    const res = await runCommandAsync('curl', ['-fsSL', '--retry', '2', '--max-time', '120', '-o', tmp, url], { timeoutMs: 150_000 });
+    const size = fs.existsSync(tmp) ? fs.statSync(tmp).size : 0;
+    if (res.ok && size > 100_000) return tmp;
+    logs.push(`Nerd Font download skipped: ${(res.stderr || res.stdout || 'download failed').trim().split('\n').pop()}`);
+  } catch (err) {
+    logs.push(`Nerd Font download skipped: ${err?.message || err}`);
+  }
+  try { fs.rmSync(tmp, { force: true }); } catch {}
+  return null;
+}
+
+/**
+ * `internal` is for tests only (never read from the WebSocket message):
+ * { skipInstall, skipFont, fontUrl, termux }.
+ */
+async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal = {}) {
   const norm = typeof opts === 'string' ? { theme: opts } : (opts || {});
   const theme = typeof norm.theme === 'string' && norm.theme ? norm.theme : 'dark';
   const agent = typeof norm.agent === 'string' && norm.agent ? norm.agent : 'agy';
   const palette = norm.palette && typeof norm.palette === 'object' ? norm.palette : null;
   const syncOnly = Boolean(norm.syncOnly);
+  const onTermux = internal.termux ?? isTermuxEnv;
 
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !internal.allowWin32) {
     return { ok: false, log: 'Termux appearance setup is only supported on Termux/Linux.', ...getTermuxAppearanceStatus(homeDir) };
   }
   const p = termuxAppearancePaths(homeDir);
@@ -4444,21 +4740,52 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir()) {
     manifest.files.push(entry);
   };
 
-  if (!syncOnly) {
-    await installTermuxRicePackages(homeDir, p, logs);
+  if (!syncOnly && !internal.skipInstall) {
+    try {
+      await installTermuxRicePackages(homeDir, p, logs);
+    } catch (err) {
+      logs.push(`Package install note: ${err?.message || err}`);
+    }
+  }
+
+  // Nerd Font (optional, non-fatal, skipped when only re-theming).
+  if (!syncOnly && !internal.skipFont && (onTermux || internal.fontUrl)) {
+    const fontMarker = path.join(p.stateDir, 'font.version');
+    const alreadyOurs = fs.existsSync(p.termuxFont) && fs.existsSync(fontMarker) &&
+      fs.readFileSync(fontMarker, 'utf8').trim() === ORBIT_NERD_FONT_VERSION;
+    if (alreadyOurs) {
+      logs.push(`Nerd Font ${ORBIT_NERD_FONT_VERSION} already installed.`);
+    } else {
+      logs.push('Downloading JetBrains Mono Nerd Font Mono…');
+      const tmp = await downloadNerdFont(p, internal.fontUrl || ORBIT_NERD_FONT_URL, logs);
+      if (tmp) {
+        recordBackup('font', p.termuxFont);
+        fs.mkdirSync(path.dirname(p.termuxFont), { recursive: true });
+        fs.copyFileSync(tmp, p.termuxFont);
+        fs.rmSync(tmp, { force: true });
+        fs.writeFileSync(fontMarker, `${ORBIT_NERD_FONT_VERSION}\n`, 'utf8');
+        logs.push(`Installed ${p.termuxFont} (JetBrains Mono Nerd Font Mono ${ORBIT_NERD_FONT_VERSION})`);
+      }
+    }
   }
 
   recordBackup('bashrc', p.bashrc);
   recordBackup('bash_profile', p.bashProfile);
   recordBackup('starship', p.starshipToml);
   recordBackup('colors', p.termuxColors);
+  recordBackup('fastfetch', p.fastfetchConfig);
+  recordBackup('state_env', p.stateEnv);
+  recordBackup('theme_sh', p.themeSh);
+  recordBackup('starship_plain', p.starshipPlain);
 
   fs.writeFileSync(p.stateEnv, orbitStateEnv(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.themeSh, orbitShellTheme(theme, agent, palette), 'utf8');
+  logs.push(`Wrote ${p.themeSh} (ble.sh faces, fzf, bat, ls/eza colours)`);
 
   const prevBashrc = fs.existsSync(p.bashrc) ? fs.readFileSync(p.bashrc, 'utf8') : '';
   const nextBashrc = upsertMarkedBlock(prevBashrc, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashBlock());
   fs.writeFileSync(p.bashrc, nextBashrc, 'utf8');
-  logs.push(`Updated ${p.bashrc} (Starship + ble.sh + eza/bat/fzf aliases + Orbit env)`);
+  logs.push(`Updated ${p.bashrc} (Starship + ble.sh + eza/bat/fzf + fastfetch greeting + Orbit env)`);
 
   const prevProfile = fs.existsSync(p.bashProfile) ? fs.readFileSync(p.bashProfile, 'utf8') : '';
   const nextProfile = upsertMarkedBlock(prevProfile, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashProfileBlock());
@@ -4467,7 +4794,12 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir()) {
 
   fs.mkdirSync(path.dirname(p.starshipToml), { recursive: true });
   fs.writeFileSync(p.starshipToml, orbitStarshipConfig(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.starshipPlain, orbitStarshipConfig(theme, agent, palette, { rightPrompt: false }), 'utf8');
   logs.push(`Wrote ${p.starshipToml} (${theme} / ${agent})`);
+
+  fs.mkdirSync(path.dirname(p.fastfetchConfig), { recursive: true });
+  fs.writeFileSync(p.fastfetchConfig, orbitFastfetchConfig(theme, agent, palette), 'utf8');
+  logs.push(`Wrote ${p.fastfetchConfig} (Orbit greeting)`);
 
   fs.mkdirSync(path.dirname(p.termuxColors), { recursive: true });
   fs.writeFileSync(p.termuxColors, orbitTermuxColors(theme, agent, palette), 'utf8');
@@ -4482,18 +4814,18 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir()) {
   if (preservingBackup) {
     logs.push('Preserved original config backups from first setup.');
   }
-  if (isTermuxEnv) {
+  if (onTermux && !internal.skipReload) {
     try {
       execFileSync('termux-reload-settings', [], { timeout: 5000, stdio: 'ignore' });
       logs.push('Reloaded Termux settings.');
     } catch {
-      logs.push('Note: restart Termux or run termux-reload-settings to see color changes.');
+      logs.push('Note: restart Termux or run termux-reload-settings to see color/font changes.');
     }
   }
   return { ok: true, log: logs.join('\n'), ...getTermuxAppearanceStatus(homeDir) };
 }
 
-function restoreTermuxAppearance(homeDir = os.homedir()) {
+function restoreTermuxAppearance(homeDir = os.homedir(), internal = {}) {
   const p = termuxAppearancePaths(homeDir);
   const manifest = readAppearanceManifest(p.manifestPath);
   if (!manifest || manifest.files.length === 0) {
@@ -4510,10 +4842,11 @@ function restoreTermuxAppearance(homeDir = os.homedir()) {
       logs.push(`Removed created file ${entry.path}`);
     }
   }
+  try { fs.unlinkSync(path.join(p.stateDir, 'font.version')); } catch {}
   try {
     fs.unlinkSync(p.manifestPath);
   } catch {}
-  if (isTermuxEnv) {
+  if ((internal.termux ?? isTermuxEnv) && !internal.skipReload) {
     try {
       execFileSync('termux-reload-settings', [], { timeout: 5000, stdio: 'ignore' });
       logs.push('Reloaded Termux settings.');
@@ -6086,10 +6419,14 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
 
 function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
+  const ptyEnv = { ...process.env };
+  delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
+  if (spec.kind === 'shell') delete ptyEnv.ORBIT_NO_GREETING;
+  else ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
   const proc = spawn('python3', launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
-      ...process.env,
+      ...ptyEnv,
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
