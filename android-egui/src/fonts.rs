@@ -183,6 +183,8 @@ const GROTESK_700: &[u8] = include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf
 const MONO_400: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 const MONO_700: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf");
 const NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji.ttf");
+/// Nerd Font symbols (v3.4.0, MIT/OFL): the Termux rice prompt capsules and icons in the terminal tabs.
+const NERD_SYMBOLS: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 
 /// For each family: (weight, font_data key) of the faces available in a mode.
 type Faces = [Vec<(u16, String)>; 3];
@@ -197,6 +199,7 @@ pub fn definitions(mode: FontMode) -> FontDefinitions {
         key.to_owned()
     };
     add("noto_emoji", FontData::from_static(NOTO_EMOJI));
+    add("nerd_symbols", FontData::from_static(NERD_SYMBOLS));
     let faces: Faces = match mode {
         FontMode::System => system_faces(&mut add),
         FontMode::Default => [
@@ -214,6 +217,9 @@ pub fn definitions(mode: FontMode) -> FontDefinitions {
             let mut list: Vec<String> = faces[fi].iter().filter(|(fw, _)| *fw == w).map(|(_, k)| k.clone()).collect();
             let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
             list.extend(rest);
+            if family == Family::Mono {
+                list.push("nerd_symbols".to_owned());
+            }
             list.push("noto_emoji".to_owned());
             defs.families.insert(FontFamily::Name(family_name(family, weight).into()), list);
         }
@@ -357,6 +363,36 @@ mod tests {
         assert_eq!(defs.families[&FontFamily::Proportional][0], "inter-400");
         assert_eq!(defs.families[&FontFamily::Monospace][0], "jetbrains-mono-400");
         assert!(defs.families[&FontFamily::Proportional].contains(&"noto_emoji".to_owned()));
+        assert!(defs.families[&FontFamily::Monospace].contains(&"nerd_symbols".to_owned()));
+        assert!(!defs.families[&FontFamily::Proportional].contains(&"nerd_symbols".to_owned()));
+    }
+
+    #[test]
+    fn monospace_renders_nerd_font_symbols() {
+        let mut no_nerd = definitions(FontMode::Default);
+        for list in no_nerd.families.values_mut() {
+            list.retain(|k| k != "nerd_symbols");
+        }
+        let ctx_plain = egui::Context::default();
+        ctx_plain.set_fonts(no_nerd);
+        let ctx_nerd = egui::Context::default();
+        install(&ctx_nerd, FontMode::Default);
+
+        // Capsule caps (U+E0B6/E0B4), git branch (U+E0A0), Rust icon (U+E7A8)
+        let probe = "\u{e0b6}\u{e0b4}\u{e0a0}\u{e7a8}";
+        let plain_uvs = std::cell::Cell::new(Vec::new());
+        let nerd_uvs = std::cell::Cell::new(Vec::new());
+        let mut out1 = ctx_plain.run_pass(egui::RawInput::default(), |ctx| {
+            let g = ctx.fonts_mut(|f| f.layout_no_wrap(probe.into(), mono(Weight::W400, 14.0), Color32::WHITE));
+            plain_uvs.set(g.rows[0].glyphs.iter().map(|gl| gl.uv_rect.size).collect());
+        });
+        out1.textures_delta.clear();
+        let mut out2 = ctx_nerd.run_pass(egui::RawInput::default(), |ctx| {
+            let g = ctx.fonts_mut(|f| f.layout_no_wrap(probe.into(), mono(Weight::W400, 14.0), Color32::WHITE));
+            nerd_uvs.set(g.rows[0].glyphs.iter().map(|gl| gl.uv_rect.size).collect());
+        });
+        out2.textures_delta.clear();
+        assert_ne!(plain_uvs.into_inner(), nerd_uvs.into_inner(), "nerd_symbols fallback should supply real glyphs instead of tofu");
     }
 
     #[test]
