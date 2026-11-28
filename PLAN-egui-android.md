@@ -339,17 +339,17 @@ Reference shots: `node tools/webshot.mjs <outDir> name=<hash>[@js]` (web dev ser
 Agents: custom type `egui-port` (opus), each in its own git worktree, one owner per file.
 
 Foundation (parallel):
-- [ ] F1 Tokens, fonts, icons: every `theme.css` token resolved per theme + animated agent palette
+- [x] F1 (c6f5884: `theme.rs`, `fonts.rs`, `icons.rs`, 39 web icons via resvg, tokens within 3/255 of web) Tokens, fonts, icons: every `theme.css` token resolved per theme + animated agent palette
       (`style::Palette` grows into the full token set; light/slate/black-hole/custom correct),
       Inter / Space Grotesk / JetBrains Mono (+ System toggle), the web's SVG icons
       (`Icons.tsx`, `agents.tsx`) drawn exactly, same font in the native `EditText`s.
-- [ ] F2 Effects: glass, blobs (`menu-blob-drift`, FxDecor `fx-*`), flowing/breathing edges,
+- [x] F2 (da8a9fe + 5f57ee2: `fx.rs` with effect->selector table, `planet.rs`; `Fx::of(ctx)` frame clock) Effects: glass, blobs (`menu-blob-drift`, FxDecor `fx-*`), flowing/breathing edges,
       ribbons, prism line/scan, sheen, presence (float-in/sink, sheet-up, toast, scrim), busy
       pulses/spinners, and the animated planet scene (`orbit-scene`: spinning rings + 3D moons),
       Full/Fast aware; an effect->web-selector map in `fx.rs` docs.
-- [ ] F3 Demo states for native screenshots (port `web/src/api/demoStates.ts`), screenshot flags
+- [x] F3 (1dead82: `demo.rs`, `--hash`, `tools/parity-shots.sh`) Demo states for native screenshots (port `web/src/api/demoStates.ts`), screenshot flags
       matching the web hash (`--state --agent --open --theme --font --tab`), parity script.
-Surfaces (parallel, after F merged): U1 shell (top bar, workspace bar, home, banners, toasts:
+Surfaces (parallel, after F merged; brief `tools/z4-surface-brief.md`; claimed 2026-11-28, in progress): U1 shell (top bar, workspace bar, home, banners, toasts:
 `lib.rs`, `workspace.rs`), U2 drawer (`drawer.rs`), U3 discussion (`chat.rs`, `markdown.rs`,
 `permissions.rs`), U4 composer + its menus (`composer.rs`), U5 settings (`settings_ui.rs`; native-only
 features organised into the web's sections in the same style), U6 tabs (`editor.rs`, `terminal.rs`).
