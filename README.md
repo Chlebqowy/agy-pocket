@@ -14,6 +14,7 @@ A mobile-first Android client (native Rust/egui + legacy WebView) and lightweigh
 
 ## Highlights
 
+- **Highly integrated enviroment**: AI chat, file manager, code editor and terminal emulator, all in one app with a consistent visual style.
 - **Multi-agent workspace**: Switch between **Antigravity**, **Claude Code**, **OpenAI Codex**, and (when connected to a PC bridge) **Local LLM** (`Ollama` / `coder`) with live OKLCH palette transitions, per-agent 3D planetary home scenes, and real-time streaming.
 - **Orbit Native (Rust + egui on GPU)**: Native Android app (`com.orbit.app`) drawn by `egui` 0.37 (`eframe` + `GameActivity` + GLES `glow`) at 60 fps with native Android `EditText` overlays for system-native text editing, selection handles, magnifier, and IME support.
 - **Any-to-any connections**:

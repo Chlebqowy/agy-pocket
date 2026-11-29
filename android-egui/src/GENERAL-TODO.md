@@ -32,4 +32,4 @@ Test 2.2 first. These items are part of the 2.3 work in progress.
   Try to set up tts if fine enough TTS can run locally, make it opt-in, same with STT.
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
-    
+  Add a way to link certain lines of code to the agent from the editor    
