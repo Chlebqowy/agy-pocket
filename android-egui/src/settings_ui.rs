@@ -2932,11 +2932,10 @@ impl OrbitApp {
                 st("termuxVersion").is_some() || st("hostKind").as_deref() == Some("termux");
             let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
             let app_v = env!("CARGO_PKG_VERSION");
-            rows.push((
-                "Orbit app".into(),
-                format!("Orbit v{app_v}"),
-                Some(format!("Release {app_v} · native")),
-            ));
+            let app_tag = crate::platform::app_build_tag()
+                .filter(|t| t != app_v)
+                .or_else(|| Some(format!("{app_v}-native")));
+            rows.push(("Orbit app".into(), format!("v{app_v}"), app_tag));
             let bridge_v = st("bridgeVersion").or_else(|| {
                 self.conn
                     .hello
