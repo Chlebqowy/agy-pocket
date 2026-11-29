@@ -1,42 +1,88 @@
-//! Tabbed Settings modal sheet (PLAN A7): Accounts (install/update/sign-in), Bridges
-//! (targets, pairing, Termux), Look (themes with per-theme base palette, custom hex colours,
-//! font, effects, agent colours, optional Termux appearance backup/apply/restore), and
-//! Diagnostics (event/terminal logs, system & agent CLI versions, fps).
+//! The Settings sheet, ported 1:1 from `web/src/components/SettingsSheet.tsx` + `styles.css`
+//! (`.modal-backdrop`, `.modal-sheet`, `.modal-sheet-top`, `.settings-tabs`, `.sync-section`,
+//! `.field`, `.pairing-box`, `.peer-pill-btn`, `.segmented`, `.checkbox-row`, `.auth-row`,
+//! `.version-footer`, `.modal-actions`).
+//!
+//! Same tabs in the same order (Accounts, Bridges, Editor, Look, Sync, About), same sections,
+//! labels and hints, and the same draft model: bridge targets, cloud/config sync, the editor
+//! command and the custom palette are drafts applied by **Save settings** (Cancel, the scrim,
+//! the close button and Back discard them); theme, font, effects, editor pills and custom colours
+//! apply live like the web. The backdrop scrolls (not the sheet), the header is sticky, and the
+//! sheet floats in / sinks out (`fx::presence`).
+//!
+//! Native-only features, organised into the web's sections in the same look: Bridges -> QR code in
+//! the pairing box, connection status / Use / Reconnect and the Termux controls (pairing boxes);
+//! Look -> Agent colours (next to the themes) and the Termux appearance section; About -> renderer
+//! fps row in the versions grid.
 
 use crate::connection::Status;
-use crate::settings::{self, FontMode, TargetKind, ThemeMode};
-use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, field_label, pill};
+use crate::fonts::{Family, TextStyle, Weight};
+use crate::fx::{self, Floating, Motion};
+use crate::settings::{
+    self, BridgeTarget, CustomPalette, FontMode, Settings, TargetKind, ThemeMode,
+};
+use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::{Effects, OrbitApp, platform};
-use egui::{Color32, Rect, RichText, Ui, pos2, vec2};
+use crate::theme::{self, Gradient, Tone, fade, mix};
+use crate::{Effects, OrbitApp, ViewTab, platform};
+use egui::{Color32, Id, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use orbit_proto::sync::{
+    BranchSyncDirection, ClaudeRcStatus, CloudConfig, CloudLocation, SyncConfig,
+};
 use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     Accounts,
     Bridges,
+    Editor,
     Look,
-    Diagnostics,
+    Sync,
+    About,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 4] = [
-        SettingsTab::Accounts,
-        SettingsTab::Bridges,
-        SettingsTab::Look,
-        SettingsTab::Diagnostics,
+    pub const ALL: [SettingsTab; 6] = [
+        Self::Accounts,
+        Self::Bridges,
+        Self::Editor,
+        Self::Look,
+        Self::Sync,
+        Self::About,
     ];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            SettingsTab::Accounts => "Accounts",
-            SettingsTab::Bridges => "Bridges",
-            SettingsTab::Look => "Look",
-            SettingsTab::Diagnostics => "Diagnostics",
+            Self::Accounts => "Accounts",
+            Self::Bridges => "Bridges",
+            Self::Editor => "Editor",
+            Self::Look => "Look",
+            Self::Sync => "Sync",
+            Self::About => "About",
         }
     }
+
+    /// Hash / CLI name (`settings-tab=`); `diagnostics` is the old name of About.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        if name == "diagnostics" {
+            return Some(Self::About);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|t| t.label().eq_ignore_ascii_case(&name))
+    }
+}
+
+/// Bridges -> Link type (`BridgeLinkType`; not persisted, like the web).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkType {
+    Bridge,
+    Claude,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,14 +91,29 @@ pub enum LogView {
     Terminal,
 }
 
+/// The open sheet: tab, drafts (web `useState` drafts) and transient inputs.
 pub struct SettingsSheet {
     pub tab: SettingsTab,
-    /// Which target the Bridges fields edit (not necessarily the active one).
+    /// Close requested: the sheet plays its exit motion, then `sheet` becomes `None`.
+    pub closing: bool,
+    /// Which target the Bridges fields edit (`editingId`); Save makes it the active one.
     pub editing: String,
+    pub targets: Vec<BridgeTarget>,
+    pub sync: SyncConfig,
+    pub cloud: CloudConfig,
+    pub palette: CustomPalette,
+    pub editor: String,
     pub pair: String,
-    pub error: String,
+    pub rc_input: String,
+    pub link_type: LinkType,
+    /// The link type list is expanded (inline, so it never covers a native field).
+    pub link_open: bool,
+    pub url_error: String,
     pub auth_reply: String,
     pub log_view: Option<LogView>,
+    scroll_to_tab: bool,
+    /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
+    fields_live: bool,
 }
 
 /// Bridge-backed settings state that persists across sheet open/close.
@@ -82,6 +143,26 @@ pub struct SettingsLive {
     pub pairing_uri: Option<String>,
     pub pairing_is_lan: bool,
     pub pairing_primary_url: Option<String>,
+    pub pairing_token: Option<String>,
+    /// `claude:rc_status` (PC bridges; Termux answers `bridge:error` and this stays `None`).
+    pub claude_rc: Option<ClaudeRcStatus>,
+    rc_status_req: Option<u64>,
+    rc_start_req: Option<u64>,
+    rc_stop_req: Option<u64>,
+    lan_req: Option<u64>,
+    pub sync_busy: bool,
+    pub sync_log: String,
+    sync_req: Option<u64>,
+    /// (base branch, other branch) of a running `sync:merge_branch`.
+    sync_branch: Option<(String, String)>,
+    pub cloud_busy: bool,
+    pub cloud_log: String,
+    cloud_req: Option<u64>,
+    /// (action, location name) of the running cloud request.
+    cloud_job: (String, String),
+    /// `/login` goes to the Claude TUI 3.5 s after it opens (web `handleOpenAuthTui`).
+    tui_login_at: Option<Instant>,
+    toasts: Vec<String>,
 }
 
 impl SettingsLive {
@@ -89,24 +170,177 @@ impl SettingsLive {
         *self = Self::default();
     }
 
-    fn ingest_pairing(&mut self, p: &Value) {
+    fn ingest_pairing_value(&mut self, p: &Value) {
+        let s = |k: &str| {
+            p.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
         self.pairing_is_lan = p.get("isLan").and_then(Value::as_bool).unwrap_or(false);
-        self.pairing_primary_url = p.get("primaryUrl").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
-        self.pairing_uri = p.get("pairingUri").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+        self.pairing_primary_url = s("primaryUrl");
+        self.pairing_uri = s("pairingUri");
+        self.pairing_token = s("token");
     }
 
+    fn set_auth(&mut self, s: &orbit_proto::sync::AuthStatus) {
+        for b in Backend::ALL {
+            self.auth_status.insert(b, s.get(b));
+        }
+    }
+
+    /// Folds bridge events into the settings state (toasts are queued for the app).
     pub fn ingest(&mut self, events: &[ClientEvent]) {
         for ev in events {
-            let ClientEvent::Event { event, .. } = ev else { continue };
+            let ClientEvent::Event { event, req_id } = ev else {
+                continue;
+            };
+            let req = *req_id;
+            let is = |r: Option<u64>| req.is_some() && req == r;
             match event {
                 ServerEvent::Hello(h) => {
-                    self.auth_status = h.auth_status.clone();
+                    self.auth_status
+                        .extend(h.auth_status.iter().map(|(k, v)| (*k, *v)));
                     if h.version_info.is_some() {
                         self.version_info = h.version_info.clone();
                     }
                     self.termux_supported = h.platform != "win32";
                     if let Some(p) = &h.pairing {
-                        self.ingest_pairing(p);
+                        self.ingest_pairing_value(p);
+                    }
+                }
+                ServerEvent::AuthStatus(s) => self.set_auth(s),
+                ServerEvent::AuthDone { ok, auth_status } => {
+                    self.auth_running = false;
+                    self.auth_prompt = None;
+                    if let Some(s) = auth_status {
+                        self.set_auth(s);
+                    }
+                    self.toasts.push(
+                        if *ok {
+                            "Sign-in complete"
+                        } else {
+                            "Sign-in finished (check log or try TUI)"
+                        }
+                        .into(),
+                    );
+                }
+                ServerEvent::PairingInfo(p) => {
+                    self.pairing_is_lan = p.is_lan;
+                    self.pairing_primary_url =
+                        Some(p.primary_url.clone()).filter(|s| !s.is_empty());
+                    self.pairing_uri = Some(p.pairing_uri.clone()).filter(|s| !s.is_empty());
+                    self.pairing_token = Some(p.token.clone()).filter(|s| !s.is_empty());
+                }
+                ServerEvent::ClaudeRc(rc) => {
+                    self.claude_rc = Some(rc.clone());
+                    if is(self.rc_start_req) {
+                        self.toasts
+                            .push("Starting Claude Remote Control on PC…".into());
+                    } else if is(self.rc_stop_req) {
+                        self.toasts.push("Stopped Claude Remote Control".into());
+                    }
+                }
+                ServerEvent::SetupStarted(s) => {
+                    self.setup_running = true;
+                    let name = match s.target {
+                        Some(Backend::Claude) => "Claude Code",
+                        Some(Backend::Codex) => "OpenAI Codex CLI",
+                        _ => "Antigravity CLI",
+                    };
+                    self.setup_logs = format!(
+                        "{} {name}…\n",
+                        if s.update { "Updating" } else { "Installing" }
+                    );
+                }
+                ServerEvent::SetupLog { text } => {
+                    self.setup_logs.push_str(text);
+                    trim_log(&mut self.setup_logs);
+                }
+                ServerEvent::SetupDone(d) => {
+                    self.setup_running = false;
+                    let ok = d.ok && d.available != Some(false);
+                    self.toasts.push(if ok {
+                        "Setup finished".into()
+                    } else {
+                        format!(
+                            "Setup failed (code {})",
+                            d.exit_code.map_or("?".into(), |c| c.to_string())
+                        )
+                    });
+                }
+                ServerEvent::SyncResult(r) => {
+                    self.sync_busy = false;
+                    self.sync_log = if r.log.is_empty() {
+                        if r.ok {
+                            "Done.".into()
+                        } else {
+                            "Sync failed.".into()
+                        }
+                    } else {
+                        r.log.clone()
+                    };
+                    let a = &r.action;
+                    self.toasts.push(if r.ok {
+                        format!("Setup sync ({a}) complete")
+                    } else {
+                        format!("Setup sync ({a}) failed")
+                    });
+                }
+                ServerEvent::SyncBranchResult(r) => {
+                    self.sync_busy = false;
+                    self.sync_log = if r.log.is_empty() {
+                        if r.ok {
+                            "Branch sync complete.".into()
+                        } else {
+                            "Branch sync failed.".into()
+                        }
+                    } else {
+                        r.log.clone()
+                    };
+                    let (base, other) = self.sync_branch.take().unwrap_or_default();
+                    let other = if other.is_empty() {
+                        r.other_branch.clone()
+                    } else {
+                        other
+                    };
+                    self.toasts.push(if r.ok {
+                        format!("Synced {base} ↔ {other}")
+                    } else {
+                        format!("Branch sync failed ({other})")
+                    });
+                }
+                ServerEvent::SyncAllResult(r) => {
+                    if !r.summary.is_empty() {
+                        self.toasts.push(r.summary.clone());
+                    }
+                }
+                ServerEvent::CloudResult(r) => self.cloud_done(r.ok, &r.log),
+                ServerEvent::CloudInited(r) => self.cloud_done(r.ok, &r.log),
+                ServerEvent::Error { message } if req.is_some() => {
+                    if is(self.rc_status_req) {
+                        self.claude_rc = None; // Termux: no Claude Remote Control
+                    } else if is(self.rc_start_req) || is(self.rc_stop_req) {
+                        self.toasts.push(if message.is_empty() {
+                            "Could not start claude rc".into()
+                        } else {
+                            message.clone()
+                        });
+                    } else if is(self.lan_req) {
+                        self.toasts.push(if message.is_empty() {
+                            "Failed to enable LAN hosting".into()
+                        } else {
+                            message.clone()
+                        });
+                    } else if is(self.sync_req) {
+                        self.sync_busy = false;
+                        self.sync_branch = None;
+                        self.sync_log = message.clone();
+                        self.toasts.push(message.clone());
+                    } else if is(self.cloud_req) {
+                        self.cloud_busy = false;
+                        self.cloud_log = message.clone();
+                        self.toasts.push(message.clone());
                     }
                 }
                 ServerEvent::Other { kind, value } => match kind.as_str() {
@@ -115,78 +349,96 @@ impl SettingsLive {
                             self.version_info = Some(v.clone());
                         }
                     }
-                    "setup:started" => {
-                        self.setup_running = true;
-                    }
-                    "setup:log" => {
-                        if let Some(t) = value.get("text").and_then(Value::as_str) {
-                            self.setup_logs.push_str(t);
-                            if self.setup_logs.len() > 8000 {
-                                let cut = self.setup_logs.len() - 6000;
-                                self.setup_logs = self.setup_logs[cut..].to_owned();
-                            }
-                        }
-                    }
-                    "setup:done" => {
-                        self.setup_running = false;
-                    }
-                    "auth:status" => {
-                        if let Some(obj) = value.get("authStatus").and_then(Value::as_object) {
-                            for (k, v) in obj {
-                                if let (Some(b), Some(ok)) = (Backend::parse(k), v.as_bool()) {
-                                    self.auth_status.insert(b, ok);
-                                }
-                            }
-                        }
+                    "auth:started" => {
+                        self.auth_running = true;
+                        self.auth_backend = value
+                            .get("backend")
+                            .and_then(Value::as_str)
+                            .and_then(Backend::parse)
+                            .or(self.auth_backend);
+                        self.auth_url.clear();
+                        self.auth_url_auto = None;
+                        self.auth_url_manual = None;
+                        self.auth_prompt = None;
+                        self.auth_logs = format!(
+                            "Running {}…\n",
+                            value
+                                .get("command")
+                                .and_then(Value::as_str)
+                                .unwrap_or("auth")
+                        );
                     }
                     "auth:url" => {
-                        if let Some(url) = value.get("url").and_then(Value::as_str) {
+                        if let Some(url) = value
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .filter(|u| !u.is_empty())
+                        {
                             self.auth_url = url.to_owned();
-                            match value.get("kind").and_then(Value::as_str) {
-                                Some("auto") => self.auth_url_auto = Some(url.to_owned()),
-                                Some("manual") => self.auth_url_manual = Some(url.to_owned()),
-                                _ => {}
+                            if value.get("kind").and_then(Value::as_str) == Some("auto") {
+                                self.auth_url_auto = Some(url.to_owned());
+                            } else {
+                                self.auth_url_manual = Some(url.to_owned());
                             }
+                            self.toasts
+                                .push("Sign-in link ready: tap Open sign-in page".into());
                         }
                     }
                     "auth:prompt" => {
-                        self.auth_prompt = value.get("prompt").and_then(Value::as_str).map(str::to_owned);
+                        let p = value
+                            .get("prompt")
+                            .and_then(Value::as_str)
+                            .filter(|p| matches!(*p, "theme" | "method" | "code" | "retry"));
+                        if let Some(p) = p {
+                            self.auth_prompt = Some(p.to_owned());
+                            if p == "retry" {
+                                self.auth_url.clear();
+                                self.auth_url_auto = None;
+                                self.auth_url_manual = None;
+                            }
+                        }
                     }
                     "auth:log" => {
                         if let Some(t) = value.get("text").and_then(Value::as_str) {
                             self.auth_logs.push_str(t);
-                            if self.auth_logs.len() > 8000 {
-                                let cut = self.auth_logs.len() - 6000;
-                                self.auth_logs = self.auth_logs[cut..].to_owned();
-                            }
+                            trim_log(&mut self.auth_logs);
                         }
                     }
-                    "auth:done" | "auth:cancelled" => {
+                    "auth:cancelled" => {
                         self.auth_running = false;
                         self.auth_prompt = None;
-                        if let Some(obj) = value.get("authStatus").and_then(Value::as_object) {
-                            for (k, v) in obj {
-                                if let (Some(b), Some(ok)) = (Backend::parse(k), v.as_bool()) {
-                                    self.auth_status.insert(b, ok);
-                                }
-                            }
-                        }
                     }
                     "logs:content" => {
                         self.logs_loading = false;
-                        self.logs_events = value.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
-                        self.logs_terminal = value.get("terminal").and_then(Value::as_str).unwrap_or("").to_owned();
-                        self.terminal_log_enabled = value.get("terminalLogEnabled").and_then(Value::as_bool).unwrap_or(false);
+                        self.logs_events = value
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        self.logs_terminal = value
+                            .get("terminal")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        self.terminal_log_enabled = value
+                            .get("terminalLogEnabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
                         if let Some(v) = value.get("versionInfo").filter(|x| !x.is_null()) {
                             self.version_info = Some(v.clone());
                         }
                     }
                     "logs:terminal_state" => {
-                        self.terminal_log_enabled = value.get("terminalLogEnabled").and_then(Value::as_bool).unwrap_or(false);
+                        self.terminal_log_enabled = value
+                            .get("terminalLogEnabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
                     }
-                    "bridge:pairing_info" | "bridge:lan_enabling" => {
+                    "bridge:lan_enabling" => {
                         if let Some(p) = value.get("pairing") {
-                            self.ingest_pairing(p);
+                            self.ingest_pairing_value(p);
+                            self.toasts
+                                .push("LAN hosting enabled — restarting bridge with token…".into());
                         }
                     }
                     "termux:appearance_status" | "termux:appearance_result" => {
@@ -194,9 +446,18 @@ impl SettingsLive {
                         if let Some(v) = value.get("supported").and_then(Value::as_bool) {
                             self.termux_supported = v;
                         }
-                        self.termux_applied = value.get("applied").and_then(Value::as_bool).unwrap_or(self.termux_applied);
-                        self.termux_has_backup = value.get("hasBackup").and_then(Value::as_bool).unwrap_or(self.termux_has_backup);
-                        self.termux_theme = value.get("theme").and_then(Value::as_str).map(str::to_owned);
+                        self.termux_applied = value
+                            .get("applied")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(self.termux_applied);
+                        self.termux_has_backup = value
+                            .get("hasBackup")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(self.termux_has_backup);
+                        self.termux_theme = value
+                            .get("theme")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
                         if let Some(log) = value.get("log").and_then(Value::as_str) {
                             self.termux_log = log.to_owned();
                         }
@@ -207,28 +468,155 @@ impl SettingsLive {
             }
         }
     }
+
+    fn cloud_done(&mut self, ok: bool, log: &str) {
+        self.cloud_busy = false;
+        let (action, name) = std::mem::take(&mut self.cloud_job);
+        self.cloud_log = if !log.is_empty() {
+            log.to_owned()
+        } else if ok {
+            if action == "init" {
+                "Repository initialized.".into()
+            } else {
+                "Synced.".into()
+            }
+        } else {
+            format!("Cloud {action} failed.")
+        };
+        self.toasts.push(match (ok, action.as_str()) {
+            (true, "init") => format!("Initialized cloud repo ({name})"),
+            (true, _) => format!("Cloud {action} complete ({name})"),
+            (false, _) => format!("Cloud {action} failed ({name})"),
+        });
+    }
 }
+
+fn trim_log(s: &mut String) {
+    if s.len() > 6000 {
+        let mut cut = s.len() - 6000;
+        while !s.is_char_boundary(cut) {
+            cut += 1;
+        }
+        *s = s[cut..].to_owned();
+    }
+}
+
+fn valid_hex(s: &str) -> Option<Color32> {
+    let h = s.trim().strip_prefix('#')?;
+    (h.len() == 6)
+        .then(|| u32::from_str_radix(h, 16).ok())
+        .flatten()
+        .map(theme::hex)
+}
+
+/// `Date.now().toString(36)`.
+fn time36() -> String {
+    let mut n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let mut out = Vec::new();
+    while n > 0 {
+        out.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize]);
+        n /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+// =============================================================================================
+// App wiring
+// =============================================================================================
 
 impl OrbitApp {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
         self.dismiss_drawer();
         self.composer.close_popups();
-        if self.conn.status() == Status::Connected && tab == SettingsTab::Look {
-            self.conn.send(request::termux_appearance_status());
+        if self.conn.status() == Status::Connected {
+            if tab == SettingsTab::Look {
+                self.conn.send(request::termux_appearance_status());
+            }
+            self.settings_live.rc_status_req = self.conn.send(request::claude_rc_status());
         }
+        let s = &self.settings;
         self.sheet = Some(SettingsSheet {
             tab,
-            editing: self.settings.active_target.clone(),
+            closing: false,
+            editing: s.active_target.clone(),
+            targets: s.targets.clone(),
+            sync: settings::ensure_sync_targets(&s.sync),
+            cloud: settings::ensure_cloud_locations(&s.cloud),
+            palette: s.custom_palette.clone(),
+            editor: s.editor_pref.clone(),
             pair: String::new(),
-            error: String::new(),
+            rc_input: String::new(),
+            link_type: LinkType::Bridge,
+            link_open: false,
+            url_error: String::new(),
             auth_reply: String::new(),
             log_view: None,
+            scroll_to_tab: true,
+            fields_live: false,
         });
     }
 
+    /// Closes the sheet (Cancel: drafts are dropped); it sinks out, then unmounts.
     pub(crate) fn close_sheet(&mut self, ctx: &egui::Context) {
-        self.sheet = None;
+        if let Some(s) = self.sheet.as_mut() {
+            s.closing = true;
+        }
         self.save_if_due(ctx, true);
+    }
+
+    /// Every frame (lib.rs): bridge events -> settings state, toasts, `syncDefaults`, LAN token,
+    /// setup availability, the delayed Claude `/login`.
+    pub(crate) fn ingest_settings(&mut self, events: &[ClientEvent], ctx: &egui::Context) {
+        self.settings_live.ingest(events);
+        for ev in events {
+            let ClientEvent::Event { event, req_id } = ev else {
+                continue;
+            };
+            match event {
+                ServerEvent::Hello(h) => {
+                    if let Some(sd) = &h.sync_defaults
+                        && self.settings.adopt_sync_defaults(sd)
+                    {
+                        self.mark_dirty();
+                    }
+                    if self.settings_live.claude_rc.is_none() {
+                        self.settings_live.rc_status_req =
+                            self.conn.send(request::claude_rc_status());
+                    }
+                }
+                ServerEvent::SetupDone(d) => {
+                    if let (Some(avail), Some(h)) = (d.available, self.conn.hello.as_mut()) {
+                        h.available.insert(d.target, avail);
+                    }
+                }
+                ServerEvent::Other { kind, .. }
+                    if kind == "bridge:lan_enabling" && *req_id == self.settings_live.lan_req =>
+                {
+                    if let Some(tok) = self.settings_live.pairing_token.clone() {
+                        let id = self.settings.active_target.clone();
+                        if let Some(t) = self.settings.target_mut(&id) {
+                            t.token = tok;
+                            self.mark_dirty();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for t in std::mem::take(&mut self.settings_live.toasts) {
+            self.toast(t);
+        }
+        if let Some(at) = self.settings_live.tui_login_at {
+            if at.elapsed() >= Duration::from_millis(3500) {
+                self.settings_live.tui_login_at = None;
+                self.tui_term.send("/login\r");
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(3500).saturating_sub(at.elapsed()));
+            }
+        }
     }
 
     pub(crate) fn start_auth(&mut self, backend: Backend) {
@@ -236,575 +624,15 @@ impl OrbitApp {
             self.toast("Local LLM needs no login");
             return;
         }
-        self.settings_live.auth_running = true;
-        self.settings_live.auth_backend = Some(backend);
-        self.settings_live.auth_url.clear();
-        self.settings_live.auth_url_auto = None;
-        self.settings_live.auth_url_manual = None;
-        self.settings_live.auth_prompt = None;
-        self.settings_live.auth_logs = format!("Starting {} sign-in…\n", backend.as_str());
+        let l = &mut self.settings_live;
+        l.auth_running = true;
+        l.auth_backend = Some(backend);
+        l.auth_url.clear();
+        l.auth_url_auto = None;
+        l.auth_url_manual = None;
+        l.auth_prompt = None;
+        l.auth_logs = format!("Starting {} sign-in…\n", backend.as_str());
         self.conn.send(request::auth_start(backend));
-    }
-
-    pub(crate) fn settings_sheet(&mut self, ctx: &egui::Context, screen: Rect, safe: Rect, pal: &Palette) {
-        let top = safe.top() + (screen.height() * 0.06).max(8.0);
-        let sheet_rect = Rect::from_min_max(
-            pos2((screen.center().x - 260.0).max(screen.left()), top),
-            pos2((screen.center().x + 260.0).min(screen.right()), safe.bottom()),
-        );
-        let dim = egui::Area::new(egui::Id::unique("sheet-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-            let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(120));
-            resp
-        });
-        if dim.inner.clicked() {
-            self.close_sheet(ctx);
-            return;
-        }
-        let mut close = false;
-        egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Foreground).fixed_pos(sheet_rect.min).show(ctx, |ui| {
-            ui.set_clip_rect(sheet_rect.expand(2.0));
-            let painter = ui.painter().clone();
-            let r = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
-            let bg = if self.settings.theme.is_light() {
-                style::lerp(pal.bg[0], Color32::WHITE, 0.55)
-            } else {
-                style::lerp(pal.bg[0], Color32::from_rgb(0x0b, 0x0d, 0x1c), 0.35)
-            };
-            painter.rect_filled(sheet_rect, r, bg);
-            painter.rect_stroke(sheet_rect, r, egui::Stroke::new(1.0, style::BORDER), egui::StrokeKind::Inside);
-            style::gradient_rect(&painter, Rect::from_min_size(sheet_rect.min + vec2(18.0, 0.0), vec2(sheet_rect.width() - 36.0, 2.0)), 1.0, pal.agent[0], pal.agent[2]);
-            let inner = sheet_rect.shrink2(vec2(16.0, 0.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                ui.add_space(10.0);
-                let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
-                ui.painter().rect_filled(Rect::from_center_size(h.center(), vec2(40.0, 4.0)), 2.0, style::BORDER_STRONG);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Settings").size(21.0).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::click());
-                        style::paint_icon(ui.painter(), Icon::Close, r.center(), 16.0, style::TEXT_SECONDARY);
-                        close = resp.on_hover_text("Close").clicked();
-                    });
-                });
-                ui.add_space(4.0);
-                let mut active_tab = self.sheet.as_ref().map(|s| s.tab).unwrap_or(SettingsTab::Bridges);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for tab in SettingsTab::ALL {
-                        if pill(ui, tab.label(), None, active_tab == tab, pal).clicked() {
-                            active_tab = tab;
-                            if let Some(s) = self.sheet.as_mut() {
-                                s.tab = tab;
-                            }
-                            if tab == SettingsTab::Look && self.conn.status() == Status::Connected {
-                                self.conn.send(request::termux_appearance_status());
-                            }
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical().id_salt(("settings-scroll", active_tab)).auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    match active_tab {
-                        SettingsTab::Accounts => self.accounts_tab(ui, pal),
-                        SettingsTab::Bridges => self.bridges_tab(ui, pal),
-                        SettingsTab::Look => self.look_tab(ui, pal),
-                        SettingsTab::Diagnostics => self.diagnostics_tab(ui, pal),
-                    }
-                    ui.add_space(24.0);
-                });
-            });
-        });
-        if close {
-            self.close_sheet(ctx);
-        }
-    }
-
-    fn accounts_tab(&mut self, ui: &mut Ui, pal: &Palette) {
-        let connected = self.conn.status() == Status::Connected;
-        let ctx = ui.ctx().clone();
-        card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Agent accounts (Sign in)").size(14.0).strong());
-            let agents = [
-                (Backend::Agy, "Antigravity (agy)"),
-                (Backend::Claude, "Claude Code"),
-                (Backend::Codex, "OpenAI Codex"),
-            ];
-            for (b, label) in agents {
-                let signed_in = self.settings_live.auth_status.get(&b).copied().unwrap_or(false);
-                let installed = self
-                    .settings_live
-                    .version_info
-                    .as_ref()
-                    .and_then(|v| v.get("agents"))
-                    .and_then(|a| a.get(b.as_str()))
-                    .and_then(|info| info.get("installed"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| self.conn.hello.as_ref().and_then(|h| h.available.get(&b).copied()).unwrap_or(false));
-                let cli_ver = self
-                    .settings_live
-                    .version_info
-                    .as_ref()
-                    .and_then(|v| v.get("agents"))
-                    .and_then(|a| a.get(b.as_str()))
-                    .and_then(|info| info.get("version"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let is_running = self.settings_live.auth_running && self.settings_live.auth_backend == Some(b);
-
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(style::SURFACE)
-                    .stroke(egui::Stroke::new(1.0, style::BORDER))
-                    .corner_radius(10)
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(label).size(13.5).strong());
-                        let auth_text = if is_running {
-                            "Signing in…"
-                        } else if signed_in {
-                            "Signed in"
-                        } else {
-                            "Not signed in"
-                        };
-                        let inst_text = if installed {
-                            match cli_ver.as_deref() {
-                                Some(v) if !v.is_empty() => format!("Installed · v{v}"),
-                                _ => "Installed".into(),
-                            }
-                        } else {
-                            "Not installed".into()
-                        };
-                        ui.label(RichText::new(format!("{auth_text} · {inst_text}")).size(12.0).color(style::TEXT_SECONDARY));
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            let setup_label = if installed { "Update" } else { "Install" };
-                            let setup_kind = if installed { ButtonKind::Secondary } else { ButtonKind::Primary };
-                            if button(ui, setup_kind, None, setup_label, pal, connected && !self.settings_live.setup_running).clicked() {
-                                self.settings_live.setup_running = true;
-                                self.settings_live.setup_logs = format!("{} {label}…\n", if installed { "Updating" } else { "Installing" });
-                                let msg = if installed { request::setup_update(b) } else { request::setup_install(b) };
-                                self.conn.send(msg);
-                            }
-                            let auth_btn = if signed_in { "Re-auth" } else { "Sign in" };
-                            if button(ui, ButtonKind::Primary, None, auth_btn, pal, connected && !self.settings_live.auth_running).clicked() {
-                                self.start_auth(b);
-                            }
-                        });
-                    });
-            }
-        });
-
-        if self.settings_live.setup_running || !self.settings_live.setup_logs.is_empty() {
-            card(ui, pal, None, |ui| {
-                ui.label(RichText::new(if self.settings_live.setup_running { "Installing / updating…" } else { "Last install / update" }).size(13.0).strong());
-                egui::ScrollArea::vertical().id_salt("setup-logs").max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&self.settings_live.setup_logs).size(11.0).monospace().color(style::TEXT_SECONDARY)).wrap());
-                });
-            });
-        }
-
-        if self.settings_live.auth_running || !self.settings_live.auth_url.is_empty() || !self.settings_live.auth_logs.is_empty() {
-            card(ui, pal, Some(style::INFO), |ui| {
-                ui.label(RichText::new("Sign-in session").size(13.5).strong());
-                if !self.settings_live.auth_url.is_empty() {
-                    let prefer_auto = self.settings.active().is_this_phone();
-                    let primary = if prefer_auto {
-                        self.settings_live.auth_url_auto.as_deref().or(self.settings_live.auth_url_manual.as_deref())
-                    } else {
-                        self.settings_live.auth_url_manual.as_deref().or(self.settings_live.auth_url_auto.as_deref())
-                    }
-                    .unwrap_or(&self.settings_live.auth_url)
-                    .to_owned();
-                    let secondary = if Some(primary.as_str()) == self.settings_live.auth_url_auto.as_deref() {
-                        self.settings_live.auth_url_manual.clone()
-                    } else {
-                        self.settings_live.auth_url_auto.clone()
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        if button(ui, ButtonKind::Primary, None, "Open sign-in page", pal, true).clicked() {
-                            platform::open_url(&ctx, &primary);
-                        }
-                        if button(ui, ButtonKind::Secondary, None, "Copy link", pal, true).clicked() {
-                            platform::copy_to_clipboard(&ctx, &primary);
-                            self.toast("Copied sign-in link");
-                        }
-                        if let Some(sec) = secondary {
-                            let label = if Some(sec.as_str()) == self.settings_live.auth_url_manual.as_deref() {
-                                "Use a code instead"
-                            } else {
-                                "Auto sign-in link"
-                            };
-                            if button(ui, ButtonKind::Ghost, None, label, pal, true).clicked() {
-                                platform::open_url(&ctx, &sec);
-                            }
-                        }
-                    });
-                }
-                if !self.settings_live.auth_logs.is_empty() {
-                    egui::ScrollArea::vertical().id_salt("auth-logs").max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&self.settings_live.auth_logs).size(11.0).monospace().color(style::TEXT_SECONDARY)).wrap());
-                    });
-                }
-                if self.settings_live.auth_running
-                    && let Some(b) = self.settings_live.auth_backend
-                {
-                    if b == Backend::Claude
-                        && let Some(prompt) = self.settings_live.auth_prompt.as_deref()
-                        && prompt != "code"
-                    {
-                        let label = match prompt {
-                            "theme" => "Use default theme",
-                            "method" => "Use Claude subscription",
-                            _ => "Retry Claude sign-in",
-                        };
-                        if button(ui, ButtonKind::Secondary, None, label, pal, true).clicked() {
-                            self.settings_live.auth_prompt = None;
-                            self.conn.send(request::auth_input(Backend::Claude, ""));
-                        }
-                    }
-                    let show_code = b != Backend::Claude || self.settings_live.auth_prompt.as_deref() == Some("code");
-                    if show_code
-                        && let Some(sheet) = self.sheet.as_mut()
-                    {
-                        let opts = TextFieldOptions {
-                            hint: "Paste auth code (if prompted)…",
-                            kind: FieldKind::Secret,
-                            accent: pal.agent[1],
-                            font_size: 13.5,
-                            ..Default::default()
-                        };
-                        let out = field_box(ui, false, pal, |ui| text_field(ui, "auth-code", &mut sheet.auth_reply, &opts));
-                        let can_send = !sheet.auth_reply.trim().is_empty();
-                        let send_clicked = button(ui, ButtonKind::Secondary, None, "Send", pal, can_send).clicked() || out.submitted;
-                        if send_clicked && can_send {
-                            let code = sheet.auth_reply.trim().to_owned();
-                            sheet.auth_reply.clear();
-                            self.settings_live.auth_prompt = None;
-                            self.conn.send(request::auth_input(b, &code));
-                        }
-                    }
-                    if button(ui, ButtonKind::Ghost, None, "Stop", pal, true).clicked() {
-                        self.settings_live.auth_running = false;
-                        self.settings_live.auth_prompt = None;
-                        self.conn.send(request::auth_cancel(b));
-                    }
-                }
-            });
-        }
-    }
-
-    fn bridges_tab(&mut self, ui: &mut Ui, pal: &Palette) {
-        let ctx = ui.ctx().clone();
-        let Some(sheet) = self.sheet.as_mut() else { return };
-        if self.settings.target(&sheet.editing).is_none() {
-            sheet.editing = self.settings.active_target.clone();
-        }
-        let editing = sheet.editing.clone();
-        let mut changed = false;
-
-        card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Bridge peers & pairing auth").size(14.0).strong());
-            let mut pick = None;
-            let mut add = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for t in &self.settings.targets {
-                    let icon = if t.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
-                    if pill(ui, &t.label, Some(icon), t.id == editing, pal).clicked() {
-                        pick = Some(t.id.clone());
-                    }
-                }
-                if pill(ui, "PC", Some(Icon::Plus), false, pal).on_hover_text("Add another PC bridge").clicked() {
-                    add = Some(TargetKind::Pc);
-                }
-                if pill(ui, "Phone", Some(Icon::Plus), false, pal).on_hover_text("Add another Phone bridge (Phone↔Phone via --lan)").clicked() {
-                    add = Some(TargetKind::Phone);
-                }
-            });
-            let sheet = self.sheet.as_mut().expect("sheet open");
-            if let Some(id) = pick {
-                sheet.editing = id;
-                sheet.error.clear();
-            }
-            if let Some(kind) = add {
-                sheet.editing = self.settings.add_peer(kind, None);
-                changed = true;
-            }
-        });
-        let editing = self.sheet.as_ref().map(|s| s.editing.clone()).unwrap_or_default();
-        let Some(target) = self.settings.target(&editing).cloned() else { return };
-        let is_active = target.id == self.settings.active_target;
-
-        card(ui, pal, None, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if is_active {
-                    let (state, colour) = match self.conn.status() {
-                        Status::Connected => ("Connected", style::SUCCESS),
-                        Status::StartingTermux => ("Starting Termux…", style::INFO),
-                        Status::Connecting => ("Connecting…", style::INFO),
-                        Status::Offline => ("Offline", style::DANGER),
-                    };
-                    ui.label(RichText::new(format!("In use · {state}")).size(13.0).strong().color(colour));
-                    if self.conn.status() == Status::Connected
-                        && let Some(h) = &self.conn.hello
-                    {
-                        let what = [h.host.as_str(), h.platform.as_str(), h.version.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
-                        ui.label(RichText::new(what).size(12.0).color(style::TEXT_MUTED));
-                    }
-                } else {
-                    ui.label(RichText::new("Not in use").size(13.0).color(style::TEXT_MUTED));
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if !is_active && button(ui, ButtonKind::Primary, None, &format!("Use {}", target.label), pal, true).clicked() {
-                    self.settings.active_target = target.id.clone();
-                    self.settings_live.reset_for_target();
-                    self.conn.connect(&target, &ctx);
-                    changed = true;
-                }
-                if is_active && button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Reconnect", pal, true).clicked() {
-                    self.conn.connect(&target, &ctx);
-                }
-            });
-        });
-
-        card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Pair another device (QR code)").size(14.0).strong());
-            let live_uri = (is_active && self.conn.status() == Status::Connected)
-                .then_some(self.settings_live.pairing_uri.as_deref())
-                .flatten();
-            let pairing_uri = live_uri.map(str::to_owned).unwrap_or_else(|| target.pairing_link());
-            if target.is_localhost() && live_uri.is_none() {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("This target uses localhost. Enable LAN hosting or set a LAN/Tailscale URL so another device can reach it.")
-                            .size(11.5)
-                            .color(style::TEXT_MUTED),
-                    )
-                    .wrap(),
-                );
-            }
-            paint_qr_code(ui, &pairing_uri);
-            ui.add(egui::Label::new(RichText::new(&pairing_uri).size(10.5).monospace().color(style::TEXT_MUTED)).wrap());
-            ui.horizontal_wrapped(|ui| {
-                if button(ui, ButtonKind::Secondary, None, "Copy pairing link", pal, true).clicked() {
-                    platform::copy_to_clipboard(&ctx, &pairing_uri);
-                    self.toast("Copied pairing link");
-                }
-                if is_active
-                    && self.conn.status() == Status::Connected
-                    && !self.settings_live.pairing_is_lan
-                    && button(ui, ButtonKind::Primary, None, "Enable LAN hosting", pal, true).clicked()
-                {
-                    self.conn.send(request::bridge_enable_lan());
-                    self.toast("Enabling LAN hosting…");
-                }
-            });
-        });
-
-        card(ui, pal, None, |ui| {
-            let sheet = self.sheet.as_mut().expect("sheet open");
-            field_label(ui, "Quick pair (paste a pairing link from another Phone or PC)");
-            let opts = TextFieldOptions { hint: "orbit://pair?url=http://...&token=...", kind: FieldKind::Url, accent: pal.agent[1], font_size: 14.0, ..Default::default() };
-            let out = field_box(ui, false, pal, |ui| text_field(ui, "pair", &mut sheet.pair, &opts));
-            let apply = button(ui, ButtonKind::Secondary, None, "Apply", pal, !sheet.pair.trim().is_empty()).clicked() || out.submitted;
-            if apply {
-                match settings::parse_pairing(&sheet.pair) {
-                    Some(p) if p.url.is_some() => {
-                        sheet.editing = self.settings.apply_pairing(&editing, p);
-                        sheet.pair.clear();
-                        sheet.error.clear();
-                        changed = true;
-                    }
-                    _ => sheet.error = "Paste an orbit://pair?... link or a \"<url> <token>\" line.".into(),
-                }
-            }
-            if !sheet.error.is_empty() {
-                ui.label(RichText::new(&sheet.error).size(12.0).color(style::DANGER));
-            }
-        });
-
-        let editing = self.sheet.as_ref().map(|s| s.editing.clone()).unwrap_or_default();
-        card(ui, pal, None, |ui| {
-            let Some(t) = self.settings.target_mut(&editing) else { return };
-            let builtin = t.is_builtin();
-            let phone = t.id == settings::PHONE_ID;
-            let field = |ui: &mut Ui, salt: &str, label: &str, hint: &str, kind: FieldKind, value: &mut String| {
-                field_label(ui, label);
-                let opts = TextFieldOptions { hint, kind, accent: pal.agent[1], font_size: 14.0, ..Default::default() };
-                let id = format!("{salt}-{editing}");
-                field_box(ui, false, pal, |ui| text_field(ui, id, value, &opts)).changed
-            };
-            if !builtin {
-                changed |= field(ui, "label", "Peer name", "Work PC / Second Phone", FieldKind::Text, &mut t.label);
-            }
-            let url_hint = if phone { "http://127.0.0.1:8787" } else { "http://100.64.0.12:8787" };
-            changed |= field(ui, "url", "Bridge URL", url_hint, FieldKind::Url, &mut t.url);
-            let token_label = if phone { "Auth token (optional on localhost; filled in by a pairing link)" } else { "Auth token (printed by start-pc.ps1 or in the pairing link)" };
-            changed |= field(ui, "token", token_label, "Paste bearer token", FieldKind::Secret, &mut t.token);
-            changed |= field(ui, "cwd", "Default workspace path (optional: the bridge's default if blank)", "/home/you/project", FieldKind::Url, &mut t.default_workspace);
-            if !builtin && button(ui, ButtonKind::Danger, None, "Remove this peer", pal, true).clicked() {
-                let id = t.id.clone();
-                self.settings.remove(&id);
-                if let Some(s) = self.sheet.as_mut() {
-                    s.editing = self.settings.active_target.clone();
-                }
-                changed = true;
-            }
-        });
-
-        if editing == settings::PHONE_ID && platform::can_start_termux() {
-            let target = self.settings.active().clone();
-            card(ui, pal, None, |ui| {
-                ui.label(RichText::new("Termux").size(14.0).strong());
-                ui.label(RichText::new("The Phone bridge runs in Termux. Orbit starts it when it connects.").size(12.5).color(style::TEXT_SECONDARY));
-                ui.horizontal_wrapped(|ui| {
-                    if button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Restart bridge", pal, true).clicked() {
-                        let ok = target.id == settings::PHONE_ID && self.conn.start_termux(&target, &ctx, true);
-                        let ok = ok || platform::start_termux_bridge(true);
-                        self.toast(if ok { "Sent restart command to Termux" } else { "Could not reach Termux" });
-                    }
-                    if button(ui, ButtonKind::Secondary, None, "Set up Termux", pal, true).clicked() {
-                        let ok = platform::bootstrap_termux();
-                        self.toast(if ok { "Setting up Termux: watch it in Termux" } else { "Could not start the Termux setup" });
-                    }
-                    if button(ui, ButtonKind::Ghost, None, "Open Termux", pal, true).clicked() {
-                        platform::open_termux();
-                    }
-                });
-            });
-        }
-
-        if changed {
-            self.mark_dirty();
-        }
-    }
-
-    fn look_tab(&mut self, ui: &mut Ui, pal: &Palette) {
-        let mut changed = false;
-        card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Appearance & Typography").size(14.0).strong());
-            field_label(ui, "Color theme");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for t in ThemeMode::ALL {
-                    if pill(ui, t.label(), None, self.settings.theme == t, pal).clicked() {
-                        self.settings.theme = t;
-                        changed = true;
-                    }
-                }
-            });
-
-            if self.settings.theme == ThemeMode::Custom {
-                ui.add_space(4.0);
-                let field = |ui: &mut Ui, id: &str, label: &str, val: &mut String| {
-                    field_label(ui, label);
-                    let opts = TextFieldOptions { hint: "#32303c", kind: FieldKind::Url, accent: pal.agent[1], font_size: 13.0, ..Default::default() };
-                    field_box(ui, false, pal, |ui| text_field(ui, id, val, &opts)).changed
-                };
-                changed |= field(ui, "custom-bg", "Background hex", &mut self.settings.custom_palette.bg);
-                changed |= field(ui, "custom-surface", "Surface hex", &mut self.settings.custom_palette.surface);
-                changed |= field(ui, "custom-accent", "Accent hex", &mut self.settings.custom_palette.accent);
-                changed |= field(ui, "custom-text", "Text hex", &mut self.settings.custom_palette.text);
-            }
-
-            ui.add_space(6.0);
-            field_label(ui, "Font");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (f, name) in [(FontMode::Default, "Orbit (Default)"), (FontMode::System, "System font")] {
-                    if pill(ui, name, None, self.settings.font == f, pal).clicked() {
-                        self.settings.font = f;
-                        changed = true;
-                    }
-                }
-            });
-
-            ui.add_space(6.0);
-            field_label(ui, "Effects");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (e, name) in [(Effects::Full, "Full"), (Effects::Fast, "Fast")] {
-                    if pill(ui, name, None, self.settings.effects() == e, pal).clicked() {
-                        self.settings.set_effects(e);
-                        changed = true;
-                    }
-                }
-            });
-            let fx_hint = if self.settings.effects() == Effects::Full {
-                "Smooth OKLCH colour springs and moving decorations."
-            } else {
-                "Instant colour switches and static decoration, for smoother scrolling."
-            };
-            ui.label(RichText::new(fx_hint).size(11.5).color(style::TEXT_MUTED));
-
-            ui.add_space(6.0);
-            field_label(ui, "Agent colours");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (on, name) in [(true, "On"), (false, "Off")] {
-                    if pill(ui, name, None, self.settings.follow_agent == on, pal).clicked() {
-                        self.settings.follow_agent = on;
-                        changed = true;
-                    }
-                }
-            });
-            let base_name = if self.settings.theme == ThemeMode::LightColor { "Local (Aurora default)" } else { "Orbit blue (agy)" };
-            ui.label(RichText::new(format!("When off, every agent uses this theme's base palette: {base_name}.")).size(11.5).color(style::TEXT_MUTED));
-        });
-
-        // Optional Termux appearance setup (installs Starship, ble.sh, eza/bat/fzf/fastfetch + Orbit palette with backup/restore)
-        let connected = self.conn.status() == Status::Connected;
-        if self.settings_live.termux_supported || self.settings.active().kind == TargetKind::Phone {
-            card(ui, pal, None, |ui| {
-                ui.label(RichText::new("Termux appearance (optional)").size(14.0).strong());
-                ui.add(egui::Label::new(
-                    RichText::new("Installs Starship, ble.sh, and shell rice packages (eza, bat, fzf, fastfetch), sets up ~/.bashrc and ~/.bash_profile, and syncs Termux + prompt colors to your theme and active agent. Backs up existing configs before changing them.")
-                        .size(12.0)
-                        .color(style::TEXT_SECONDARY),
-                ).wrap());
-                let status_line = if self.settings_live.termux_applied {
-                    format!("Applied ({}) · original backup preserved", self.settings_live.termux_theme.as_deref().unwrap_or("orbit"))
-                } else if self.settings_live.termux_has_backup {
-                    "Backup available".into()
-                } else {
-                    "Not applied".into()
-                };
-                ui.label(RichText::new(status_line).size(11.5).color(style::TEXT_MUTED));
-                ui.horizontal_wrapped(|ui| {
-                    let apply_label = if self.settings_live.termux_busy {
-                        "Installing & applying…"
-                    } else if self.settings_live.termux_applied {
-                        "Reinstall / reapply rice"
-                    } else {
-                        "Install & apply rice"
-                    };
-                    if button(ui, ButtonKind::Primary, None, apply_label, pal, connected && !self.settings_live.termux_busy).clicked() {
-                        self.send_termux_appearance(pal, false);
-                    }
-                    if button(ui, ButtonKind::Secondary, None, "Restore backup", pal, connected && self.settings_live.termux_has_backup && !self.settings_live.termux_busy).clicked() {
-                        self.settings_live.termux_busy = true;
-                        self.conn.send(request::termux_appearance_restore());
-                    }
-                });
-                if !self.settings_live.termux_log.is_empty() {
-                    egui::ScrollArea::vertical().id_salt("termux-appearance-log").max_height(110.0).auto_shrink([false, true]).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&self.settings_live.termux_log).size(11.0).monospace().color(style::TEXT_SECONDARY)).wrap());
-                    });
-                }
-            });
-        }
-
-        if changed {
-            self.mark_dirty();
-            if connected && self.settings_live.termux_applied && !self.settings_live.termux_busy {
-                self.send_termux_appearance(pal, true);
-            }
-        }
     }
 
     pub(crate) fn send_termux_appearance(&mut self, pal: &Palette, sync_only: bool) {
@@ -812,9 +640,9 @@ impl OrbitApp {
         let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
         let is_light = self.settings.theme.is_light();
         let bg = if is_light {
-            style::lerp(pal.bg[0], Color32::WHITE, 0.45)
+            theme::lerp(pal.bg[0], Color32::WHITE, 0.45)
         } else {
-            style::lerp(pal.bg[0], Color32::from_rgb(0x07, 0x09, 0x10), 0.55)
+            theme::lerp(pal.bg[0], Color32::from_rgb(0x07, 0x09, 0x10), 0.55)
         };
         let fg = if is_light {
             Color32::from_rgb(0x16, 0x1a, 0x33)
@@ -836,119 +664,3816 @@ impl OrbitApp {
         ));
     }
 
-    fn diagnostics_tab(&mut self, ui: &mut Ui, pal: &Palette) {
-        let connected = self.conn.status() == Status::Connected;
-        let ctx = ui.ctx().clone();
-        card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Diagnostics").size(14.0).strong());
-            ui.add(egui::Label::new(
-                RichText::new("The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log records TUI, editor and shell tab output.")
-                    .size(12.0)
-                    .color(style::TEXT_SECONDARY),
-            ).wrap());
-            let mut rec = self.settings_live.terminal_log_enabled;
-            if ui.add_enabled(connected, egui::Checkbox::new(&mut rec, "Record terminal sessions to a separate log")).changed() {
-                self.settings_live.terminal_log_enabled = rec;
-                self.conn.send(request::logs_set_terminal(rec));
-            }
-            let current_view = self.sheet.as_ref().and_then(|s| s.log_view);
-            ui.horizontal_wrapped(|ui| {
-                let ev_kind = if current_view == Some(LogView::Events) { ButtonKind::Primary } else { ButtonKind::Secondary };
-                if button(ui, ev_kind, None, "Event log", pal, connected && !self.settings_live.logs_loading).clicked()
-                    && let Some(s) = self.sheet.as_mut()
-                {
-                    if s.log_view == Some(LogView::Events) {
-                        s.log_view = None;
-                    } else {
-                        s.log_view = Some(LogView::Events);
-                        self.settings_live.logs_loading = true;
-                        self.conn.send(request::logs_read());
-                    }
-                }
-                let term_kind = if current_view == Some(LogView::Terminal) { ButtonKind::Primary } else { ButtonKind::Secondary };
-                if button(ui, term_kind, None, "Terminal log", pal, connected && !self.settings_live.logs_loading).clicked()
-                    && let Some(s) = self.sheet.as_mut()
-                {
-                    if s.log_view == Some(LogView::Terminal) {
-                        s.log_view = None;
-                    } else {
-                        s.log_view = Some(LogView::Terminal);
-                        self.settings_live.logs_loading = true;
-                        self.conn.send(request::logs_read());
-                    }
-                }
-                if let Some(view) = current_view
-                    && button(ui, ButtonKind::Ghost, None, "Copy", pal, true).clicked()
-                {
-                    let text = match view {
-                        LogView::Events => self.settings_live.logs_events.clone(),
-                        LogView::Terminal => self.settings_live.logs_terminal.clone(),
-                    };
-                    platform::copy_to_clipboard(&ctx, &text);
-                    self.toast("Copied log");
-                }
+    fn connected(&self) -> bool {
+        self.conn.status() == Status::Connected
+    }
+
+    fn copy(&mut self, ctx: &egui::Context, text: &str, label: &str) {
+        platform::copy_to_clipboard(ctx, text);
+        self.toast(format!("Copied {label}"));
+    }
+
+    fn fx_tokens(&self, pal: &Palette) -> fx::Tokens {
+        let c = &self.settings.custom_palette;
+        let custom = valid_hex(&c.surface).zip(valid_hex(&c.bg));
+        fx::Tokens::resolve(self.settings.theme, pal, custom)
+    }
+
+    /// web `describeSelectedModel(..).shortModel`.
+    fn account_model(&self, b: Backend) -> String {
+        let id = self.composer.selected_model(b, None).to_owned();
+        if let Some(m) = self
+            .conn
+            .hello
+            .as_ref()
+            .and_then(|h| h.models.get(&b))
+            .and_then(|ms| ms.iter().find(|m| m.id == id))
+            .filter(|m| !m.name.is_empty())
+        {
+            return m.name.clone();
+        }
+        crate::composer::fallback_models_for(b)
+            .iter()
+            .find(|m| m.id == id)
+            .map_or(id, |m| m.label.to_owned())
+    }
+
+    fn active_cwd(&self) -> Option<String> {
+        let cwd = self
+            .active_session
+            .as_ref()
+            .and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id))
+            .map(|s| s.cwd.clone())
+            .filter(|c| !c.is_empty());
+        cwd.or_else(|| {
+            Some(self.settings.active().default_workspace.clone()).filter(|c| !c.is_empty())
+        })
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Sheet frame: scrim, presence, scrolling backdrop, sticky header, body
+    // ---------------------------------------------------------------------------------------
+
+    pub(crate) fn settings_sheet(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        safe: Rect,
+        pal: &Palette,
+    ) {
+        let Some(mut s) = self.sheet.take() else {
+            return;
+        };
+        let open = !s.closing;
+        let scrim = fx::presence(ctx, Id::unique("settings-scrim"), open, Motion::Scrim);
+        let p = fx::presence(
+            ctx,
+            Id::unique("settings-sheet-presence"),
+            open,
+            Motion::Sheet,
+        );
+        if !p.mounted {
+            return; // exit finished: unmounted
+        }
+        s.fields_live = open && !p.animating;
+        let fxc = fx::Fx::of(ctx);
+
+        // .modal-backdrop (scrim-in 220 ms; fades on exit)
+        let scrim_alpha = if p.exiting { p.opacity } else { scrim.opacity };
+        let dim = egui::Area::new(Id::unique("settings-scrim-area"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(r, 0.0, pal.scrim.gamma_multiply(scrim_alpha));
+                resp
             });
-            if let Some(view) = self.sheet.as_ref().and_then(|s| s.log_view) {
-                let text = match view {
-                    LogView::Events => {
-                        if self.settings_live.logs_events.is_empty() { "(empty)" } else { &self.settings_live.logs_events }
-                    }
-                    LogView::Terminal => {
-                        if !self.settings_live.logs_terminal.is_empty() {
-                            &self.settings_live.logs_terminal
-                        } else if !self.settings_live.terminal_log_enabled {
-                            "Terminal logging is off. Turn it on above, then use a terminal tab."
-                        } else {
-                            "(empty)"
-                        }
-                    }
-                };
-                egui::ScrollArea::vertical().id_salt(("diag-log", view)).max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).size(11.0).monospace().color(style::TEXT_SECONDARY)).wrap());
+        let mut close = dim.inner.clicked() && open;
+
+        let area_id = Id::unique("settings-sheet-area");
+        let layer = egui::LayerId::new(egui::Order::Foreground, area_id);
+        ctx.set_transform_layer(layer, p.transform(screen));
+        let sheet_alpha = if p.exiting {
+            p.opacity
+        } else {
+            p.opacity * scrim.opacity
+        };
+        let tokens = self.fx_tokens(pal);
+        let env = fx::Env {
+            t: &tokens,
+            frost: None,
+            busy: false,
+            launching: false,
+            fx: fxc,
+        };
+
+        // .modal-sheet geometry (phone layout): margin-top max(8dvh, safe-top), max-width 520
+        let abs_top = screen.top() + (screen.height() * 0.08).max(safe.top() - screen.top());
+        let view = Rect::from_min_max(pos2(screen.left(), safe.top()), screen.max);
+        let sheet_w = screen.width().min(520.0);
+        let x0 = screen.center().x - sheet_w / 2.0;
+        let min_h = screen.bottom() - abs_top;
+        let bottom_pad = (screen.bottom() - safe.bottom()).max(32.0);
+        let h_mem = Id::unique("settings-sheet-height");
+        let prev_h: f32 = ctx.data(|d| d.get_temp(h_mem)).unwrap_or(min_h);
+
+        egui::Area::new(area_id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(view.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(sheet_alpha);
+                ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings-backdrop-scroll")
+                        .auto_shrink([false, false])
+                        .max_height(view.height())
+                        .show_viewport(ui, |ui, _viewport| {
+                            let origin = ui.min_rect().min;
+                            let sheet_top = origin.y + (abs_top - view.top());
+                            // outside the sheet = the backdrop: tap closes
+                            let bg = ui.interact(
+                                Rect::from_min_size(
+                                    origin,
+                                    vec2(view.width(), prev_h + sheet_top - origin.y),
+                                ),
+                                Id::unique("settings-backdrop-hit"),
+                                Sense::click(),
+                            );
+                            let sheet_rect =
+                                Rect::from_min_size(pos2(x0, sheet_top), vec2(sheet_w, prev_h));
+                            let swallow = ui.interact(
+                                sheet_rect,
+                                Id::unique("settings-sheet-hit"),
+                                Sense::click(),
+                            );
+                            if bg.clicked() && !swallow.hovered() && open {
+                                close = true;
+                            }
+                            fx::floating(ui.painter(), sheet_rect, Floating::ModalSheet, &env);
+
+                            // sticky .modal-sheet-top
+                            let header_h = 121.0;
+                            let header_top = sheet_top.max(view.top());
+                            let header =
+                                Rect::from_min_size(pos2(x0, header_top), vec2(sheet_w, header_h));
+
+                            // .modal-sheet-body: padding 12 16 max(32, safe-bottom); gap 16
+                            let body_top = sheet_top + header_h + 12.0;
+                            let body_rect = Rect::from_min_max(
+                                pos2(x0 + 16.0, body_top),
+                                pos2(x0 + sheet_w - 16.0, body_top + 100_000.0),
+                            );
+                            let body =
+                                ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                                    let clip = ui.clip_rect().intersect(Rect::from_min_max(
+                                        pos2(f32::NEG_INFINITY, header.bottom()),
+                                        pos2(f32::INFINITY, f32::INFINITY),
+                                    ));
+                                    ui.set_clip_rect(clip);
+                                    ui.set_width(body_rect.width());
+                                    ui.spacing_mut().item_spacing = vec2(8.0, 16.0);
+                                    self.sheet_body(ui, &mut s, pal);
+                                });
+                            let content_h =
+                                header_h + 12.0 + body.response.rect.height() + bottom_pad;
+                            let h = content_h.max(min_h);
+                            if (h - prev_h).abs() > 0.5 {
+                                ui.ctx().data_mut(|d| d.insert_temp(h_mem, h));
+                                ui.ctx().request_repaint();
+                            }
+                            ui.allocate_rect(
+                                Rect::from_min_size(
+                                    origin,
+                                    vec2(view.width(), sheet_top - origin.y + h),
+                                ),
+                                Sense::hover(),
+                            );
+
+                            if self.sheet_header(ui, &mut s, header, &env, pal) {
+                                close = true;
+                            }
+                        });
                 });
+            });
+        if close {
+            s.closing = true;
+            self.save_if_due(ctx, true);
+        }
+        self.sheet = Some(s);
+    }
+
+    /// `.modal-sheet-top`: handle, title, close button, tab strip. Returns "close".
+    fn sheet_header(
+        &mut self,
+        ui: &mut Ui,
+        s: &mut SettingsSheet,
+        rect: Rect,
+        env: &fx::Env<'_>,
+        pal: &Palette,
+    ) -> bool {
+        let painter = ui.painter().clone();
+        // swallow taps on the header background
+        ui.interact(rect, Id::unique("settings-header-hit"), Sense::click());
+        fx::sheet_header(&painter, rect, env);
+        // .sheet-handle 40x4
+        painter.rect_filled(
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 14.0), vec2(40.0, 4.0)),
+            2.0,
+            pal.border_strong,
+        );
+        // .modal-head (44 tall): .modal-title + close .btn-ghost.btn-icon
+        let head = Rect::from_min_size(
+            pos2(rect.left() + 16.0, rect.top() + 24.0),
+            vec2(rect.width() - 32.0, 44.0),
+        );
+        let title =
+            TextStyle::new(Family::Display, Weight::W700, 20.0).galley(ui, "Settings", pal.text);
+        painter.galley(
+            pos2(head.left(), head.center().y - title.size().y / 2.0),
+            title,
+            pal.text,
+        );
+        let close_r = Rect::from_min_size(pos2(head.right() - 44.0, head.top()), vec2(44.0, 44.0));
+        let resp = ui.interact(close_r, Id::unique("settings-close"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close settings"));
+        let hot = resp.hovered() || resp.is_pointer_button_down_on();
+        if hot {
+            painter.rect_filled(close_r, 8.0, pal.surface_raised);
+        }
+        paint_icon(
+            &painter,
+            Icon::Close,
+            close_r.center(),
+            18.0,
+            if hot { pal.text } else { pal.text_secondary },
+        );
+        let close = resp.clicked();
+
+        // .settings-tabs: margin 0 -16, padding 4 16 0, gap 4, scrolls sideways
+        let strip = Rect::from_min_size(
+            pos2(rect.left(), rect.top() + 76.0),
+            vec2(rect.width(), 36.0),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(strip), |ui| {
+            ui.set_clip_rect(strip.intersect(ui.clip_rect()));
+            egui::ScrollArea::horizontal()
+                .id_salt("settings-tabs")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                        ui.add_space(12.0); // 16 padding - 4 item spacing
+                        for tab in SettingsTab::ALL {
+                            ui.add_space(0.0);
+                            let selected = s.tab == tab;
+                            let r = settings_tab(ui, pal, tab.label(), selected);
+                            if selected && s.scroll_to_tab {
+                                if !ui.clip_rect().contains_rect(r.rect) {
+                                    r.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                                }
+                                s.scroll_to_tab = false;
+                            }
+                            if r.clicked() && !selected {
+                                s.tab = tab;
+                                s.link_open = false;
+                                if tab == SettingsTab::Look && self.connected() {
+                                    self.conn.send(request::termux_appearance_status());
+                                }
+                            }
+                        }
+                        ui.add_space(12.0);
+                    });
+                });
+        });
+        close
+    }
+
+    fn sheet_body(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        match s.tab {
+            SettingsTab::Accounts => self.accounts_tab(ui, s, pal),
+            SettingsTab::Bridges => self.bridges_tab(ui, s, pal),
+            SettingsTab::Editor => self.editor_tab(ui, s, pal),
+            SettingsTab::Look => self.look_tab(ui, s, pal),
+            SettingsTab::Sync => self.sync_tab(ui, s, pal),
+            SettingsTab::About => self.about_tab(ui, s, pal),
+        }
+        if !matches!(s.tab, SettingsTab::Accounts | SettingsTab::About) {
+            // .modal-actions with subtle top divider
+            ui.add_space(4.0);
+            let sep_y = ui.cursor().top();
+            ui.painter().hline(ui.available_rect_before_wrap().x_range(), sep_y, Stroke::new(1.0, pal.border));
+            ui.add_space(12.0);
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            let ctx = ui.ctx().clone();
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(row)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                |ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                    if btn(ui, pal, Kind::Secondary, Size::Md, None, "Cancel", true).clicked() {
+                        s.closing = true;
+                    }
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Primary,
+                        Size::Md,
+                        None,
+                        "Save settings",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.save_sheet(s, &ctx);
+                    }
+                },
+            );
+        }
+    }
+
+    /// web `handleSave`: validate the edited URL, then apply every draft and close.
+    fn save_sheet(&mut self, s: &mut SettingsSheet, ctx: &egui::Context) {
+        let url = s
+            .targets
+            .iter()
+            .find(|t| t.id == s.editing)
+            .map(|t| t.url.trim().to_owned())
+            .unwrap_or_default();
+        let lower = url.to_ascii_lowercase();
+        let ok = ["http://", "https://"]
+            .iter()
+            .any(|p| lower.starts_with(p) && url.len() > p.len());
+        if !ok {
+            s.url_error = "Enter a full URL starting with http:// or https:// (e.g. http://100.64.0.12:8787).".into();
+            s.tab = SettingsTab::Bridges; // the error shows under Bridge URL
+            s.scroll_to_tab = true;
+            return;
+        }
+        let mut next = Settings {
+            targets: s.targets.clone(),
+            active_target: s.editing.clone(),
+            ..Settings::default()
+        };
+        next.repair();
+        if next.active_target != self.settings.active_target {
+            self.settings_live.reset_for_target();
+        }
+        self.settings.targets = next.targets;
+        self.settings.active_target = next.active_target;
+        self.settings.sync = settings::clean_sync(&s.sync);
+        self.settings.cloud = settings::clean_cloud(&s.cloud);
+        self.conn.send(self.settings.sync.configure_request());
+        self.conn.send(self.settings.cloud.configure_request());
+        apply_palette(&mut self.settings.custom_palette, &s.palette);
+        let ed = s.editor.trim();
+        self.settings.editor_pref = if ed.is_empty() {
+            "auto".into()
+        } else {
+            ed.to_owned()
+        };
+        self.mark_dirty();
+        self.save_if_due(ctx, true);
+        self.toast("Saved settings");
+        s.closing = true;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Accounts
+    // ---------------------------------------------------------------------------------------
+
+    fn accounts_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        let connected = self.connected();
+        let ctx = ui.ctx().clone();
+        section_head(
+            ui,
+            pal,
+            Tone::Edit,
+            Icon::Shield,
+            "Agent accounts (Sign in)",
+            None,
+        );
+
+        // .auth-list
+        col(ui, 8.0, |ui| {
+            for (b, name) in [
+                (Backend::Agy, "Antigravity (agy)"),
+                (Backend::Claude, "Claude Code"),
+                (Backend::Codex, "OpenAI Codex"),
+            ] {
+                let signed_in = self
+                    .settings_live
+                    .auth_status
+                    .get(&b)
+                    .copied()
+                    .unwrap_or(false);
+                let running =
+                    self.settings_live.auth_running && self.settings_live.auth_backend == Some(b);
+                let info = self
+                    .settings_live
+                    .version_info
+                    .as_ref()
+                    .and_then(|v| v.get("agents"))
+                    .and_then(|a| a.get(b.as_str()));
+                let installed = info
+                    .and_then(|i| i.get("installed"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ver = info
+                    .and_then(|i| i.get("version"))
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned);
+                let model = self.account_model(b);
+                let row = AuthRow {
+                    b,
+                    name,
+                    signed_in,
+                    running,
+                    installed,
+                    ver,
+                    model,
+                };
+                let setup_ok = connected && !self.settings_live.setup_running;
+                let auth_ok = connected && !self.settings_live.auth_running;
+                match auth_row(ui, pal, &row, setup_ok, auth_ok, connected) {
+                    Some(AuthAction::Setup) => {
+                        self.settings_live.setup_running = true;
+                        self.settings_live.setup_logs = format!(
+                            "{} {name}…\n",
+                            if installed { "Updating" } else { "Installing" }
+                        );
+                        self.conn.send(if installed {
+                            request::setup_update(b)
+                        } else {
+                            request::setup_install(b)
+                        });
+                    }
+                    Some(AuthAction::SignIn) => self.start_auth(b),
+                    Some(AuthAction::Tui) => {
+                        // web handleOpenAuthTui
+                        self.settings.agent = b;
+                        self.active_session = None;
+                        self.active_tab = ViewTab::Tui;
+                        self.mark_dirty();
+                        self.toast(match b {
+                            Backend::Claude => "Opening Claude Code TUI to sign in…",
+                            Backend::Codex => "Opening Codex TUI to sign in…",
+                            _ => "Opening Antigravity TUI — follow its sign-in prompt",
+                        });
+                        if b == Backend::Claude {
+                            self.settings_live.tui_login_at = Some(Instant::now());
+                            ctx.request_repaint_after(Duration::from_millis(3500));
+                        }
+                        s.closing = true;
+                    }
+                    None => {}
+                }
             }
         });
 
-        card(ui, pal, None, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("System & versions").size(14.0).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, ButtonKind::Ghost, Some(Icon::Refresh), "Refresh", pal, connected).clicked() {
-                        self.conn.send(request::versions_refresh());
-                        self.toast("Refreshing versions…");
+        if self.settings_live.setup_running || !self.settings_live.setup_logs.is_empty() {
+            pbox(ui, pal, |ui| {
+                field_label(
+                    ui,
+                    pal,
+                    if self.settings_live.setup_running {
+                        "Installing / updating…"
+                    } else {
+                        "Last install / update"
+                    },
+                );
+                pre(
+                    ui,
+                    pal,
+                    "setup-log",
+                    &self.settings_live.setup_logs,
+                    280.0,
+                    11.0,
+                );
+            });
+        }
+
+        let l = &self.settings_live;
+        if l.auth_running || !l.auth_url.is_empty() || !l.auth_logs.is_empty() {
+            let mut act = None;
+            pbox(ui, pal, |ui| {
+                let l = &self.settings_live;
+                if !l.auth_url.is_empty() {
+                    let prefer_auto = self.settings.active().is_this_phone();
+                    let primary = if prefer_auto {
+                        l.auth_url_auto.clone().or(l.auth_url_manual.clone())
+                    } else {
+                        l.auth_url_manual.clone().or(l.auth_url_auto.clone())
+                    }
+                    .unwrap_or_else(|| l.auth_url.clone());
+                    let secondary = if Some(&primary) == l.auth_url_auto.as_ref() {
+                        l.auth_url_manual.clone()
+                    } else {
+                        l.auth_url_auto.clone()
+                    };
+                    let primary_is_manual = Some(&primary) == l.auth_url_manual.as_ref();
+                    let secondary_is_manual = secondary.is_some() && secondary == l.auth_url_manual;
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Primary,
+                            Size::Sm,
+                            None,
+                            "Open sign-in page",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            platform::open_url(&ctx, &primary);
+                        }
+                        if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Copy link", true)
+                            .clicked()
+                        {
+                            act = Some(("copy", primary.clone()));
+                        }
+                        if let Some(sec) = &secondary {
+                            let label = if secondary_is_manual {
+                                "Use a code instead"
+                            } else {
+                                "Auto sign-in link"
+                            };
+                            if btn(ui, pal, Kind::Ghost, Size::Sm, None, label, true).clicked() {
+                                platform::open_url(&ctx, sec);
+                            }
+                        }
+                    });
+                    hint(
+                        ui,
+                        pal,
+                        if primary_is_manual {
+                            "After signing in, copy the code the page shows and paste it below."
+                        } else {
+                            "Sign in in the browser; Orbit finishes the login automatically."
+                        },
+                    );
+                }
+                if !l.auth_logs.is_empty() {
+                    pre(ui, pal, "auth-log", &l.auth_logs.clone(), 140.0, 12.0);
+                }
+                let l = &self.settings_live;
+                if l.auth_running
+                    && let Some(b) = l.auth_backend.filter(|b| *b != Backend::Local)
+                {
+                    let prompt = l.auth_prompt.clone();
+                    // .auth-inline-form
+                    inline_form(ui, |ui, w| {
+                        if b == Backend::Claude
+                            && let Some(p) = prompt.as_deref().filter(|p| *p != "code")
+                        {
+                            let label = match p {
+                                "theme" => "Use default theme",
+                                "method" => "Use Claude subscription",
+                                _ => "Retry Claude sign-in",
+                            };
+                            if btn(ui, pal, Kind::Secondary, Size::Sm, None, label, true).clicked()
+                            {
+                                act = Some(("prompt", String::new()));
+                            }
+                        }
+                        if b != Backend::Claude || prompt.as_deref() == Some("code") {
+                            let send_w = btn_width(ui, Size::Sm, None, "Send");
+                            let stop_w = btn_width(ui, Size::Sm, None, "Stop");
+                            let field_w = (w - send_w - stop_w - 16.0).max(60.0);
+                            let out = ui
+                                .allocate_ui(vec2(field_w, 44.0), |ui| {
+                                    input(
+                                        ui,
+                                        pal,
+                                        s.fields_live,
+                                        "auth-code",
+                                        &mut s.auth_reply,
+                                        "Paste auth code (if prompted)…",
+                                        FieldKind::Secret,
+                                        true,
+                                    )
+                                })
+                                .inner;
+                            let can = !s.auth_reply.trim().is_empty();
+                            if (btn(ui, pal, Kind::Secondary, Size::Sm, None, "Send", can)
+                                .clicked()
+                                || out.submitted)
+                                && can
+                            {
+                                act = Some(("code", s.auth_reply.trim().to_owned()));
+                                s.auth_reply.clear();
+                            }
+                        }
+                        if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Stop", true).clicked() {
+                            act = Some(("stop", String::new()));
+                        }
+                    });
+                    let _ = b;
+                }
+            });
+            if let Some((what, text)) = act {
+                let b = self.settings_live.auth_backend.unwrap_or(Backend::Claude);
+                match what {
+                    "copy" => self.copy(&ctx, &text, "Sign-in link"),
+                    "prompt" | "code" => {
+                        self.settings_live.auth_prompt = None;
+                        self.conn.send(request::auth_input(b, &text));
+                    }
+                    _ => {
+                        self.settings_live.auth_running = false;
+                        self.settings_live.auth_prompt = None;
+                        self.conn.send(request::auth_cancel(b));
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Bridges
+    // ---------------------------------------------------------------------------------------
+
+    fn bridges_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        let ctx = ui.ctx().clone();
+        let connected = self.connected();
+        if !s.targets.iter().any(|t| t.id == s.editing) {
+            s.editing = s
+                .targets
+                .first()
+                .map(|t| t.id.clone())
+                .unwrap_or_else(|| settings::PHONE_ID.into());
+        }
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Read,
+                Icon::Orbit,
+                "Bridge peers & pairing auth",
+                None,
+            );
+
+            // .peer-pills
+            let mut pick = None;
+            let mut add = None;
+            pills_row(ui, |ui| {
+                for t in &s.targets {
+                    if peer_pill(ui, pal, &t.label, None, t.id == s.editing).clicked() {
+                        pick = Some(t.id.clone());
+                    }
+                }
+                if peer_pill(ui, pal, "PC", Some(Icon::Plus), false)
+                    .on_hover_text("Add another PC bridge (PC↔PC or multi-PC)")
+                    .clicked()
+                {
+                    add = Some(TargetKind::Pc);
+                }
+                if peer_pill(ui, pal, "Phone", Some(Icon::Plus), false)
+                    .on_hover_text("Add another Phone bridge (Phone↔Phone via --lan)")
+                    .clicked()
+                {
+                    add = Some(TargetKind::Phone);
+                }
+            });
+            if let Some(id) = pick {
+                s.editing = id;
+            }
+            if let Some(kind) = add {
+                add_draft_peer(s, kind, None);
+            }
+
+            // Link type (select)
+            field(ui, pal, &[("Link type", false)], |ui| {
+                let options = [
+                    (LinkType::Bridge, "Orbit bridge"),
+                    (LinkType::Claude, "Claude Remote Control"),
+                ];
+                if let Some(v) = select(
+                    ui,
+                    pal,
+                    "link-type",
+                    &options,
+                    s.link_type,
+                    &mut s.link_open,
+                ) {
+                    s.link_type = v;
+                }
+            });
+
+            if s.link_type == LinkType::Bridge {
+                field(
+                    ui,
+                    pal,
+                    &[(
+                        "Quick pair (paste pairing link from another Phone or PC)",
+                        false,
+                    )],
+                    |ui| {
+                        hint(
+                            ui,
+                            pal,
+                            "PC linking requires the Sol app or Orbit Dock. Both are unreleased.",
+                        );
+                        let mut apply = false;
+                        inline_form(ui, |ui, w| {
+                            let bw = btn_width(ui, Size::Sm, None, "Apply");
+                            let out = ui
+                                .allocate_ui(vec2(w - bw - 8.0, 44.0), |ui| {
+                                    input(
+                                        ui,
+                                        pal,
+                                        s.fields_live,
+                                        "pair",
+                                        &mut s.pair,
+                                        "orbit://pair?url=http://...&token=...",
+                                        FieldKind::Url,
+                                        true,
+                                    )
+                                })
+                                .inner;
+                            apply = btn(ui, pal, Kind::Secondary, Size::Sm, None, "Apply", true)
+                                .clicked()
+                                || out.submitted;
+                        });
+                        if apply {
+                            match settings::parse_pairing(&s.pair) {
+                                Some(p) if p.url.is_some() => {
+                                    let mut tmp = Settings {
+                                        targets: s.targets.clone(),
+                                        ..Settings::default()
+                                    };
+                                    s.editing = tmp.apply_pairing(&s.editing, p);
+                                    s.targets = tmp.targets;
+                                    s.pair.clear();
+                                    s.url_error.clear();
+                                }
+                                _ => {
+                                    s.url_error =
+                                        "Paste an orbit://pair?... link or \"<url> <token>\" line."
+                                            .into()
+                                }
+                            }
+                        }
+                    },
+                );
+            } else {
+                pbox(ui, pal, |ui| {
+                    field_label(ui, pal, "Claude Remote Control link");
+                    hint(
+                        ui,
+                        pal,
+                        "Run /rc in Claude Code on your PC, then paste the session link to join in Claude Code on the web.",
+                    );
+                    let mut join = false;
+                    inline_form(ui, |ui, w| {
+                        let bw = btn_width(ui, Size::Sm, None, "Join session");
+                        let out = ui
+                            .allocate_ui(vec2(w - bw - 8.0, 44.0), |ui| {
+                                input(
+                                    ui,
+                                    pal,
+                                    s.fields_live,
+                                    "rc-link",
+                                    &mut s.rc_input,
+                                    "https://claude.ai/code/…",
+                                    FieldKind::Url,
+                                    false,
+                                )
+                            })
+                            .inner;
+                        let can = !s.rc_input.trim().is_empty();
+                        join = (btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Join session",
+                            can,
+                        )
+                        .clicked()
+                            || out.submitted)
+                            && can;
+                    });
+                    if join && self.open_claude_rc(&ctx, &s.rc_input.clone()) {
+                        s.rc_input.clear();
+                    }
+                });
+            }
+
+            self.pairing_box(ui, s, pal, &ctx);
+
+            let editing = s.editing.clone();
+            let Some(idx) = s.targets.iter().position(|t| t.id == editing) else {
+                return;
+            };
+            let builtin = s.targets[idx].is_builtin();
+            let phone = editing == settings::PHONE_ID;
+            let kind = s.targets[idx].kind;
+            let live = s.fields_live;
+            if !builtin {
+                field(ui, pal, &[("Peer name", false)], |ui| {
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        format!("label-{editing}"),
+                        &mut s.targets[idx].label,
+                        "Work PC / Second Phone",
+                        FieldKind::Text,
+                        false,
+                    );
+                });
+            }
+            field(ui, pal, &[("Bridge URL", false)], |ui| {
+                let h = if phone {
+                    "http://127.0.0.1:8787"
+                } else {
+                    "http://100.64.0.12:8787"
+                };
+                if input(
+                    ui,
+                    pal,
+                    live,
+                    format!("url-{editing}"),
+                    &mut s.targets[idx].url,
+                    h,
+                    FieldKind::Url,
+                    false,
+                )
+                .changed
+                {
+                    s.url_error.clear();
+                }
+                if !s.url_error.is_empty() {
+                    para(
+                        ui,
+                        ts(Family::Sans, Weight::W400, 12.0),
+                        &s.url_error,
+                        pal.danger,
+                    );
+                }
+            });
+            let token_label = if phone {
+                "Auth token (optional on localhost; auto-filled via pairing link)"
+            } else {
+                "Auth token (printed by start-pc.ps1 or pairing link)"
+            };
+            field(ui, pal, &[(token_label, false)], |ui| {
+                input(
+                    ui,
+                    pal,
+                    live,
+                    format!("token-{editing}"),
+                    &mut s.targets[idx].token,
+                    "Paste bearer token",
+                    FieldKind::Secret,
+                    false,
+                );
+            });
+            field(
+                ui,
+                pal,
+                &[(
+                    "Default workspace path (optional — uses bridge default if blank)",
+                    false,
+                )],
+                |ui| {
+                    let h = if kind == TargetKind::Phone {
+                        "/data/data/com.termux/files/home"
+                    } else {
+                        "~/projects"
+                    };
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        format!("cwd-{editing}"),
+                        &mut s.targets[idx].default_workspace,
+                        h,
+                        FieldKind::Url,
+                        true,
+                    );
+                },
+            );
+            checkbox_row(
+                ui,
+                pal,
+                &mut s.targets[idx].hide_url,
+                "Hide this address in the sidebar (it may be a public IP)",
+                false,
+                true,
+            );
+
+            if phone {
+                termux_req_box(ui, pal);
+                if platform::can_start_termux() {
+                    self.termux_box(ui, pal, &ctx);
+                }
+            }
+            if !builtin && btn(ui, pal, Kind::Danger, Size::Sm, None, "Remove peer", true).clicked()
+            {
+                s.targets.retain(|t| t.id != editing);
+                s.editing = s
+                    .targets
+                    .first()
+                    .map_or_else(|| settings::PHONE_ID.into(), |t| t.id.clone());
+            }
+
+            self.connection_box(ui, s, pal, &ctx);
+
+            if connected
+                && let Some(rc) = self
+                    .settings_live
+                    .claude_rc
+                    .clone()
+                    .filter(|rc| rc.available)
+            {
+                pbox(ui, pal, |ui| {
+                    let state = if rc.running {
+                        "· Running"
+                    } else {
+                        "· Stopped"
+                    };
+                    label_parts(
+                        ui,
+                        pal,
+                        &[
+                            ("Claude Remote Control on PC (", false),
+                            ("claude rc", true),
+                            (&format!(") {state}"), false),
+                        ],
+                    );
+                    actions(ui, |ui| {
+                        if rc.running {
+                            if btn(
+                                ui,
+                                pal,
+                                Kind::Danger,
+                                Size::Sm,
+                                None,
+                                "Stop claude rc",
+                                true,
+                            )
+                            .clicked()
+                            {
+                                self.settings_live.rc_stop_req =
+                                    self.conn.send(request::claude_rc_stop());
+                            }
+                        } else if btn(
+                            ui,
+                            pal,
+                            Kind::Primary,
+                            Size::Sm,
+                            None,
+                            "Start claude rc",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            let cwd = self.active_cwd();
+                            self.settings_live.rc_start_req =
+                                self.conn.send(request::claude_rc_start(cwd.as_deref()));
+                        }
+                        if !rc.url.is_empty() {
+                            if btn(
+                                ui,
+                                pal,
+                                Kind::Secondary,
+                                Size::Sm,
+                                None,
+                                "Join session",
+                                true,
+                            )
+                            .clicked()
+                            {
+                                self.open_claude_rc(&ctx, &rc.url);
+                            }
+                            if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Copy URL", true).clicked()
+                            {
+                                self.copy(&ctx, &rc.url, "Claude RC URL");
+                            }
+                        }
+                    });
+                    if !rc.log.is_empty() {
+                        pre(ui, pal, "rc-log", &rc.log, 140.0, 12.0);
+                    }
+                });
+            }
+        });
+    }
+
+    /// web `handleOpenClaudeRc`: only `https://claude.ai/code...` links.
+    fn open_claude_rc(&mut self, ctx: &egui::Context, raw: &str) -> bool {
+        let url = raw.trim();
+        let ok = url.strip_prefix("https://claude.ai").is_some_and(|rest| {
+            rest == "/code" || rest.starts_with("/code/") || rest.starts_with("/code?")
+        });
+        if ok {
+            platform::open_url(ctx, url);
+        } else {
+            self.toast("Paste the https://claude.ai/code link from Claude Code");
+        }
+        ok
+    }
+
+    /// The web's "Share this device" pairing box (+ the native QR code); when there's no live
+    /// pairing info, the native "Pair another device" box for the edited target.
+    fn pairing_box(&mut self, ui: &mut Ui, s: &SettingsSheet, pal: &Palette, ctx: &egui::Context) {
+        let connected = self.connected();
+        let live = connected && self.settings_live.pairing_uri.is_some();
+        let mut act: Option<&str> = None;
+        pbox(ui, pal, |ui| {
+            let l = &self.settings_live;
+            if live {
+                field_label(
+                    ui,
+                    pal,
+                    &format!(
+                        "Share this device ({})",
+                        if l.pairing_is_lan {
+                            "LAN active"
+                        } else {
+                            "Localhost only"
+                        }
+                    ),
+                );
+                if l.pairing_is_lan {
+                    pre(
+                        ui,
+                        pal,
+                        "pair-url",
+                        l.pairing_primary_url.as_deref().unwrap_or(""),
+                        140.0,
+                        12.0,
+                    );
+                    paint_qr_code(ui, l.pairing_uri.as_deref().unwrap_or(""));
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Copy pairing link",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            act = Some("copy-link");
+                        }
+                        if l.pairing_token.is_some()
+                            && btn(ui, pal, Kind::Ghost, Size::Sm, None, "Copy token", true)
+                                .clicked()
+                        {
+                            act = Some("copy-token");
+                        }
+                    });
+                } else {
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Enable LAN hosting (auto-generate token)",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            act = Some("lan");
+                        }
+                    });
+                }
+            } else {
+                // native: QR for the edited target (works offline)
+                let t = s.targets.iter().find(|t| t.id == s.editing);
+                field_label(ui, pal, "Pair another device (QR code)");
+                if let Some(t) = t {
+                    let link = t.pairing_link();
+                    if t.is_localhost() {
+                        hint(
+                            ui,
+                            pal,
+                            "This target uses localhost. Enable LAN hosting or set a LAN/Tailscale URL so another device can reach it.",
+                        );
+                    } else {
+                        paint_qr_code(ui, &link);
+                    }
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Copy pairing link",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            act = Some("copy-target");
+                        }
+                    });
+                }
+            }
+        });
+        match act {
+            Some("copy-link") => {
+                let uri = self.settings_live.pairing_uri.clone().unwrap_or_default();
+                self.copy(ctx, &uri, "Pairing link");
+            }
+            Some("copy-token") => {
+                let tok = self.settings_live.pairing_token.clone().unwrap_or_default();
+                self.copy(ctx, &tok, "Auth token");
+            }
+            Some("copy-target") => {
+                if let Some(t) = s.targets.iter().find(|t| t.id == s.editing) {
+                    let link = t.pairing_link();
+                    self.copy(ctx, &link, "Pairing link");
+                }
+            }
+            Some("lan") => {
+                if self.conn.is_demo() {
+                    return;
+                }
+                self.settings_live.lan_req = self.conn.send(request::bridge_enable_lan());
+            }
+            _ => {}
+        }
+    }
+
+    /// Native: which target is in use, its connection state, Use / Reconnect.
+    fn connection_box(
+        &mut self,
+        ui: &mut Ui,
+        s: &SettingsSheet,
+        pal: &Palette,
+        ctx: &egui::Context,
+    ) {
+        let saved = self.settings.target(&s.editing).cloned();
+        let is_active = s.editing == self.settings.active_target;
+        let mut act = None;
+        pbox(ui, pal, |ui| {
+            if is_active {
+                let (state, colour) = match self.conn.status() {
+                    Status::Connected => ("Connected", pal.success),
+                    Status::StartingTermux => ("Starting Termux…", pal.info),
+                    Status::Connecting => ("Connecting…", pal.info),
+                    Status::Offline => ("Offline", pal.danger),
+                };
+                line(
+                    ui,
+                    ts(Family::Sans, Weight::W600, 12.0),
+                    &format!("In use · {state}"),
+                    colour,
+                );
+                if self.connected()
+                    && let Some(h) = &self.conn.hello
+                {
+                    let what = [h.host.as_str(), h.platform.as_str(), h.version.as_str()]
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    if !what.is_empty() {
+                        hint(ui, pal, &what);
+                    }
+                }
+                actions(ui, |ui| {
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Secondary,
+                        Size::Sm,
+                        Some(Icon::Refresh),
+                        "Reconnect",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        act = Some(true);
+                    }
+                });
+            } else {
+                field_label(ui, pal, "Not in use");
+                hint(
+                    ui,
+                    pal,
+                    "Save settings to switch to this peer, or use it now with its saved address.",
+                );
+                if let Some(t) = &saved {
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Primary,
+                            Size::Sm,
+                            None,
+                            &format!("Use {}", t.label),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            act = Some(false);
+                        }
+                    });
+                }
+            }
+        });
+        match act {
+            Some(true) => {
+                let t = self.settings.active().clone();
+                self.conn.connect(&t, ctx);
+            }
+            Some(false) => {
+                if let Some(t) = saved {
+                    self.settings.active_target = t.id.clone();
+                    self.settings_live.reset_for_target();
+                    self.conn.connect(&t, ctx);
+                    self.mark_dirty();
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Native: start/restart/set up/open the Termux bridge on this phone.
+    fn termux_box(&mut self, ui: &mut Ui, pal: &Palette, ctx: &egui::Context) {
+        let mut act = None;
+        pbox(ui, pal, |ui| {
+            field_label(ui, pal, "Termux");
+            hint(
+                ui,
+                pal,
+                "The Phone bridge runs in Termux. Orbit starts it when it connects.",
+            );
+            actions(ui, |ui| {
+                if btn(
+                    ui,
+                    pal,
+                    Kind::Secondary,
+                    Size::Sm,
+                    Some(Icon::Refresh),
+                    "Restart bridge",
+                    true,
+                )
+                .clicked()
+                {
+                    act = Some(0);
+                }
+                if btn(
+                    ui,
+                    pal,
+                    Kind::Secondary,
+                    Size::Sm,
+                    None,
+                    "Set up Termux",
+                    true,
+                )
+                .clicked()
+                {
+                    act = Some(1);
+                }
+                if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Open Termux", true).clicked() {
+                    act = Some(2);
+                }
+            });
+        });
+        match act {
+            Some(0) => {
+                let target = self.settings.active().clone();
+                let ok =
+                    target.id == settings::PHONE_ID && self.conn.start_termux(&target, ctx, true);
+                let ok = ok || platform::start_termux_bridge(true);
+                self.toast(if ok {
+                    "Sent restart command to Termux"
+                } else {
+                    "Could not reach Termux"
+                });
+            }
+            Some(1) => {
+                let ok = platform::bootstrap_termux();
+                self.toast(if ok {
+                    "Setting up Termux: watch it in Termux"
+                } else {
+                    "Could not start the Termux setup"
+                });
+            }
+            Some(2) => {
+                platform::open_termux();
+            }
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Editor
+    // ---------------------------------------------------------------------------------------
+
+    fn editor_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        section(ui, pal, |ui| {
+            // `editorInfo` isn't in orbit_proto's Hello yet: the web's fallback texts/list
+            section_head(
+                ui,
+                pal,
+                Tone::Read,
+                Icon::Terminal,
+                "Terminal editor",
+                Some("Used when tapping Edit on file cards"),
+            );
+            pills_row(ui, |ui| {
+                for ed in ["auto", "micro", "nano", "nvim", "vim"] {
+                    let label = if ed == "auto" { "Auto" } else { ed };
+                    if peer_pill(ui, pal, label, None, s.editor == ed).clicked() {
+                        s.editor = ed.into();
+                    }
+                }
+            });
+            field(
+                ui,
+                pal,
+                &[
+                    ("Custom command (leave as ", false),
+                    ("auto", true),
+                    (" to follow Termux ", false),
+                    ("$VISUAL", true),
+                    (" / ", false),
+                    ("$EDITOR", true),
+                    (")", false),
+                ],
+                |ui| {
+                    input(
+                        ui,
+                        pal,
+                        s.fields_live,
+                        "editor-cmd",
+                        &mut s.editor,
+                        "auto (or micro, nano, nvim, vim)",
+                        FieldKind::Url,
+                        true,
+                    );
+                },
+            );
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Look
+    // ---------------------------------------------------------------------------------------
+
+    fn look_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        let mut changed = false;
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Web,
+                Icon::Palette,
+                "Appearance & Typography",
+                None,
+            );
+            field(ui, pal, &[("Color theme", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for t in ThemeMode::ALL {
+                        if peer_pill(ui, pal, t.label(), None, self.settings.theme == t).clicked() {
+                            self.settings.theme = t;
+                            changed = true;
+                        }
                     }
                 });
             });
-            ui.label(RichText::new("Orbit Native: v1.2.0").size(12.0).monospace());
-            if let Some(h) = &self.conn.hello {
-                ui.label(RichText::new(format!("Bridge: v{} · {} ({})", h.version, h.host, h.platform)).size(12.0).monospace());
-            } else {
-                ui.label(RichText::new("Bridge: Offline").size(12.0).monospace().color(style::TEXT_MUTED));
-            }
-            if let Some(v) = &self.settings_live.version_info {
-                if let Some(tv) = v.get("termuxVersion").and_then(Value::as_str) {
-                    ui.label(RichText::new(format!("Termux: {tv}")).size(12.0).monospace());
-                }
-                if let Some(agents) = v.get("agents").and_then(Value::as_object) {
-                    for (b, name) in [(Backend::Agy, "agy"), (Backend::Claude, "Claude"), (Backend::Codex, "Codex"), (Backend::Local, "Local")] {
-                        if let Some(info) = agents.get(b.as_str()) {
-                            let inst = info.get("installed").and_then(Value::as_bool).unwrap_or(false);
-                            let ver = info.get("version").and_then(Value::as_str).unwrap_or(if inst { "Installed" } else { "Not installed" });
-                            ui.label(RichText::new(format!("  {name}: {ver}")).size(11.5).monospace().color(if inst { style::SUCCESS } else { style::TEXT_MUTED }));
-                        }
+            if self.settings.theme == ThemeMode::Custom {
+                // .custom-color-grid of .color-field (hex fields: Android has no colour input)
+                let live = s.fields_live;
+                let cw = (ui.available_width() - 8.0) / 2.0;
+                let mut any = false;
+                {
+                    let p = &mut s.palette;
+                    let mut cells: [(&str, &mut String); 4] = [
+                        ("Background", &mut p.bg),
+                        ("Surface", &mut p.surface),
+                        ("Accent", &mut p.accent),
+                        ("Text", &mut p.text),
+                    ];
+                    let (top, bottom) = cells.split_at_mut(2);
+                    for pair in [top, bottom] {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                            for (label, value) in pair.iter_mut() {
+                                ui.allocate_ui_with_layout(
+                                    vec2(cw, 42.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        any |= color_field(ui, pal, live, label, value);
+                                    },
+                                );
+                            }
+                        });
                     }
                 }
+                if any && apply_palette(&mut self.settings.custom_palette, &s.palette) {
+                    changed = true;
+                }
             }
-            let (fps, worst) = self.frame_stats();
-            ui.label(RichText::new(format!("Renderer: {fps:.0} fps · worst frame {worst:.0} ms")).size(11.5).monospace().color(style::TEXT_MUTED));
+            // native: Agent colours, next to the themes
+            field(ui, pal, &[("Agent colours", false)], |ui| {
+                let mut on = self.settings.follow_agent;
+                if checkbox_row(
+                    ui,
+                    pal,
+                    &mut on,
+                    "Colours follow the active agent",
+                    true,
+                    true,
+                ) {
+                    self.settings.follow_agent = on;
+                    changed = true;
+                }
+                let base = if self.settings.theme == ThemeMode::LightColor {
+                    "Local (Aurora default)"
+                } else {
+                    "Orbit blue (agy)"
+                };
+                hint(
+                    ui,
+                    pal,
+                    &format!("When off, every agent uses this theme's base palette: {base}."),
+                );
+            });
+            field(ui, pal, &[("Font", false)], |ui| {
+                let cur = usize::from(self.settings.font == FontMode::System);
+                if let Some(i) =
+                    segmented(ui, pal, "font", &["Orbit (Default)", "System font"], cur)
+                {
+                    self.settings.font = if i == 0 {
+                        FontMode::Default
+                    } else {
+                        FontMode::System
+                    };
+                    changed = true;
+                }
+            });
+            field(ui, pal, &[("Effects", false)], |ui| {
+                let cur = usize::from(self.settings.effects() == Effects::Fast);
+                if let Some(i) = segmented(ui, pal, "effects", &["Full", "Fast"], cur) {
+                    self.settings
+                        .set_effects(if i == 0 { Effects::Full } else { Effects::Fast });
+                    changed = true;
+                }
+                hint(
+                    ui,
+                    pal,
+                    if self.settings.effects() == Effects::Full {
+                        "Moving blobs, flowing edges and glass blur."
+                    } else {
+                        "Still decoration and no blur, for smoother scrolling on slower phones."
+                    },
+                );
+            });
+        });
+
+        // native: optional Termux appearance (Starship, ble.sh, rice packages + Orbit palette)
+        let connected = self.connected();
+        if self.settings_live.termux_supported || self.settings.active().kind == TargetKind::Phone {
+            let mut act = None;
+            section(ui, pal, |ui| {
+                section_head(
+                    ui,
+                    pal,
+                    Tone::Exec,
+                    Icon::Shell,
+                    "Termux appearance (optional)",
+                    Some("Prompt, shell tools and colours that follow your theme"),
+                );
+                hint(
+                    ui,
+                    pal,
+                    "Installs Starship, ble.sh, and shell rice packages (eza, bat, fzf, fastfetch), sets up ~/.bashrc and ~/.bash_profile, and syncs Termux + prompt colors to your theme and active agent. Backs up existing configs before changing them.",
+                );
+                let l = &self.settings_live;
+                let status = if l.termux_applied {
+                    format!(
+                        "Applied ({}) · original backup preserved",
+                        l.termux_theme.as_deref().unwrap_or("orbit")
+                    )
+                } else if l.termux_has_backup {
+                    "Backup available".into()
+                } else {
+                    "Not applied".into()
+                };
+                line(
+                    ui,
+                    ts(Family::Sans, Weight::W600, 12.0),
+                    &status,
+                    if l.termux_applied {
+                        pal.success
+                    } else {
+                        pal.text_secondary
+                    },
+                );
+                actions(ui, |ui| {
+                    let apply = if l.termux_busy {
+                        "Installing & applying…"
+                    } else if l.termux_applied {
+                        "Reinstall / reapply rice"
+                    } else {
+                        "Install & apply rice"
+                    };
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Primary,
+                        Size::Sm,
+                        None,
+                        apply,
+                        connected && !l.termux_busy,
+                    )
+                    .clicked()
+                    {
+                        act = Some(true);
+                    }
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Secondary,
+                        Size::Sm,
+                        None,
+                        "Restore backup",
+                        connected && l.termux_has_backup && !l.termux_busy,
+                    )
+                    .clicked()
+                    {
+                        act = Some(false);
+                    }
+                });
+                if !l.termux_log.is_empty() {
+                    pre(ui, pal, "termux-log", &l.termux_log.clone(), 140.0, 12.0);
+                }
+            });
+            match act {
+                Some(true) => self.send_termux_appearance(pal, false),
+                Some(false) => {
+                    self.settings_live.termux_busy = true;
+                    self.conn.send(request::termux_appearance_restore());
+                }
+                None => {}
+            }
+        }
+
+        if changed {
+            self.mark_dirty();
+            if connected && self.settings_live.termux_applied && !self.settings_live.termux_busy {
+                self.send_termux_appearance(pal, true);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Sync
+    // ---------------------------------------------------------------------------------------
+
+    fn sync_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        let connected = self.connected();
+        let live = s.fields_live;
+        // ---- Global cloud conversations
+        let mut cloud_act: Option<&str> = None;
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Exec,
+                Icon::Globe,
+                "Global cloud conversations",
+                Some("Sync chats across devices using one or more private Git locations"),
+            );
+            checkbox_row(
+                ui,
+                pal,
+                &mut s.cloud.enabled,
+                "Enable cloud conversation sync",
+                false,
+                true,
+            );
+            if !s.cloud.enabled {
+                return;
+            }
+            col(ui, 12.0, |ui| {
+                let active = s
+                    .cloud
+                    .locations
+                    .iter()
+                    .position(|l| l.id == s.cloud.active_location_id)
+                    .unwrap_or(0);
+                let mut pick = None;
+                let mut add = false;
+                pills_row(ui, |ui| {
+                    for (i, l) in s.cloud.locations.iter().enumerate() {
+                        let name = if l.name.is_empty() {
+                            "Unnamed"
+                        } else {
+                            &l.name
+                        };
+                        if peer_pill(ui, pal, name, None, i == active).clicked() {
+                            pick = Some(l.id.clone());
+                        }
+                    }
+                    if peer_pill(ui, pal, "Location", Some(Icon::Plus), false)
+                        .on_hover_text("Add another cloud location")
+                        .clicked()
+                    {
+                        add = true;
+                    }
+                });
+                if let Some(id) = pick {
+                    s.cloud.active_location_id = id;
+                    settings::mirror_active_location(&mut s.cloud);
+                }
+                if add {
+                    let id = format!("loc-{}", time36());
+                    let n = s.cloud.locations.len() + 1;
+                    s.cloud.locations.push(CloudLocation {
+                        id: id.clone(),
+                        name: format!("Location {n}"),
+                        repo_url: String::new(),
+                        branch: "main".into(),
+                        local_path: Some(String::new()),
+                        enabled: true,
+                        auto_sync: Some(false),
+                    });
+                    s.cloud.active_location_id = id;
+                    settings::mirror_active_location(&mut s.cloud);
+                }
+                let n_locs = s.cloud.locations.len();
+                let Some(ai) = s
+                    .cloud
+                    .locations
+                    .iter()
+                    .position(|l| l.id == s.cloud.active_location_id)
+                else {
+                    return;
+                };
+                let lid = s.cloud.locations[ai].id.clone();
+                let busy = self.settings_live.cloud_busy;
+                pbox(ui, pal, |ui| {
+                    let loc = &mut s.cloud.locations[ai];
+                    let cw = (ui.available_width() - 8.0) / 2.0;
+                    let mut changed = false;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(cw, 66.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                field(ui, pal, &[("Location name", false)], |ui| {
+                                    changed |= input(
+                                        ui,
+                                        pal,
+                                        live,
+                                        format!("cloud-name-{lid}"),
+                                        &mut loc.name,
+                                        "Primary / Work",
+                                        FieldKind::Text,
+                                        false,
+                                    )
+                                    .changed;
+                                });
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            vec2(cw, 66.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                field(ui, pal, &[("Branch", false)], |ui| {
+                                    changed |= input(
+                                        ui,
+                                        pal,
+                                        live,
+                                        format!("cloud-branch-{lid}"),
+                                        &mut loc.branch,
+                                        "main",
+                                        FieldKind::Url,
+                                        true,
+                                    )
+                                    .changed;
+                                });
+                            },
+                        );
+                    });
+                    field(ui, pal, &[("Private Git repository URL", false)], |ui| {
+                        changed |= input(
+                            ui,
+                            pal,
+                            live,
+                            format!("cloud-repo-{lid}"),
+                            &mut loc.repo_url,
+                            "https://github.com/your-username/orbit-cloud.git",
+                            FieldKind::Url,
+                            true,
+                        )
+                        .changed;
+                    });
+                    field(
+                        ui,
+                        pal,
+                        &[(
+                            "Local folder override (optional — defaults to ~/.orbit-cloud)",
+                            false,
+                        )],
+                        |ui| {
+                            let lp = loc.local_path.get_or_insert_with(String::new);
+                            input(
+                                ui,
+                                pal,
+                                live,
+                                format!("cloud-path-{lid}"),
+                                lp,
+                                "~/.orbit-cloud",
+                                FieldKind::Url,
+                                true,
+                            );
+                        },
+                    );
+                    checkbox_row(ui, pal, &mut loc.enabled, "Location enabled", true, true);
+                    let mut auto = loc.auto_sync.unwrap_or(false);
+                    if checkbox_row(
+                        ui,
+                        pal,
+                        &mut auto,
+                        "Auto-save & sync in background (on startup, after turns, every 5m)",
+                        true,
+                        true,
+                    ) {
+                        loc.auto_sync = Some(auto);
+                        changed = true;
+                    }
+                    if changed {
+                        settings::mirror_active_location(&mut s.cloud);
+                    }
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            if busy { "Syncing…" } else { "Sync now" },
+                            connected && !busy,
+                        )
+                        .clicked()
+                        {
+                            cloud_act = Some("sync");
+                        }
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Initialize repo",
+                            connected && !busy,
+                        )
+                        .on_hover_text(
+                            "Initialize git repository, conversations/ folder, and README",
+                        )
+                        .clicked()
+                        {
+                            cloud_act = Some("init");
+                        }
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Ghost,
+                            Size::Sm,
+                            None,
+                            "Status",
+                            connected && !busy,
+                        )
+                        .clicked()
+                        {
+                            cloud_act = Some("status");
+                        }
+                        if n_locs > 1
+                            && btn(ui, pal, Kind::Danger, Size::Sm, None, "Remove", true).clicked()
+                        {
+                            cloud_act = Some("remove");
+                        }
+                    });
+                });
+                if !self.settings_live.cloud_log.is_empty() {
+                    pre(
+                        ui,
+                        pal,
+                        "cloud-log",
+                        &self.settings_live.cloud_log.clone(),
+                        140.0,
+                        12.0,
+                    );
+                }
+            });
+        });
+        if let Some(a) = cloud_act {
+            if a == "remove" {
+                let id = s.cloud.active_location_id.clone();
+                s.cloud.locations.retain(|l| l.id != id);
+                if let Some(first) = s.cloud.locations.first() {
+                    s.cloud.active_location_id = first.id.clone();
+                }
+                settings::mirror_active_location(&mut s.cloud);
+            } else {
+                self.run_cloud(a, s);
+            }
+        }
+
+        // ---- Config sync
+        let mut sync_act: Option<(&str, Option<BranchSyncDirection>)> = None;
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Search,
+                Icon::Branch,
+                "Config sync",
+                Some("Choose a base agent config; other enabled agents sync as forks"),
+            );
+            checkbox_row(
+                ui,
+                pal,
+                &mut s.sync.enabled,
+                "Sync agent setup directories with Git (optional)",
+                false,
+                true,
+            );
+            if !s.sync.enabled {
+                return;
+            }
+            let busy = self.settings_live.sync_busy;
+            col(ui, 12.0, |ui| {
+                field(ui, pal, &[("Git repository URL", false)], |ui| {
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        "sync-repo",
+                        &mut s.sync.repo_url,
+                        "https://github.com/your-username/agent-setup.git",
+                        FieldKind::Url,
+                        true,
+                    );
+                });
+                field(ui, pal, &[("Base config agent", false)], |ui| {
+                    let cur = settings::SYNC_AGENTS
+                        .iter()
+                        .position(|a| a.0 == s.sync.base_agent)
+                        .unwrap_or(0);
+                    let labels: Vec<&str> = settings::SYNC_AGENTS.iter().map(|a| a.1).collect();
+                    if let Some(i) = segmented(ui, pal, "base-agent", &labels, cur) {
+                        let key = settings::SYNC_AGENTS[i].0;
+                        s.sync = settings::ensure_sync_targets(&s.sync);
+                        s.sync.base_agent = key.into();
+                        if let Some(t) = s.sync.targets.get_mut(key) {
+                            t.enabled = true;
+                        }
+                        s.sync = settings::ensure_sync_targets(&s.sync);
+                    }
+                    hint(
+                        ui,
+                        pal,
+                        "The base agent owns the primary config; other enabled agents sync as branches/forks. Leave unused agents unchecked to skip them cleanly.",
+                    );
+                });
+                // .sync-targets-list
+                col(ui, 8.0, |ui| {
+                    for (key, label, dir, default_branch) in settings::SYNC_AGENTS {
+                        let is_base = s.sync.base_agent == key;
+                        let Some(t) = s.sync.targets.get_mut(key) else {
+                            continue;
+                        };
+                        if sync_target_row(
+                            ui,
+                            pal,
+                            live,
+                            key,
+                            label,
+                            dir,
+                            default_branch,
+                            is_base,
+                            t,
+                        ) {
+                            s.sync = settings::ensure_sync_targets(&s.sync);
+                        }
+                    }
+                });
+                checkbox_row(
+                    ui,
+                    pal,
+                    &mut s.sync.auto_sync,
+                    "Auto-sync enabled configs in background (startup + every 5m)",
+                    true,
+                    true,
+                );
+                actions(ui, |ui| {
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Secondary,
+                        Size::Sm,
+                        None,
+                        if busy { "Syncing…" } else { "Pull & Apply" },
+                        connected && !busy,
+                    )
+                    .clicked()
+                    {
+                        sync_act = Some(("pull", None));
+                    }
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Secondary,
+                        Size::Sm,
+                        None,
+                        "Commit & Push",
+                        connected && !busy,
+                    )
+                    .clicked()
+                    {
+                        sync_act = Some(("push", None));
+                    }
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Ghost,
+                        Size::Sm,
+                        None,
+                        "Status",
+                        connected && !busy,
+                    )
+                    .clicked()
+                    {
+                        sync_act = Some(("status", None));
+                    }
+                });
+                pbox(ui, pal, |ui| {
+                    let base_branch =
+                        s.sync
+                            .targets
+                            .get(&s.sync.base_agent)
+                            .map_or("main".to_owned(), |t| {
+                                if t.branch.is_empty() {
+                                    "main".into()
+                                } else {
+                                    t.branch.clone()
+                                }
+                            });
+                    field(
+                        ui,
+                        pal,
+                        &[
+                            ("Sync base branch (", false),
+                            (&base_branch, true),
+                            (") with another branch", false),
+                        ],
+                        |ui| {
+                            input(
+                                ui,
+                                pal,
+                                live,
+                                "sync-peer-branch",
+                                &mut s.sync.sync_peer_branch,
+                                "e.g. main-laptop, main-phone",
+                                FieldKind::Url,
+                                false,
+                            );
+                        },
+                    );
+                    let can = connected && !busy && !s.sync.sync_peer_branch.trim().is_empty();
+                    let tip = |d: &str| {
+                        if s.sync.sync_peer_branch.trim().is_empty() {
+                            "Enter another branch name first".to_owned()
+                        } else {
+                            d.to_owned()
+                        }
+                    };
+                    actions(ui, |ui| {
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Merge into base",
+                            can,
+                        )
+                        .on_hover_text(tip("Merge the other branch into the base branch"))
+                        .clicked()
+                        {
+                            sync_act = Some(("branch", Some(BranchSyncDirection::PullIntoBase)));
+                        }
+                        if btn(
+                            ui,
+                            pal,
+                            Kind::Secondary,
+                            Size::Sm,
+                            None,
+                            "Sync to branch",
+                            can,
+                        )
+                        .on_hover_text(tip("Merge the base branch into the other branch"))
+                        .clicked()
+                        {
+                            sync_act = Some(("branch", Some(BranchSyncDirection::PushToOther)));
+                        }
+                        if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Two-way sync", can)
+                            .on_hover_text(tip("Bidirectional sync between base and other branch"))
+                            .clicked()
+                        {
+                            sync_act = Some(("branch", Some(BranchSyncDirection::Bidirectional)));
+                        }
+                    });
+                });
+                if !self.settings_live.sync_log.is_empty() {
+                    pre(
+                        ui,
+                        pal,
+                        "sync-log",
+                        &self.settings_live.sync_log.clone(),
+                        140.0,
+                        12.0,
+                    );
+                }
+            });
+        });
+        if let Some((a, dir)) = sync_act {
+            self.run_setup_sync(a, dir, s);
+        }
+    }
+
+    /// web Sync now / Initialize repo / Status (save first, except Status).
+    fn run_cloud(&mut self, action: &str, s: &mut SettingsSheet) {
+        let clean = settings::clean_cloud(&s.cloud);
+        if action != "status" {
+            self.settings.cloud = clean.clone();
+            self.conn.send(clean.configure_request());
+            self.mark_dirty();
+        }
+        let loc = clean.active_location(Some(&s.cloud.active_location_id));
+        if self.conn.is_demo() {
+            self.toast(format!("Cloud {action} ({}) (demo)", loc.name));
+            return;
+        }
+        let l = &mut self.settings_live;
+        l.cloud_busy = true;
+        l.cloud_log = format!(
+            "Running cloud {action} ({} · {})…",
+            loc.name,
+            if loc.branch.is_empty() {
+                "main"
+            } else {
+                &loc.branch
+            }
+        );
+        l.cloud_job = (action.to_owned(), loc.name.clone());
+        let msg = if action == "init" {
+            request::cloud_init(&loc)
+        } else {
+            request::cloud_action(action, &loc)
+        };
+        l.cloud_req = self.conn.send(msg);
+        if self.settings_live.cloud_req.is_none() {
+            self.settings_live.cloud_busy = false;
+            self.settings_live.cloud_log = format!("Cloud {action} failed: not connected");
+        }
+    }
+
+    /// web Pull & Apply / Commit & Push / Status and the branch merges.
+    fn run_setup_sync(
+        &mut self,
+        action: &str,
+        dir: Option<BranchSyncDirection>,
+        s: &mut SettingsSheet,
+    ) {
+        let clean = settings::clean_sync(&s.sync);
+        if action != "status" {
+            self.settings.sync = clean.clone();
+            self.conn.send(clean.configure_request());
+            self.mark_dirty();
+        }
+        let base_branch = clean
+            .targets
+            .get(&clean.base_agent)
+            .map_or("main".to_owned(), |t| t.branch.clone());
+        let other = clean.sync_peer_branch.clone();
+        if self.conn.is_demo() {
+            self.toast(match dir {
+                Some(d) => format!("Branch sync ({other}, {}) (demo)", d.as_str()),
+                None => format!("Sync {action} (demo)"),
+            });
+            return;
+        }
+        let l = &mut self.settings_live;
+        l.sync_busy = true;
+        let msg = match dir {
+            Some(d) => {
+                l.sync_log = format!("Syncing {base_branch} ↔ {other} ({})…", d.as_str());
+                l.sync_branch = Some((base_branch, other.clone()));
+                request::sync_merge_branch(&clean, &other, d)
+            }
+            None => {
+                l.sync_log = format!(
+                    "Running git {action} ({} · {base_branch})…",
+                    clean.base_agent
+                );
+                request::sync_action(action, &clean, None)
+            }
+        };
+        l.sync_req = self.conn.send(msg);
+        if self.settings_live.sync_req.is_none() {
+            self.settings_live.sync_busy = false;
+            self.settings_live.sync_log = "Sync failed: not connected".into();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // About: diagnostics + versions footer
+    // ---------------------------------------------------------------------------------------
+
+    fn about_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        let connected = self.connected();
+        let ctx = ui.ctx().clone();
+        section(ui, pal, |ui| {
+            section_head(ui, pal, Tone::Search, Icon::Terminal, "Diagnostics", None);
+            hint(
+                ui,
+                pal,
+                "The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log (off by default) records what the TUI, editor and shell tabs printed.",
+            );
+            let mut rec = self.settings_live.terminal_log_enabled;
+            if checkbox_row(
+                ui,
+                pal,
+                &mut rec,
+                "Record terminal sessions to a separate log",
+                false,
+                connected,
+            ) {
+                self.settings_live.terminal_log_enabled = rec;
+                self.conn.send(request::logs_set_terminal(rec));
+            }
+            let busy = self.settings_live.logs_loading;
+            let mut toggle = None;
+            let mut copy = false;
+            actions(ui, |ui| {
+                for (view, label) in [
+                    (LogView::Events, "Event log"),
+                    (LogView::Terminal, "Terminal log"),
+                ] {
+                    let kind = if s.log_view == Some(view) {
+                        Kind::Primary
+                    } else {
+                        Kind::Secondary
+                    };
+                    if btn(ui, pal, kind, Size::Sm, None, label, connected && !busy).clicked() {
+                        toggle = Some(view);
+                    }
+                }
+                if s.log_view.is_some()
+                    && btn(ui, pal, Kind::Ghost, Size::Sm, None, "Copy", true).clicked()
+                {
+                    copy = true;
+                }
+            });
+            if let Some(view) = toggle {
+                if s.log_view == Some(view) {
+                    s.log_view = None;
+                } else {
+                    s.log_view = Some(view);
+                    self.settings_live.logs_loading = true;
+                    self.conn.send(request::logs_read());
+                }
+            }
+            if let Some(view) = s.log_view {
+                let l = &self.settings_live;
+                let text = match view {
+                    LogView::Events if l.logs_events.is_empty() => "(empty)".to_owned(),
+                    LogView::Events => l.logs_events.clone(),
+                    LogView::Terminal if !l.logs_terminal.is_empty() => l.logs_terminal.clone(),
+                    LogView::Terminal if !l.terminal_log_enabled => {
+                        "Terminal logging is off. Turn it on above, then use a terminal tab.".into()
+                    }
+                    LogView::Terminal => "(empty)".into(),
+                };
+                if copy {
+                    let label = if view == LogView::Events {
+                        "event log"
+                    } else {
+                        "terminal log"
+                    };
+                    self.copy(&ctx, &text, label);
+                }
+                pre(ui, pal, "diag-log", &text, 280.0, 11.0);
+            }
+        });
+
+        let Some(v) = self.settings_live.version_info.clone() else {
+            return;
+        };
+        let (fps, worst) = self.frame_stats();
+        let mut refresh = false;
+        // .version-footer
+        section(ui, pal, |ui| {
+            let (head, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+            let g = TextStyle::new(Family::Display, Weight::W700, 12.0)
+                .tracking(0.06)
+                .galley(ui, "SYSTEM & VERSIONS", pal.text_muted);
+            ui.painter().galley(
+                pos2(head.left(), head.center().y - g.size().y / 2.0),
+                g,
+                pal.text_muted,
+            );
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(head)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                |ui| {
+                    refresh = btn(
+                        ui,
+                        pal,
+                        Kind::Ghost,
+                        Size::Refresh,
+                        Some(Icon::Refresh),
+                        "Refresh",
+                        connected,
+                    )
+                    .on_hover_text("Refresh detected CLI and setup versions")
+                    .clicked();
+                },
+            );
+
+            let st = |k: &str| {
+                v.get(k)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            };
+            let termux_host =
+                st("termuxVersion").is_some() || st("hostKind").as_deref() == Some("termux");
+            let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
+            let app_v = st("appVersion").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+            rows.push((
+                "Orbit app".into(),
+                format!("v{app_v}"),
+                Some("native".into()),
+            ));
+            let bridge_v = st("bridgeVersion").or_else(|| {
+                self.conn
+                    .hello
+                    .as_ref()
+                    .map(|h| h.version.clone())
+                    .filter(|s| !s.is_empty())
+            });
+            let bridge_tag = st("bridgeBuildTag").filter(|t| Some(t) != bridge_v.as_ref());
+            rows.push((
+                "Bridge".into(),
+                bridge_v.map_or("Offline".into(), |b| format!("v{b}")),
+                bridge_tag,
+            ));
+            let host = if termux_host {
+                [
+                    st("termuxVersion").map_or("Termux".into(), |t| format!("Termux {t}")),
+                    st("termuxSetupVersion")
+                        .map(|s| format!("setup {s}"))
+                        .unwrap_or_default(),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+            } else {
+                [
+                    st("termuxSetupVersion")
+                        .or(st("hostKind"))
+                        .unwrap_or_else(|| "PC".into()),
+                    st("nodeVersion")
+                        .map(|n| format!("Node {}", n.trim_start_matches('v')))
+                        .unwrap_or_default(),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+            };
+            rows.push((
+                if termux_host {
+                    "Termux setup"
+                } else {
+                    "Host runtime"
+                }
+                .into(),
+                host,
+                None,
+            ));
+            if let Some(m) = v
+                .get("editors")
+                .and_then(|e| e.get("micro"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                rows.push(("Micro editor".into(), m.to_owned(), None));
+            }
+            if fps > 0.0 {
+                rows.push((
+                    "Renderer".into(),
+                    format!("{fps:.0} fps · worst {worst:.0} ms"),
+                    None,
+                ));
+            }
+            version_grid(ui, pal, &rows);
+
+            let g = TextStyle::new(Family::Sans, Weight::W700, 11.0)
+                .tracking(0.05)
+                .galley(ui, "AGENT TUIS", pal.text_muted);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.5), Sense::hover());
+            ui.painter().galley(
+                pos2(r.left(), r.center().y - g.size().y / 2.0),
+                g,
+                pal.text_muted,
+            );
+            let agents = [
+                (Backend::Agy, "Antigravity (agy)"),
+                (Backend::Claude, "Claude Code"),
+                (Backend::Codex, "Codex"),
+                (Backend::Local, "Local LLM"),
+            ];
+            let cw = (ui.available_width() - 8.0) / 2.0;
+            for pair in agents.chunks(2) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                    for (b, name) in pair {
+                        let info = v.get("agents").and_then(|a| a.get(b.as_str()));
+                        let installed = info
+                            .and_then(|i| i.get("installed"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let ver = info
+                            .and_then(|i| i.get("version"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Installed");
+                        version_agent_pill(ui, pal, cw, name, installed, ver);
+                    }
+                });
+                ui.add_space(0.0);
+            }
+        });
+        if refresh {
+            if self.conn.is_demo() {
+                self.toast("Versions up to date (demo)");
+            } else {
+                self.conn.send(request::versions_refresh());
+            }
+        }
+    }
+}
+
+/// Copies the valid hex colours of `draft` into `out`; returns whether anything changed.
+fn apply_palette(out: &mut CustomPalette, draft: &CustomPalette) -> bool {
+    let mut changed = false;
+    for (o, d) in [
+        (&mut out.bg, &draft.bg),
+        (&mut out.surface, &draft.surface),
+        (&mut out.accent, &draft.accent),
+        (&mut out.text, &draft.text),
+    ] {
+        if valid_hex(d).is_some() && o != d {
+            *o = d.trim().to_owned();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// web `addPeer` on the draft list.
+fn add_draft_peer(s: &mut SettingsSheet, kind: TargetKind, init: Option<settings::Pairing>) {
+    let k = if kind == TargetKind::Phone {
+        "phone"
+    } else {
+        "pc"
+    };
+    let id = format!("peer-{k}-{}", time36());
+    let n = s.targets.iter().filter(|t| t.kind == kind).count() + 1;
+    let init = init.unwrap_or_default();
+    s.targets.push(BridgeTarget {
+        id: id.clone(),
+        kind,
+        label: init.label.unwrap_or_else(|| {
+            if kind == TargetKind::Phone {
+                format!("Phone {n}")
+            } else {
+                format!("PC {n}")
+            }
+        }),
+        url: init
+            .url
+            .unwrap_or_else(|| "http://192.168.1.100:8787".into()),
+        hide_url: false,
+        token: init.token.unwrap_or_default(),
+        default_workspace: if kind == TargetKind::Phone {
+            "/data/data/com.termux/files/home".into()
+        } else {
+            String::new()
+        },
+    });
+    s.editing = id;
+    s.url_error.clear();
+}
+
+// =============================================================================================
+// Widgets (styles.css values; 1 CSS px = 1 pt)
+// =============================================================================================
+
+/// A text style with the body's `line-height: 1.5`.
+fn ts(f: Family, w: Weight, size: f32) -> TextStyle {
+    TextStyle::new(f, w, size).line_height(1.5)
+}
+
+/// A flex column with `gap`.
+fn col<R>(ui: &mut Ui, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = gap;
+        add(ui)
+    })
+    .inner
+}
+
+/// One line of text (no wrap) in a box `line-height` tall.
+fn line(ui: &mut Ui, st: TextStyle, text: &str, colour: Color32) -> Response {
+    let g = st.galley(ui, text, colour);
+    let h = st.size * st.line_height.unwrap_or(1.5);
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(g.size().x.min(ui.available_width()), h),
+        Sense::hover(),
+    );
+    ui.painter().with_clip_rect(r.expand(2.0)).galley(
+        pos2(r.left(), r.center().y - g.size().y / 2.0),
+        g,
+        colour,
+    );
+    resp
+}
+
+/// Wrapped text at the available width.
+fn para(ui: &mut Ui, st: TextStyle, text: &str, colour: Color32) {
+    let g = st.galley_wrapped(ui, text, colour, ui.available_width());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+    ui.painter().galley(r.min, g, colour);
+}
+
+/// `.field-hint`: 11 px, muted, line-height 1.45.
+fn hint(ui: &mut Ui, pal: &Palette, text: &str) {
+    para(
+        ui,
+        TextStyle::new(Family::Sans, Weight::W400, 11.0).line_height(1.45),
+        text,
+        pal.text_muted,
+    );
+}
+
+/// `.field-label`: 12 px 600 `--text-secondary`.
+fn field_label(ui: &mut Ui, pal: &Palette, text: &str) {
+    para(
+        ui,
+        ts(Family::Sans, Weight::W600, 12.0),
+        text,
+        pal.text_secondary,
+    );
+}
+
+/// A `.field-label` with `<code>` parts (mono).
+fn label_parts(ui: &mut Ui, pal: &Palette, parts: &[(&str, bool)]) {
+    let mut job = egui::text::LayoutJob::default();
+    for (text, code) in parts {
+        let st = if *code {
+            ts(Family::Mono, Weight::W600, 12.0)
+        } else {
+            ts(Family::Sans, Weight::W600, 12.0)
+        };
+        job.append(text, 0.0, st.format(pal.text_secondary));
+    }
+    job.wrap.max_width = ui.available_width();
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+    ui.painter().galley(r.min, g, pal.text_secondary);
+}
+
+/// `.field`: label + control, gap 4.
+fn field<R>(
+    ui: &mut Ui,
+    pal: &Palette,
+    label: &[(&str, bool)],
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    col(ui, 4.0, |ui| {
+        label_parts(ui, pal, label);
+        add(ui)
+    })
+}
+
+/// `.sync-section`: 1 px top border, padding-top 16, gap 12.
+fn section<R>(ui: &mut Ui, pal: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let top = ui.cursor().top();
+    let r = Rect::from_min_size(
+        pos2(ui.max_rect().left(), top),
+        vec2(ui.available_width(), 1.0),
+    );
+    ui.painter().rect_filled(r, 0.0, pal.border);
+    ui.add_space(17.0);
+    col(ui, 12.0, add)
+}
+
+/// `.settings-section-head`: 36 px tone icon tile + title (+ sub).
+fn section_head(
+    ui: &mut Ui,
+    pal: &Palette,
+    tone: Tone,
+    icon: Icon,
+    title: &str,
+    sub: Option<&str>,
+) {
+    let w = ui.available_width();
+    let text_w = w - 36.0 - 12.0;
+    let tg = TextStyle::new(Family::Display, Weight::W700, 14.0)
+        .line_height(1.3)
+        .galley_wrapped(ui, title, pal.text, text_w);
+    let sg = sub.map(|s| {
+        TextStyle::new(Family::Sans, Weight::W400, 12.0)
+            .line_height(1.3)
+            .galley_wrapped(ui, s, pal.text_muted, text_w)
+    });
+    let text_h = tg.size().y + sg.as_ref().map_or(0.0, |g| g.size().y);
+    let h = text_h.max(36.0);
+    let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let tile = Rect::from_min_size(pos2(r.left(), r.center().y - 18.0), vec2(36.0, 36.0));
+    let c = pal.tone(tone);
+    theme::gradient_rect(
+        ui.painter(),
+        tile,
+        10.0,
+        &Gradient::new(
+            135.0,
+            &[(0.0, fade(c, 0.24)), (1.0, fade(pal.tone_2(tone), 0.24))],
+        ),
+    );
+    paint_icon(ui.painter(), icon, tile.center(), 16.0, c);
+    let mut y = r.center().y - text_h / 2.0;
+    let x = tile.right() + 12.0;
+    let th = tg.size().y;
+    ui.painter().galley(pos2(x, y), tg, pal.text);
+    y += th;
+    if let Some(g) = sg {
+        ui.painter().galley(pos2(x, y), g, pal.text_muted);
+    }
+}
+
+/// A bordered surface box (`.pairing-box` etc.): `pad` (x, y), gap 8.
+fn boxed<R>(
+    ui: &mut Ui,
+    pal: &Palette,
+    pad: (i8, i8),
+    gap: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(pad.0, pad.1))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            col(ui, gap, add)
+        });
+    let r = inner.response.rect;
+    ui.painter().set(
+        slot,
+        Shape::Vec(vec![
+            Shape::rect_filled(r, 8.0, pal.surface),
+            Shape::rect_stroke(
+                r,
+                8.0,
+                Stroke::new(1.0, pal.border),
+                egui::StrokeKind::Inside,
+            ),
+        ]),
+    );
+    inner.inner
+}
+
+/// `.pairing-box`: padding 12, gap 8, `--surface`, 1 px `--border`, radius 8.
+fn pbox<R>(ui: &mut Ui, pal: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
+    boxed(ui, pal, (12, 12), 8.0, add)
+}
+
+/// `.sync-actions` / `.peer-pills` (wrapping rows).
+fn actions<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    wrap_row(ui, 8.0, add)
+}
+fn pills_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    wrap_row(ui, 4.0, add)
+}
+fn wrap_row<R>(ui: &mut Ui, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        add(ui)
+    })
+    .inner
+}
+
+/// `.auth-inline-form`: a centred row, gap 8; `add` gets the row width.
+fn inline_form<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
+    let w = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        add(ui, w)
+    })
+    .inner
+}
+
+/// `.tool-pre` (+ `.sync-log` / `.diag-log` max height): code-bg box, mono text, scrolls.
+fn pre(ui: &mut Ui, pal: &Palette, id: &str, text: &str, max_h: f32, size: f32) {
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt(id)
+                .max_height(max_h - 18.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    para(
+                        ui,
+                        ts(Family::Mono, Weight::W400, size),
+                        text,
+                        pal.text_secondary,
+                    );
+                });
+        });
+    let r = inner.response.rect;
+    ui.painter().set(
+        slot,
+        Shape::Vec(vec![
+            Shape::rect_filled(r, 8.0, pal.code_bg),
+            Shape::rect_stroke(
+                r,
+                8.0,
+                Stroke::new(1.0, pal.border),
+                egui::StrokeKind::Inside,
+            ),
+        ]),
+    );
+}
+
+/// `.termux-req-box`.
+fn termux_req_box(ui: &mut Ui, pal: &Palette) {
+    let edit = pal.tone(Tone::Edit);
+    let slot = ui.painter().add(Shape::Noop);
+    ui.add_space(8.0 - ui.spacing().item_spacing.y.min(8.0)); // margin-top 8 (inside a 12 gap: collapses into it)
+    let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let st = TextStyle::new(Family::Sans, Weight::W400, 12.0).line_height(1.5);
+        let strong = TextStyle::new(Family::Sans, Weight::W600, 12.0).line_height(1.5);
+        let code = TextStyle::new(Family::Mono, Weight::W400, 11.0).line_height(1.5);
+        let mut job = egui::text::LayoutJob::default();
+        for (t, s, c) in [
+            ("Termux prerequisites:", strong, pal.text),
+            (" Install ", st, pal.text_secondary),
+            ("Termux from F-Droid", strong, pal.text),
+            (" (not Play Store) and run ", st, pal.text_secondary),
+            ("termux-setup-storage", code, pal.text),
+            (" for storage access. After initial setup, Orbit automatically updates & restarts Termux setup on every app update.", st, pal.text_secondary),
+        ] {
+            job.append(t, 0.0, s.format(c));
+        }
+        job.wrap.max_width = ui.available_width();
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+        ui.painter().galley(r.min, g, pal.text_secondary);
+    });
+    let r = inner.response.rect;
+    ui.painter().set(
+        slot,
+        Shape::Vec(vec![
+            Shape::rect_filled(r, 8.0, mix(edit, 0.08, pal.surface)),
+            Shape::rect_stroke(
+                r,
+                8.0,
+                Stroke::new(1.0, mix(edit, 0.35, pal.border)),
+                egui::StrokeKind::Inside,
+            ),
+        ]),
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    /// base `.btn-*`: 44 tall, padding 16, 14 px.
+    Md,
+    /// `.btn-sm`: 36, padding 12, 12 px.
+    Sm,
+    /// `.btn-xs`: 28, padding 12, 12 px, pill, gap 4.
+    Xs,
+    /// `.version-refresh-btn` (`.btn-xs` 26 tall, padding 8).
+    Refresh,
+}
+
+/// (height, padding, font size, radius, gap, icon size)
+fn size_spec(size: Size) -> (f32, f32, f32, f32, f32, f32) {
+    match size {
+        Size::Md => (44.0, 16.0, 14.0, 8.0, 8.0, 16.0),
+        Size::Sm => (36.0, 12.0, 12.0, 8.0, 8.0, 14.0),
+        Size::Xs => (28.0, 12.0, 12.0, 16.0, 4.0, 12.0),
+        Size::Refresh => (26.0, 8.0, 12.0, 16.0, 4.0, 12.0),
+    }
+}
+
+fn btn_width(ui: &Ui, size: Size, icon: Option<Icon>, text: &str) -> f32 {
+    let (_, pad, fs, _, gap, isz) = size_spec(size);
+    let g = TextStyle::new(Family::Sans, Weight::W600, fs).galley(ui, text, Color32::WHITE);
+    pad * 2.0 + g.size().x + icon.map_or(0.0, |_| isz + gap)
+}
+
+/// `brightness(k)`.
+fn bright(c: Color32, k: f32) -> Color32 {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    let f = |v: u8| ((v as f32 * k).round()).min(255.0) as u8;
+    Color32::from_rgba_unmultiplied(f(r), f(g), f(b), a)
+}
+
+/// `.btn-primary|secondary|ghost|danger` in a size.
+fn btn(
+    ui: &mut Ui,
+    pal: &Palette,
+    kind: Kind,
+    size: Size,
+    icon: Option<Icon>,
+    text: &str,
+    enabled: bool,
+) -> Response {
+    let (h, _pad, fs, radius, gap, isz) = size_spec(size);
+    let weight = if kind == Kind::Ghost {
+        Weight::W500
+    } else {
+        Weight::W600
+    };
+    let st = TextStyle::new(Family::Sans, weight, fs);
+    let w = btn_width(ui, size, icon, text);
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(w, h),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    let hover = enabled && resp.hovered();
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let r = if pressed && kind != Kind::Ghost {
+        Rect::from_center_size(rect.center(), rect.size() * 0.96)
+    } else {
+        rect
+    };
+    let mut p = ui.painter().clone();
+    if !enabled {
+        p.multiply_opacity(0.42);
+    }
+    let fg = match kind {
+        Kind::Primary => pal.on_fill,
+        Kind::Secondary => pal.text,
+        Kind::Ghost if hover => pal.text,
+        Kind::Ghost => pal.text_secondary,
+        Kind::Danger => pal.danger,
+    };
+    match kind {
+        Kind::Primary => {
+            if enabled {
+                fx::box_shadows(
+                    &p,
+                    r,
+                    radius,
+                    &[fx::BoxShadow::new(
+                        0.0,
+                        4.0,
+                        16.0,
+                        0.0,
+                        fade(pal.agent[1], 0.35),
+                    )],
+                );
+            }
+            let g = if hover {
+                Gradient::new(
+                    pal.fill_grad.angle,
+                    &pal.fill_grad
+                        .stops()
+                        .iter()
+                        .map(|s| (s.pos, bright(s.color, 1.12)))
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                pal.fill_grad
+            };
+            theme::gradient_rect(&p, r, radius, &g);
+            if enabled {
+                fx::inset_highlight(&p, r, radius, 1.0, Color32::from_white_alpha(51));
+            }
+        }
+        Kind::Secondary => {
+            let g = if hover {
+                Gradient::new(
+                    120.0,
+                    &[
+                        (0.0, pal.surface_hover),
+                        (1.0, mix(pal.agent[1], 0.16, pal.surface_raised)),
+                    ],
+                )
+            } else {
+                Gradient::new(
+                    120.0,
+                    &[
+                        (0.0, pal.surface_raised),
+                        (1.0, mix(pal.agent[1], 0.10, pal.surface)),
+                    ],
+                )
+            };
+            theme::gradient_rect(&p, r, radius, &g);
+            p.rect_stroke(
+                r,
+                radius,
+                Stroke::new(1.0, if hover { pal.border_strong } else { pal.border }),
+                egui::StrokeKind::Inside,
+            );
+        }
+        Kind::Ghost => {
+            if hover || pressed {
+                p.rect_filled(r, radius, pal.surface_raised);
+            }
+        }
+        Kind::Danger => {
+            let (a, b) = if hover { (0.26, 0.20) } else { (0.16, 0.12) };
+            theme::gradient_rect(
+                &p,
+                r,
+                radius,
+                &Gradient::new(
+                    120.0,
+                    &[
+                        (0.0, fade(pal.danger, a)),
+                        (1.0, fade(pal.tone_2(Tone::Edit), b)),
+                    ],
+                ),
+            );
+            p.rect_stroke(
+                r,
+                radius,
+                Stroke::new(1.0, fade(pal.danger, 0.4)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let g = st.galley(ui, text, fg);
+    let content_w = g.size().x + icon.map_or(0.0, |_| isz + gap);
+    let mut x = r.center().x - content_w / 2.0;
+    if let Some(icon) = icon {
+        paint_icon(&p, icon, pos2(x + isz / 2.0, r.center().y), isz, fg);
+        x += isz + gap;
+    }
+    p.galley(pos2(x, r.center().y - g.size().y / 2.0), g, fg);
+    resp
+}
+
+/// `.peer-pill-btn` (`.seg-active` when selected): 34 tall, pill, 12 px 600.
+fn peer_pill(
+    ui: &mut Ui,
+    pal: &Palette,
+    text: &str,
+    icon: Option<Icon>,
+    selected: bool,
+) -> Response {
+    let fg = if selected {
+        pal.on_fill
+    } else {
+        pal.text_secondary
+    };
+    let g = TextStyle::new(Family::Sans, Weight::W600, 12.0).galley(ui, text, fg);
+    let lead = if icon.is_some() { 12.0 + 6.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0 + lead + g.size().x, 34.0), Sense::click());
+    let label = if icon == Some(Icon::Plus) {
+        format!("+ {text}")
+    } else {
+        text.to_owned()
+    };
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &label)
+    });
+    pill_bg(ui, pal, rect, selected, resp.hovered());
+    let mut x = rect.left() + 12.0;
+    if let Some(icon) = icon {
+        paint_icon(ui.painter(), icon, pos2(x + 6.0, rect.center().y), 12.0, fg);
+        x += lead;
+    }
+    ui.painter()
+        .galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
+    resp
+}
+
+fn pill_bg(ui: &Ui, pal: &Palette, rect: Rect, selected: bool, hover: bool) {
+    let p = ui.painter();
+    if selected {
+        fx::box_shadows(
+            p,
+            rect,
+            16.0,
+            &[fx::BoxShadow::new(
+                0.0,
+                2.0,
+                10.0,
+                0.0,
+                fade(pal.agent[1], 0.35),
+            )],
+        );
+        theme::gradient_rect(p, rect, 16.0, &pal.fill_grad);
+    } else {
+        p.rect(
+            rect,
+            16.0,
+            pal.surface,
+            Stroke::new(1.0, if hover { pal.border_strong } else { pal.border }),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// `.settings-tab`: 32 tall pill, 12 px 600.
+fn settings_tab(ui: &mut Ui, pal: &Palette, text: &str, selected: bool) -> Response {
+    let hover_id = ui.next_auto_id();
+    let hovered = ui
+        .ctx()
+        .read_response(hover_id)
+        .is_some_and(|r| r.hovered());
+    let fg = if selected {
+        pal.on_fill
+    } else if hovered {
+        pal.text
+    } else {
+        pal.text_secondary
+    };
+    let g = TextStyle::new(Family::Sans, Weight::W600, 12.0).galley(ui, text, fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0 + g.size().x, 32.0), Sense::click());
+    let rect = rect.translate(vec2(0.0, 0.0));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
+    pill_bg(ui, pal, rect, selected, resp.hovered());
+    ui.painter().galley(
+        pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0),
+        g,
+        fg,
+    );
+    resp
+}
+
+/// `.segmented.font-switch`: full width, padding 3, gap 2, `flex: 1` buttons 36 tall.
+fn segmented(
+    ui: &mut Ui,
+    pal: &Palette,
+    id: &str,
+    options: &[&str],
+    selected: usize,
+) -> Option<usize> {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let p = ui.painter();
+    theme::gradient_rect(
+        p,
+        rect,
+        16.0,
+        &Gradient::new(
+            120.0,
+            &[
+                (0.0, pal.surface_raised),
+                (1.0, mix(pal.agent[1], 0.10, pal.surface)),
+            ],
+        ),
+    );
+    p.rect_stroke(
+        rect,
+        16.0,
+        Stroke::new(1.0, pal.border),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(4.0);
+    let n = options.len() as f32;
+    let bw = (inner.width() - 2.0 * (n - 1.0)) / n;
+    let mut out = None;
+    for (i, label) in options.iter().enumerate() {
+        let r = Rect::from_min_size(
+            pos2(inner.left() + i as f32 * (bw + 2.0), inner.top()),
+            vec2(bw, 36.0),
+        );
+        let resp = ui.interact(r, Id::unique(("seg", id, i)), Sense::click());
+        let sel = i == selected;
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *label));
+        let fg = if sel {
+            pal.on_fill
+        } else if resp.hovered() {
+            pal.text
+        } else {
+            pal.text_muted
+        };
+        if sel {
+            fx::box_shadows(
+                ui.painter(),
+                r,
+                16.0,
+                &[fx::BoxShadow::new(
+                    0.0,
+                    2.0,
+                    10.0,
+                    0.0,
+                    fade(pal.agent[1], 0.35),
+                )],
+            );
+            theme::gradient_rect(ui.painter(), r, 16.0, &pal.fill_grad);
+        }
+        let g = TextStyle::new(Family::Sans, Weight::W600, 12.0).galley(ui, label, fg);
+        ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+        if resp.clicked() && !sel {
+            out = Some(i);
+        }
+    }
+    out
+}
+
+/// `.checkbox-row` (`.checkbox-sub` = 12 px 400 secondary): Chromium's checkbox, 18 px,
+/// `accent-color: var(--agent-2)`. Returns whether it changed.
+fn checkbox_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    checked: &mut bool,
+    label: &str,
+    sub: bool,
+    enabled: bool,
+) -> bool {
+    let st = if sub {
+        ts(Family::Sans, Weight::W400, 12.0)
+    } else {
+        ts(Family::Sans, Weight::W500, 14.0)
+    };
+    let colour = if sub { pal.text_secondary } else { pal.text };
+    let w = ui.available_width();
+    let g = st.galley_wrapped(ui, label, colour, w - 26.0);
+    let h = g.size().y.max(36.0);
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(w, h),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, label));
+    let mut p = ui.painter().clone();
+    if !enabled {
+        p.multiply_opacity(0.5);
+    }
+    let bx = Rect::from_min_size(pos2(rect.left(), rect.center().y - 9.0), vec2(18.0, 18.0));
+    if *checked {
+        p.rect_filled(bx, 4.0, pal.agent[1]);
+        let pts = [
+            pos2(bx.left() + 4.0, bx.center().y + 0.5),
+            pos2(bx.left() + 7.5, bx.bottom() - 4.5),
+            pos2(bx.right() - 3.5, bx.top() + 4.5),
+        ];
+        p.add(Shape::line(pts.to_vec(), Stroke::new(2.2, pal.on_fill)));
+    } else {
+        p.rect(
+            bx,
+            4.0,
+            pal.surface,
+            Stroke::new(1.5, pal.border_strong),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.galley(
+        pos2(bx.right() + 8.0, rect.center().y - g.size().y / 2.0),
+        g,
+        colour,
+    );
+    if enabled && resp.clicked() {
+        *checked = !*checked;
+        return true;
+    }
+    false
+}
+
+struct InputOut {
+    changed: bool,
+    submitted: bool,
+}
+
+/// `.text-input` (`.mono-input`): 44 tall box around a native field (or, while the sheet moves,
+/// the text painted in its place).
+#[allow(clippy::too_many_arguments)]
+fn input(
+    ui: &mut Ui,
+    pal: &Palette,
+    live: bool,
+    id: impl Into<String>,
+    value: &mut String,
+    hint_text: &str,
+    kind: FieldKind,
+    mono: bool,
+) -> InputOut {
+    input_h(ui, pal, live, id.into(), value, hint_text, kind, mono, 44.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn input_h(
+    ui: &mut Ui,
+    pal: &Palette,
+    live: bool,
+    id: String,
+    value: &mut String,
+    hint_text: &str,
+    kind: FieldKind,
+    mono: bool,
+    h: f32,
+) -> InputOut {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let slot = ui.painter().add(Shape::Noop);
+    let fs: f32 = if mono { 12.0 } else { 14.0 };
+    let field_kind = if mono && kind != FieldKind::Secret {
+        FieldKind::Code
+    } else {
+        kind
+    };
+    let fh = (fs * 1.35).round();
+    let inner = Rect::from_min_size(
+        pos2(rect.left() + 12.0, rect.center().y - fh / 2.0),
+        vec2(rect.width() - 24.0, fh),
+    );
+    let mut out = InputOut {
+        changed: false,
+        submitted: false,
+    };
+    let mut focused = false;
+    if live {
+        let opts = TextFieldOptions {
+            hint: hint_text,
+            kind: field_kind,
+            font_size: fs,
+            text_colour: pal.text,
+            hint_colour: pal.text_muted,
+            accent: pal.agent[1],
+            ..Default::default()
+        };
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                let o = text_field(ui, id, value, &opts);
+                out = InputOut {
+                    changed: o.changed,
+                    submitted: o.submitted,
+                };
+                focused = o.focused;
+            },
+        );
+    } else {
+        let st = TextStyle::new(
+            if mono { Family::Mono } else { Family::Sans },
+            Weight::W400,
+            fs,
+        );
+        let (text, colour) = if value.is_empty() {
+            (hint_text.to_owned(), pal.text_muted)
+        } else if kind == FieldKind::Secret {
+            ("•".repeat(value.chars().count().min(40)), pal.text)
+        } else {
+            (value.clone(), pal.text)
+        };
+        let g = st.galley(ui, &text, colour);
+        ui.painter()
+            .with_clip_rect(inner.expand2(vec2(0.0, 4.0)))
+            .galley(
+                pos2(inner.left(), inner.center().y - g.size().y / 2.0),
+                g,
+                colour,
+            );
+    }
+    let mut shapes = Vec::new();
+    if focused {
+        let ring = egui::Shadow {
+            offset: [0, 0],
+            blur: 0,
+            spread: 3,
+            color: pal.agent_soft,
+        };
+        shapes.push(ring.as_shape(rect, egui::CornerRadius::same(8)).into());
+    }
+    shapes.push(Shape::rect_filled(rect, 8.0, pal.surface));
+    shapes.push(Shape::rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.0, if focused { pal.agent[1] } else { pal.border }),
+        egui::StrokeKind::Inside,
+    ));
+    ui.painter().set(slot, Shape::Vec(shapes));
+    out
+}
+
+/// A `<select class="text-input">`: the closed box with its chevron; the options open inline
+/// below it (an overlay would cover the native fields underneath).
+fn select<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    pal: &Palette,
+    id: &str,
+    options: &[(T, &str)],
+    value: T,
+    open: &mut bool,
+) -> Option<T> {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    let cur = options.iter().find(|o| o.0 == value).map_or("", |o| o.1);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, cur));
+    let p = ui.painter();
+    p.rect(
+        rect,
+        8.0,
+        pal.surface,
+        Stroke::new(1.0, if *open { pal.agent[1] } else { pal.border }),
+        egui::StrokeKind::Inside,
+    );
+    let g = TextStyle::new(Family::Sans, Weight::W400, 14.0).galley(ui, cur, pal.text);
+    p.galley(
+        pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0),
+        g,
+        pal.text,
+    );
+    paint_icon(
+        p,
+        Icon::ChevronDown,
+        pos2(rect.right() - 16.0, rect.center().y),
+        14.0,
+        pal.text,
+    );
+    if resp.clicked() {
+        *open = !*open;
+    }
+    let mut out = None;
+    if *open {
+        boxed(ui, pal, (4, 4), 2.0, |ui| {
+            for (v, label) in options {
+                let (r, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, *v == value, *label)
+                });
+                if *v == value {
+                    ui.painter().rect_filled(r, 6.0, pal.agent_soft);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(r, 6.0, pal.surface_raised);
+                }
+                let g =
+                    TextStyle::new(Family::Sans, Weight::W400, 14.0).galley(ui, label, pal.text);
+                ui.painter().galley(
+                    pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0),
+                    g,
+                    pal.text,
+                );
+                if resp.clicked() {
+                    out = Some(*v);
+                    *open = false;
+                }
+            }
+        });
+        let _ = id;
+    }
+    out
+}
+
+/// `.color-field`: label, hex field, swatch (the web's `<input type=color>` is 28x24).
+fn color_field(ui: &mut Ui, pal: &Palette, live: bool, label: &str, value: &mut String) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+    let p = ui.painter();
+    p.rect(
+        rect,
+        8.0,
+        pal.surface,
+        Stroke::new(1.0, pal.border),
+        egui::StrokeKind::Inside,
+    );
+    let g = TextStyle::new(Family::Sans, Weight::W400, 12.0).galley(ui, label, pal.text_secondary);
+    let lw = g.size().x;
+    p.galley(
+        pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0),
+        g,
+        pal.text_secondary,
+    );
+    let sw = Rect::from_min_size(
+        pos2(rect.right() - 12.0 - 28.0, rect.center().y - 12.0),
+        vec2(28.0, 24.0),
+    );
+    let swatch = valid_hex(value).unwrap_or(Color32::TRANSPARENT);
+    p.rect(
+        sw.shrink(2.0),
+        3.0,
+        swatch,
+        Stroke::new(1.0, pal.border_strong),
+        egui::StrokeKind::Outside,
+    );
+    let fr = Rect::from_min_max(
+        pos2(rect.left() + 12.0 + lw + 8.0, rect.top() + 1.0),
+        pos2(sw.left() - 8.0, rect.bottom() - 1.0),
+    );
+    let mut changed = false;
+    if fr.width() > 30.0 {
+        ui.scope_builder(UiBuilder::new().max_rect(fr), |ui| {
+            let fh = 17.0;
+            let inner = Rect::from_min_size(
+                pos2(fr.left(), fr.center().y - fh / 2.0),
+                vec2(fr.width(), fh),
+            );
+            if live {
+                ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                    let opts = TextFieldOptions {
+                        hint: "#32303c",
+                        kind: FieldKind::Code,
+                        font_size: 12.0,
+                        text_colour: pal.text,
+                        hint_colour: pal.text_muted,
+                        accent: pal.agent[1],
+                        ..Default::default()
+                    };
+                    changed = text_field(ui, ("custom-colour", label), value, &opts).changed;
+                });
+            } else {
+                let g =
+                    TextStyle::new(Family::Mono, Weight::W400, 12.0).galley(ui, value, pal.text);
+                ui.painter().galley(
+                    pos2(inner.left(), inner.center().y - g.size().y / 2.0),
+                    g,
+                    pal.text,
+                );
+            }
         });
     }
+    changed
+}
+
+/// Rounded rect with a dashed 1 px border (`border-style: dashed`).
+fn dashed_rrect(p: &egui::Painter, r: Rect, radius: f32, colour: Color32) {
+    let stroke = Stroke::new(1.0, colour);
+    let r = r.shrink(0.5);
+    let (dash, gap) = (3.0, 3.0);
+    for (a, b) in [
+        (
+            pos2(r.left() + radius, r.top()),
+            pos2(r.right() - radius, r.top()),
+        ),
+        (
+            pos2(r.right(), r.top() + radius),
+            pos2(r.right(), r.bottom() - radius),
+        ),
+        (
+            pos2(r.right() - radius, r.bottom()),
+            pos2(r.left() + radius, r.bottom()),
+        ),
+        (
+            pos2(r.left(), r.bottom() - radius),
+            pos2(r.left(), r.top() + radius),
+        ),
+    ] {
+        p.extend(Shape::dashed_line(&[a, b], stroke, dash, gap));
+    }
+    for (c, start) in [
+        (pos2(r.left() + radius, r.top() + radius), 180.0f32),
+        (pos2(r.right() - radius, r.top() + radius), 270.0),
+        (pos2(r.right() - radius, r.bottom() - radius), 0.0),
+        (pos2(r.left() + radius, r.bottom() - radius), 90.0),
+    ] {
+        let pts: Vec<_> = (0..=6)
+            .map(|i| {
+                let a = (start + 90.0 * i as f32 / 6.0).to_radians();
+                c + vec2(a.cos(), a.sin()) * radius
+            })
+            .collect();
+        p.add(Shape::line(pts, stroke));
+    }
+}
+
+struct AuthRow {
+    b: Backend,
+    name: &'static str,
+    signed_in: bool,
+    running: bool,
+    installed: bool,
+    ver: Option<String>,
+    model: String,
+}
+
+enum AuthAction {
+    Setup,
+    SignIn,
+    Tui,
+}
+
+/// `.auth-row`: name / status · model / install line, and the Update|Install, Sign in|Re-auth,
+/// TUI `.btn-xs` group (drops below the text when both don't fit: `flex-wrap`).
+fn auth_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    a: &AuthRow,
+    setup_ok: bool,
+    auth_ok: bool,
+    connected: bool,
+) -> Option<AuthAction> {
+    let w = ui.available_width();
+    let inner_w = w - 24.0 - 2.0;
+    let name = ts(Family::Sans, Weight::W600, 14.0).galley(ui, a.name, pal.text);
+    let status_txt = if a.running {
+        "Signing in…"
+    } else if a.signed_in {
+        "Signed in"
+    } else {
+        "Not signed in"
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &format!("{status_txt} · "),
+        0.0,
+        ts(Family::Sans, Weight::W400, 12.0).format(if a.signed_in {
+            pal.success
+        } else {
+            pal.text_muted
+        }),
+    );
+    job.append(
+        &a.model,
+        0.0,
+        ts(Family::Mono, Weight::W400, 11.0).format(pal.text_secondary),
+    );
+    let status = ui.fonts_mut(|f| f.layout_job(job));
+    let inst_txt = if a.installed {
+        a.ver
+            .as_ref()
+            .map_or("Installed".into(), |v| format!("Installed · v{v}"))
+    } else {
+        "Not installed".into()
+    };
+    let inst = ts(Family::Sans, Weight::W400, 12.0).galley(ui, &inst_txt, pal.text_muted);
+    let meta_w = name.size().x.max(status.size().x).max(inst.size().x);
+    let meta_h = 21.0 + 2.0 + 18.0 + 2.0 + 18.0;
+    let setup_label = if a.installed { "Update" } else { "Install" };
+    let auth_label = if a.signed_in { "Re-auth" } else { "Sign in" };
+    let labels = [setup_label, auth_label, "TUI"];
+    let bws: Vec<f32> = labels
+        .iter()
+        .map(|l| btn_width(ui, Size::Xs, None, l))
+        .collect();
+    let btns_w = bws.iter().sum::<f32>() + 4.0 * 2.0;
+    let inline = meta_w + 8.0 + btns_w <= inner_w;
+    let content_h = if inline { meta_h } else { meta_h + 8.0 + 28.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(w, content_h + 16.0 + 2.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        8.0,
+        pal.surface,
+        Stroke::new(1.0, pal.border),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.shrink2(vec2(13.0, 9.0));
+    let p = ui.painter();
+    let mut y = c.top();
+    p.galley(
+        pos2(c.left(), y + (21.0 - name.size().y) / 2.0),
+        name,
+        pal.text,
+    );
+    y += 23.0;
+    p.galley(
+        pos2(c.left(), y + (18.0 - status.size().y) / 2.0),
+        status,
+        pal.text_muted,
+    );
+    y += 20.0;
+    p.galley(
+        pos2(c.left(), y + (18.0 - inst.size().y) / 2.0),
+        inst,
+        pal.text_muted,
+    );
+    let row_y = if inline {
+        c.top() + (meta_h - 28.0) / 2.0
+    } else {
+        c.top() + meta_h + 8.0
+    };
+    let row = Rect::from_min_max(
+        pos2(c.right() - btns_w, row_y),
+        pos2(c.right(), row_y + 28.0),
+    );
+    let mut act = None;
+    let mut actions = ui.new_child(
+        UiBuilder::new()
+            .max_rect(row)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .id_salt(("auth-row", a.b.as_str())),
+    );
+    {
+        let ui = &mut actions;
+        ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+        let k = if a.installed {
+            Kind::Secondary
+        } else {
+            Kind::Primary
+        };
+        if btn(ui, pal, k, Size::Xs, None, setup_label, setup_ok)
+            .on_hover_text(format!(
+                "{} {} on this bridge",
+                if a.installed { "Update" } else { "Install" },
+                a.name
+            ))
+            .clicked()
+        {
+            act = Some(AuthAction::Setup);
+        }
+        if btn(ui, pal, Kind::Primary, Size::Xs, None, auth_label, auth_ok).clicked() {
+            act = Some(AuthAction::SignIn);
+        }
+        if btn(ui, pal, Kind::Secondary, Size::Xs, None, "TUI", connected)
+            .on_hover_text("Open interactive TUI login")
+            .clicked()
+        {
+            act = Some(AuthAction::Tui);
+        }
+    }
+    act
+}
+
+/// `.sync-target-row`: checkbox + label + dir, role chip, branch input. Returns "changed".
+#[allow(clippy::too_many_arguments)]
+fn sync_target_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    live: bool,
+    key: &str,
+    label: &str,
+    dir: &str,
+    default_branch: &str,
+    is_base: bool,
+    t: &mut orbit_proto::sync::SetupSyncTarget,
+) -> bool {
+    let enabled = t.enabled;
+    let slot = ui.painter().add(Shape::Noop);
+    let mut changed = false;
+    let inner = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !enabled {
+                ui.multiply_opacity(0.72);
+            }
+            col(ui, 8.0, |ui| {
+                // .sync-target-head
+                let (head, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                let chip_txt = if is_base {
+                    "Base"
+                } else if enabled {
+                    "Fork"
+                } else {
+                    "Skipped"
+                };
+                let cg = TextStyle::new(Family::Sans, Weight::W600, 11.0).galley(
+                    ui,
+                    chip_txt,
+                    if is_base { pal.ink } else { pal.text_muted },
+                );
+                let chip = Rect::from_min_size(
+                    pos2(head.right() - cg.size().x - 18.0, head.center().y - 10.0),
+                    vec2(cg.size().x + 18.0, 20.0),
+                );
+                let (cbg, cbd, cfg) = if is_base {
+                    (pal.agent_soft, pal.agent_line, pal.ink)
+                } else {
+                    (pal.surface_raised, pal.border, pal.text_muted)
+                };
+                ui.painter().rect(
+                    chip,
+                    10.0,
+                    cbg,
+                    Stroke::new(1.0, cbd),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter()
+                    .galley(chip.center() - cg.size() / 2.0, cg, cfg);
+                let check = Rect::from_min_max(head.min, pos2(chip.left() - 8.0, head.max.y));
+                let resp = ui.interact(check, Id::unique(("sync-target", key)), Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, t.enabled, label)
+                });
+                let bx = Rect::from_min_size(
+                    pos2(check.left(), check.center().y - 9.0),
+                    vec2(18.0, 18.0),
+                );
+                let p = ui.painter();
+                if t.enabled {
+                    p.rect_filled(bx, 3.0, pal.agent[1]);
+                    let pts = vec![
+                        pos2(bx.left() + 4.0, bx.center().y + 0.5),
+                        pos2(bx.left() + 7.5, bx.bottom() - 4.5),
+                        pos2(bx.right() - 3.5, bx.top() + 4.5),
+                    ];
+                    p.add(Shape::line(pts, Stroke::new(2.2, Color32::WHITE)));
+                } else {
+                    p.rect(
+                        bx,
+                        3.0,
+                        Color32::WHITE,
+                        Stroke::new(1.0, Color32::from_rgb(0x76, 0x76, 0x76)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    label,
+                    0.0,
+                    ts(Family::Sans, Weight::W600, 14.0).format(pal.text),
+                );
+                job.append(
+                    " ",
+                    0.0,
+                    ts(Family::Sans, Weight::W500, 14.0).format(pal.text),
+                );
+                job.append(
+                    dir,
+                    0.0,
+                    ts(Family::Mono, Weight::W400, 11.0).format(pal.text_muted),
+                );
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                ui.painter().galley(
+                    pos2(bx.right() + 8.0, check.center().y - g.size().y / 2.0),
+                    g,
+                    pal.text,
+                );
+                if resp.clicked() {
+                    t.enabled = !t.enabled;
+                    changed = true;
+                }
+                if t.enabled {
+                    // .sync-branch-input (34 tall, 14 px)
+                    changed |= input_h(
+                        ui,
+                        pal,
+                        live,
+                        format!("sync-branch-{key}"),
+                        &mut t.branch,
+                        default_branch,
+                        FieldKind::Url,
+                        false,
+                        34.0,
+                    )
+                    .changed;
+                }
+            });
+        });
+    let r = inner.response.rect;
+    let mut shapes = vec![Shape::rect_filled(
+        r,
+        8.0,
+        if enabled {
+            pal.surface
+        } else {
+            pal.surface.gamma_multiply(0.72)
+        },
+    )];
+    if enabled {
+        shapes.push(Shape::rect_stroke(
+            r,
+            8.0,
+            Stroke::new(1.0, pal.border),
+            egui::StrokeKind::Inside,
+        ));
+    }
+    ui.painter().set(slot, Shape::Vec(shapes));
+    if !enabled {
+        dashed_rrect(ui.painter(), r, 8.0, pal.border.gamma_multiply(0.72));
+    }
+    changed
+}
+
+/// `.version-core-grid` of `.version-kv` rows (value mono 600 + optional `.version-tag`).
+fn version_grid(ui: &mut Ui, pal: &Palette, rows: &[(String, String, Option<String>)]) {
+    boxed(ui, pal, (12, 12), 6.0, |ui| {
+        for (k, v, tag) in rows {
+            let kg =
+                TextStyle::new(Family::Sans, Weight::W500, 12.0).galley(ui, k, pal.text_secondary);
+            let tg = tag.as_ref().map(|tag| {
+                TextStyle::new(Family::Sans, Weight::W600, 10.0).galley(ui, tag, pal.ink)
+            });
+            let tag_width = tg.as_ref().map_or(0.0, |g| g.size().x + 20.0);
+            let width = ui.available_width();
+            let value_width = (width - kg.size().x - tag_width - 8.0).max(1.0);
+            let vg = TextStyle::new(Family::Mono, Weight::W600, 12.0)
+                .galley_wrapped(ui, v, pal.text, value_width);
+            let (r, _) = ui.allocate_exact_size(vec2(width, vg.size().y.max(18.0)), Sense::hover());
+            ui.painter().galley(
+                pos2(r.left(), r.center().y - kg.size().y / 2.0),
+                kg,
+                pal.text_secondary,
+            );
+            let mut x = r.right();
+            if let Some(tg) = tg {
+                let tr = Rect::from_min_size(
+                    pos2(x - tg.size().x - 14.0, r.center().y - 8.5),
+                    vec2(tg.size().x + 14.0, 17.0),
+                );
+                ui.painter().rect(
+                    tr,
+                    8.5,
+                    pal.agent_soft,
+                    Stroke::new(1.0, pal.agent_line),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter()
+                    .galley(tr.center() - tg.size() / 2.0, tg, pal.ink);
+                x = tr.left() - 6.0;
+            }
+            ui.painter().galley(
+                pos2(x - vg.size().x, r.center().y - vg.size().y / 2.0),
+                vg,
+                pal.text,
+            );
+        }
+    });
+}
+
+/// `.version-agent-pill` (`.is-missing`: dashed, 0.78 opacity, warning).
+fn version_agent_pill(ui: &mut Ui, pal: &Palette, w: f32, name: &str, installed: bool, ver: &str) {
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(w, 8.0 + 18.0 + 3.0 + 16.5 + 8.0 + 2.0), Sense::hover());
+    let mut p = ui.painter().clone();
+    if !installed {
+        p.multiply_opacity(0.78);
+    }
+    if installed {
+        p.rect(
+            rect,
+            8.0,
+            pal.surface,
+            Stroke::new(1.0, pal.border),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        p.rect_filled(rect, 8.0, pal.surface);
+        dashed_rrect(&p, rect, 8.0, pal.border);
+    }
+    let c = rect.shrink2(vec2(13.0, 9.0));
+    let clip = p.with_clip_rect(c.expand(2.0));
+    let ng = TextStyle::new(Family::Sans, Weight::W600, 12.0).galley(ui, name, pal.text);
+    clip.galley(
+        pos2(c.left(), c.top() + (18.0 - ng.size().y) / 2.0),
+        ng,
+        pal.text,
+    );
+    let (icon, colour, text) = if installed {
+        (Icon::Check, pal.success, ver)
+    } else {
+        (Icon::Alert, pal.warning, "Not installed")
+    };
+    let y = c.top() + 21.0 + 8.25;
+    paint_icon(&clip, icon, pos2(c.left() + 5.5, y), 11.0, colour);
+    let vg = TextStyle::new(Family::Mono, Weight::W400, 11.0).galley(ui, text, colour);
+    clip.galley(pos2(c.left() + 15.0, y - vg.size().y / 2.0), vg, colour);
 }
 
 /// Draws a crisp, scanner-friendly QR code (dark modules on a white quiet zone) for `data`.
 fn paint_qr_code(ui: &mut Ui, data: &str) {
     let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
-        ui.label(RichText::new("Could not encode QR code").size(12.0).color(style::DANGER));
+        line(
+            ui,
+            ts(Family::Sans, Weight::W400, 12.0),
+            "Could not encode QR code",
+            style_danger(ui),
+        );
         return;
     };
     let n = code.width();
@@ -957,15 +4482,29 @@ fn paint_qr_code(ui: &mut Ui, data: &str) {
     let side = ui.available_width().clamp(140.0, 210.0);
     let cell = (side / total as f32).floor().max(2.0);
     let exact = cell * total as f32;
-    let (rect, _) = ui.allocate_exact_size(vec2(exact, exact), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(exact, exact), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 8.0, Color32::WHITE);
     for y in 0..n {
         for x in 0..n {
             if code[(x, y)] == qrcode::Color::Dark {
-                let min = pos2(rect.left() + (x + quiet) as f32 * cell, rect.top() + (y + quiet) as f32 * cell);
-                painter.rect_filled(Rect::from_min_size(min, vec2(cell, cell)), 0.0, Color32::BLACK);
+                let min = pos2(
+                    rect.left() + (x + quiet) as f32 * cell,
+                    rect.top() + (y + quiet) as f32 * cell,
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(min, vec2(cell, cell)),
+                    0.0,
+                    Color32::BLACK,
+                );
             }
         }
     }
 }
+
+fn style_danger(ui: &Ui) -> Color32 {
+    crate::style::current(ui.ctx()).map_or(crate::style::DANGER, |p| p.danger)
+}
+
+#[allow(dead_code)]
+fn _unused(_: Arc<egui::Galley>) {}

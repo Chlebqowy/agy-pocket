@@ -5,8 +5,8 @@
 //!
 //! How it is drawn (60 fps on a mid-range phone): everything is meshes with per-vertex colours
 //! (CSS gradients interpolate linearly in sRGB, and so do egui's vertex colours, so a 2-stop band
-//! between gradient stops is exact), plus two small textures made once per context (a radial
-//! "cone" for every 2-stop `radial-gradient`, and the 140 px film grain). Nothing is rasterised
+//! between gradient stops is exact), plus one radial texture made once per context for two-stop
+//! radial gradients. The renderer uses that texture for the glow layers. Nothing is rasterised
 //! per frame; colour springs cost nothing extra. Loops use CSS durations, delays and easings
 //! (`cubic-bezier` solved exactly). Fast = decorative loops parked on their first frame and no
 //! backdrop blur, exactly like `:root[data-effects='fast']`; entry/exit motion still plays.
@@ -35,7 +35,7 @@
 //! | [`edge_v`] (`kind="edge-v" .fx-edge-right`, `fx-slide-v` 2.4 s busy) | `.drawer` right 2 px, opacity .8 (Drawer.tsx:208) | |
 //! | [`edge_ring`] (`kind="edge" .fx-ring`, `fx-slide` 2.4 s busy) | `.composer` ring 1.5 px at -1 px, opacity .75 / 1 focused (Composer.tsx:354) | |
 //! | [`edge_breathe`] | `[data-phase='launching'] .topbar::after` (3787) | only while launching and *not* busy: `[data-busy] .topbar::after {animation:none}` (5628) wins otherwise; `.composer::before` is `display:none` and `.drawer::after` has no background, so only the top bar glow can breathe |
-//! | [`sheen`] (`--sheen`: grain + 2 radial glows, static) | `.topbar::before` (3563), `.composer::after` (3601), `.drawer::before` (3839, + `radial(90% 40% at 0 0, a1 24%)`; black-hole 4795) | `sheen-drift`/`ribbon-drift` are `animation:none` now (5622) |
+//! | [`sheen`] (`--sheen`: 2 radial glows, static) | `.topbar::before` (3563), `.composer::after` (3601), `.drawer::before` (3839, + `radial(90% 40% at 0 0, a1 24%)`; black-hole 4795) | `sheen-drift`/`ribbon-drift` are `animation:none` now (5622) |
 //! | [`prism_line`] (`prism-scan` 4.5 s alternate) | `.slash-menu::before` (4092, top 2 px), `.modal-sheet-top::after` (5022, left/right 18 px) | Fast: paused (5511) |
 //! | [`pill_glint`] (`.meta-pill::after` 520 ms translate) | `.meta-pill` hover/active (4127): mode, effort, model, icon, usage pills | |
 //! | [`inset_highlight`] (`inset 0 1px 0 rgba(255,255,255,a)`) | `.meta-pill` (.14), `.slash-menu`/`.workspace-popover`/`.modal-sheet` (.2; light sheet .5), `.toast` (.22), `.permission-card` (.16), `.tui-key.key-agent` (.2) | |
@@ -229,7 +229,7 @@ pub fn color_mix(a: Color32, p: f32, b: Color32) -> Color32 {
 }
 
 /// The `styles.css` effect tokens that change per theme (`--blob-*`, `--ribbon-*`, `--sheen`,
-/// `--grain`, the drawer glow, star and arc opacity).
+/// the drawer glow, star and arc opacity).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FxTheme {
     /// `--blob-a/b/c` (agent-1, agent-3, agent-2 strengths).
@@ -238,8 +238,6 @@ pub struct FxTheme {
     pub ribbon: [f32; 3],
     /// `--sheen` glows (agent-1, agent-3); `None` = `--sheen: none` (Black Hole).
     pub sheen: Option<[f32; 2]>,
-    /// `--grain` tint (colour with the feColorMatrix alpha factor) when the sheen is on.
-    pub grain: Color32,
     /// `[data-theme='black-hole'] .drawer::before` (a dimmer, agent-2 corner glow).
     pub black_hole: bool,
     /// Light themes (light shadows on sheets/menus).
@@ -250,12 +248,11 @@ pub struct FxTheme {
 
 impl FxTheme {
     pub fn of(theme: ThemeMode) -> Self {
-        let white_grain = Color32::from_white_alpha((0.09f32 * 255.0).round() as u8);
+
         let mut t = Self {
             blob: [0.18, 0.15, 0.11],
             ribbon: [0.22, 0.18, 0.15],
             sheen: Some([0.14, 0.12]),
-            grain: white_grain,
             black_hole: false,
             light: theme.is_light(),
             light_color: theme == ThemeMode::LightColor,
@@ -266,7 +263,6 @@ impl FxTheme {
                 t.blob = [0.19, 0.15, 0.12];
                 t.ribbon = [0.20, 0.16, 0.14];
                 // feColorMatrix 0.1 0.1 0.25, alpha 0.07
-                t.grain = Color32::from_rgba_unmultiplied(26, 26, 64, (0.07f32 * 255.0).round() as u8);
             }
             ThemeMode::LightColor => t.blob = [0.19, 0.15, 0.12],
             ThemeMode::BlackHole => {
@@ -687,20 +683,13 @@ pub fn gradient_border(painter: &Painter, rect: Rect, corners: impl Into<Corners
 // Textures (made once per context)
 // ------------------------------------------------------------------------------------------
 
-#[derive(Clone)]
-struct Textures {
-    cone: TextureHandle,
-    grain: TextureHandle,
-}
-
 const CONE_TEX: usize = 128;
 /// The cone's unit radius in texture space (keeps the border texels transparent).
 const CONE_R: f32 = 0.45;
-const GRAIN_TILE: f32 = 140.0;
 
-fn textures(ctx: &Context) -> Textures {
-    let id = Id::unique("orbit-fx-textures");
-    if let Some(t) = ctx.data(|d| d.get_temp::<Textures>(id)) {
+fn cone_texture(ctx: &Context) -> TextureHandle {
+    let id = Id::unique("orbit-fx-cone");
+    if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
     }
     // cone: alpha = 1 - r inside the unit circle (a 2-stop radial gradient to transparent)
@@ -715,41 +704,8 @@ fn textures(ctx: &Context) -> Textures {
         }
     }
     let cone = ctx.load_texture("orbit-fx-cone", egui::ColorImage::new([n, n], px), TextureOptions::LINEAR);
-    // grain: two octaves of tiling value noise at ~0.85 / px (feTurbulence fractalNoise)
-    let g = GRAIN_TILE as usize;
-    let hash = |x: i64, y: i64, s: u64| {
-        let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ s;
-        h ^= h >> 31;
-        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        h ^= h >> 29;
-        (h & 0xffff) as f32 / 65535.0 * 2.0 - 1.0
-    };
-    let noise = |x: f32, y: f32, period: i64, s: u64| {
-        let (x0, y0) = (x.floor(), y.floor());
-        let (fx, fy) = (x - x0, y - y0);
-        let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-        let w = |a: f32| (a as i64).rem_euclid(period);
-        let v = |dx: f32, dy: f32| hash(w(x0 + dx), w(y0 + dy), s);
-        let top = v(0.0, 0.0) + (v(1.0, 0.0) - v(0.0, 0.0)) * sx;
-        let bot = v(0.0, 1.0) + (v(1.0, 1.0) - v(0.0, 1.0)) * sx;
-        top + (bot - top) * sy
-    };
-    let p1 = (0.85 * GRAIN_TILE).round() as i64;
-    let mut gp = Vec::with_capacity(g * g);
-    for j in 0..g {
-        for i in 0..g {
-            let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
-            let s = p1 as f32 / GRAIN_TILE;
-            let n = noise(x * s, y * s, p1, 1) * 0.5 + noise(x * s * 2.0, y * s * 2.0, p1 * 2, 2) * 0.25;
-            // amplitude matched to the web grain's measured pixel variance
-            let a = ((0.5 + 0.52 * n).clamp(0.0, 1.0) * 255.0).round() as u8;
-            gp.push(Color32::from_white_alpha(a));
-        }
-    }
-    let grain = ctx.load_texture("orbit-fx-grain", egui::ColorImage::new([g, g], gp), TextureOptions::LINEAR_REPEAT);
-    let t = Textures { cone, grain };
-    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
-    t
+    ctx.data_mut(|d| d.insert_temp(id, cone.clone()));
+    cone
 }
 
 /// A 2-stop `radial-gradient(rx ry at cx cy, colour, transparent stop)`: `centre`, `radii` to
@@ -781,8 +737,8 @@ pub fn fill_cones(painter: &Painter, clip: &[Pos2], cones: &[Cone]) {
     if clip.len() < 3 || cones.is_empty() {
         return;
     }
-    let tex = textures(painter.ctx());
-    let mut mesh = Mesh::with_texture(tex.cone.id());
+    let texture = cone_texture(painter.ctx());
+    let mut mesh = Mesh::with_texture(texture.id());
     for cone in cones {
         if cone.colour.a() == 0 || cone.radii.x <= 0.0 || cone.radii.y <= 0.0 {
             continue;
@@ -803,24 +759,6 @@ pub fn fill_cones(painter: &Painter, clip: &[Pos2], cones: &[Cone]) {
     if !mesh.is_empty() {
         painter.add(Shape::mesh(mesh));
     }
-}
-
-/// The 140 px `--grain` tile, anchored at `origin` (`background-position: 0 0`), inside `clip`.
-pub fn grain(painter: &Painter, clip: &[Pos2], origin: Pos2, tint: Color32) {
-    if clip.len() < 3 || tint.a() == 0 {
-        return;
-    }
-    let tex = textures(painter.ctx());
-    let mut mesh = Mesh::with_texture(tex.grain.id());
-    let base = mesh.vertices.len() as u32;
-    for &p in clip {
-        let uv = (p - origin) / GRAIN_TILE;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: pos2(uv.x, uv.y), color: tint });
-    }
-    for i in 1..clip.len() as u32 - 1 {
-        mesh.add_triangle(base, base + i, base + i + 1);
-    }
-    painter.add(Shape::mesh(mesh));
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1258,7 +1196,7 @@ pub fn filter_colour(c: Color32, saturate: f32, brightness: f32) -> Color32 {
 }
 
 /// The `--sheen` layer (static): two radial glows (`60% 120% at 12% 0%` agent-1, `55% 120% at
-/// 88% 100%` agent-3, to transparent 70%, on a 160% x 100% image) under the 140 px grain.
+/// 88% 100%` agent-3, to transparent 70%, on a 160% x 100% image).
 /// `extra` adds the drawer's corner glow (`.drawer::before`). Nothing in Black Hole except its
 /// own drawer glow.
 pub fn sheen(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: [Color32; 3], theme: &FxTheme, drawer: bool) {
@@ -1278,9 +1216,6 @@ pub fn sheen(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: 
     }
     // the drawer glow is the bottom layer of `.drawer::before`; sheen layers sit above it
     fill_cones(painter, &clip, &cones);
-    if theme.sheen.is_some() {
-        grain(painter, &clip, rect.min, theme.grain);
-    }
 }
 
 /// `prism-scan`: the 2 px line `linear-gradient(90deg, transparent, agent-1 25%, white .85 50%,
@@ -1647,10 +1582,11 @@ pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
 /// `.composer` (radius 20): shadows (idle / focused / busy; Aurora Light's own), the
 /// `--glass-strong-grad` glass + blur(18), the focused `--agent-line` border, ribbons, the
 /// `::after` sheen and the flowing `.fx-ring`. Paint before the composer's content.
-pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focused: bool) {
+pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option<Color32>) {
     let Env { t, frost, busy, fx, .. } = *env;
     let light_color = t.fx.light_color;
     let a2 = t.agent[1];
+    let focused = focus_line.is_some();
     let base = BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_black_alpha(64));
     let shadows = if light_color {
         vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
@@ -1661,13 +1597,13 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focused: bool) {
     } else {
         vec![base, BoxShadow::new(0.0, 0.0, 0.0, 1.0, alpha(a2, 0.10))]
     };
-    let border = focused.then_some((1.0, alpha(a2, 0.45)));
+    let border = focus_line.map(|colour| (1.0, colour));
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
     glass(painter, rect, 20.0, &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
     let (pr, pc) = padding_box(rect, 20.0, 1.0);
     ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
     sheen(painter, pr, pc, t.agent, &t.fx, false);
-    edge_ring(painter, rect.expand(1.0), 20.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+    edge_ring(painter, rect.expand(1.0), 21.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
 }
 
 /// `.drawer` (304 px, right border): open shadow, `--glass-strong-grad` + blur(20) saturate(150)
@@ -1695,7 +1631,7 @@ pub fn drawer(painter: &Painter, rect: Rect, env: &Env<'_>, open: bool) {
 /// The floating surfaces (one look per web class).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Floating {
-    /// `.slash-menu` (model and slash command menus): radius 14, prism line on top.
+    /// Composer popups (model and slash command menus): radius 14, plain top edge.
     SlashMenu,
     /// `.workspace-popover`: radius 14.
     WorkspacePopover,
@@ -1727,19 +1663,16 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
     let blobs = blob_colours(t.agent, t.fx.blob);
     match kind {
         Floating::SlashMenu | Floating::WorkspacePopover => {
-            let shadows = if light_color && kind == Floating::SlashMenu {
+            let menu = kind == Floating::SlashMenu;
+            let shadows = if light_color && menu {
                 vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
             } else {
                 vec![BoxShadow::new(0.0, 16.0, 46.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 28.0, 0.0, alpha(t.agent[0], 0.2))]
             };
-            let highlight = (!(light_color && kind == Floating::SlashMenu)).then_some(white(0.2));
+            let highlight = (!menu).then_some(white(0.2));
             glass(painter, rect, 14.0, &Glass { border: Some((1.0, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
             let (pr, pc) = padding_box(rect, 14.0, 1.0);
             menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift(12.0), fx);
-            if kind == Floating::SlashMenu {
-                let line = Rect::from_min_size(pr.min, vec2(pr.width(), 2.0));
-                prism_line(painter, line, &rrect_path(pr, pc), t.agent, fx);
-            }
         }
         Floating::ModalSheet => {
             let shadows = if t.fx.light {
@@ -1796,15 +1729,13 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
 }
 
 /// `.modal-sheet-top`: the sticky Settings header (`color-mix(--glass-strong 40%, --bg)`, radius
-/// 22 22 0 0, bottom border) with its `::after` prism line (top, 18 px in from each side).
+/// 22 22 0 0, bottom border).
 pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
-    let Env { t, fx, .. } = *env;
+    let Env { t, .. } = *env;
     let c = Corners::top(22.0);
     let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.4, t.bg) };
     fill_rrect(painter, rect, c, Fill::Solid(fill));
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, t.border);
-    let line = Rect::from_min_max(pos2(rect.left() + 18.0, rect.top()), pos2(rect.right() - 18.0, rect.top() + 2.0));
-    prism_line(painter, line, &rrect_path(rect, c), t.agent, fx);
 }
 
 #[cfg(test)]

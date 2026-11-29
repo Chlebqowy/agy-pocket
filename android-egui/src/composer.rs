@@ -1,14 +1,29 @@
-//! Orbit's chat composer (PLAN A4): native multiline text field, send/stop, slash commands,
-//! mode / effort / model pills, model picker with effort-variant grouping and custom ID input,
-//! and rate-limit / token usage summary & notices. UX mirrors `web/src/components/Composer.tsx`,
-//! `web/src/agents.tsx`, `web/src/modelEffort.ts`, and `web/src/usage.ts`.
+//! Orbit's chat composer (PLAN A4, Z4 U4): native multiline text field, send/stop, slash
+//! commands, mode / effort / model / slash / usage pills, model menu with effort-variant
+//! grouping and a custom model ID, and the usage notice. A 1:1 port of
+//! `web/src/components/Composer.tsx` (+ `agents.tsx`, `modelEffort.ts`, `usage.ts`); every size,
+//! colour and effect comes from the `styles.css` rules named next to the code (`.composer*`,
+//! `.meta-pill`, `.pill-*`, `.effort-bars`, `.usage-*`, `.slash-menu`, `.slash-item`,
+//! `.model-custom-row`, `.btn-send`).
+//!
+//! Layout: the caller's `ui` is the `.composer-wrap` minus its 12 px side padding (`lib.rs`
+//! insets the body by 12 px and reserves the bottom safe area); this module adds the wrap's
+//! 8 px top padding. The model and slash menus float above the wrap
+//! (`bottom: calc(100% - 4px)`) in a foreground layer, so they never cover the composer's native
+//! field; the custom model ID field inside the model menu is native too and is mounted once the
+//! menu has finished floating in.
 
-use crate::style::{self, ButtonKind, Icon, Palette, alpha, button, field_box, pill};
+use crate::fonts::{Family, TextStyle, Weight};
+use crate::fx::{self, Ease, Floating, Fx, Motion};
+use crate::style::{Icon, Palette, alpha, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use egui::{Color32, RichText, Ui, vec2};
+use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, mix};
+use egui::emath::TSTransform;
+use egui::{Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use orbit_proto::types::{Limits, ModelInfo, Usage};
 use orbit_proto::Backend;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const USAGE_WARN_AT: f64 = 0.9;
@@ -28,12 +43,13 @@ pub enum ModeTone {
 }
 
 impl ModeTone {
-    pub fn colour(self, pal: &Palette) -> Color32 {
+    /// `.mode-tone-*`: the theme tone the mode pill uses.
+    pub fn tone(self) -> Tone {
         match self {
-            ModeTone::Exec => style::SUCCESS,
-            ModeTone::Edit => pal.agent[0],
-            ModeTone::Search => style::INFO,
-            ModeTone::Read => style::TEXT_SECONDARY,
+            ModeTone::Exec => Tone::Exec,
+            ModeTone::Edit => Tone::Edit,
+            ModeTone::Search => Tone::Search,
+            ModeTone::Read => Tone::Read,
         }
     }
 }
@@ -344,6 +360,12 @@ fn pct(x: Option<f64>) -> u32 {
     (x.unwrap_or(0.0) * 100.0).round().clamp(0.0, 100.0) as u32
 }
 
+/// `formatReset`: "15:40 (in 1 h 12 min)", with the weekday when it isn't today (local time
+/// and the system's 12/24 h setting on Android; UTC on the desktop).
+pub fn format_reset(at_ms: f64, now_ms: f64) -> String {
+    format!("{} (in {})", clock::when(at_ms, now_ms), format_duration_ms(at_ms - now_ms))
+}
+
 pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&Usage>, now_ms: f64) -> UsageView {
     let mut parts = Vec::new();
     let mut tips = Vec::new();
@@ -352,14 +374,13 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
 
     if let Some(lim) = limits
         && !lim.no_limits
-        && (lim.pct5h.is_some() || lim.pct7d.is_some() || lim.limit_hit)
     {
         let approx = if lim.exact { "" } else { "~" };
         let p5 = pct(lim.pct5h);
         let p7 = pct(lim.pct7d);
         parts.push(format!("5h {approx}{p5}% · 7d {approx}{p7}%"));
-        let reset5 = lim.resets5h_at.map(|at| format!(", resets in {}", format_duration_ms(at - now_ms))).unwrap_or_default();
-        let reset7 = lim.resets7d_at.map(|at| format!(", resets in {}", format_duration_ms(at - now_ms))).unwrap_or_default();
+        let reset5 = lim.resets5h_at.filter(|v| *v != 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
+        let reset7 = lim.resets7d_at.filter(|v| *v != 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
         tips.push(format!("5-hour window: {approx}{p5}%{reset5}"));
         tips.push(format!("7-day window: {approx}{p7}%{reset7}"));
         if !lim.exact {
@@ -371,10 +392,11 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
         }
         if lim.limit_hit {
             level = UsageLevel::Limit;
-            let key = format!("limit-{}", lim.limit_resets_at.map(|v| v as u64).unwrap_or(0));
-            let body = if let Some(at) = lim.limit_resets_at {
-                format!("Resets in {}.", format_duration_ms(at - now_ms))
-            } else if let Some(msg) = &lim.limit_message {
+            let reset_at = lim.limit_resets_at.filter(|v| *v != 0.0);
+            let key = format!("limit-{}", reset_at.map_or_else(|| "unknown".to_owned(), |v| (v as u64).to_string()));
+            let body = if let Some(at) = reset_at {
+                format!("It resets at {}.", format_reset(at, now_ms))
+            } else if let Some(msg) = lim.limit_message.as_deref().filter(|m| !m.is_empty()) {
                 format!("The reset time wasn't reported: {msg}")
             } else {
                 "The reset time wasn't reported.".into()
@@ -385,11 +407,12 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
             let p7f = lim.pct7d.unwrap_or(0.0);
             let (worst, worst_pct, reset_at, window_name) =
                 if p7f >= p5f { ("7d", p7f, lim.resets7d_at, "7-day") } else { ("5h", p5f, lim.resets5h_at, "5-hour") };
+            let reset_at = reset_at.filter(|v| *v != 0.0);
             if worst_pct >= USAGE_WARN_AT {
                 level = UsageLevel::Warn;
-                let key = format!("warn-{worst}-{}", reset_at.map(|v| v as u64).unwrap_or((worst_pct * 20.0) as u64));
+                let key = format!("warn-{worst}-{}", reset_at.map(|v| v as u64).unwrap_or((worst_pct * 20.0).floor() as u64));
                 let body = if let Some(at) = reset_at {
-                    format!("The window resets in {}.", format_duration_ms(at - now_ms))
+                    format!("The window resets at {}.", format_reset(at, now_ms))
                 } else if lim.exact {
                     "Close to the limit.".into()
                 } else {
@@ -448,6 +471,32 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
 
 // --- Composer state & UI ---
 
+/// `--space-1` / `--space-2` / `--space-3`.
+const S1: f32 = 4.0;
+const S2: f32 = 8.0;
+const S3: f32 = 12.0;
+/// `.meta-pill` min-height and radius (`--radius-pill` 1rem, capped at half the height).
+const PILL_H: f32 = 30.0;
+const PILL_R: f32 = 15.0;
+/// `.composer` radius, `--control-h`, `.composer-textarea` max-height and radius.
+const CONTROL_H: f32 = 44.0;
+const TEXTAREA_MAX_H: f32 = 140.0;
+const TEXTAREA_R: f32 = 14.0;
+/// `.slash-menu` max-width / max-height, `.slash-item` min-height.
+const MENU_MAX_W: f32 = 480.0;
+const MENU_MAX_H: f32 = 300.0;
+const ITEM_MIN_H: f32 = 40.0;
+/// `.model-custom-row`: margin-top 4 + border 1 + padding 8 + input 32 + padding 4.
+const CUSTOM_ROW_H: f32 = S1 + 1.0 + S2 + 32.0 + S1;
+/// `button:disabled { opacity: .42 }`.
+const DISABLED_OPACITY: f32 = 0.42;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum ComposerMenu {
+    Slash,
+    Models,
+}
+
 pub struct ComposerState {
     pub draft: String,
     pub focus_draft: bool,
@@ -458,6 +507,17 @@ pub struct ComposerState {
     pub mode_pref: String,
     pub effort_pref: String,
     pub model_prefs: HashMap<Backend, String>,
+    /// `usePresentValue(notice)`: the last notice, kept while it sinks out.
+    last_notice: Option<UsageNotice>,
+    /// `lastCommands`: the last non-empty slash list, kept while the menu sinks out.
+    last_commands: Vec<&'static SlashCommand>,
+    mounted_menu: Option<ComposerMenu>,
+    /// The textarea's height last frame (the composer box is painted before its content).
+    input_h: f32,
+    /// The composer field had focus last frame (`.composer:focus-within`).
+    focused: bool,
+    /// The custom model ID field had focus last frame (`.text-input:focus-visible`).
+    custom_focused: bool,
 }
 
 impl Default for ComposerState {
@@ -476,6 +536,12 @@ impl Default for ComposerState {
             mode_pref: "auto".into(),
             effort_pref: "medium".into(),
             model_prefs,
+            last_notice: None,
+            last_commands: Vec::new(),
+            mounted_menu: None,
+            input_h: CONTROL_H,
+            focused: false,
+            custom_focused: false,
         }
     }
 }
@@ -493,6 +559,8 @@ pub struct ComposerProps<'a> {
     pub usage: Option<&'a Usage>,
     pub limits: Option<&'a Limits>,
     pub show_native_fields: bool,
+    /// The backdrop's blur source for the glass (`Backdrop::frost`); `None` = tinted fill only.
+    pub frost: Option<fx::Frost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -514,6 +582,14 @@ impl ComposerState {
     pub fn close_popups(&mut self) {
         self.show_models = false;
         self.show_slash = false;
+    }
+
+    /// The web's `prefill` prop (U4): replaces the draft, closes the slash menu and focuses the
+    /// field (home suggestion cards, "edit and resend").
+    pub fn set_draft(&mut self, text: &str) {
+        self.draft = text.to_owned();
+        self.show_slash = false;
+        self.focus_draft = true;
     }
 
     pub fn selected_model<'a>(&'a self, backend: Backend, session_model: Option<&'a str>) -> &'a str {
@@ -543,15 +619,34 @@ impl ComposerState {
             .collect()
     }
 
-    /// Renders popups (above the composer) and the composer itself. Returns any triggered actions.
+    fn menu_presence(&mut self, ctx: &egui::Context, requested: Option<ComposerMenu>) -> Option<(ComposerMenu, fx::Presence)> {
+        let transition = |menu, open| fx::presence(ctx, Id::unique(("composer-popup", menu)), open, Motion::Float);
+        let mut visible = self.mounted_menu.or(requested).and_then(|menu| {
+            let presence = transition(menu, requested == Some(menu));
+            presence.mounted.then_some((menu, presence))
+        });
+        if visible.is_none() {
+            visible = requested.map(|menu| (menu, transition(menu, true)));
+        }
+        self.mounted_menu = visible.map(|(menu, _)| menu);
+        visible
+    }
+
+    /// The usage notice, the composer (`.composer-wrap` > `.composer`) and its menus. Returns
+    /// the actions the user triggered.
     pub fn show(&mut self, ui: &mut Ui, pal: &Palette, props: &ComposerProps<'_>) -> Vec<ComposerAction> {
         let mut actions = Vec::new();
         let backend = props.backend;
+        let ctx = ui.ctx().clone();
+        let fxc = Fx::of(&ctx);
+        let tokens = fx_tokens(pal);
+        let env = fx::Env { t: &tokens, frost: props.frost, busy: props.is_streaming, launching: false, fx: fxc };
+
         let current_mode = agent_mode(backend, props.session_mode.unwrap_or(&self.mode_pref));
         let current_model_id = self.selected_model(backend, props.session_model).to_owned();
         let current_effort_pref = props.session_effort.unwrap_or(&self.effort_pref).to_owned();
 
-        // Raw model list (live from bridge, else registry fallback)
+        // Raw model list (live from the bridge, else the registry fallback)
         let raw_models = build_raw_models(backend, props.agent_unavailable, props.available_models, &current_model_id);
         let grouped = group_by_effort(&raw_models);
         let model_options: &[ModelOption] = if grouped.groups.is_empty() { &raw_models } else { &grouped.options };
@@ -569,170 +664,165 @@ impl ComposerState {
         } else {
             default_efforts_for(backend).map(|list| list.iter().map(|s| (*s).to_owned()).collect()).unwrap_or_default()
         };
-        let current_effort = variant.map_or(current_effort_pref.as_str(), |v| v.effort.as_str());
+        let current_effort = variant.map_or(current_effort_pref.as_str(), |v| v.effort.as_str()).to_owned();
         let model_label = group
             .map(|g| g.label.as_str())
             .or_else(|| selected_raw.map(|m| m.label.as_str()))
             .filter(|s| !s.is_empty())
             .unwrap_or(&current_model_id)
             .to_owned();
-        let selected_option_id = group.map_or(current_model_id.as_str(), |g| g.base.as_str());
+        let selected_option_id = group.map_or(current_model_id.clone(), |g| g.base.clone());
 
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
         let usage_view = describe_usage(agent_full_name(backend), props.limits, props.usage, now_ms);
 
-        // 1. Usage warning / limit notice (above composer)
-        if let Some(notice) = &usage_view.notice
-            && (notice.level == UsageLevel::Limit || notice.key != self.dismissed_notice)
-        {
-            let tint = if notice.level == UsageLevel::Limit { style::DANGER } else { style::INFO };
-            style::card(ui, pal, Some(tint), |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&notice.title).size(12.5).strong().color(tint));
-                    if notice.level == UsageLevel::Warn {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Dismiss").clicked() {
-                                self.dismissed_notice = notice.key.clone();
-                            }
-                        });
-                    }
-                });
-                ui.add(egui::Label::new(RichText::new(&notice.body).size(12.0).color(style::TEXT_SECONDARY)).wrap());
-            });
-            ui.add_space(4.0);
+        // .composer-wrap: padding-top 8; the menus hang from its top edge
+        let wrap_top = ui.cursor().top();
+        let full = ui.available_rect_before_wrap();
+        ui.add_space(S2);
+
+        // 1. .usage-notice (in the wrap's flow, above the composer)
+        let notice_shown = usage_view
+            .notice
+            .clone()
+            .filter(|n| n.level == UsageLevel::Limit || n.key != self.dismissed_notice);
+        if let Some(n) = &notice_shown {
+            self.last_notice = Some(n.clone());
+        }
+        let np = fx::presence(&ctx, Id::unique("composer-usage-notice"), notice_shown.is_some(), Motion::Float);
+        if np.mounted {
+            if let Some(notice) = self.last_notice.clone()
+                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, np)
+            {
+                self.dismissed_notice = key;
+            }
+        } else {
+            self.last_notice = None;
         }
 
-        // 2. Model picker popup (above composer, never over native EditText)
-        if self.show_models && !model_options.is_empty() {
-            style::card(ui, pal, None, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Select model").size(13.0).strong().color(style::TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
-                            self.show_models = false;
-                        }
-                    });
-                });
-                egui::ScrollArea::vertical().id_salt("model-picker").max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for m in model_options {
-                        let is_selected = selected_option_id == m.id;
-                        let desc = m.desc.as_deref().unwrap_or(&m.id);
-                        let resp = ui
-                            .push_id(&m.id, |ui| {
-                                let bg = if is_selected { pal.soft() } else { style::SURFACE };
-                                let border = if is_selected { pal.line() } else { style::BORDER };
-                                egui::Frame::new()
-                                    .fill(bg)
-                                    .stroke(egui::Stroke::new(1.0, border))
-                                    .corner_radius(8)
-                                    .inner_margin(egui::Margin::symmetric(10, 6))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(RichText::new(&m.label).size(13.0).strong().color(if is_selected { pal.ink } else { style::TEXT }));
-                                            let desc_col = if m.restricted { style::DANGER } else { style::TEXT_MUTED };
-                                            ui.label(RichText::new(desc).size(11.5).color(desc_col));
-                                        });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click())
-                            })
-                            .inner;
-                        if resp.clicked() {
-                            let chosen = if let Some(g) = grouped.groups.get(&m.id) {
-                                pick_variant(g, current_effort).to_owned()
-                            } else {
-                                m.id.clone()
-                            };
-                            actions.push(ComposerAction::ChangeModel(chosen));
-                            self.show_models = false;
-                        }
-                    }
-                });
-                if props.show_native_fields {
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let avail = (ui.available_width() - 62.0).max(80.0);
-                        let opts = TextFieldOptions {
-                            hint: "Other model ID…",
-                            kind: FieldKind::Url,
-                            accent: pal.agent[1],
-                            font_size: 13.0,
-                            ..Default::default()
-                        };
-                        let out = ui.allocate_ui_with_layout(vec2(avail, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            field_box(ui, false, pal, |ui| text_field(ui, "custom-model-id", &mut self.custom_model, &opts))
-                        }).inner;
-                        let can_use = !self.custom_model.trim().is_empty();
-                        if (button(ui, ButtonKind::Secondary, None, "Use", pal, can_use).clicked() || out.submitted) && can_use {
-                            let id = self.custom_model.trim().to_owned();
-                            self.custom_model.clear();
-                            self.show_models = false;
-                            actions.push(ComposerAction::ChangeModel(id));
-                        }
-                    });
+        // 2. .composer (.composer-wrap has 12px horizontal padding)
+        let comp_w = (full.width() - 24.0).clamp(120.0, 820.0);
+        let comp_left = full.center().x - comp_w / 2.0;
+        let inner_w = comp_w - 2.0 - 2.0 * S2;
+        let disabled_model = props.agent_unavailable;
+
+        // .composer-meta-row pills
+        let mut pills: Vec<Pill> = Vec::new();
+        let tone = current_mode.tone.tone();
+        pills.push(Pill {
+            id: "mode",
+            label: format!("Mode: {}", current_mode.id),
+            tooltip: format!("Mode: {}", modes_for(backend).iter().map(|m| m.id).collect::<Vec<_>>().join(" → ")),
+            kind: PillKind::Mode(tone),
+            content: PillContent::Text { lead: Lead::Dot, text: current_mode.id.to_owned() },
+            enabled: true,
+        });
+        if !efforts.is_empty() {
+            let shown = if efforts.contains(&current_effort) {
+                current_effort.clone()
+            } else {
+                efforts[(efforts.len() - 1) / 2].clone()
+            };
+            let lookup = if current_effort.is_empty() { "medium" } else { current_effort.as_str() };
+            let on = efforts.iter().position(|e| e == lookup).unwrap_or(0);
+            pills.push(Pill {
+                id: "effort",
+                label: format!("Effort: {shown}"),
+                tooltip: format!("Effort: {}{}", efforts.join(" → "), if group.is_some() { " (part of the model)" } else { "" }),
+                kind: PillKind::Neutral,
+                content: PillContent::Text { lead: Lead::Bars { n: efforts.len(), on }, text: shown },
+                enabled: true,
+            });
+        }
+        let model_text = if disabled_model {
+            "Unavailable".to_owned()
+        } else if model_label.is_empty() {
+            default_model_for(backend, Some(current_mode.id)).to_owned()
+        } else {
+            model_label.clone()
+        };
+        pills.push(Pill {
+            id: "model",
+            label: "Choose model".into(),
+            tooltip: if disabled_model { format!("Set up {} first to load models", agent_full_name(backend)) } else { "Choose model".into() },
+            kind: PillKind::Model,
+            content: PillContent::Text { lead: Lead::Icon(Icon::Bolt, 11.0), text: model_text },
+            enabled: !disabled_model,
+        });
+        pills.push(Pill {
+            id: "slash",
+            label: "Slash commands".into(),
+            tooltip: "Slash commands".into(),
+            kind: PillKind::Neutral,
+            content: PillContent::Icon(Icon::Slash, 13.0),
+            enabled: true,
+        });
+        if let Some(text) = &usage_view.pill {
+            pills.push(Pill {
+                id: "usage",
+                label: format!("Usage: {text}"),
+                tooltip: usage_view.tooltip.clone(),
+                kind: PillKind::Usage(usage_view.level),
+                content: PillContent::Text { lead: Lead::None, text: text.clone() },
+                enabled: true,
+            });
+        }
+        let pill_style = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS);
+        let measured: Vec<(f32, Option<Arc<egui::Galley>>)> = pills
+            .iter()
+            .map(|p| match &p.content {
+                PillContent::Icon(..) => (PILL_H, None),
+                PillContent::Text { lead, text } => {
+                    let g = pill_style.galley(ui, text, Color32::PLACEHOLDER);
+                    let w = (2.0 + 2.0 * S2 + lead.width() + g.size().x).min(inner_w);
+                    (w, Some(g))
                 }
-            });
-            ui.add_space(4.0);
+            })
+            .collect();
+        // flex-wrap with gap 4 (rows and columns)
+        let mut slots = Vec::with_capacity(pills.len());
+        let (mut x, mut row) = (0.0f32, 0usize);
+        for (w, _) in &measured {
+            if x > 0.0 && x + w > inner_w + 0.5 {
+                x = 0.0;
+                row += 1;
+            }
+            slots.push((x, row));
+            x += w + S1;
         }
+        let rows = row + 1;
+        let meta_h = rows as f32 * PILL_H + (rows - 1) as f32 * S1;
+        let input_h = self.input_h.clamp(CONTROL_H, TEXTAREA_MAX_H);
+        let comp_h = 2.0 + 2.0 * S2 + meta_h + S2 + input_h;
+        let top = ui.cursor().top();
+        let comp = Rect::from_min_size(pos2(comp_left, top), vec2(comp_w, comp_h));
+        ui.allocate_rect(Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), comp.bottom())), Sense::hover());
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(ctx.content_rect());
+        let focus_line = (self.focused || self.show_models || self.show_slash).then_some(pal.agent_line);
+        fx::composer(&painter, comp, &env, focus_line);
+        let content = comp.shrink(1.0 + S2);
 
-        // 3. Slash command menu popup (above composer)
-        let filtered = if !self.show_models { self.filter_commands() } else { Vec::new() };
-        if !filtered.is_empty() {
-            style::card(ui, pal, None, |ui| {
-                egui::ScrollArea::vertical().id_salt("slash-menu").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for cmd in &filtered {
-                        let resp = ui
-                            .push_id(cmd.name, |ui| {
-                                egui::Frame::new()
-                                    .fill(style::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0, style::BORDER))
-                                    .corner_radius(8)
-                                    .inner_margin(egui::Margin::symmetric(10, 6))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(RichText::new(cmd.name).size(12.5).monospace().strong().color(pal.ink));
-                                            ui.label(RichText::new(cmd.description).size(12.0).color(style::TEXT_SECONDARY));
-                                        });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click())
-                            })
-                            .inner;
-                        if resp.clicked() {
-                            if cmd.hint.is_some() {
-                                self.draft = format!("{} ", cmd.name);
-                                self.show_slash = false;
-                                self.focus_draft = true;
-                            } else {
-                                self.show_slash = false;
-                                self.draft.clear();
-                                actions.push(ComposerAction::RunCommand(cmd.name.to_owned()));
-                            }
-                        }
-                    }
-                });
-            });
-            ui.add_space(4.0);
-        }
-
-        // 4. Composer card: meta pills + input row
-        style::card(ui, pal, None, |ui| {
-            // Meta row: Mode, Effort, Model, Slash, Usage
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                // Mode pill
-                let mode_chip = style::Chip {
-                    icon: None,
-                    dot: Some((current_mode.tone.colour(pal), current_mode.tone.colour(pal))),
-                    text: current_mode.id,
-                    fg: style::TEXT,
-                    bg: style::SURFACE_RAISED,
-                    border: style::BORDER,
-                    max_width: 130.0,
-                };
-                if mode_chip.show(ui).on_hover_text("Cycle permission mode").clicked() {
+        // meta pills
+        for ((pill, (w, galley)), (px, prow)) in pills.iter().zip(&measured).zip(&slots) {
+            let rect = Rect::from_min_size(pos2(content.left() + px, content.top() + *prow as f32 * (PILL_H + S1)), vec2(*w, PILL_H));
+            let id = Id::unique(("composer-pill", pill.id));
+            let sense = if pill.enabled { Sense::click() } else { Sense::hover() };
+            let resp = ui.interact(rect, id, sense);
+            let (label, enabled) = (pill.label.clone(), pill.enabled);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
+            let open = match pill.id {
+                "model" => self.show_models,
+                "slash" => self.show_slash,
+                _ => false,
+            };
+            paint_pill(ui, pal, rect, id, pill, galley.clone(), &resp, open);
+            let resp = resp.on_hover_text(&pill.tooltip);
+            if !resp.clicked() {
+                continue;
+            }
+            match pill.id {
+                "mode" => {
                     let list = modes_for(backend);
                     let idx = list.iter().position(|m| m.id == current_mode.id).unwrap_or(0);
                     let next = list[(idx + 1) % list.len()].id;
@@ -744,165 +834,737 @@ impl ComposerState {
                         actions.push(ComposerAction::ChangeModel(default_model_for(backend, Some(next)).to_owned()));
                     }
                 }
-
-                // Effort pill
-                if !efforts.is_empty() {
-                    let display_effort = if efforts.iter().any(|e| e == current_effort) {
-                        current_effort
+                "effort" => {
+                    // efforts[(indexOf(currentEffort) + 1) % length]
+                    let idx = efforts.iter().position(|e| *e == current_effort).map_or(0, |i| i + 1);
+                    let next = &efforts[idx % efforts.len()];
+                    if let Some(g) = group {
+                        actions.push(ComposerAction::ChangeModel(pick_variant(g, next).to_owned()));
                     } else {
-                        efforts[(efforts.len().saturating_sub(1)) / 2].as_str()
-                    };
-                    let effort_chip = style::Chip {
-                        icon: None,
-                        dot: None,
-                        text: display_effort,
-                        fg: style::TEXT_SECONDARY,
-                        bg: style::SURFACE_RAISED,
-                        border: style::BORDER,
-                        max_width: 90.0,
-                    };
-                    if effort_chip.show(ui).on_hover_text("Cycle reasoning effort").clicked() {
-                        let idx = efforts.iter().position(|e| e == display_effort).unwrap_or(0);
-                        let next = &efforts[(idx + 1) % efforts.len()];
-                        if let Some(g) = group {
-                            actions.push(ComposerAction::ChangeModel(pick_variant(g, next).to_owned()));
-                        } else {
-                            actions.push(ComposerAction::ChangeEffort(next.clone()));
-                        }
+                        actions.push(ComposerAction::ChangeEffort(next.clone()));
                     }
                 }
-
-                // Model pill
-                let model_text = if props.agent_unavailable {
-                    "Unavailable"
-                } else if model_label.is_empty() {
-                    default_model_for(backend, Some(current_mode.id))
-                } else {
-                    &model_label
-                };
-                let model_chip = style::Chip {
-                    icon: Some(Icon::Bolt),
-                    dot: None,
-                    text: model_text,
-                    fg: if props.agent_unavailable { style::TEXT_MUTED } else { pal.ink },
-                    bg: if self.show_models { pal.soft() } else { style::SURFACE_RAISED },
-                    border: if self.show_models { pal.line() } else { style::BORDER },
-                    max_width: 180.0,
-                };
-                if model_chip.show(ui).on_hover_text("Choose model").clicked() && !props.agent_unavailable {
+                "model" => {
                     self.show_models = !self.show_models;
                     self.show_slash = false;
                 }
-
-                // Slash commands pill
-                if pill(ui, "/", None, self.show_slash, pal).on_hover_text("Slash commands").clicked() {
+                "slash" => {
                     self.show_slash = !self.show_slash;
                     self.show_models = false;
                 }
+                _ => actions.push(ComposerAction::RefreshUsage),
+            }
+        }
 
-                // Usage pill
-                if let Some(pill_text) = &usage_view.pill {
-                    let fg = match usage_view.level {
-                        UsageLevel::Limit => style::DANGER,
-                        UsageLevel::Warn => style::INFO,
-                        UsageLevel::Ok => style::TEXT_MUTED,
-                    };
-                    let usage_chip = style::Chip {
-                        icon: None,
-                        dot: None,
-                        text: pill_text,
-                        fg,
-                        bg: alpha(fg, 0.12),
-                        border: alpha(fg, 0.28),
-                        max_width: 240.0,
-                    };
-                    if usage_chip.show(ui).on_hover_text(&usage_view.tooltip).clicked() {
-                        actions.push(ComposerAction::RefreshUsage);
-                    }
-                }
-            });
-
-            ui.add_space(6.0);
-
-            // Input row: multiline native text field + Send / Stop button
-            let placeholder = if props.disabled {
-                props.disabled_reason.unwrap_or("Connect to send a prompt…").to_owned()
-            } else {
-                format!("Message {}", crate::agent_short(backend))
+        // .composer-input-row: textarea + round send / stop
+        let row_top = content.top() + meta_h + S2;
+        let send = Rect::from_min_size(pos2(content.right() - CONTROL_H, row_top + input_h - CONTROL_H), Vec2::splat(CONTROL_H));
+        let area = Rect::from_min_max(pos2(content.left(), row_top), pos2(send.left() - S2, row_top + input_h));
+        let placeholder = if props.disabled {
+            props.disabled_reason.unwrap_or("Connect to send a prompt…").to_owned()
+        } else {
+            format!("Message {}", crate::agent_short(backend))
+        };
+        // textarea:disabled while disconnected (but typing stays allowed while streaming)
+        let field_enabled = !(props.disabled && !props.is_streaming);
+        let mounted = props.show_native_fields && field_enabled;
+        let mut submit_now = false;
+        let ring = if self.focused && mounted { pal.agent_line } else { Color32::TRANSPARENT };
+        fx::fill_rrect(ui.painter(), area, TEXTAREA_R, fx::Fill::Solid(pal.surface));
+        if ring.a() > 0 {
+            fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| ring);
+        }
+        let inner = area.shrink2(vec2(1.0 + S3, 1.0));
+        if mounted {
+            let focus = std::mem::take(&mut self.focus_draft);
+            let opts = TextFieldOptions {
+                hint: &placeholder,
+                kind: FieldKind::Text,
+                multiline: true,
+                request_focus: focus,
+                min_rows: 1,
+                max_rows: 6,
+                font_size: crate::fonts::web_size(TEXT_SM),
+                text_colour: pal.text,
+                hint_colour: pal.text_muted,
+                accent: pal.agent[1],
+                ..Default::default()
             };
-            let mut submit_now = false;
-            ui.horizontal(|ui| {
-                let button_width = 76.0;
-                let field_width = (ui.available_width() - button_width - 8.0).max(80.0);
-                ui.allocate_ui_with_layout(vec2(field_width, 40.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(field_width);
-                    if props.show_native_fields {
-                        let focus = std::mem::take(&mut self.focus_draft);
-                        let opts = TextFieldOptions {
-                            hint: &placeholder,
-                            kind: FieldKind::Text,
-                            multiline: true,
-                            request_focus: focus,
-                            min_rows: 1,
-                            max_rows: 5,
-                            font_size: 15.0,
-                            accent: pal.agent[1],
-                            ..Default::default()
-                        };
-                        // Desktop Enter without Shift submits
-                        let desktop_enter = !cfg!(target_os = "android")
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-                        let out = field_box(ui, false, pal, |ui| text_field(ui, "composer-input", &mut self.draft, &opts));
-                        if out.changed && !self.draft.starts_with('/') {
-                            self.show_slash = false;
-                        }
-                        if desktop_enter && (out.focused || out.response.has_focus()) {
-                            if self.draft.ends_with('\n') {
-                                self.draft.pop();
-                            }
-                            submit_now = true;
-                        }
-                    } else {
-                        // Overlay open (drawer / sheet): reserve space without mounting a native EditText
-                        field_box(ui, false, pal, |ui| {
-                            let preview = if self.draft.is_empty() { placeholder.as_str() } else { self.draft.as_str() };
-                            let col = if self.draft.is_empty() { style::TEXT_MUTED } else { style::TEXT };
-                            ui.add(egui::Label::new(RichText::new(preview).size(15.0).color(col)).truncate());
-                        });
-                    }
-                });
-
-                if props.is_streaming {
-                    if button(ui, ButtonKind::Danger, Some(Icon::Stop), "Stop", pal, true).on_hover_text("Cancel current turn").clicked() {
-                        actions.push(ComposerAction::Stop);
-                    }
-                } else {
-                    let can_send = !props.disabled && !self.draft.trim().is_empty();
-                    if button(ui, ButtonKind::Primary, Some(Icon::Send), "Send", pal, can_send)
-                        .on_hover_text(if props.disabled { props.disabled_reason.unwrap_or("Not connected") } else { "Send prompt" })
-                        .clicked()
-                    {
-                        submit_now = true;
-                    }
+            // Desktop: Enter without Shift submits
+            let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+            // The field is centred in the textarea (11 px padding at its tallest)
+            let field_h_guess = (input_h - 22.0).max(0.0);
+            let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
+            let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + TEXTAREA_MAX_H)));
+            field_ui.set_clip_rect(ui.clip_rect().intersect(area));
+            let out = text_field(&mut field_ui, "composer-input", &mut self.draft, &opts);
+            let want = (out.response.rect.height() + 22.0).clamp(CONTROL_H, TEXTAREA_MAX_H);
+            if (want - self.input_h).abs() > 0.5 {
+                self.input_h = want;
+                ctx.request_repaint();
+            }
+            self.focused = out.focused || out.response.has_focus();
+            if out.changed && !self.draft.starts_with('/') {
+                self.show_slash = false;
+            }
+            if desktop_enter && self.focused {
+                if self.draft.ends_with('\n') {
+                    self.draft.pop();
                 }
-            });
+                submit_now = true;
+            }
+        } else {
+            // Overlay open or disabled: no native field, the text is painted in its place
+            self.focused = false;
+            let (text, colour) = if self.draft.is_empty() || !field_enabled { (placeholder.as_str(), pal.text_muted) } else { (self.draft.as_str(), pal.text) };
+            let mut job = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).job(text, colour, inner.width());
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let g = ui.fonts_mut(|f| f.layout_job(job));
+            ui.painter().with_clip_rect(area).galley(pos2(inner.left(), area.center().y - g.size().y / 2.0), g, colour);
+        }
 
-            if submit_now && !props.disabled {
-                let trimmed = self.draft.trim().to_owned();
-                if !trimmed.is_empty() {
-                    self.draft.clear();
-                    self.show_slash = false;
+        // .btn-send: round primary (send) or danger (stop)
+        if props.is_streaming {
+            if send_button(ui, pal, send, true, true).on_hover_text("Cancel current turn").clicked() {
+                actions.push(ComposerAction::Stop);
+            }
+        } else {
+            let can_send = !props.disabled && !self.draft.trim().is_empty();
+            let tip = if props.disabled { props.disabled_reason.unwrap_or("Not connected") } else { "Send prompt (Enter)" };
+            if send_button(ui, pal, send, false, can_send).on_hover_text(tip).clicked() {
+                submit_now = true;
+            }
+        }
+
+        if submit_now && !props.disabled {
+            let trimmed = self.draft.trim().to_owned();
+            if !trimmed.is_empty() {
+                self.draft.clear();
+                self.show_slash = false;
+                self.show_models = false;
+                if trimmed.starts_with('/') || trimmed.starts_with('!') {
+                    actions.push(ComposerAction::RunCommand(trimmed));
+                } else {
+                    actions.push(ComposerAction::Send(trimmed));
+                }
+            }
+        }
+        // 3. Menus (`.slash-menu`), floating cleanly above the composer wrap
+        let menu_w = comp_w.min(MENU_MAX_W);
+        let menu_left = comp_left + (comp_w - menu_w) / 2.0;
+        let menu_bottom = (wrap_top - S1).max(ctx.content_rect().top() + 104.0);
+        let filtered = if self.show_models { Vec::new() } else { self.filter_commands() };
+        let requested = if self.show_models && !model_options.is_empty() {
+            Some(ComposerMenu::Models)
+        } else if !filtered.is_empty() {
+            self.last_commands = filtered;
+            Some(ComposerMenu::Slash)
+        } else {
+            None
+        };
+        let visible = self.menu_presence(&ctx, requested);
+        if let Some((ComposerMenu::Models, mp)) = visible {
+            let picked = self.model_menu(ui, pal, &env, mp, (menu_left, menu_w, menu_bottom), model_options, &selected_option_id, props.show_native_fields);
+            match picked {
+                Some(MenuPick::Option(id)) => {
+                    let chosen = if let Some(g) = grouped.groups.get(&id) { pick_variant(g, &current_effort).to_owned() } else { id };
+                    actions.push(ComposerAction::ChangeModel(chosen));
                     self.show_models = false;
-                    if trimmed.starts_with('/') || trimmed.starts_with('!') {
-                        actions.push(ComposerAction::RunCommand(trimmed));
-                    } else {
-                        actions.push(ComposerAction::Send(trimmed));
-                    }
+                }
+                Some(MenuPick::Custom(id)) => {
+                    actions.push(ComposerAction::ChangeModel(id));
+                    self.custom_model.clear();
+                    self.show_models = false;
+                }
+                None => {}
+            }
+        }
+        if let Some((ComposerMenu::Slash, sp)) = visible {
+            let list = self.last_commands.clone();
+            if let Some(cmd) = slash_menu(ui, pal, &env, sp, (menu_left, menu_w, menu_bottom), &list) {
+                if cmd.hint.is_some() {
+                    self.set_draft(&format!("{} ", cmd.name));
+                } else {
+                    self.show_slash = false;
+                    self.draft.clear();
+                    actions.push(ComposerAction::RunCommand(cmd.name.to_owned()));
+                }
+            }
+        }
+
+        actions
+    }
+
+    /// `.usage-notice` (+ `.is-limit`): alert icon, bold tone title, body, dismiss (warn only).
+    /// Returns the notice key when dismissed.
+    fn usage_notice(&mut self, ui: &mut Ui, pal: &Palette, env: &fx::Env<'_>, n: &UsageNotice, p: fx::Presence) -> Option<String> {
+        let limit = n.level == UsageLevel::Limit;
+        let tone = if limit { pal.danger } else { pal.warning };
+        let full = ui.available_rect_before_wrap();
+        let w = full.width().min(720.0);
+        let left = full.center().x - w / 2.0;
+        let close_w = if limit { 0.0 } else { 26.0 + S2 };
+        let body_w = w - 2.0 - 2.0 * S3 - 15.0 - S2 - close_w;
+        let lh = crate::fonts::web_size(TEXT_XS) * 1.45;
+        let title = TextStyle::web(Family::Sans, Weight::W700, TEXT_XS).line_height(1.45).galley_wrapped(ui, &n.title, tone, body_w);
+        let body = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS).line_height(1.45).galley_wrapped(ui, &n.body, pal.text, body_w);
+        let h = 2.0 + 2.0 * S2 + title.size().y.max(lh) + body.size().y.max(lh);
+        let rect = Rect::from_min_size(pos2(left, ui.cursor().top()), vec2(w, h));
+        ui.allocate_rect(Rect::from_min_max(pos2(full.left(), rect.top()), pos2(full.right(), rect.bottom())), Sense::hover());
+        ui.add_space(S2); // margin-bottom
+        let mut dismissed = None;
+        let t = p.transform(rect);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        child.multiply_opacity(p.opacity);
+        child.with_visual_transform(t, |ui| {
+            let painter = ui.painter().clone();
+            fx::floating(&painter, rect, Floating::UsageNotice { limit }, env);
+            let inner = rect.shrink2(vec2(1.0 + S3, 1.0 + S2));
+            paint_icon(&painter, Icon::Alert, pos2(inner.left() + 7.5, inner.top() + 1.0 + 7.5 + (lh - 15.0).max(0.0) / 2.0 - 1.0), 15.0, tone);
+            let tx = inner.left() + 15.0 + S2;
+            painter.galley(pos2(tx, inner.top()), title.clone(), tone);
+            painter.galley(pos2(tx, inner.top() + title.size().y.max(lh)), body.clone(), pal.text);
+            if !limit {
+                let close = Rect::from_min_size(pos2(inner.right() - 26.0, inner.top()), Vec2::splat(26.0));
+                let resp = ui.interact(close, Id::unique("usage-notice-close"), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss usage warning"));
+                ghost_icon_button(ui, pal, close, Icon::Close, 13.0, &resp);
+                if resp.clicked() && !p.exiting {
+                    dismissed = Some(n.key.clone());
                 }
             }
         });
+        dismissed
+    }
 
-        actions
+    /// The model menu (`.slash-menu` role=listbox "Select model") with the custom ID row.
+    #[allow(clippy::too_many_arguments)]
+    fn model_menu(
+        &mut self,
+        ui: &Ui,
+        pal: &Palette,
+        env: &fx::Env<'_>,
+        p: fx::Presence,
+        (left, w, bottom): (f32, f32, f32),
+        options: &[ModelOption],
+        selected: &str,
+        native_fields: bool,
+    ) -> Option<MenuPick> {
+        let items: Vec<MenuItem> = options
+            .iter()
+            .map(|m| MenuItem { key: m.id.clone(), name: m.label.clone(), desc: m.desc.clone().unwrap_or_else(|| m.id.clone()), restricted: m.restricted, selected: m.id == selected })
+            .collect();
+        let mut pick = None;
+        let custom_focused = self.custom_focused;
+        let mut custom_out = (false, false, false);
+        let (clicked, _) = menu(ui, pal, env, p, (left, w, bottom), "model-menu", &items, Some(CUSTOM_ROW_H), |ui, row| {
+            custom_out = custom_row(ui, pal, row, &mut self.custom_model, native_fields && !p.animating && !p.exiting, custom_focused);
+        });
+        let (use_clicked, submitted, focused) = custom_out;
+        self.custom_focused = focused;
+        if let Some(i) = clicked {
+            pick = Some(MenuPick::Option(items[i].key.clone()));
+        }
+        let id = self.custom_model.trim().to_owned();
+        if (use_clicked || submitted) && !id.is_empty() {
+            pick = Some(MenuPick::Custom(id));
+        }
+        pick
+    }
+}
+
+enum MenuPick {
+    Option(String),
+    Custom(String),
+}
+
+/// One `.slash-item`: `.slash-name` (mono 12/700, agent-ink) and `.slash-desc` (12, muted,
+/// right-aligned, at most 48 % wide; `.is-restricted` = warning + alert icon).
+struct MenuItem {
+    key: String,
+    name: String,
+    desc: String,
+    restricted: bool,
+    selected: bool,
+}
+
+/// The slash command menu (`.slash-menu` role=listbox "Slash commands").
+fn slash_menu(ui: &Ui, pal: &Palette, env: &fx::Env<'_>, p: fx::Presence, place: (f32, f32, f32), list: &[&'static SlashCommand]) -> Option<&'static SlashCommand> {
+    let items: Vec<MenuItem> = list
+        .iter()
+        .map(|c| MenuItem { key: c.name.to_owned(), name: c.name.to_owned(), desc: c.description.to_owned(), restricted: false, selected: false })
+        .collect();
+    let (clicked, _) = menu(ui, pal, env, p, place, "slash-menu", &items, None, |_, _| {});
+    clicked.map(|i| list[i])
+}
+
+/// A `.slash-menu`: floating glass (`fx::floating`), scrolling items and an
+/// optional footer row of `footer_h` (drawn by `footer`). `bottom` is its bottom edge. Returns
+/// the clicked item.
+#[allow(clippy::too_many_arguments)]
+fn menu(
+    ui: &Ui,
+    pal: &Palette,
+    env: &fx::Env<'_>,
+    p: fx::Presence,
+    (left, w, bottom): (f32, f32, f32),
+    salt: &str,
+    items: &[MenuItem],
+    footer_h: Option<f32>,
+    footer: impl FnOnce(&mut Ui, Rect),
+) -> (Option<usize>, Rect) {
+    let ctx = ui.ctx().clone();
+    // item width = menu - border - padding 4 x 2; text box = item - padding 12 x 2
+    let item_w = w - 2.0 - 2.0 * S1;
+    let text_w = item_w - 2.0 * S3;
+    let name_style = TextStyle::web(Family::Mono, Weight::W700, TEXT_XS);
+    let desc_style = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS);
+    let laid: Vec<(Arc<egui::Galley>, Arc<egui::Galley>, f32)> = items
+        .iter()
+        .map(|it| {
+            let icon_w = if it.restricted { 11.0 + 4.0 } else { 0.0 };
+            let max_desc = text_w * 0.48;
+            let desc = ui.fonts_mut(|f| {
+                let mut job = desc_style.job(&it.desc, Color32::PLACEHOLDER, (max_desc - icon_w).max(10.0));
+                job.halign = egui::Align::RIGHT;
+                f.layout_job(job)
+            });
+            let desc_w = (desc.size().x + icon_w).min(max_desc);
+            let name_w = (text_w - desc_w - S3).max(10.0);
+            let name = name_style.galley_wrapped(ui, &it.name, Color32::PLACEHOLDER, name_w);
+            let h = (2.0 * S2 + name.size().y.max(desc.size().y)).max(ITEM_MIN_H);
+            (name, desc, h)
+        })
+        .collect();
+    let items_h: f32 = laid.iter().map(|l| l.2).sum();
+    let content_h = S1 + items_h + footer_h.unwrap_or(0.0) + S1;
+    let avail_above = (bottom - (ctx.content_rect().top() + 8.0)).max(96.0);
+    let h = (content_h + 2.0).min(MENU_MAX_H).min(avail_above);
+    let rect = Rect::from_min_max(pos2(left, bottom - h), pos2(left + w, bottom));
+    let mut clicked = None;
+    egui::Area::new(Id::unique(("composer-menu", salt)))
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .show(&ctx, |ui| {
+            ctx.set_transform_layer(ui.layer_id(), p.transform(rect));
+            ui.set_opacity(p.opacity);
+            if p.exiting {
+                ui.disable();
+            }
+            ui.set_clip_rect(rect.expand(60.0));
+            fx::floating(ui.painter(), rect, Floating::SlashMenu, env);
+            let (pr, _) = fx::padding_box(rect, 14.0, 1.0);
+            let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(pr));
+            scroll_ui.set_clip_rect(pr);
+            egui::ScrollArea::vertical()
+                .id_salt(("composer-menu-scroll", salt))
+                .max_height(pr.height())
+                .auto_shrink([false, false])
+                .show(&mut scroll_ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(S1);
+                    for (i, (it, (name, desc, ih))) in items.iter().zip(&laid).enumerate() {
+                        let (r, _) = ui.allocate_exact_size(vec2(pr.width(), *ih), Sense::hover());
+                        let item = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
+                        let resp = ui.interact(item, Id::unique(("composer-menu-item", salt, &it.key)), Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, it.selected, &it.name));
+                        if menu_item(ui, pal, item, it, name.clone(), desc.clone(), &resp) {
+                            clicked = Some(i);
+                        }
+                    }
+                    if let Some(fh) = footer_h {
+                        let (r, _) = ui.allocate_exact_size(vec2(pr.width(), fh), Sense::hover());
+                        footer(ui, Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom())));
+                    }
+                    ui.add_space(S1);
+                });
+        });
+    if !p.animating {
+        ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, Id::unique(("composer-menu", salt))), TSTransform::IDENTITY);
+    }
+    (clicked.filter(|_| !p.exiting), rect)
+}
+
+/// One `.slash-item`. Returns whether it was clicked.
+fn menu_item(ui: &Ui, pal: &Palette, item: Rect, it: &MenuItem, name: Arc<egui::Galley>, desc: Arc<egui::Galley>, resp: &egui::Response) -> bool {
+    let painter = ui.painter();
+    let active = it.selected || resp.hovered() || resp.is_pointer_button_down_on();
+    // transition: background var(--ease), padding-left 140ms ease
+    let k = fx::tween(ui.ctx(), resp.id.with("active"), if active { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
+    if k > 0.0 {
+        fx::fill_rrect(painter, item, RADIUS_SM, fx::Fill::Solid(pal.agent_soft.gamma_multiply(k)));
+        // box-shadow: inset 3px 0 0 agent-1 (clipped by the 8 px radius)
+        let bar = fx::clip_to_rect(&fx::rrect_path(item, RADIUS_SM), Rect::from_min_max(item.min, pos2(item.left() + 3.0, item.bottom())));
+        if bar.len() >= 3 {
+            painter.add(Shape::convex_polygon(bar, pal.agent[0].gamma_multiply(k), Stroke::NONE));
+        }
+    }
+    let pad_l = S3 + 6.0 * k;
+    let text = Rect::from_min_max(pos2(item.left() + pad_l, item.top() + S2), pos2(item.right() - S3, item.bottom() - S2));
+    let cy = item.center().y;
+    painter.galley(pos2(text.left(), cy - name.size().y / 2.0), name, pal.ink);
+    let desc_col = if it.restricted { pal.warning } else { pal.text_muted };
+    let dx = text.right() - desc.size().x;
+    // the right-aligned galley's own rect starts left of 0 when lines are shorter than the wrap
+    let dx = dx - desc.rect.left();
+    painter.galley(pos2(dx, cy - desc.size().y / 2.0), desc.clone(), desc_col);
+    if it.restricted {
+        let first_line_left = desc.rows.first().map_or(0.0, |r| r.rect().left()) + dx;
+        let first_line_y = cy - desc.size().y / 2.0 + desc.rows.first().map_or(desc.size().y, |r| r.rect().height()) / 2.0;
+        paint_icon(painter, Icon::Alert, pos2(first_line_left - 4.0 - 5.5, first_line_y), 11.0, desc_col);
+    }
+    resp.clicked()
+}
+
+/// `.model-custom-row`: border-top, a mono `.text-input` (native field) and a `.btn-secondary
+/// .btn-xs` "Use". Returns (Use clicked, field submitted, field focused).
+fn custom_row(ui: &mut Ui, pal: &Palette, row: Rect, value: &mut String, mount: bool, focused: bool) -> (bool, bool, bool) {
+    let painter = ui.painter().clone();
+    let border_y = row.top() + S1;
+    painter.rect_filled(Rect::from_min_max(pos2(row.left(), border_y), pos2(row.right(), border_y + 1.0)), 0.0, pal.border);
+    let inner = Rect::from_min_max(pos2(row.left() + S2, border_y + 1.0 + S2), pos2(row.right() - S2, row.bottom() - S1));
+    let use_label = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS).galley(ui, "Use", Color32::PLACEHOLDER);
+    let use_w = 2.0 + 2.0 * S3 + use_label.size().x;
+    let cy = inner.center().y;
+    let use_rect = Rect::from_center_size(pos2(inner.right() - use_w / 2.0, cy), vec2(use_w, 28.0));
+    let input = Rect::from_min_max(pos2(inner.left(), cy - 16.0), pos2(use_rect.left() - S2, cy + 16.0));
+    // .text-input (min-height 32 here): surface, 1 px border, radius 8; focus: agent-2 + 3 px soft ring
+    if focused && mount {
+        fx::box_shadows(&painter, input, RADIUS_SM, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, pal.agent_soft)]);
+    }
+    fx::fill_rrect(&painter, input, RADIUS_SM, fx::Fill::Solid(pal.surface));
+    let bc = if focused && mount { pal.agent[1] } else { pal.border };
+    fx::ring(&painter, input, RADIUS_SM, 1.0, |_| bc);
+    let field = input.shrink2(vec2(1.0 + S3, 1.0));
+    let (mut submitted, mut now_focused) = (false, false);
+    if mount {
+        let opts = TextFieldOptions {
+            hint: "Other model ID…",
+            kind: FieldKind::Code,
+            font_size: crate::fonts::web_size(TEXT_XS),
+            text_colour: pal.text,
+            hint_colour: pal.text_muted,
+            accent: pal.agent[1],
+            ..Default::default()
+        };
+        let out = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
+            // centre the one-line field vertically
+            let h = crate::fonts::web_size(TEXT_XS) * 1.35;
+            ui.add_space(((field.height() - h) / 2.0).max(0.0));
+            text_field(ui, "custom-model-id", value, &opts)
+        });
+        submitted = out.inner.submitted;
+        now_focused = out.inner.focused || out.inner.response.has_focus();
+    } else {
+        let (text, colour) = if value.is_empty() { ("Other model ID…", pal.text_muted) } else { (value.as_str(), pal.text) };
+        let g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS).galley(ui, text, colour);
+        painter.with_clip_rect(field).galley(pos2(field.left(), cy - g.size().y / 2.0), g, colour);
+    }
+    let enabled = !value.trim().is_empty();
+    let resp = ui.interact(use_rect, Id::unique("model-custom-use"), if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Use"));
+    // .btn-secondary (agent-tinted sweep) .btn-xs (pill)
+    let h = fx::tween(ui.ctx(), resp.id.with("hover"), if enabled && resp.hovered() { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
+    let mut p = painter.clone();
+    if !enabled {
+        p.multiply_opacity(DISABLED_OPACITY);
+    }
+    let (a, b) = neutral_sweep(pal, h);
+    fx::fill_rrect(&p, use_rect, 14.0, fx::Fill::Linear(120.0, &[(0.0, a), (1.0, b)]));
+    let border = crate::theme::lerp(pal.border, pal.border_strong, h);
+    fx::ring(&p, use_rect, 14.0, 1.0, |_| border);
+    p.galley(pos2(use_rect.center().x - use_label.size().x / 2.0, cy - use_label.size().y / 2.0), use_label, pal.text);
+    (resp.clicked(), submitted, now_focused)
+}
+
+/// The neutral `.meta-pill` / `.btn-secondary` background: `linear-gradient(120deg,
+/// surface-raised, color-mix(agent-2 10%, surface))`, on hover `(surface-hover,
+/// color-mix(agent-2 16%, surface-raised))`; `h` = hover progress.
+fn neutral_sweep(pal: &Palette, h: f32) -> (Color32, Color32) {
+    let lerp = crate::theme::lerp;
+    (
+        lerp(pal.surface_raised, pal.surface_hover, h),
+        lerp(mix(pal.agent[1], 0.10, pal.surface), mix(pal.agent[1], 0.16, pal.surface_raised), h),
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PillKind {
+    /// `.pill-mode .mode-tone-*`
+    Mode(Tone),
+    /// `.meta-pill` (effort, slash)
+    Neutral,
+    /// `.pill-model`
+    Model,
+    /// `.usage-meta` (+ `.is-warn` / `.is-limit`)
+    Usage(UsageLevel),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lead {
+    None,
+    /// `.pill-dot` (7 px, tone, glow 6 px)
+    Dot,
+    /// `.effort-bars`: `n` bars, the first `on + 1` lit
+    Bars { n: usize, on: usize },
+    Icon(Icon, f32),
+}
+
+impl Lead {
+    /// Width including the 4 px gap after it.
+    fn width(self) -> f32 {
+        match self {
+            Lead::None => 0.0,
+            Lead::Dot => 7.0 + S1,
+            Lead::Bars { n, .. } => n as f32 * 3.0 + n.saturating_sub(1) as f32 * 2.0 + S1,
+            Lead::Icon(_, size) => size + S1,
+        }
+    }
+}
+
+enum PillContent {
+    Text { lead: Lead, text: String },
+    /// `.pill-icon` (30 x 30)
+    Icon(Icon, f32),
+}
+
+struct Pill {
+    id: &'static str,
+    label: String,
+    tooltip: String,
+    kind: PillKind,
+    content: PillContent,
+    enabled: bool,
+}
+
+/// One `.meta-pill`: background + border per kind (hover tweened 180 ms), the inset top
+/// highlight, the hover/active glint sweep, `:active { scale(.95) }`, and its content.
+#[allow(clippy::too_many_arguments)]
+fn paint_pill(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, pill: &Pill, galley: Option<Arc<egui::Galley>>, resp: &egui::Response, open: bool) {
+    let hovered = pill.enabled && (resp.hovered() || resp.is_pointer_button_down_on());
+    let pressed = pill.enabled && resp.is_pointer_button_down_on();
+    let h = fx::tween(ui.ctx(), id.with("hover"), if hovered { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
+    let lerp = crate::theme::lerp;
+    let (bg, border, fg) = match pill.kind {
+        PillKind::Mode(t) => {
+            let (c, c2) = (pal.tone(t), pal.tone_2(t));
+            ((lerp(alpha(c, 0.14), alpha(c, 0.22), h), lerp(alpha(c2, 0.12), alpha(c2, 0.18), h)), alpha(c, 0.35), c)
+        }
+        PillKind::Model => ((alpha(pal.agent[0], 0.24), alpha(pal.agent[2], 0.24)), pal.agent_line, pal.ink),
+        PillKind::Neutral => (neutral_sweep(pal, h), pal.border, lerp(pal.text_secondary, pal.text, h)),
+        PillKind::Usage(level) => {
+            let border = match level {
+                UsageLevel::Limit => alpha(pal.danger, 0.5),
+                UsageLevel::Warn => alpha(pal.warning, 0.45),
+                UsageLevel::Ok => pal.border,
+            };
+            // the inner `.tabular-meta` keeps `--text-muted`
+            (neutral_sweep(pal, h), border, pal.text_muted)
+        }
+    };
+    let _ = open;
+    let scale = if pressed { 0.95 } else { 1.0 };
+    let t = TSTransform::new(rect.center().to_vec2() * (1.0 - scale), scale);
+    ui.with_visual_transform(t, |ui| {
+        let mut painter = ui.painter().clone();
+        if !pill.enabled {
+            painter.multiply_opacity(DISABLED_OPACITY);
+        }
+        fx::fill_rrect(&painter, rect, PILL_R, fx::Fill::Linear(120.0, &[(0.0, bg.0), (1.0, bg.1)]));
+        fx::ring(&painter, rect, PILL_R, 1.0, |_| border);
+        if pill.enabled {
+            let (pr, pc) = fx::padding_box(rect, PILL_R, 1.0);
+            fx::inset_highlight(&painter, pr, pc, 1.0, Color32::from_white_alpha(36));
+        }
+        fx::pill_glint(&painter, id.with("glint"), rect, PILL_R, hovered);
+        let cy = rect.center().y;
+        match &pill.content {
+            PillContent::Icon(icon, size) => paint_icon(&painter, *icon, rect.center(), *size, fg),
+            PillContent::Text { lead, text: _ } => {
+                let mut x = rect.left() + 1.0 + S2;
+                match *lead {
+                    Lead::None => {}
+                    Lead::Dot => {
+                        let c = pos2(x + 3.5, cy);
+                        fx::glow_circle(&painter, c, 3.5, 6.0, fg);
+                        painter.circle_filled(c, 3.5, fg);
+                    }
+                    Lead::Bars { n, on } => {
+                        let edit = pal.tone(Tone::Edit);
+                        for i in 0..n {
+                            let bh = [4.0, 7.0, 10.0, 12.0].get(i).copied().unwrap_or(0.0);
+                            if bh <= 0.0 {
+                                continue;
+                            }
+                            let bar = Rect::from_min_max(pos2(x + i as f32 * 5.0, cy + 6.0 - bh), pos2(x + i as f32 * 5.0 + 3.0, cy + 6.0));
+                            let lit = i <= on;
+                            if lit {
+                                fx::box_shadows(&painter, bar, 1.0, &[fx::BoxShadow::new(0.0, 0.0, 6.0, 0.0, alpha(edit, 0.75))]);
+                            }
+                            painter.rect_filled(bar, 1.0, if lit { edit } else { pal.border_strong });
+                        }
+                    }
+                    Lead::Icon(icon, size) => paint_icon(&painter, icon, pos2(x + size / 2.0, cy), size, fg),
+                }
+                x += lead.width();
+                if let Some(g) = galley {
+                    let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - 1.0 - S2, rect.bottom()));
+                    painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley(pos2(x, cy - g.size().y / 2.0), g, fg);
+                }
+            }
+        }
+    });
+}
+
+/// `.btn-primary.btn-icon.btn-send` (send, SendIcon 18) or `.btn-danger…` (stop, StopIcon 16):
+/// a 44 px circle; `:active` scale(.96) over 180 ms, hover brightness(1.12), disabled .42.
+fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, stop: bool, enabled: bool) -> egui::Response {
+    let id = Id::unique(if stop { "composer-stop" } else { "composer-send" });
+    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    let label = if stop { "Stop generation" } else { "Send prompt" };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let hovered = enabled && resp.hovered();
+    let s = fx::tween(ui.ctx(), id.with("scale"), if pressed { 0.96 } else { 1.0 }, 0.18, Ease::STANDARD);
+    let h = fx::tween(ui.ctx(), id.with("hover"), if hovered { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
+    let t = TSTransform::new(rect.center().to_vec2() * (1.0 - s), s);
+    let r = CONTROL_H / 2.0;
+    ui.with_visual_transform(t, |ui| {
+        let mut painter = ui.painter().clone();
+        if !enabled {
+            painter.multiply_opacity(DISABLED_OPACITY);
+        }
+        if stop {
+            let (d, e2) = (pal.danger, pal.tone_2(Tone::Edit));
+            let lerp = crate::theme::lerp;
+            let stops = [(0.0, lerp(alpha(d, 0.16), alpha(d, 0.26), h)), (1.0, lerp(alpha(e2, 0.12), alpha(e2, 0.20), h))];
+            fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &stops));
+            fx::ring(&painter, rect, r, 1.0, |_| alpha(d, 0.4));
+            paint_icon(&painter, Icon::Stop, rect.center(), 16.0, d);
+        } else {
+            if enabled {
+                fx::box_shadows(&painter, rect, r, &[fx::BoxShadow::new(0.0, 4.0, 16.0, 0.0, alpha(pal.agent[1], 0.35))]);
+            }
+            let bright = 1.0 + 0.12 * h;
+            let (a, b) = (fx::filter_colour(pal.fill[0], 1.0, bright), fx::filter_colour(pal.fill[1], 1.0, bright));
+            fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &[(0.0, a), (1.0, b)]));
+            if enabled {
+                fx::inset_highlight(&painter, rect, r, 1.0, Color32::from_white_alpha(51));
+            }
+            paint_icon(&painter, Icon::Send, rect.center(), 18.0, pal.on_fill);
+        }
+    });
+    resp
+}
+
+/// `.btn-ghost.btn-icon` (the notice's 26 px close): transparent, hover `--surface-raised`.
+fn ghost_icon_button(ui: &Ui, pal: &Palette, rect: Rect, icon: Icon, size: f32, resp: &egui::Response) {
+    let h = fx::tween(ui.ctx(), resp.id.with("hover"), if resp.hovered() { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
+    if h > 0.0 {
+        fx::fill_rrect(ui.painter(), rect, RADIUS_SM, fx::Fill::Solid(pal.surface_raised.gamma_multiply(h)));
+    }
+    paint_icon(ui.painter(), icon, rect.center(), size, crate::theme::lerp(pal.text_secondary, pal.text, h));
+}
+
+/// The effect tokens from the frame's full token set (local stand-in for a shared
+/// `fx::Tokens::from_theme`; `Tokens::resolve` recomputes what `Theme` already has).
+fn fx_tokens(pal: &Palette) -> fx::Tokens {
+    fx::Tokens {
+        agent: pal.agent,
+        glass: pal.glass,
+        glass_strong: pal.glass_strong,
+        glass_grad: [pal.glass_grad.first(), pal.glass_grad.last()],
+        glass_strong_grad: [pal.glass_strong_grad.first(), pal.glass_strong_grad.last()],
+        border: pal.border,
+        border_strong: pal.border_strong,
+        scrim: pal.scrim,
+        bg: pal.bg_base,
+        warning: pal.warning,
+        danger: pal.danger,
+        tone_search: pal.tone(Tone::Search),
+        tone_edit_2: pal.tone_2(Tone::Edit),
+        fx: fx::FxTheme::of(pal.mode),
+    }
+}
+
+/// Local clock text for [`format_reset`] (`toLocaleTimeString({hour: '2-digit', minute:
+/// '2-digit'})`, weekday prefix on other days), cached per minute.
+mod clock {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static CACHE: RefCell<HashMap<(i64, i64), String>> = RefCell::new(HashMap::new());
+    }
+
+    pub fn when(at_ms: f64, now_ms: f64) -> String {
+        let key = ((at_ms / 60_000.0).floor() as i64, (now_ms / 60_000.0).floor() as i64);
+        if let Some(s) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+            return s;
+        }
+        let s = compute(at_ms as i64, now_ms as i64);
+        CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.len() > 64 {
+                c.clear();
+            }
+            c.insert(key, s.clone());
+        });
+        s
+    }
+
+    #[cfg(target_os = "android")]
+    fn compute(at: i64, now: i64) -> String {
+        java(at, now).unwrap_or_else(|| utc(at, now))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn compute(at: i64, now: i64) -> String {
+        utc(at, now)
+    }
+
+    /// `HH:MM` in UTC (desktop fallback), weekday when not today.
+    pub(super) fn utc(at: i64, now: i64) -> String {
+        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let day = |ms: i64| ms.div_euclid(86_400_000);
+        let mins = at.rem_euclid(86_400_000) / 60_000;
+        let time = format!("{:02}:{:02}", mins / 60, mins % 60);
+        if day(at) == day(now) { time } else { format!("{} {time}", DAYS[(day(at) + 4).rem_euclid(7) as usize]) }
+    }
+
+    /// The device's time zone, locale and 12/24 h setting, through `SimpleDateFormat`.
+    #[cfg(target_os = "android")]
+    fn java(at: i64, now: i64) -> Option<String> {
+        use jni::objects::{JObject, JString, JValue};
+        let ctx = ndk_context::android_context();
+        // Safety: android-activity initialised ndk-context with the process VM and the
+        // application context (a global reference that lives as long as the process).
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let app = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let out = env.with_local_frame(16, |env| -> jni::errors::Result<String> {
+            let is24 = env
+                .call_static_method("android/text/format/DateFormat", "is24HourFormat", "(Landroid/content/Context;)Z", &[JValue::Object(&app)])?
+                .z()?;
+            let fmt = |env: &mut jni::JNIEnv, pattern: &str, ms: i64| -> jni::errors::Result<String> {
+                let p = env.new_string(pattern)?;
+                let f = env.new_object("java/text/SimpleDateFormat", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
+                let d = env.new_object("java/util/Date", "(J)V", &[JValue::Long(ms)])?;
+                let s = env.call_method(&f, "format", "(Ljava/util/Date;)Ljava/lang/String;", &[JValue::Object(&d)])?.l()?;
+                let s: String = env.get_string(&JString::from(s))?.into();
+                Ok(s)
+            };
+            let time = fmt(env, if is24 { "HH:mm" } else { "hh:mm a" }, at)?;
+            let same = fmt(env, "yyyyMMdd", at)? == fmt(env, "yyyyMMdd", now)?;
+            Ok(if same { time } else { format!("{} {time}", fmt(env, "EEE", at)?) })
+        });
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        out.map_err(|e| log::warn!("format reset time: {e}")).ok()
     }
 }
 
@@ -955,6 +1617,27 @@ fn build_raw_models(backend: Backend, unavailable: bool, available: &[ModelInfo]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_menus_finishes_the_exit_before_entering() {
+        let ctx = egui::Context::default();
+        let mut composer = ComposerState::default();
+        let mut frame = |time, target| {
+            let mut state = None;
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_pass(input, |ctx| state = composer.menu_presence(ctx, Some(target)));
+            output.textures_delta.clear();
+            state.unwrap()
+        };
+        let (menu, _) = frame(0.0, ComposerMenu::Slash);
+        assert_eq!(menu, ComposerMenu::Slash);
+        let (menu, presence) = frame(0.3, ComposerMenu::Models);
+        assert_eq!(menu, ComposerMenu::Slash);
+        assert!(presence.exiting);
+        let (menu, presence) = frame(0.55, ComposerMenu::Models);
+        assert_eq!(menu, ComposerMenu::Models);
+        assert!(presence.animating && !presence.exiting);
+    }
 
     #[test]
     fn groups_effort_variants_and_picks_closest() {

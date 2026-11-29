@@ -8,6 +8,17 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
+#[cfg(target_os = "android")]
+static FONT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+
+/// The Android text scale, independent of the density used for control sizes.
+pub fn font_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    { f32::from_bits(FONT_SCALE.load(Ordering::Relaxed)) }
+    #[cfg(not(target_os = "android"))]
+    { 1.0 }
+}
+
 /// Safe-area insets (left, top, right, bottom) in physical pixels: system bars, display
 /// cutout and the soft keyboard. GameActivity always draws edge-to-edge.
 static INSETS: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
@@ -103,7 +114,7 @@ pub use android::*;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::{set_insets, wake};
+    use super::{FONT_SCALE, set_insets, wake};
     use crate::text_field::{FieldEvents, FieldHost, FieldSpec};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
@@ -323,6 +334,14 @@ mod android {
     #[unsafe(no_mangle)]
     extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint) {
         set_insets([left, top, right, bottom]);
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnFontScale(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat) {
+        if scale.is_finite() && scale > 0.0 {
+            FONT_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            wake();
+        }
     }
 }
 

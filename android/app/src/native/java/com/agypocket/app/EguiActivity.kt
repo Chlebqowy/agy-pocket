@@ -55,6 +55,7 @@ class EguiActivity : GameActivity() {
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
         @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
+        @JvmStatic external fun nativeOnFontScale(scale: Float)
 
         @JvmStatic external fun nativeFieldText(key: Int, text: String)
         @JvmStatic external fun nativeFieldFocus(key: Int, focused: Boolean)
@@ -78,6 +79,7 @@ class EguiActivity : GameActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nativeOnFontScale(resources.configuration.fontScale)
         fieldLayer = FrameLayout(this)
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Orbit Native is its own app (com.orbit.app): it needs its own RUN_COMMAND grant.

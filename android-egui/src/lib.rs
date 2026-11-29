@@ -31,7 +31,7 @@ mod workspace;
 pub use demo::DemoOptions;
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
-use connection::{Connection, Status};
+use connection::{AgentAvailability, Connection, Status};
 use egui::{Color32, Rect, RichText, pos2, vec2};
 use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
@@ -95,6 +95,7 @@ struct Toast {
 }
 
 pub struct OrbitApp {
+    #[allow(dead_code)]
     started: Instant,
     /// demo: fixed animation clock (seconds) for reproducible screenshots
     demo_clock: Option<f32>,
@@ -107,6 +108,7 @@ pub struct OrbitApp {
     active_session: Option<String>,
     chat: chat::Chat,
     composer: ComposerState,
+    composer_panel_height: f32,
     permissions: permissions::PermissionState,
     tui_term: terminal::TerminalSession,
     shell_term: terminal::TerminalSession,
@@ -166,6 +168,7 @@ impl OrbitApp {
             active_session: None,
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
+            composer_panel_height: 144.0,
             permissions: permissions::PermissionState::default(),
             tui_term: terminal::TerminalSession::new(),
             shell_term: terminal::TerminalSession::new(),
@@ -189,6 +192,7 @@ impl OrbitApp {
     }
 
     /// Animation clock in seconds (fixed in demo mode with `--time`).
+    #[allow(dead_code)]
     fn clock(&self) -> f32 {
         self.demo_clock.unwrap_or_else(|| self.started.elapsed().as_secs_f32())
     }
@@ -266,13 +270,6 @@ impl OrbitApp {
         (self.frame_dts.len() as f32 / sum, worst * 1000.0)
     }
 
-    /// The drawer's decor blobs (`FxDecor kind="blobs"`, `fx-drift` 13 s alternate) in the
-    /// theme's `--blob-*` strengths; drifting in Full, parked in Fast (`fx::decor_blobs`).
-    fn draw_sidebar_blobs(&mut self, ui: &egui::Ui, r: Rect) {
-        let agent = [0, 1, 2].map(|i| self.backdrop.token(i));
-        let colours = fx::blob_colours(agent, fx::FxTheme::of(self.settings.theme).blob);
-        fx::decor_blobs(ui.painter(), r, 0.0, colours, fx::Fx::of(ui.ctx()));
-    }
 }
 
 impl eframe::App for OrbitApp {
@@ -288,7 +285,8 @@ impl eframe::App for OrbitApp {
         self.handle_session_result();
         self.handle_composer_events(&events);
         self.handle_editor_events(&events);
-        self.settings_live.ingest(&events);
+        self.ingest_settings(&events, &ctx);
+        self.drawer_ingest(&events);
         if let Some(created) = self.workspace.ingest(&events) {
             self.toast("Created folder");
             self.browse_workspace(Some(&created));
@@ -352,14 +350,23 @@ impl eframe::App for OrbitApp {
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let bar = self.top_bar(ui, screen, safe, &pal);
-            let body = Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 8.0), pos2(safe.right() - 12.0, safe.bottom() - 8.0));
+            let bottom = if self.active_tab == ViewTab::Chat {
+                safe.bottom().min(screen.bottom() - 12.0)
+            } else {
+                safe.bottom() - 8.0
+            };
+            let body = if self.active_tab == ViewTab::Chat {
+                Rect::from_min_max(pos2(safe.left(), bar.bottom()), pos2(safe.right(), bottom))
+            } else {
+                Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 8.0), pos2(safe.right() - 12.0, bottom))
+            };
             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal));
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
         } else if self.workspace.open {
             self.workspace_modal(&ctx, screen, safe, &pal);
-        } else if self.drawer_open {
+        } else {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
         self.paint_toast(&ctx, safe, &pal);
@@ -369,54 +376,109 @@ impl eframe::App for OrbitApp {
 }
 
 impl OrbitApp {
-    /// The top bar (`.topbar`): glass, gradient hairline, menu, Orbit mark, title, chips.
-    /// Returns its rectangle.
+    /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Orbit mark,
+    /// title + status/agent chips, and right-aligned `.segmented-compact` view switcher.
     fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette) -> Rect {
-        let height = 64.0;
+        let height = 62.0;
         let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
         let painter = ui.painter().clone();
-        painter.rect_filled(bar, 0.0, pal.glass());
-        // gradient hairline under the bar (--agent-grad at 70 %; flows while streaming in Full mode)
-        let busy = self.chat.is_streaming() && self.effects() == Effects::Full;
-        let line_h = if busy { 2.0 } else { 1.0 };
-        let line = Rect::from_min_max(pos2(bar.left(), bar.bottom() - line_h), bar.right_bottom());
-        let mut mesh = egui::Mesh::default();
-        let (a, b) = if busy {
-            let phase = (self.clock() * 1.4).sin() * 0.5 + 0.5;
-            (style::lerp(pal.agent[0], pal.agent[2], phase), style::lerp(pal.agent[1], pal.agent[0], phase))
-        } else {
-            (alpha(pal.agent[0], 0.7), alpha(pal.agent[1], 0.7))
+        let fx_clock = fx::Fx::of(ui.ctx());
+        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
+        let env = fx::Env {
+            t: &fx_tokens,
+            frost: self.backdrop.frost(),
+            busy: self.chat.is_streaming(),
+            launching: false,
+            fx: fx_clock,
         };
-        mesh.colored_vertex(line.left_top(), a);
-        mesh.colored_vertex(line.right_top(), b);
-        mesh.colored_vertex(line.right_bottom(), b);
-        mesh.colored_vertex(line.left_bottom(), a);
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        painter.add(egui::Shape::mesh(mesh));
+        fx::topbar(&painter, bar, &env);
 
-        let inner = Rect::from_min_max(pos2(safe.left() + 12.0, safe.top() + 8.0), pos2(safe.right() - 12.0, bar.bottom() - 8.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-            if resp.is_pointer_button_down_on() {
-                ui.painter().rect_filled(r, 10.0, style::SURFACE_RAISED);
+        let inner = Rect::from_min_max(pos2(safe.left() + 8.0, safe.top() + 6.0), pos2(safe.right() - 8.0, bar.bottom() - 6.0));
+        let wide = safe.width() >= 640.0;
+        let show_mark = safe.width() >= 360.0;
+
+        // Right-aligned `.segmented.segmented-compact` (Chat · TUI · Editor · Shell)
+        let tabs: [(ViewTab, Icon, &str, &str); 4] = [
+            (ViewTab::Chat, Icon::Chat, "Chat", "Chat conversation"),
+            (ViewTab::Tui, Icon::Terminal, "TUI", "Native agent TUI terminal"),
+            (ViewTab::Editor, Icon::Code, "Editor", "Native file browser and editor"),
+            (ViewTab::Shell, Icon::Shell, "Shell", "Native interactive shell"),
+        ];
+        let seg_h = 34.0;
+        let seg_pad = 3.0;
+        let btn_h = seg_h - seg_pad * 2.0;
+        let btn_widths: [f32; 4] = if wide { [62.0, 54.0, 68.0, 60.0] } else { [28.0, 28.0, 28.0, 28.0] };
+        let seg_w: f32 = seg_pad * 2.0 + btn_widths.iter().sum::<f32>() + 2.0 * 3.0;
+        let seg_rect = Rect::from_min_size(pos2(inner.right() - seg_w, inner.center().y - seg_h / 2.0), vec2(seg_w, seg_h));
+
+        let p = ui.painter();
+        p.rect(seg_rect, seg_h / 2.0, pal.surface, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        let mut sx = seg_rect.left() + seg_pad;
+        let mut open_editor_clicked = false;
+        for (i, (tab, icon, label, tip)) in tabs.into_iter().enumerate() {
+            let bw = btn_widths[i];
+            let brect = Rect::from_min_size(pos2(sx, seg_rect.top() + seg_pad), vec2(bw, btn_h));
+            let resp = ui.interact(brect, egui::Id::unique(("topbar-tab", i)), egui::Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, self.active_tab == tab, label));
+            let active = self.active_tab == tab;
+            let fg = if active { pal.on_fill } else if resp.hovered() { pal.text } else { pal.text_secondary };
+            if active {
+                theme::gradient_rect(ui.painter(), brect, btn_h / 2.0, &pal.fill_grad);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(brect, btn_h / 2.0, pal.surface_hover);
+            }
+            if wide {
+                let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS).galley(ui, label, fg);
+                let total = 14.0 + 4.0 + g.size().x;
+                let lx = brect.center().x - total / 2.0;
+                style::paint_icon(ui.painter(), icon, pos2(lx + 7.0, brect.center().y), 14.0, fg);
+                ui.painter().galley(pos2(lx + 18.0, brect.center().y - g.size().y / 2.0), g, fg);
+            } else {
+                style::paint_icon(ui.painter(), icon, brect.center(), 14.0, fg);
+            }
+            // .seg-dot when Editor has an open file
+            if tab == ViewTab::Editor && self.editor.open_path.is_some() {
+                let dot_c = pos2(brect.right() - 5.0, brect.top() + 5.0);
+                ui.painter().circle_filled(dot_c, 3.0, if active { pal.on_fill } else { pal.agent[0] });
+            }
+            if resp.on_hover_text(tip).clicked() {
+                if tab == ViewTab::Editor {
+                    open_editor_clicked = true;
+                } else {
+                    self.active_tab = tab;
+                }
+            }
+            sx += bw + 2.0;
+        }
+        if open_editor_clicked {
+            self.open_editor_tab("", editor::EditorMode::Visual);
+        }
+
+        // Left side: menu button + Orbit mark + title/chips (strictly left of seg_rect)
+        let left_rect = Rect::from_min_max(inner.min, pos2((seg_rect.left() - 6.0).max(inner.left() + 44.0), inner.bottom()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 40.0), egui::Sense::click());
+            if resp.is_pointer_button_down_on() || resp.hovered() {
+                ui.painter().rect_filled(r, 8.0, pal.surface_raised);
             }
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open navigation"));
-            style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, style::TEXT_SECONDARY);
+            style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, pal.text_secondary);
             if resp.on_hover_text("Open navigation").clicked() {
                 self.drawer_open = true;
             }
-            let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-            style::paint_orbit_mark(ui.painter(), r.center(), 30.0, pal);
+            if show_mark {
+                let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::hover());
+                style::paint_orbit_mark(ui.painter(), r.center(), 28.0, pal);
+            }
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
                 let title = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
                 let title = title.map_or("New session", drawer::session_title);
-                ui.add(egui::Label::new(RichText::new(title).size(16.0).strong().color(style::TEXT)).truncate());
+                ui.add(egui::Label::new(fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_MD).rich(title).color(pal.text)).truncate());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                    self.status_chip(ui, pal);
+                    self.status_chip(ui, pal, safe.width() < 520.0);
                     self.agent_chip(ui, pal);
                 });
             });
@@ -424,17 +486,17 @@ impl OrbitApp {
         bar
     }
 
-    fn status_chip(&mut self, ui: &mut egui::Ui, _pal: &Palette) {
+    fn status_chip(&mut self, ui: &mut egui::Ui, pal: &Palette, compact: bool) {
         let target = self.settings.active();
-        let (state, label, fg) = match self.conn.status() {
-            Status::Connected => ("Connected", target.label.as_str(), style::SUCCESS),
-            Status::StartingTermux => ("Starting", "Termux", style::INFO),
-            Status::Connecting => ("Connecting", target.label.as_str(), style::INFO),
-            Status::Offline => ("Offline", target.label.as_str(), style::DANGER),
+        let (state, glyph, label, fg) = match self.conn.status() {
+            Status::Connected => ("Connected", "✓", target.label.as_str(), pal.success),
+            Status::StartingTermux => ("Starting", "…", "Termux", pal.info),
+            Status::Connecting => ("Connecting", "…", target.label.as_str(), pal.info),
+            Status::Offline => ("Offline", "!", target.label.as_str(), pal.danger),
         };
-        let text = format!("{state} · {label}");
+        let text = if compact { format!("{label} {glyph}") } else { format!("{state} · {label}") };
         let icon = if target.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
-        let max_width = (ui.available_width() - 76.0).clamp(80.0, 200.0);
+        let max_width = (ui.available_width() - 62.0).clamp(64.0, 180.0);
         let chip = Chip { icon: Some(icon), dot: None, text: &text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
         if chip.show(ui).on_hover_text(format!("{state} · {label} (tap for Bridges)")).clicked() {
             self.open_settings(SettingsTab::Bridges);
@@ -443,8 +505,7 @@ impl OrbitApp {
 
     fn agent_chip(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let b = self.settings.agent;
-        let unavailable =
-            self.conn.status() == Status::Connected && self.conn.hello.as_ref().is_some_and(|h| h.available.get(&b) == Some(&false));
+        let unavailable = self.agent_unavailable(b);
         let fade = if unavailable { 0.55 } else { 1.0 };
         let chip = Chip {
             icon: None,
@@ -468,7 +529,8 @@ impl OrbitApp {
     fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
-        let show_native_fields = self.sheet.is_none() && !self.drawer_open && !self.workspace.open;
+        let drawer_mounted = self.drawer_mounted(ui.ctx());
+        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open;
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
@@ -476,20 +538,32 @@ impl OrbitApp {
         if self.active_tab == ViewTab::Chat {
             egui::Panel::bottom("composer-panel")
                 .frame(egui::Frame::NONE)
+                .exact_size(self.composer_panel_height)
                 .show_separator_line(false)
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let top = ui.cursor().top();
                     ui.add_space(4.0);
-                    if connected
-                        && let Some(perm) = self.chat.active_permission().cloned()
-                    {
-                        perm_action = self.permissions.show(ui, pal, &perm);
+                    let pending_perm = if connected { self.chat.active_permission().cloned() } else { None };
+                    let perm_w = ui.available_width().min(820.0);
+                    let perm_pad = ((ui.available_width() - perm_w) * 0.5).max(0.0);
+                    let perm_before = ui.cursor().top();
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin { left: (perm_pad + 12.0).round() as i8, right: (perm_pad + 12.0).round() as i8, top: 0, bottom: 0 })
+                        .show(ui, |ui| {
+                            ui.set_width((perm_w - 24.0).max(120.0));
+                            perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref());
+                        });
+                    if ui.cursor().top() > perm_before + 1.0 {
                         ui.add_space(6.0);
                     }
                     let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
                     let agent = self.settings.agent;
-                    let unavailable = self.agent_unavailable(agent);
+                    let availability = self.conn.agent_availability(self.settings.active(), agent);
+                    let unavailable = availability.is_unavailable();
                     let disabled_reason = match self.conn.status() {
-                        Status::Connected if unavailable => Some("Agent needs setup on this bridge"),
+                        Status::Connected if availability == AgentAvailability::NotLinked => Some("Waiting for the linked bridge…"),
+                        Status::Connected if availability == AgentAvailability::NeedsSetup => Some("Agent needs setup on this bridge"),
                         Status::Connected => None,
                         Status::StartingTermux => Some("Starting Termux bridge…"),
                         Status::Connecting => Some("Connecting to bridge…"),
@@ -509,67 +583,50 @@ impl OrbitApp {
                         usage: self.chat.usage(),
                         limits: self.conn.limits_for(agent),
                         show_native_fields,
+                        frost: self.backdrop.frost(),
                     };
                     composer_actions = self.composer.show(ui, pal, &props);
+                    let height = ui.cursor().top() - top;
+                    if (height - self.composer_panel_height).abs() > 0.5 {
+                        self.composer_panel_height = height;
+                        ui.ctx().request_repaint();
+                    }
                 });
         }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let mut open_editor_clicked = false;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                if style::pill(ui, "Chat", None, self.active_tab == ViewTab::Chat, pal).clicked() {
-                    self.active_tab = ViewTab::Chat;
-                }
-                if style::pill(ui, "TUI", None, self.active_tab == ViewTab::Tui, pal)
-                    .on_hover_text("Native agent TUI terminal")
-                    .clicked()
-                {
-                    self.active_tab = ViewTab::Tui;
-                }
-                if style::pill(ui, "Editor", None, self.active_tab == ViewTab::Editor, pal)
-                    .on_hover_text("Native file browser and editor")
-                    .clicked()
-                {
-                    open_editor_clicked = true;
-                }
-                if style::pill(ui, "Shell", None, self.active_tab == ViewTab::Shell, pal)
-                    .on_hover_text("Native interactive shell")
-                    .clicked()
-                {
-                    self.active_tab = ViewTab::Shell;
-                }
-            });
-            if open_editor_clicked {
-                self.open_editor_tab("", editor::EditorMode::Visual);
-            }
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             match self.active_tab {
                 ViewTab::Chat => match self.conn.status() {
                     Status::Connected => {
                         self.workspace_bar(ui, pal);
                         if self.chat.has_messages() || self.chat.needs_feedback() {
-                            open_file = self.chat.show(ui, true);
+                            open_file = self.chat.show(ui, pal, true);
                         } else {
                             self.empty_chat(ui, pal);
                         }
                     }
                     Status::StartingTermux => {
-                        card(ui, pal, Some(style::INFO), |ui| {
-                            banner_head(ui, Icon::Refresh, style::INFO, "Starting the Termux bridge…");
-                            ui.label(RichText::new("Orbit asked Termux to start the bridge. The first start after a reboot takes a few seconds.").size(13.0).color(style::TEXT_SECONDARY));
-                        });
+                        self.loading_state(
+                            ui,
+                            pal,
+                            "Starting Termux bridge…",
+                            "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
+                        );
                     }
                     Status::Connecting => {
                         let label = self.settings.active().label.clone();
-                        card(ui, pal, Some(style::INFO), |ui| {
-                            banner_head(ui, Icon::Refresh, style::INFO, &format!("Connecting to {label}…"));
-                        });
+                        self.loading_state(
+                            ui,
+                            pal,
+                            &format!("Connecting to {label} bridge…"),
+                            "Waiting for WebSocket handshake with the Orbit bridge.",
+                        );
                     }
                     Status::Offline => {
                         self.offline_banner(ui, pal);
                         if self.chat.has_messages() {
-                            open_file = self.chat.show(ui, false);
+                            open_file = self.chat.show(ui, pal, false);
                         }
                     }
                 },
@@ -583,6 +640,7 @@ impl OrbitApp {
                     if connected {
                         self.tui_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Agent, backend, &cwd, ui.ctx());
                     }
+                    self.tui_term.set_env(self.backdrop.frost(), self.chat.is_streaming());
                     let (act, restart) = self.tui_term.show(
                         ui,
                         pal,
@@ -605,6 +663,7 @@ impl OrbitApp {
                     if connected {
                         self.shell_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
                     }
+                    self.shell_term.set_env(self.backdrop.frost(), self.chat.is_streaming());
                     let (_act, restart) = self.shell_term.show(
                         ui,
                         pal,
@@ -793,6 +852,11 @@ impl OrbitApp {
             self.toast("Connect to a bridge first");
             return;
         }
+        match self.conn.agent_availability(self.settings.active(), backend) {
+            AgentAvailability::NotLinked => { self.toast("Waiting for the linked bridge"); return; }
+            AgentAvailability::NeedsSetup => { self.toast("Agent needs setup on this bridge"); return; }
+            _ => {}
+        }
         let matching_session = self
             .active_session
             .as_ref()
@@ -945,6 +1009,7 @@ impl OrbitApp {
                 self.run_bridge_cmd(trimmed, "agy", None, Some(&args));
             }
             "/new" => self.new_session(),
+            "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
             "/rename" => {
                 if rest_text.is_empty() {
                     self.toast("Usage: /rename <new session title>");
@@ -1064,7 +1129,7 @@ impl OrbitApp {
                 self.open_settings(SettingsTab::Accounts);
                 self.start_auth(b);
             }
-            "/cloud" | "/sync" | "/rc" => {
+            "/sync" | "/rc" => {
                 self.open_settings(SettingsTab::Bridges);
             }
             "/tui" => self.active_tab = ViewTab::Tui,
@@ -1074,6 +1139,37 @@ impl OrbitApp {
         }
     }
 
+    /// Web `.state-center` loading screen (`OrbitScene small` + `.state-title` + `.state-body`).
+    fn loading_state(&self, ui: &mut egui::Ui, pal: &Palette, title: &str, body: &str) {
+        let agent = self.settings.agent;
+        let size = ui.available_height().mul_add(0.40, -16.0).clamp(72.0, planet::SMALL);
+        let group_h = size + 96.0;
+        let top_pad = ((ui.available_height() - group_h) * 0.42).max(16.0);
+        egui::ScrollArea::vertical().id_salt("orbit-loading-state").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(top_pad);
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+                planet::paint(ui.painter(), scene.center(), size, true, agent, pal, fx::Fx::of(ui.ctx()));
+
+                let tg = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_LG)
+                    .tracking(-0.01)
+                    .galley_wrapped(ui, title, pal.text, (ui.available_width() - 32.0).max(120.0));
+                let (tr, _) = ui.allocate_exact_size(tg.size(), egui::Sense::hover());
+                ui.painter().galley(tr.min, tg, pal.text);
+
+                let bg = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_SM)
+                    .line_height(1.5)
+                    .galley_wrapped(ui, body, pal.text_secondary, (ui.available_width() - 32.0).clamp(120.0, 340.0));
+                let (br, _) = ui.allocate_exact_size(bg.size(), egui::Sense::hover());
+                ui.painter().galley(br.min, bg, pal.text_secondary);
+            });
+            ui.add_space(24.0);
+        });
+    }
+
+    /// Web `.state-center.state-hero`: animated `OrbitScene`, hero heading + `.state-agent-model`
+    /// pill, `.unavailable-callout` when setup is needed, or the 4-card `.suggest-grid`.
     fn empty_chat(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let agent = self.settings.agent;
         let name = match agent {
@@ -1084,52 +1180,274 @@ impl OrbitApp {
         };
         let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
         let model = self.model_caption(agent, chosen.and_then(|s| s.model.as_deref()));
-        let unavailable = self.agent_unavailable(agent);
-        let size = ui.available_height().mul_add(0.50, -20.0).clamp(72.0, 168.0);
-        let group_height = size + 108.0;
-        ui.add_space(((ui.available_height() - group_height) * 0.31).max(8.0));
-        ui.vertical_centered(|ui| {
-            let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-            planet::paint(ui.painter(), scene.center(), size, size < planet::LARGE, agent, pal, fx::Fx::of(ui.ctx()));
-            ui.label(RichText::new(name).size(24.0).strong().color(pal.agent[0]));
-            let caption = style::galley(ui, &model, 12.0, pal.ink);
-            let width = (caption.size().x + 24.0).min(ui.available_width());
-            let (chip, _) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::hover());
-            ui.painter().rect(chip, 12.0, pal.soft(), egui::Stroke::new(1.0, pal.line()), egui::StrokeKind::Inside);
-            ui.painter().with_clip_rect(chip.shrink2(vec2(8.0, 0.0)))
-                .galley(chip.center() - caption.size() / 2.0, caption, pal.ink);
-            if unavailable {
-                ui.label(RichText::new(format!("{name} needs setup on {}", self.settings.active().label)).size(13.0).color(style::TEXT_SECONDARY));
-            } else if button(ui, ButtonKind::Secondary, Some(Icon::Plus), "New session", pal, self.conn.can_change_session()).clicked() {
-                self.new_session();
-            }
+        let availability = self.conn.agent_availability(self.settings.active(), agent);
+        let target_label = self.settings.active().label.clone();
+        let target_is_phone = self.settings.active().kind == TargetKind::Phone;
+        let avail_h = ui.available_height();
+        let avail_w = ui.available_width();
+        let size = avail_h.mul_add(0.42, -24.0).clamp(88.0, planet::LARGE);
+        let extra_h = if availability == AgentAvailability::NeedsSetup {
+            230.0
+        } else if avail_w < 360.0 {
+            292.0
+        } else {
+            196.0
+        };
+        let group_h = size + extra_h;
+        let top_pad = ((avail_h - group_h) * 0.36).max(8.0);
+
+        let mut suggest_prompt: Option<&'static str> = None;
+        let mut open_install = false;
+        let mut check_again = false;
+        let fx_clock = fx::Fx::of(ui.ctx());
+
+        egui::ScrollArea::vertical().id_salt("orbit-home-hero").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(top_pad);
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+
+                // Animated planet scene (.orbit-scene, 168px)
+                let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+                planet::paint(ui.painter(), scene.center(), size, size < 130.0, agent, pal, fx_clock);
+
+                // .state-hero-heading (gap 4px)
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    // .state-title.state-title-hero (.agent-text)
+                    let title_g = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_XL)
+                        .tracking(-0.01)
+                        .line_height(1.15)
+                        .galley(ui, name, pal.agent[0]);
+                    let (tr, _) = ui.allocate_exact_size(title_g.size(), egui::Sense::hover());
+                    ui.painter().galley(tr.min, title_g, pal.agent[0]);
+
+                    // .state-agent-subtitle.state-agent-model
+                    let model_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W700, theme::TEXT_XS)
+                        .galley(ui, &model, pal.text);
+                    let pill_w = (12.0 + 11.0 + 5.0 + model_g.size().x + 12.0).min((ui.available_width() - 24.0).max(80.0));
+                    let pill_h = (model_g.size().y + 6.0).max(24.0);
+                    let (chip, _) = ui.allocate_exact_size(vec2(pill_w, pill_h), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect(chip, pill_h / 2.0, pal.soft(), egui::Stroke::new(1.0, pal.line()), egui::StrokeKind::Inside);
+                    style::paint_icon(p, Icon::Bolt, pos2(chip.left() + 12.0 + 5.5, chip.center().y), 11.0, pal.ink);
+                    let clip = egui::Rect::from_min_max(pos2(chip.left() + 28.0, chip.top()), pos2(chip.right() - 10.0, chip.bottom()));
+                    p.with_clip_rect(clip).galley(pos2(chip.left() + 28.0, chip.center().y - model_g.size().y / 2.0), model_g, pal.text);
+                });
+
+                if availability == AgentAvailability::NotLinked {
+                    let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_SM)
+                        .line_height(1.5)
+                        .galley_wrapped(ui, "Waiting for the linked bridge…", pal.text_secondary, (ui.available_width() - 32.0).min(340.0));
+                    let (r, _) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
+                    ui.painter().galley(r.min, g, pal.text_secondary);
+                } else if availability == AgentAvailability::NeedsSetup {
+                    // .unavailable-callout (max-width 360px, fx::floating(Floating::UnavailableCallout))
+                    let card_w = (ui.available_width() - 32.0).clamp(160.0, 360.0);
+                    let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
+                    let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
+                    let h_id = egui::Id::unique("orbit-unavail-h");
+                    let prev_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0);
+
+                    ui.allocate_ui_with_layout(vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        let start = ui.cursor().min;
+                        let slot = ui.painter().add(egui::Shape::Noop);
+                        if prev_h > 0.5 {
+                            fx::floating(ui.painter(), egui::Rect::from_min_size(start, vec2(card_w, prev_h)), fx::Floating::UnavailableCallout, &env);
+                        }
+                        let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                            ui.set_width((card_w - 32.0).max(80.0));
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            ui.horizontal(|ui| {
+                                let (ir, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
+                                ui.painter().rect_filled(ir, theme::RADIUS_SM, pal.warning_tint);
+                                style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 15.0, pal.warning);
+                                let head = format!("{name} needs setup on {target_label}");
+                                let hg = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_SM)
+                                    .galley_wrapped(ui, &head, pal.text, (ui.available_width() - 34.0).max(60.0));
+                                let (hr, _) = ui.allocate_exact_size(hg.size(), egui::Sense::hover());
+                                ui.painter().galley(hr.min, hg, pal.text);
+                            });
+                            let body = if agent == Backend::Local {
+                                "Make sure localcoder or Ollama is running on your PC bridge.".to_owned()
+                            } else {
+                                format!("Install the {name} CLI on this bridge to start chatting.")
+                            };
+                            let bg = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_XS)
+                                .line_height(1.5)
+                                .galley_wrapped(ui, &body, pal.text_secondary, ui.available_width());
+                            let (br, _) = ui.allocate_exact_size(bg.size(), egui::Sense::hover());
+                            ui.painter().galley(br.min, bg, pal.text_secondary);
+
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                let can_install = agent == Backend::Claude || agent == Backend::Codex || (agent == Backend::Agy && target_is_phone);
+                                if can_install {
+                                    let label = match agent {
+                                        Backend::Claude => "Install Claude Code",
+                                        Backend::Codex => "Install Codex CLI",
+                                        _ => "Install Antigravity CLI",
+                                    };
+                                    if button(ui, ButtonKind::Primary, None, label, pal, true).clicked() {
+                                        open_install = true;
+                                    }
+                                }
+                                if button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Check again", pal, true).clicked() {
+                                    check_again = true;
+                                }
+                            });
+                        });
+                        let rect = inner.response.rect;
+                        if (rect.height() - prev_h).abs() > 0.5 {
+                            ui.ctx().data_mut(|d| d.insert_temp(h_id, rect.height()));
+                            ui.ctx().request_repaint();
+                        }
+                        if prev_h <= 0.5 {
+                            ui.painter().set(
+                                slot,
+                                egui::Shape::Vec(vec![
+                                    egui::Shape::rect_filled(rect, egui::CornerRadius::same(14), pal.glass),
+                                    egui::Shape::rect_stroke(rect, egui::CornerRadius::same(14), egui::Stroke::new(1.0, theme::mix(pal.warning, 0.36, pal.border)), egui::StrokeKind::Inside),
+                                ]),
+                            );
+                        }
+                    });
+                } else {
+                    // .suggest-grid (max-width 400px, centered wrapping pill cards)
+                    const SUGGESTIONS: [(&str, &str, theme::Tone, Icon); 4] = [
+                        (
+                            "Map this repo",
+                            "Give me a quick map of this repository: main modules, entry points and how data flows between them.",
+                            theme::Tone::Read,
+                            Icon::File,
+                        ),
+                        (
+                            "Run the tests",
+                            "Find and run the test suite, then summarise any failures and propose fixes.",
+                            theme::Tone::Exec,
+                            Icon::Terminal,
+                        ),
+                        (
+                            "Review my diff",
+                            "Review the uncommitted git diff for bugs and risky changes.",
+                            theme::Tone::Search,
+                            Icon::Search,
+                        ),
+                        (
+                            "Plan a feature",
+                            "Help me plan a new feature step by step before touching any code. Ask me what it should do first.",
+                            theme::Tone::Edit,
+                            Icon::Pencil,
+                        ),
+                    ];
+
+                    ui.add_space(4.0);
+                    let grid_w = (ui.available_width() - 24.0).clamp(160.0, 400.0);
+                    let card_style = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_SM);
+                    // Measure each card to pack into centered rows like CSS flex-wrap: wrap; justify-content: center
+                    let items: Vec<_> = SUGGESTIONS
+                        .iter()
+                        .map(|&(title, prompt, tone, icon)| {
+                            let g = card_style.galley(ui, title, pal.text);
+                            let w = (4.0 + 28.0 + 8.0 + g.size().x + 16.0).min(grid_w);
+                            (title, prompt, tone, icon, g, w)
+                        })
+                        .collect();
+                    let mut rows: Vec<Vec<usize>> = Vec::new();
+                    let mut row_w = 0.0f32;
+                    for (idx, item) in items.iter().enumerate() {
+                        let add = if row_w > 0.0 { 8.0 + item.5 } else { item.5 };
+                        if row_w > 0.0 && row_w + add > grid_w {
+                            rows.push(vec![idx]);
+                            row_w = item.5;
+                        } else {
+                            if let Some(last) = rows.last_mut() {
+                                last.push(idx);
+                            } else {
+                                rows.push(vec![idx]);
+                            }
+                            row_w += add;
+                        }
+                    }
+                    for row in rows {
+                        let total_w: f32 = row.iter().map(|&i| items[i].5).sum::<f32>() + 8.0 * (row.len().saturating_sub(1)) as f32;
+                        let (rrect, _) = ui.allocate_exact_size(vec2(total_w, 40.0), egui::Sense::hover());
+                        let mut x = rrect.left();
+                        for &i in &row {
+                            let (title, prompt, tone, icon, ref g, w) = items[i];
+                            let rect = egui::Rect::from_min_size(pos2(x, rrect.top()), vec2(w, 40.0));
+                            let resp = ui.interact(rect, ui.scope_id().with(("suggest", title)), egui::Sense::click());
+                            let pressed = resp.is_pointer_button_down_on();
+                            let draw = if pressed { rect.shrink2(rect.size() * 0.02) } else { rect };
+                            let tcol = pal.tone(tone);
+                            let p = ui.painter();
+                            p.rect_filled(draw, 20.0, pal.glass);
+                            let wash = theme::Gradient::new(90.0, &[(0.0, theme::fade(tcol, 0.14)), (0.80, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)]);
+                            theme::gradient_rect(p, draw, 20.0, &wash);
+                            let border_a = if resp.hovered() { 0.65 } else { 0.32 };
+                            p.rect_stroke(draw, 20.0, egui::Stroke::new(1.0, theme::fade(tcol, border_a)), egui::StrokeKind::Inside);
+                            // Circular 28x28 .tool-icon
+                            let icon_c = pos2(draw.left() + 6.0 + 14.0, draw.center().y);
+                            p.circle_filled(icon_c, 14.0, theme::fade(tcol, 0.18));
+                            style::paint_icon(p, icon, icon_c, 14.0, tcol);
+                            p.galley(pos2(draw.left() + 6.0 + 28.0 + 8.0, draw.center().y - g.size().y / 2.0), g.clone(), pal.text);
+                            if resp.clicked() {
+                                suggest_prompt = Some(prompt);
+                            }
+                            x += w + 8.0;
+                        }
+                    }
+                }
+            });
+            ui.add_space(20.0);
         });
+
+        if let Some(prompt) = suggest_prompt {
+            self.send_prompt(prompt.to_owned(), None);
+        } else if open_install {
+            self.open_settings(SettingsTab::Accounts);
+        } else if check_again {
+            let target = self.settings.active().clone();
+            let ctx = ui.ctx().clone();
+            self.conn.connect(&target, &ctx);
+        }
     }
 
+    /// `.workspace-bar`: full-width flush glass strip right below `.topbar` with bottom border.
     fn workspace_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let workspace = self.current_cwd();
         let display = if workspace.is_empty() { "~" } else { workspace.as_str() };
-        let mut open = false;
-        egui::Frame::new()
-            .fill(pal.glass())
-            .stroke(egui::Stroke::new(1.0, style::BORDER))
-            .corner_radius(10)
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 20.0), egui::Sense::hover());
-                    style::paint_icon(ui.painter(), Icon::Folder, icon.center(), 13.0, pal.agent[0]);
-                    ui.label(RichText::new("Workspace").size(12.0).color(style::TEXT_MUTED));
-                    ui.add(egui::Label::new(RichText::new(display).size(11.0).monospace()).truncate());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button(if self.workspace.open { "Close" } else { "Change" }).clicked() {
-                            open = true;
-                        }
-                    });
-                });
-            });
-        if open {
+        let avail_w = ui.available_width();
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(avail_w, 34.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(bar_rect, 0.0, theme::fade(pal.glass, 0.82));
+        p.hline(bar_rect.x_range(), bar_rect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
+
+        let inner_w = (avail_w - 24.0).clamp(120.0, 820.0);
+        let trigger_rect = Rect::from_center_size(bar_rect.center(), vec2(inner_w, 28.0));
+        let resp = ui.interact(trigger_rect, egui::Id::unique("workspace-bar-trigger"), egui::Sense::click());
+        if resp.hovered() {
+            p.rect(trigger_rect, theme::RADIUS_SM, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        }
+
+        let cy = trigger_rect.center().y;
+        let mut x = trigger_rect.left() + 8.0;
+        style::paint_icon(p, Icon::Folder, pos2(x + 6.5, cy), 13.0, pal.ink);
+        x += 20.0;
+
+        let lbl = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, "Workspace", pal.text_muted);
+        p.galley(pos2(x, cy - lbl.size().y / 2.0), lbl.clone(), pal.text_muted);
+        x += lbl.size().x + 8.0;
+
+        let act_text = if self.workspace.open { "Close" } else { "Change" };
+        let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, act_text, pal.ink);
+        let act_x = trigger_rect.right() - 8.0 - act_g.size().x;
+        p.galley(pos2(act_x, cy - act_g.size().y / 2.0), act_g, pal.ink);
+
+        let path_clip = Rect::from_min_max(pos2(x, trigger_rect.top()), pos2((act_x - 8.0).max(x + 12.0), trigger_rect.bottom()));
+        let path_g = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0).galley(ui, display, pal.text);
+        p.with_clip_rect(path_clip).galley(pos2(x, cy - path_g.size().y / 2.0), path_g, pal.text);
+
+        if resp.clicked() {
             if self.workspace.open {
                 self.workspace.close();
             } else {
@@ -1228,17 +1546,25 @@ impl OrbitApp {
         }
         ctx.request_repaint_after(left);
         let text = t.text.clone();
-        egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -(ctx.content_rect().bottom() - safe.bottom()) - 24.0)).show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(style::lerp(pal.bg[0], Color32::BLACK, 0.3))
-                .stroke(egui::Stroke::new(1.0, pal.line()))
-                .corner_radius(12)
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_max_width(safe.width() - 48.0);
-                    ui.label(RichText::new(text).size(13.0).color(style::TEXT));
-                });
-        });
+        let bottom_offset = if self.active_tab == ViewTab::Chat {
+            self.composer_panel_height + 16.0
+        } else {
+            24.0
+        };
+        let fx_clock = fx::Fx::of(ctx);
+        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
+        let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
+        egui::Area::new(egui::Id::unique("toast"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -(ctx.content_rect().bottom() - safe.bottom()) - bottom_offset))
+            .show(ctx, |ui| {
+                let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                    .galley_wrapped(ui, &text, pal.text, (safe.width() - 64.0).max(120.0));
+                let sz = vec2(g.size().x + 28.0, (g.size().y + 18.0).max(34.0));
+                let (rect, _) = ui.allocate_exact_size(sz, egui::Sense::hover());
+                fx::floating(ui.painter(), rect, fx::Floating::Toast, &env);
+                ui.painter().galley(rect.center() - g.size() / 2.0, g, pal.text);
+            });
     }
 }
 

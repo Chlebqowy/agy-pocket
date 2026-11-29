@@ -109,6 +109,10 @@ impl TextStyle {
     pub fn new(family: Family, weight: Weight, size: f32) -> Self {
         Self { family, weight, size, tracking_em: 0.0, line_height: None }
     }
+    /// A web CSS size adjusted for Android's system text scale.
+    pub fn web(family: Family, weight: Weight, size: f32) -> Self {
+        Self::new(family, weight, web_size(size))
+    }
     /// `letter-spacing: <em>em`.
     pub fn tracking(self, em: f32) -> Self {
         Self { tracking_em: em, ..self }
@@ -151,6 +155,10 @@ impl TextStyle {
         }
         r
     }
+}
+
+pub fn web_size(css_px: f32) -> f32 {
+    css_px * crate::platform::font_scale()
 }
 
 /// CSS Fonts 4 font matching: which available weight the browser uses for `desired`.

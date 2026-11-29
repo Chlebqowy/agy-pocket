@@ -322,6 +322,10 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
         Starship.
       - **Sync the terminal and prompt color scheme to the active Orbit theme and current agent**
         (both the native terminal surface/ANSI palette and the Termux/Starship prompt palette).
+      - **Terminal prompt handoff for the next model:** generate a custom visual effect for the
+        Orbit Native prompt. Render it in egui behind the editable terminal line. Keep the prompt
+        text, cursor, wrapping and terminal selection intact. Use the active theme and agent
+        colors, and check Full and Fast effects on the phone.
 
 ### Z4 work packages (2026-11-28, user started Z4 with Claude)
 User (2026-11-28): "make the rust version as close as possible to web version. Read code of the
@@ -334,6 +338,16 @@ base it on available code as it's closer to perfect than screenshots". "there ar
 (every menu/popup must be ported). "make sure no previous features are missing". "Test everything
 on the physical connected phone". Then rice (lower priority), then bump to 2.0 (A10).
 **The web source (`web/src/**/*.tsx`, `styles.css`, `theme.css`) is the spec; screenshots only check.**
+- [ ] **Priority: font-size and typeface parity across the app.** Audit computed web font sizes,
+      families, weights and line heights. Check Android system font scaling and native text fields
+      alongside egui labels. Compare the drawer, composer and pickers on the same phone first,
+      then cover the top bar, transcript, Settings and editor at narrow and default widths.
+- [ ] **Landscape parity.** Compare the native and web layouts on the same phone in landscape.
+      Check safe areas, the keyboard and composer, drawer and sheet scrolling, and terminal and
+      editor sizing. Exercise portrait-to-landscape rotation with overlays and the keyboard open.
+- [ ] **Animation parity is a priority for every surface agent.** Compare timing, easing,
+      clipping and layer order with the web. Check opening, closing, switching and interruption
+      in Full and Fast modes. Verify intermediate frames and test on the physical phone.
 Reference shots: `node tools/webshot.mjs <outDir> name=<hash>[@js]` (web dev server on :5199,
 `cd web && npx vite --port 5199`); native: `cargo run --example screenshot` (demo states: F3).
 Agents: custom type `egui-port` (opus), each in its own git worktree, one owner per file.
@@ -349,11 +363,14 @@ Foundation (parallel):
       Full/Fast aware; an effect->web-selector map in `fx.rs` docs.
 - [x] F3 (1dead82: `demo.rs`, `--hash`, `tools/parity-shots.sh`) Demo states for native screenshots (port `web/src/api/demoStates.ts`), screenshot flags
       matching the web hash (`--state --agent --open --theme --font --tab`), parity script.
-Surfaces (parallel, after F merged; brief `tools/z4-surface-brief.md`; claimed 2026-11-28, in progress): U1 shell (top bar, workspace bar, home, banners, toasts:
-`lib.rs`, `workspace.rs`), U2 drawer (`drawer.rs`), U3 discussion (`chat.rs`, `markdown.rs`,
-`permissions.rs`), U4 composer + its menus (`composer.rs`), U5 settings (`settings_ui.rs`; native-only
-features organised into the web's sections in the same style), U6 tabs (`editor.rs`, `terminal.rs`).
-Then: feature-gap audit fixes, phone test of every surface, Termux rice, A10 2.0.0.
+Surfaces (U1–U6 integrated, working tree):
+- [x] U1 shell (`lib.rs`, `workspace.rs`): `fx::topbar` with right-aligned `.segmented-compact` icon/text view switcher (`Chat · TUI · Editor · Shell` + Editor `.seg-dot`), compact phone status chip, flush `.workspace-bar`, `.state-center.state-hero` home (animated planet, 26 px Display hero, model pill, 4-card `.suggest-grid`, `.unavailable-callout`), and `.state-center` loading view.
+- [x] U2 drawer (`drawer.rs`): tighter section padding & session margins, directory below provider badge with 8 px gap before timestamp, 11 px metadata, 14 px rename/trash icons in 28 px buttons, Cloud section.
+- [x] U3 discussion (`chat.rs`, `markdown.rs`, `permissions.rs`): user gradient bubbles, assistant avatars + 2 px `--agent-line` rail, `.steps-card` plan timeline, categorized `.tool-item.tone-*` cards + nested sub-agents (600-char trim), theme-aware Markdown + 3-dot code blocks, `.file-row` Visual/TUI actions, `fx::launch_ring`/`typing_dots`, and `fx::floating` permission/question cards with enter/exit presence.
+- [x] U4 composer + menus (`composer.rs`): glass composer, meta pills with glint, slash/model/usage menus with exit-before-enter presence, landscape height clamping, no top prism bar on popups.
+- [x] U5 settings (`settings_ui.rs`): all 6 tabs (Accounts, Bridges, Editor, Look, Sync, About), theme-aware checkboxes, `.modal-actions` divider, no top prism bar on sheet header.
+- [x] U6 tabs (`editor.rs`, `terminal.rs`): `.editor-home-card` file manager with filetype badges, Visual editor with 44 px `.ve-gutter` line numbers, `micro` features (`:line` go-to-line, Indent/Dedent, `Ctrl+D` duplicate line, bracket match indicator, styled `.ve-findbar` & `.ve-statusbar`), shared toolbar controls with Terminal mode.
+Remaining: editor phone-file picker (`ACTION_OPEN_DOCUMENT`), physical-device verification (portrait + landscape + animations), Termux rice + custom egui terminal prompt effect, A10 2.0.0.
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports

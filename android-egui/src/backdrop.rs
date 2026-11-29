@@ -73,6 +73,9 @@ pub fn link_shift(agent: Agent, link: Link) -> (f32, f32) {
     }
 }
 
+// Let bridge changes read as a distinct color transition in the drawer.
+const LINK_OMEGA: f32 = 7.0;
+
 /// One nebula texel per this many points (the nebula is all soft gradients).
 const SCALE: f32 = 8.0;
 /// Starfield dots: (x %, y %, size px, alpha) inside one 340x420 tile.
@@ -204,6 +207,7 @@ impl Backdrop {
             return;
         }
         let palette_before = (self.colour_agent(), self.link);
+        self.tr.omega = if self.link == link { fx::DEFAULT_OMEGA } else { LINK_OMEGA };
         self.agent = agent;
         self.link = link;
         if (self.colour_agent(), self.link) != palette_before {
@@ -333,6 +337,19 @@ mod tests {
         assert!(!b.step(1.0 / 60.0), "nothing left to animate");
         let target = Backdrop::new(Agent::Codex, Link::Phone);
         assert_eq!(b.token(1), target.token(1));
+    }
+
+    #[test]
+    fn bridge_change_keeps_intermediate_hues_visible() {
+        let mut backdrop = Backdrop::new(Agent::Agy, Link::Phone);
+        let phone = backdrop.token(1);
+        let pc = Backdrop::new(Agent::Agy, Link::Pc).token(1);
+        backdrop.set(Agent::Agy, Link::Pc, false);
+        for _ in 0..30 {
+            backdrop.step(1.0 / 60.0);
+        }
+        assert_ne!(backdrop.token(1), phone);
+        assert_ne!(backdrop.token(1), pc);
     }
 
     #[test]

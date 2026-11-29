@@ -1,9 +1,14 @@
-//! Tool approval and AskUserQuestion cards (PLAN A5).
+//! Tool approval and AskUserQuestion cards (PLAN A5 / Z4 U3).
 //! Keeps the oldest pending permission request in view directly above the composer,
-//! matching `web/src/components/PermissionCard.tsx`.
+//! matching `web/src/components/PermissionCard.tsx` and `.permission-card` / `.question-*`
+//! in `web/src/styles.css`.
 
-use crate::style::{self, ButtonKind, Icon, Palette, alpha, button};
-use egui::{Color32, RichText, Ui, vec2};
+use crate::fonts::{Family, TextStyle, Weight};
+use crate::fx::{self, Floating, Fx, Motion};
+use crate::settings::ThemeMode;
+use crate::style::{self, ButtonKind, Icon, Palette, button};
+use crate::theme::{RADIUS_SM, TEXT_MD, TEXT_SM, TEXT_XS};
+use egui::{CornerRadius, Id, Sense, Shape, Stroke, Ui, pos2, vec2};
 use orbit_proto::types::{Permission, display_value};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -11,8 +16,12 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct PermissionState {
     rpc_id: Option<Value>,
+    /// Last permission kept while the exit animation plays (`usePresentValue`).
+    last: Option<Permission>,
     /// Question text -> selected option labels.
     picked: HashMap<String, Vec<String>>,
+    /// Measured card height from previous pass so `fx::floating` paints behind content.
+    last_height: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,159 +57,289 @@ impl PermissionState {
         perm.questions.iter().all(|q| self.picked.get(&q.question).is_some_and(|v| !v.is_empty()))
     }
 
-    pub fn show(&mut self, ui: &mut Ui, pal: &Palette, perm: &Permission) -> Option<PermissionAction> {
-        self.sync_rpc(&perm.rpc_id);
-        let is_question = perm.is_question() && !perm.questions.is_empty();
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        pal: &Palette,
+        theme: ThemeMode,
+        frost: Option<fx::Frost>,
+        perm: Option<&Permission>,
+    ) -> Option<PermissionAction> {
+        if let Some(p) = perm {
+            self.sync_rpc(&p.rpc_id);
+            self.last = Some(p.clone());
+        }
+        let open = perm.is_some();
+        let pres = fx::presence(ui.ctx(), Id::unique("orbit-permission-card"), open, Motion::Float);
+        if !pres.mounted {
+            if !open {
+                self.last = None;
+            }
+            return None;
+        }
+        let active = perm.or(self.last.as_ref())?.clone();
+
+        let is_question = active.is_question() && !active.questions.is_empty();
         let mut action = None;
-        let tint = if is_question { pal.agent[0] } else { style::INFO };
+        let fx_clock = Fx::of(ui.ctx());
+        let fx_tokens = fx::Tokens::resolve(theme, pal, None);
+        let env = fx::Env { t: &fx_tokens, frost, busy: false, launching: false, fx: fx_clock };
 
-        style::card(ui, pal, Some(tint), |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, 7.0, alpha(tint, 0.18));
-                style::paint_icon(ui.painter(), if is_question { Icon::Spark } else { Icon::Shield }, r.center(), 14.0, tint);
-                ui.label(RichText::new(if is_question { "Question" } else { "Approval required" }).size(14.0).strong().color(style::TEXT));
-            });
+        let slot = ui.painter().add(Shape::Noop);
+        let opacity = pres.opacity;
+        let start = ui.cursor().min;
+        let width = ui.available_width();
+        let pre_painted = self.last_height > 0.5;
+        if pre_painted {
+            let bg_rect = egui::Rect::from_min_size(start, vec2(width, self.last_height));
+            let mut bg_painter = ui.painter().clone();
+            if opacity < 0.999 {
+                bg_painter.set_opacity(opacity);
+            }
+            fx::floating(&bg_painter, bg_rect, Floating::PermissionCard, &env);
+        }
 
-            ui.add_space(4.0);
+        let inner = ui.scope(|ui| {
+            if opacity < 0.999 {
+                ui.multiply_opacity(opacity);
+            }
+            egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
 
-            if is_question {
-                egui::ScrollArea::vertical().id_salt(("perm-questions", &perm.rpc_id)).max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for (qi, q) in perm.questions.iter().enumerate() {
-                        if qi > 0 {
-                            ui.add_space(8.0);
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            if let Some(header) = q.header.as_deref().filter(|s| !s.is_empty()) {
-                                egui::Frame::new()
-                                    .fill(pal.soft())
-                                    .corner_radius(6)
-                                    .inner_margin(egui::Margin::symmetric(6, 2))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(header).size(11.0).strong().color(pal.ink));
+                // .permission-head: 32x32 warning-tinted icon box (glow-warn) + Display 12px 700 uppercase
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                    fx::glow_warn(ui.painter(), icon_rect, RADIUS_SM, pal.warning, fx_clock);
+                    ui.painter().rect_filled(icon_rect, RADIUS_SM, pal.warning_tint);
+                    style::paint_icon(
+                        ui.painter(),
+                        if is_question { Icon::Spark } else { Icon::Shield },
+                        icon_rect.center(),
+                        18.0,
+                        pal.warning,
+                    );
+                    let head_text = if is_question { "QUESTION" } else { "APPROVAL REQUIRED" };
+                    let head_g = TextStyle::web(Family::Display, Weight::W700, TEXT_XS)
+                        .tracking(0.06)
+                        .galley(ui, head_text, pal.warning);
+                    let (trect, _) = ui.allocate_exact_size(head_g.size(), Sense::hover());
+                    ui.painter().galley(trect.min, head_g, pal.warning);
+                });
+
+                if is_question {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("perm-questions", &active.rpc_id))
+                        .max_height(240.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 12.0;
+                            for (qi, q) in active.questions.iter().enumerate() {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 8.0;
+                                    // legend.permission-title + optional .question-header badge
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                                        if let Some(header) = q.header.as_deref().filter(|s| !s.is_empty()) {
+                                            let hg = TextStyle::web(Family::Sans, Weight::W700, 11.0).galley(ui, header, pal.ink);
+                                            let (hrect, _) = ui.allocate_exact_size(vec2(hg.size().x + 16.0, hg.size().y + 4.0), Sense::hover());
+                                            ui.painter().rect_filled(hrect, hrect.height() / 2.0, pal.soft());
+                                            ui.painter().galley(hrect.center() - hg.size() / 2.0, hg, pal.ink);
+                                        }
+                                        let qg = TextStyle::web(Family::Sans, Weight::W600, TEXT_MD)
+                                            .galley_wrapped(ui, &q.question, pal.text, ui.available_width());
+                                        let (qrect, _) = ui.allocate_exact_size(qg.size(), Sense::hover());
+                                        ui.painter().galley(qrect.min, qg, pal.text);
                                     });
-                            }
-                            ui.label(RichText::new(&q.question).size(13.0).strong().color(style::TEXT));
-                        });
-                        ui.add_space(4.0);
-                        for (oi, opt) in q.options.iter().enumerate() {
-                            let selected = self.picked.get(&q.question).is_some_and(|list| list.iter().any(|l| l == &opt.label));
-                            let bg = if selected { pal.soft() } else { style::SURFACE };
-                            let border = if selected { pal.line() } else { style::BORDER };
-                            let resp = ui
-                                .push_id((qi, oi, &opt.label), |ui| {
-                                    egui::Frame::new()
-                                        .fill(bg)
-                                        .stroke(egui::Stroke::new(1.0, border))
-                                        .corner_radius(8)
-                                        .inner_margin(egui::Margin::symmetric(10, 6))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.horizontal(|ui| {
-                                                let marker = if q.multi_select {
-                                                    if selected { "[x]" } else { "[ ]" }
-                                                } else if selected {
-                                                    "(•)"
-                                                } else {
-                                                    "( )"
-                                                };
-                                                ui.label(RichText::new(marker).monospace().size(12.0).color(if selected { pal.ink } else { style::TEXT_MUTED }));
-                                                ui.vertical(|ui| {
-                                                    ui.label(RichText::new(&opt.label).size(13.0).strong().color(if selected { pal.ink } else { style::TEXT }));
-                                                    if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
-                                                        ui.add(egui::Label::new(RichText::new(desc).size(11.5).color(style::TEXT_SECONDARY)).wrap());
+
+                                    // .question-options: gap 4px
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        for (oi, opt) in q.options.iter().enumerate() {
+                                            let selected = self
+                                                .picked
+                                                .get(&q.question)
+                                                .is_some_and(|list| list.iter().any(|l| l == &opt.label));
+                                            let resp = ui
+                                                .push_id((qi, oi, &opt.label), |ui| {
+                                                    let opt_slot = ui.painter().add(Shape::Noop);
+                                                    let opt_inner = egui::Frame::new()
+                                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                                        .show(ui, |ui| {
+                                                            ui.set_min_height(28.0);
+                                                            ui.set_width(ui.available_width());
+                                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                                            let lg = TextStyle::web(Family::Sans, Weight::W600, TEXT_SM)
+                                                                .galley_wrapped(ui, &opt.label, pal.text, ui.available_width());
+                                                            let (lr, _) = ui.allocate_exact_size(lg.size(), Sense::hover());
+                                                            ui.painter().galley(lr.min, lg, pal.text);
+                                                            if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
+                                                                let dg = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
+                                                                    .galley_wrapped(ui, desc, pal.text_muted, ui.available_width());
+                                                                let (dr, _) = ui.allocate_exact_size(dg.size(), Sense::hover());
+                                                                ui.painter().galley(dr.min, dg, pal.text_muted);
+                                                            }
+                                                        });
+                                                    let rect = opt_inner.response.rect;
+                                                    let resp = ui.interact(rect, ui.scope_id().with("opt"), Sense::click());
+                                                    let bg = if selected {
+                                                        pal.soft()
+                                                    } else if resp.hovered() {
+                                                        pal.surface_hover
+                                                    } else {
+                                                        pal.surface
+                                                    };
+                                                    let border = if selected {
+                                                        pal.agent[1]
+                                                    } else if resp.hovered() {
+                                                        pal.border_strong
+                                                    } else {
+                                                        pal.border
+                                                    };
+                                                    let mut shapes = vec![
+                                                        Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), bg),
+                                                        Shape::rect_stroke(
+                                                            rect,
+                                                            CornerRadius::same(RADIUS_SM as u8),
+                                                            Stroke::new(1.0, border),
+                                                            egui::StrokeKind::Inside,
+                                                        ),
+                                                    ];
+                                                    if selected {
+                                                        // box-shadow: inset 3px 0 0 var(--agent-1)
+                                                        let bar = egui::Rect::from_min_max(
+                                                            pos2(rect.left() + 1.0, rect.top() + 3.0),
+                                                            pos2(rect.left() + 4.0, rect.bottom() - 3.0),
+                                                        );
+                                                        shapes.push(Shape::rect_filled(bar, CornerRadius::same(2), pal.agent[0]));
                                                     }
-                                                });
-                                            });
-                                        })
-                                        .response
-                                        .interact(egui::Sense::click())
-                                })
-                                .inner;
-                            if resp.clicked() {
-                                self.toggle(&q.question, &opt.label, q.multi_select);
+                                                    ui.painter().set(opt_slot, Shape::Vec(shapes));
+                                                    resp
+                                                })
+                                                .inner;
+                                            if resp.clicked() && open {
+                                                self.toggle(&q.question, &opt.label, q.multi_select);
+                                            }
+                                        }
+                                    });
+                                });
                             }
+                        });
+
+                    let ready = self.all_answered(&active);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        if button(ui, ButtonKind::Primary, None, "Send answers", pal, ready && open)
+                            .on_hover_text(if ready { "Send your answers" } else { "Pick an answer for every question" })
+                            .clicked()
+                        {
+                            let answers = active
+                                .questions
+                                .iter()
+                                .map(|q| (q.question.clone(), self.picked.get(&q.question).cloned().unwrap_or_default()))
+                                .collect();
+                            action = Some(PermissionAction::Answers { rpc_id: active.rpc_id.clone(), answers });
+                        }
+                        if button(ui, ButtonKind::Ghost, None, "Skip", pal, open).clicked() {
+                            action = Some(PermissionAction::Skip { rpc_id: active.rpc_id.clone() });
+                        }
+                    });
+                } else {
+                    let title = if active.tool_call.title.trim().is_empty() {
+                        "Run tool action"
+                    } else {
+                        active.tool_call.title.as_str()
+                    };
+                    let tg = TextStyle::web(Family::Sans, Weight::W600, TEXT_MD)
+                        .galley_wrapped(ui, title, pal.text, ui.available_width());
+                    let (trect, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
+                    ui.painter().galley(trect.min, tg, pal.text);
+
+                    if let Some(raw) = &active.tool_call.raw_input {
+                        let formatted = display_value(raw);
+                        if !formatted.is_empty() {
+                            egui::Frame::new()
+                                .fill(pal.code_bg)
+                                .stroke(Stroke::new(1.0, pal.border))
+                                .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+                                .inner_margin(egui::Margin::symmetric(12, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("perm-input", &active.rpc_id))
+                                        .max_height(120.0)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            let pre_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
+                                                .line_height(1.5)
+                                                .galley_wrapped(ui, &formatted, pal.text_secondary, ui.available_width());
+                                            let (pr, _) = ui.allocate_exact_size(pre_g.size(), Sense::hover());
+                                            ui.painter().galley(pr.min, pre_g, pal.text_secondary);
+                                        });
+                                });
                         }
                     }
-                });
-                ui.add_space(6.0);
-                let ready = self.all_answered(perm);
-                ui.horizontal_wrapped(|ui| {
-                    if button(ui, ButtonKind::Primary, None, "Send answers", pal, ready)
-                        .on_hover_text(if ready { "Send your answers" } else { "Pick an answer for every question" })
-                        .clicked()
-                    {
-                        let answers = perm
-                            .questions
-                            .iter()
-                            .map(|q| (q.question.clone(), self.picked.get(&q.question).cloned().unwrap_or_default()))
-                            .collect();
-                        action = Some(PermissionAction::Answers { rpc_id: perm.rpc_id.clone(), answers });
-                    }
-                    if button(ui, ButtonKind::Ghost, None, "Skip", pal, true).clicked() {
-                        action = Some(PermissionAction::Skip { rpc_id: perm.rpc_id.clone() });
-                    }
-                });
-            } else {
-                let title = if perm.tool_call.title.trim().is_empty() { "Run tool action" } else { perm.tool_call.title.as_str() };
-                ui.add(egui::Label::new(RichText::new(title).size(13.5).strong().color(style::TEXT)).wrap());
-                if let Some(raw) = &perm.tool_call.raw_input {
-                    let formatted = display_value(raw);
-                    if !formatted.is_empty() {
-                        egui::Frame::new()
-                            .fill(Color32::from_black_alpha(70))
-                            .stroke(egui::Stroke::new(1.0, style::BORDER))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                egui::ScrollArea::vertical().id_salt(("perm-input", &perm.rpc_id)).max_height(110.0).auto_shrink([false, true]).show(ui, |ui| {
-                                    ui.add(egui::Label::new(RichText::new(formatted).size(11.5).monospace().color(style::TEXT_SECONDARY)).wrap());
-                                });
-                            });
-                    }
-                }
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if !perm.options.is_empty() {
-                        for opt in &perm.options {
-                            let is_reject = opt.kind.starts_with("reject");
-                            let kind = if is_reject {
-                                ButtonKind::Danger
-                            } else if opt.kind == "allow_once" {
-                                ButtonKind::Primary
-                            } else {
-                                ButtonKind::Secondary
-                            };
-                            let label = if opt.name.trim().is_empty() { opt.option_id.as_str() } else { opt.name.as_str() };
-                            if button(ui, kind, None, label, pal, true).clicked() {
+
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        if !active.options.is_empty() {
+                            for opt in &active.options {
+                                let is_reject = opt.kind.starts_with("reject");
+                                let kind = if is_reject {
+                                    ButtonKind::Danger
+                                } else if opt.kind == "allow_once" {
+                                    ButtonKind::Primary
+                                } else {
+                                    ButtonKind::Secondary
+                                };
+                                let label = if opt.name.trim().is_empty() { opt.option_id.as_str() } else { opt.name.as_str() };
+                                if button(ui, kind, None, label, pal, open).clicked() {
+                                    action = Some(PermissionAction::Option {
+                                        rpc_id: active.rpc_id.clone(),
+                                        option_id: opt.option_id.clone(),
+                                        cancelled: false,
+                                    });
+                                }
+                            }
+                        } else {
+                            if button(ui, ButtonKind::Primary, None, "Approve", pal, open).clicked() {
                                 action = Some(PermissionAction::Option {
-                                    rpc_id: perm.rpc_id.clone(),
-                                    option_id: opt.option_id.clone(),
+                                    rpc_id: active.rpc_id.clone(),
+                                    option_id: "allow_once".into(),
                                     cancelled: false,
                                 });
                             }
+                            if button(ui, ButtonKind::Danger, None, "Disapprove", pal, open).clicked() {
+                                action = Some(PermissionAction::Option {
+                                    rpc_id: active.rpc_id.clone(),
+                                    option_id: "reject_once".into(),
+                                    cancelled: true,
+                                });
+                            }
                         }
-                    } else {
-                        if button(ui, ButtonKind::Primary, None, "Approve", pal, true).clicked() {
-                            action = Some(PermissionAction::Option {
-                                rpc_id: perm.rpc_id.clone(),
-                                option_id: "allow_once".into(),
-                                cancelled: false,
-                            });
-                        }
-                        if button(ui, ButtonKind::Danger, None, "Disapprove", pal, true).clicked() {
-                            action = Some(PermissionAction::Option {
-                                rpc_id: perm.rpc_id.clone(),
-                                option_id: "reject_once".into(),
-                                cancelled: true,
-                            });
-                        }
-                    }
-                });
-            }
+                    });
+                }
+            })
+            .response
+            .rect
         });
 
+        // Sync measured height for `fx::floating` behind content.
+        let rect = inner.inner;
+        if (rect.height() - self.last_height).abs() > 0.5 {
+            self.last_height = rect.height();
+            ui.ctx().request_repaint();
+        }
+        if !pre_painted {
+            ui.painter().set(
+                slot,
+                Shape::Vec(vec![
+                    Shape::rect_filled(rect, CornerRadius::same(14), pal.glass_strong),
+                    Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, pal.warning), egui::StrokeKind::Inside),
+                ]),
+            );
+        }
         action
     }
 }

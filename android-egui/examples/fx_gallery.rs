@@ -70,17 +70,17 @@ fn gallery(ui: &mut egui::Ui, backdrop: &mut Backdrop, o: &Opts, t: f64) {
     // slash menu + workspace popover
     let sm = r(330.0, 290.0, 360.0, 150.0);
     fx::floating(&p, sm, Floating::SlashMenu, &env);
-    label(&p, sm.left_top() + vec2(14.0, 24.0), "slash-menu (blobs 12s, prism-scan)", light);
+    label(&p, sm.left_top() + vec2(14.0, 24.0), "slash-menu (blobs 12s)", light);
     let wp = r(330.0, 452.0, 360.0, 96.0);
     fx::floating(&p, wp, Floating::WorkspacePopover, &env);
     label(&p, wp.left_top() + vec2(14.0, 24.0), "workspace-popover", light);
 
     // composer, toast, permission card
     let cr = r(16.0, 580.0, 400.0, 110.0);
-    fx::composer(&p, cr, &env, true);
+    fx::composer(&p, cr, &env, Some(pal.agent_line));
     label(&p, cr.left_top() + vec2(14.0, 24.0), "composer focused busy (ring flows)", light);
     let cr2 = r(16.0, 706.0, 400.0, 60.0);
-    fx::composer(&p, cr2, &Env { busy: false, ..env }, false);
+    fx::composer(&p, cr2, &Env { busy: false, ..env }, None);
     label(&p, cr2.left_top() + vec2(14.0, 24.0), "composer idle", light);
     let tr = r(440.0, 590.0, 240.0, 36.0);
     fx::floating(&p, tr, Floating::Toast, &env);
@@ -174,7 +174,7 @@ fn parity(ui: &mut egui::Ui, backdrop: &mut Backdrop, o: &Opts, t: f64, drawer: 
     if !drawer {
         planet::paint(&p, pos2(206.0, 352.0), planet::LARGE, false, backend(o.agent), &pal, env.fx);
     }
-    fx::composer(&p, r(13.0, 803.0, 386.0, 100.0), &env, false);
+    fx::composer(&p, r(13.0, 803.0, 386.0, 100.0), &env, None);
     if drawer {
         p.rect_filled(screen, 0.0, tokens.scrim);
         let frost = env.frost.map(|f| fx::Frost { tint: Some(tokens.scrim), ..f });

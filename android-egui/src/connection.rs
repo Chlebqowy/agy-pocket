@@ -24,6 +24,20 @@ pub enum Status {
     Offline,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentAvailability {
+    Available,
+    NotLinked,
+    NeedsSetup,
+    Unknown,
+}
+
+impl AgentAvailability {
+    pub(crate) fn is_unavailable(self) -> bool {
+        matches!(self, Self::NotLinked | Self::NeedsSetup)
+    }
+}
+
 /// How long "Starting · Termux" may show before it counts as offline.
 const TERMUX_START_GRACE: Duration = Duration::from_secs(15);
 const SESSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -56,6 +70,19 @@ pub struct Connection {
 }
 
 impl Connection {
+    pub(crate) fn agent_availability(&self, target: &BridgeTarget, agent: Backend) -> AgentAvailability {
+        match (self.status(), self.hello.as_ref()) {
+            (Status::Connected, Some(hello)) => match hello.available.get(&agent) {
+                Some(true) => AgentAvailability::Available,
+                Some(false) => AgentAvailability::NeedsSetup,
+                None if !target.is_this_phone() => AgentAvailability::NeedsSetup,
+                None => AgentAvailability::Unknown,
+            },
+            _ if !target.is_this_phone() => AgentAvailability::NotLinked,
+            _ => AgentAvailability::Unknown,
+        }
+    }
+
     /// Connects to `target` unless already connected (or connecting) to exactly that.
     pub fn ensure(&mut self, target: &BridgeTarget, ctx: &egui::Context) {
         if self.demo.is_some() {
@@ -132,7 +159,18 @@ impl Connection {
                         ServerEvent::Hello(h) => {
                             self.sessions = h.sessions.clone();
                             self.limits = h.limits.clone();
-                            self.hello = Some((**h).clone());
+                            let mut hello = (**h).clone();
+                            if self.kind == Some(TargetKind::Pc) && hello.available.get(&Backend::Local) == Some(&true) {
+                                // The hello flag advertises PC support. The subsequent probe reports whether Local is usable.
+                                let detected = hello.models.get(&Backend::Local).is_some_and(|models| !models.is_empty());
+                                hello.available.insert(Backend::Local, detected);
+                            }
+                            self.hello = Some(hello);
+                        }
+                        ServerEvent::Other { kind, value } if kind == "local:status" => {
+                            if let (Some(hello), Some(available)) = (self.hello.as_mut(), value.get("available").and_then(serde_json::Value::as_bool)) {
+                                hello.available.insert(Backend::Local, available);
+                            }
                         }
                         ServerEvent::UsageLimits(map) => {
                             for (b, l) in map {
@@ -292,5 +330,24 @@ impl Connection {
             return s.available_models.clone();
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_agents_distinguish_disconnection_from_missing_setup() {
+        let target = BridgeTarget::pc();
+        let mut conn = Connection::default();
+        for agent in Backend::ALL {
+            assert_eq!(conn.agent_availability(&target, agent), AgentAvailability::NotLinked);
+        }
+        let hello = Hello { available: HashMap::from([(Backend::Claude, true), (Backend::Codex, false)]), ..Default::default() };
+        conn.demo_set(Status::Connected, hello, None, &target);
+        assert_eq!(conn.agent_availability(&target, Backend::Claude), AgentAvailability::Available);
+        assert_eq!(conn.agent_availability(&target, Backend::Codex), AgentAvailability::NeedsSetup);
+        assert_eq!(conn.agent_availability(&target, Backend::Agy), AgentAvailability::NeedsSetup);
     }
 }

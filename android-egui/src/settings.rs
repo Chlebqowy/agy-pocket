@@ -299,7 +299,7 @@ impl Settings {
     }
 
     /// Built-in targets present (first), ids unique, active target valid.
-    fn repair(&mut self) {
+    pub(crate) fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.targets.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
         for (i, builtin) in [BridgeTarget::phone(), BridgeTarget::pc()].into_iter().enumerate() {
@@ -393,6 +393,239 @@ impl Settings {
             return PC_ID.into();
         }
         self.add_peer(kind, Some(p))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cloud / config sync drafts (web `SettingsSheet.tsx` `ensureCloudLocations`, `ensureSyncTargets`,
+// `buildCleanCloudConfig`, `buildCleanSyncConfig`; App.tsx `syncDefaults` adoption)
+
+use orbit_proto::sync::{CloudConfig, CloudLocation, SetupSyncTarget, SyncConfig, SyncDefaults};
+
+/// The setup-sync agents in the web's order: (key, label, config dir, default branch).
+pub const SYNC_AGENTS: [(&str, &str, &str, &str); 3] = [
+    ("claude", "Claude", "~/.claude", "main"),
+    ("gemini", "Gemini", "~/.gemini", "gemini"),
+    ("codex", "Codex", "~/.codex", "codex"),
+];
+
+/// At least one location, a valid active id, and the top-level mirror fields of the active one.
+pub fn ensure_cloud_locations(cfg: &CloudConfig) -> CloudConfig {
+    let mut out = cfg.clone();
+    if out.locations.is_empty() {
+        out.locations = vec![CloudLocation {
+            id: "primary".into(),
+            name: "Primary".into(),
+            repo_url: cfg.repo_url.clone(),
+            branch: if cfg.branch.is_empty() {
+                "main".into()
+            } else {
+                cfg.branch.clone()
+            },
+            local_path: Some(String::new()),
+            enabled: true,
+            auto_sync: Some(cfg.auto_sync),
+        }];
+    } else {
+        for l in &mut out.locations {
+            if l.id.is_empty() {
+                l.id = "primary".into();
+            }
+            if l.name.is_empty() {
+                l.name = "Primary".into();
+            }
+            if l.branch.is_empty() {
+                l.branch = "main".into();
+            }
+            l.local_path.get_or_insert_with(String::new);
+            l.auto_sync = Some(l.auto_sync.unwrap_or(false));
+        }
+    }
+    if !out.locations.iter().any(|l| l.id == out.active_location_id) {
+        out.active_location_id = out.locations[0].id.clone();
+    }
+    mirror_active_location(&mut out);
+    out
+}
+
+/// `repoUrl`, `branch`, `autoSync` follow the active location (web keeps them in sync).
+pub fn mirror_active_location(cfg: &mut CloudConfig) {
+    if let Some(a) = cfg
+        .locations
+        .iter()
+        .find(|l| l.id == cfg.active_location_id)
+        .or(cfg.locations.first())
+        .cloned()
+    {
+        cfg.repo_url = a.repo_url;
+        cfg.branch = a.branch;
+        cfg.auto_sync = a.auto_sync.unwrap_or(false);
+    }
+}
+
+/// Trimmed names/URLs/branches with defaults (web `buildCleanCloudConfig`).
+pub fn clean_cloud(cfg: &CloudConfig) -> CloudConfig {
+    let mut out = cfg.clone();
+    for l in &mut out.locations {
+        l.name = l.name.trim().to_owned();
+        if l.name.is_empty() {
+            l.name = "Primary".into();
+        }
+        l.repo_url = l.repo_url.trim().to_owned();
+        l.branch = l.branch.trim().to_owned();
+        if l.branch.is_empty() {
+            l.branch = "main".into();
+        }
+        l.local_path = Some(l.local_path.as_deref().unwrap_or("").trim().to_owned());
+    }
+    if !out.locations.iter().any(|l| l.id == out.active_location_id)
+        && let Some(first) = out.locations.first()
+    {
+        out.active_location_id = first.id.clone();
+    }
+    mirror_active_location(&mut out);
+    out
+}
+
+/// Every agent has a target; `branch`/`geminiBranch`/`syncGemini` mirror them (web `ensureSyncTargets`).
+pub fn ensure_sync_targets(cfg: &SyncConfig) -> SyncConfig {
+    let mut out = cfg.clone();
+    if out.base_agent.is_empty() {
+        out.base_agent = "claude".into();
+    }
+    let get = |k: &str| cfg.targets.get(k).cloned();
+    let claude = get("claude").map_or_else(
+        || SetupSyncTarget {
+            enabled: true,
+            branch: if cfg.branch.is_empty() {
+                "main".into()
+            } else {
+                cfg.branch.clone()
+            },
+        },
+        |t| SetupSyncTarget {
+            branch: if t.branch.is_empty() {
+                "main".into()
+            } else {
+                t.branch
+            },
+            ..t
+        },
+    );
+    let gemini = get("gemini").map_or_else(
+        || SetupSyncTarget {
+            enabled: cfg.sync_gemini,
+            branch: if cfg.gemini_branch.is_empty() {
+                "gemini".into()
+            } else {
+                cfg.gemini_branch.clone()
+            },
+        },
+        |t| SetupSyncTarget {
+            branch: if t.branch.is_empty() {
+                "gemini".into()
+            } else {
+                t.branch
+            },
+            ..t
+        },
+    );
+    let codex = get("codex").map_or_else(
+        || SetupSyncTarget {
+            enabled: false,
+            branch: "codex".into(),
+        },
+        |t| SetupSyncTarget {
+            branch: if t.branch.is_empty() {
+                "codex".into()
+            } else {
+                t.branch
+            },
+            ..t
+        },
+    );
+    out.branch = claude.branch.clone();
+    out.gemini_branch = gemini.branch.clone();
+    out.sync_gemini = gemini.enabled;
+    out.targets = [("claude", claude), ("gemini", gemini), ("codex", codex)]
+        .into_iter()
+        .map(|(k, t)| (k.to_owned(), t))
+        .collect();
+    out
+}
+
+/// Trimmed with defaults (web `buildCleanSyncConfig`).
+pub fn clean_sync(cfg: &SyncConfig) -> SyncConfig {
+    let mut out = ensure_sync_targets(cfg);
+    out.repo_url = out.repo_url.trim().to_owned();
+    for (k, _, _, default) in SYNC_AGENTS {
+        if let Some(t) = out.targets.get_mut(k) {
+            t.branch = t.branch.trim().to_owned();
+            if t.branch.is_empty() {
+                t.branch = default.into();
+            }
+        }
+    }
+    out.sync_peer_branch = out.sync_peer_branch.trim().to_owned();
+    ensure_sync_targets(&out)
+}
+
+impl Settings {
+    /// `bridge:hello` `syncDefaults`: adopted only when the user has no repo yet (web App.tsx).
+    /// Returns whether anything changed.
+    pub fn adopt_sync_defaults(&mut self, sd: &SyncDefaults) -> bool {
+        let mut changed = false;
+        let has_locs = sd.cloud_locations.iter().any(|l| !l.repo_url.is_empty());
+        let has_user_loc = !self.cloud.repo_url.is_empty()
+            || self.cloud.locations.iter().any(|l| !l.repo_url.is_empty());
+        if (!sd.cloud_repo_url.is_empty() || !sd.cloud_locations.is_empty()) && !has_user_loc {
+            let cfg = CloudConfig {
+                enabled: !sd.cloud_repo_url.is_empty() || has_locs,
+                repo_url: sd.cloud_repo_url.clone(),
+                branch: if sd.cloud_branch.is_empty() {
+                    "main".into()
+                } else {
+                    sd.cloud_branch.clone()
+                },
+                auto_sync: sd.auto_sync_cloud,
+                locations: sd.cloud_locations.clone(),
+                active_location_id: if sd.active_cloud_location_id.is_empty() {
+                    "primary".into()
+                } else {
+                    sd.active_cloud_location_id.clone()
+                },
+            };
+            self.cloud = ensure_cloud_locations(&cfg);
+            changed = true;
+        }
+        if !sd.setup_repo_url.is_empty() && self.sync.repo_url.is_empty() {
+            let cfg = SyncConfig {
+                enabled: true,
+                repo_url: sd.setup_repo_url.clone(),
+                branch: if sd.claude_branch.is_empty() {
+                    "main".into()
+                } else {
+                    sd.claude_branch.clone()
+                },
+                gemini_branch: if sd.gemini_branch.is_empty() {
+                    "gemini".into()
+                } else {
+                    sd.gemini_branch.clone()
+                },
+                sync_gemini: sd.setup_targets.get("gemini").is_none_or(|t| t.enabled),
+                auto_sync: sd.auto_sync_agent_setup,
+                base_agent: if sd.setup_base_agent.is_empty() {
+                    "claude".into()
+                } else {
+                    sd.setup_base_agent.clone()
+                },
+                targets: sd.setup_targets.clone(),
+                sync_peer_branch: String::new(),
+            };
+            self.sync = ensure_sync_targets(&cfg);
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -522,6 +755,33 @@ mod tests {
         s.remove(&to);
         s.remove(PC_ID);
         assert_eq!(s.targets.len(), 2, "built-ins stay");
+    }
+
+    #[test]
+    fn cloud_and_sync_drafts() {
+        let c = ensure_cloud_locations(&CloudConfig { locations: vec![], repo_url: "r".into(), active_location_id: "gone".into(), ..Default::default() });
+        assert_eq!((c.locations.len(), c.active_location_id.as_str(), c.repo_url.as_str()), (1, "primary", "r"));
+        let mut d = c.clone();
+        d.locations[0].name = "  ".into();
+        d.locations[0].branch = " dev ".into();
+        let clean = clean_cloud(&d);
+        assert_eq!((clean.locations[0].name.as_str(), clean.branch.as_str()), ("Primary", "dev"));
+
+        let mut s = SyncConfig::default();
+        s.targets.remove("codex");
+        s.targets.get_mut("gemini").unwrap().branch = " ".into();
+        let clean = clean_sync(&s);
+        assert_eq!(clean.targets["gemini"].branch, "gemini");
+        assert!(!clean.targets["codex"].enabled);
+
+        let mut st = Settings::default();
+        let sd = SyncDefaults { cloud_repo_url: "https://g/x.git".into(), setup_repo_url: "https://g/s.git".into(), ..Default::default() };
+        assert!(st.adopt_sync_defaults(&sd));
+        assert!(st.cloud.enabled && st.sync.enabled);
+        assert_eq!(st.cloud.locations[0].repo_url, "https://g/x.git");
+        st.cloud.locations[0].repo_url = "mine".into();
+        st.sync.repo_url = "mine".into();
+        assert!(!st.adopt_sync_defaults(&sd), "own repos win");
     }
 
     #[test]

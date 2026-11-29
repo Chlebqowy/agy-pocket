@@ -102,7 +102,9 @@ impl DemoOptions {
                         "accounts" => Some(SettingsTab::Accounts),
                         "bridges" => Some(SettingsTab::Bridges),
                         "look" => Some(SettingsTab::Look),
-                        "diagnostics" => Some(SettingsTab::Diagnostics),
+                        "editor" => Some(SettingsTab::Editor),
+                        "sync" => Some(SettingsTab::Sync),
+                        "about" | "diagnostics" => Some(SettingsTab::About),
                         _ => None,
                     }
                 }
