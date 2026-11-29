@@ -105,6 +105,7 @@ Profile first (CDP on the WebView; Perfetto / Android Studio Profiler for native
 
 ## Known gotchas
 
+- Codex's Linux Bubblewrap sandbox needs an executable `bwrap` and kernel support for unprivileged user namespaces. The Nothing test phone's Termux shell rejects `unshare -Ur true`. For Bubblewrap isolation, run the Codex bridge on a compatible Linux host or WSL 2 with `bubblewrap` installed.
 - Never write `*/` inside a CSS comment (e.g. `.tile-*/`): it closes the comment and silently drops the token block.
 - **Google Play Termux** (`googleplay.*`) strips `RunCommandService` and uses dead/old mirrors without `glibc-repo`. Use **F-Droid or GitHub Releases Termux** for both `RUN_COMMAND` auto-start and `pkg install glibc-repo` (needed by `wallentx/antigravity-cli-termux` for the 39-bit VA / glibc loader).
 - **Do not use `pacman` on apt-based Termux** — it fails with `database is incorrect version`. Use `pkg install glibc-repo && pkg update && pkg install glibc glibc-runner`.

@@ -848,9 +848,7 @@ impl TerminalSession {
                     if Some(rows) != active_rows {
                         let rect = prompt_band_rect(host, win, rows, cell_h);
                         paint_inactive_line(&clip, rect, pal);
-                        if has_context_separator(screen, rows) {
-                            paint_leading_arc(&clip, rect, fade(pal.agent[0], 0.65));
-                        }
+                        paint_leading_arc(&clip, rect, fade(pal.agent[0], 0.65));
                         prompt_bands.push(rows);
                     }
                 }
@@ -860,7 +858,7 @@ impl TerminalSession {
                 paint_selected_line(&clip, prompt_rect, pal, fx);
                 fx.animate(ui.ctx());
                 if shell_prompt {
-                    if has_context_separator(screen, rows) {
+                    if has_orbit_prompt_tag(screen, rows) {
                         paint_leading_arc(&clip, prompt_rect, pal.agent[0]);
                     }
                     prompt_bands.push(rows);

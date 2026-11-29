@@ -263,7 +263,6 @@ class EguiActivity : GameActivity() {
         private val gutterBgPaint = Paint()
         private val lineBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dividerPaint = Paint()
-        private val syntaxGradPaint = Paint()
         private val bandRect = RectF()
         private val railRect = RectF()
         private val haloRect = RectF()
@@ -458,22 +457,6 @@ class EguiActivity : GameActivity() {
 
             // 2. Draw native text, selection, and cursor
             super.onDraw(canvas)
-
-            // 2b. Subtle theme/agent-harmonized diagonal syntax gradient (derived strictly from accentColor so it never muddies terracotta/purple themes with cyan/green)
-            val rA = Color.red(accentColor)
-            val gA = Color.green(accentColor)
-            val bA = Color.blue(accentColor)
-            val c1 = Color.argb(if (isLightTheme) 24 else 30, rA, gA, bA)
-            val c2 = Color.argb(if (isLightTheme) 10 else 14, (rA + 255) / 2, (gA + 255) / 2, (bA + 255) / 2)
-            val c3 = Color.argb(0, rA, gA, bA)
-            syntaxGradPaint.shader = LinearGradient(
-                sx + gutterW, sy,
-                sx + width.toFloat(), sy + height.toFloat(),
-                intArrayOf(c1, c2, c3),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(sx + gutterW, sy, sx + width.toFloat(), sy + height.toFloat(), syntaxGradPaint)
 
             // 3. Draw scroll-locked gutter + line numbers on top of the left margin
             gutterBgPaint.color = if (isLightTheme) Color.argb(235, 0xe8, 0xec, 0xf7) else Color.argb(235, 0x0f, 0x13, 0x24)

@@ -8,7 +8,7 @@ pub(super) const PROMPT_BODY: vt100::Color = vt100::Color::Rgb(222, 231, 248);
 pub(super) const PROMPT_CONTEXT: vt100::Color = vt100::Color::Rgb(180, 198, 235);
 pub(super) const PROMPT_CHEVRON: vt100::Color = vt100::Color::Rgb(111, 214, 244);
 /// Extra left inset for shell prompt rows so text clears the left orbital accent rail.
-pub(super) const PROMPT_PAD_X: f32 = 6.0;
+pub(super) const PROMPT_PAD_X: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PromptGlyph {
@@ -40,8 +40,15 @@ pub(super) fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: Pro
         // Drawn around the prompt's leading rail. Keep its cell width in the grid.
         PromptGlyph::Separator => {}
         PromptGlyph::Chevron => {
-            let radius = (cell.width() * 0.33).clamp(2.0, 5.0);
-            painter.circle_filled(pos2(cx, cy), radius, color);
+            let width = cell.width() * 0.75;
+            let height = cell.height() * 0.18;
+            let points = (0..=12)
+                .map(|step| {
+                    let t = step as f32 / 6.0 - 1.0;
+                    pos2(cx + width * (0.55 - 1.10 * t * t), cy + height * t)
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, Stroke::new(1.8, color)));
         }
         PromptGlyph::Ahead | PromptGlyph::Behind => {
             let direction = if glyph == PromptGlyph::Ahead { -1.0 } else { 1.0 };
@@ -55,11 +62,11 @@ pub(super) fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: Pro
     }
 }
 
-pub(super) fn has_context_separator(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
+pub(super) fn has_orbit_prompt_tag(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
     (first..=last).any(|row| {
         (0..screen.size().1).any(|col| {
             screen.cell(row, col).is_some_and(|cell| {
-                cell.fgcolor() == PROMPT_CONTEXT && cell.contents() == "·"
+                cell.has_contents() && matches!(cell.fgcolor(), PROMPT_BODY | PROMPT_CONTEXT | PROMPT_CHEVRON)
             })
         })
     })
@@ -99,7 +106,7 @@ pub(super) fn prompt_band_rect(host: Rect, win: Rect, (start, end): (u16, u16), 
 
 /// Find prompt lines in the visible grid, including legacy Orbit prompts from older bridges.
 pub(super) fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = (u16, u16)> + '_ {
-    let (rows, cols) = screen.size();
+    let rows = screen.size().0;
     let mut start = 0;
     std::iter::from_fn(move || {
         while start < rows {
@@ -109,12 +116,7 @@ pub(super) fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = 
             if legacy_prompt_input(screen, *line.start()) {
                 return Some(get_prompt_line(screen, *line.start(), true));
             }
-            if line.clone().any(|row| (0..cols).any(|col| {
-                screen.cell(row, col).is_some_and(|cell| {
-                    cell.has_contents()
-                        && matches!(cell.fgcolor(), PROMPT_BODY | PROMPT_CONTEXT | PROMPT_CHEVRON)
-                })
-            })) || screen.cell(*line.start(), 0).is_some_and(|cell| {
+            if has_orbit_prompt_tag(screen, (*line.start(), end)) || screen.cell(*line.start(), 0).is_some_and(|cell| {
                 // The previous in-app Bash prompt was a bold cyan chevron.
                 cell.contents() == "❯" && cell.bold() && cell.fgcolor() == vt100::Color::Idx(6)
             }) {
