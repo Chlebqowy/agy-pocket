@@ -1259,33 +1259,45 @@ pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>,
     painter.add(Shape::mesh(mesh));
 }
 
-/// `ring-flow`: the original Orbit composer rim shine — two bright glints (white at top,
-/// agent-tinted white at bottom) riding the composer ring. Parked at `(18%, 86%)` when idle
-/// or in Fast mode; flows smoothly across `2.4 s` when `busy` in Full mode.
+/// `ring-flow`: the Orbit composer rim shine — two opposite bright glints (white and
+/// agent-tinted white) orbiting smoothly 360° around the full composer perimeter with zero
+/// snapping. Orbits gently (7.5 s) at rest and faster (2.4 s) when `busy` in Full mode;
+/// parked cleanly in Fast mode.
 pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, busy: bool, fx: Fx) {
     let corners = corners.into();
-    let p = if busy && fx.full() { cycle(fx.deco(), 2.4, 0.0, false) } else { 0.0 };
-    let x1 = 0.18 + (0.82 - 0.18) * p;
-    let x2 = 0.86 + (0.14 - 0.86) * p;
+    let period = if busy { 2.4 } else { 7.5 };
+    let p = if fx.full() { cycle(fx.deco(), period, 0.0, false) } else { 0.0 };
+    let theta = p * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+    let c = rect.center();
+    let rx = rect.width() * 0.5;
+    let ry = rect.height() * 0.5;
     let white = Color32::from_white_alpha(242);
     let tip = color_mix(agent1, 0.9, Color32::WHITE);
     let cones = [
-        Cone { centre: pos2(rect.left() + x1 * rect.width(), rect.top()), radii: vec2(0.18 * rect.width(), 0.7 * rect.height()) * 0.7, colour: white },
-        Cone { centre: pos2(rect.left() + x2 * rect.width(), rect.bottom()), radii: vec2(0.14 * rect.width(), 0.6 * rect.height()) * 0.7, colour: tip },
+        Cone {
+            centre: pos2(c.x + theta.cos() * rx, c.y + theta.sin() * ry),
+            radii: vec2(0.22 * rect.width(), 0.72 * rect.height()) * 0.7,
+            colour: white,
+        },
+        Cone {
+            centre: pos2(c.x - theta.cos() * rx, c.y - theta.sin() * ry),
+            radii: vec2(0.18 * rect.width(), 0.65 * rect.height()) * 0.7,
+            colour: tip,
+        },
     ];
     // the glints only show through the ring mask
     ring(painter, rect, corners, width, |q| {
-        let mut c = Color32::TRANSPARENT;
+        let mut col = Color32::TRANSPARENT;
         for cone in &cones {
             let r = ((q - cone.centre) / cone.radii).length();
             let a = (1.0 - r).max(0.0);
             if a > 0.0 {
-                c = mix(c, cone.colour, a);
+                col = mix(col, cone.colour, a);
             }
         }
-        c
+        col
     });
-    if busy {
+    if fx.full() {
         fx.animate(painter.ctx());
     }
 }

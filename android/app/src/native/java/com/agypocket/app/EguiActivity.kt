@@ -255,9 +255,9 @@ class EguiActivity : GameActivity() {
             codeMode = enable
             accentColor = accent
             isLightTheme = light
-            val leftPad = if (enable) dp(48f).toInt() else 0
+            val leftPad = if (enable) dp(34f).toInt() else 0
             if (paddingLeft != leftPad) {
-                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(8f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
+                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(6f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
             }
             if (changed) {
                 if (enable) applySyntaxHighlight(text) else clearSyntaxHighlight(text)
@@ -318,17 +318,19 @@ class EguiActivity : GameActivity() {
                 return
             }
             val lay = layout
-            val gutterW = dp(42f)
+            val gutterW = dp(30f)
             val sx = scrollX.toFloat()
             val sy = scrollY.toFloat()
-            val focusedVisualLine = if (lay != null && selectionStart >= 0) {
-                lay.getLineForOffset(selectionStart.coerceIn(0, text.length))
-            } else -1
+            val selMin = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+            val selMax = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+            val selStartLine = if (lay != null && selectionStart >= 0) lay.getLineForOffset(selMin) else -1
+            val selEndLine = if (lay != null && selectionEnd >= 0) lay.getLineForOffset(selMax) else selStartLine
 
-            // 1. Focused line subtle background across the code surface
-            if (lay != null && focusedVisualLine in 0 until lay.lineCount) {
-                val top = lay.getLineTop(focusedVisualLine) + totalPaddingTop.toFloat()
-                val bot = lay.getLineBottom(focusedVisualLine) + totalPaddingTop.toFloat()
+            // 1. Highlight all selected/focused lines across the code surface
+            if (lay != null && selStartLine >= 0 && selStartLine < lay.lineCount) {
+                val endL = selEndLine.coerceIn(selStartLine, lay.lineCount - 1)
+                val top = lay.getLineTop(selStartLine) + totalPaddingTop.toFloat()
+                val bot = lay.getLineBottom(endL) + totalPaddingTop.toFloat()
                 lineBgPaint.color = Color.argb(26, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
                 canvas.drawRect(sx + gutterW, top, sx + width.toFloat(), bot, lineBgPaint)
             }
@@ -375,11 +377,11 @@ class EguiActivity : GameActivity() {
                     val isLogicalStart = (vLine == 0) || (start > 0 && start - 1 < src.length && src[start - 1] == '\n')
                     if (vLine > firstVis && isLogicalStart) logicalLine++
                     if (isLogicalStart) {
-                        val isFocused = (vLine == focusedVisualLine)
-                        gutterPaint.typeface = if (isFocused) Typeface.create(typeface, Typeface.BOLD) else typeface
-                        gutterPaint.color = if (isFocused) accentColor else mutedCol
+                        val isSelected = selStartLine >= 0 && vLine in selStartLine..selEndLine
+                        gutterPaint.typeface = if (isSelected) Typeface.create(typeface, Typeface.BOLD) else typeface
+                        gutterPaint.color = if (isSelected) accentColor else mutedCol
                         val base = lay.getLineBaseline(vLine) + totalPaddingTop.toFloat()
-                        canvas.drawText(logicalLine.toString(), sx + gutterW - dp(6f), base, gutterPaint)
+                        canvas.drawText(logicalLine.toString(), sx + gutterW - dp(4f), base, gutterPaint)
                     }
                 }
             }
