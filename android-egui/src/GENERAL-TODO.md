@@ -1,3 +1,4 @@
+  Define the aesthetic in a file in the root dir of the project, base it off the web version
   Look for todos in other files, complete them
 - Fix workspace change animation, don't make the "change" pill change to close
   Make the termux rice not override backup, add another backup with a lesser priority, add a way to select backup
