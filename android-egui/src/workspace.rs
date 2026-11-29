@@ -2,10 +2,11 @@
 //! Uses `fs:list_dirs`, `fs:create`, and `session:set_cwd` over the bridge.
 
 use crate::connection::Status;
+use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, pill};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::OrbitApp;
-use egui::{Color32, Rect, RichText, pos2, vec2};
+use egui::{Id, Rect, RichText, emath::TSTransform, pos2, vec2};
 use orbit_proto::{ClientEvent, ServerEvent, request};
 use serde_json::Value;
 
@@ -164,66 +165,105 @@ impl OrbitApp {
         self.workspace.close();
     }
 
+    pub(crate) fn workspace_mounted(&self, ctx: &egui::Context) -> bool {
+        self.workspace.open || fx::presence(ctx, Id::unique("workspace-popover-presence"), false, Motion::Float).mounted
+    }
+
     pub(crate) fn workspace_modal(&mut self, ctx: &egui::Context, screen: Rect, safe: Rect, pal: &Palette) {
+        let open = self.workspace.open;
+        let scrim = fx::presence(ctx, Id::unique("workspace-scrim-presence"), open, Motion::Scrim);
+        let pres = fx::presence(ctx, Id::unique("workspace-popover-presence"), open, Motion::Float);
+        if !pres.mounted && !scrim.mounted {
+            return;
+        }
+        let fx_clock = Fx::of(ctx);
+        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
+        let env = fx::Env {
+            t: &fx_tokens,
+            frost: self.backdrop.frost(),
+            busy: self.chat.is_streaming(),
+            launching: false,
+            fx: fx_clock,
+        };
+
         let top = safe.top() + (screen.height() * 0.10).max(16.0);
         let modal_rect = Rect::from_min_max(
             pos2((screen.center().x - 240.0).max(screen.left() + 12.0), top),
             pos2((screen.center().x + 240.0).min(screen.right() - 12.0), (safe.bottom() - 12.0).min(top + 540.0)),
         );
-        let dim = egui::Area::new(egui::Id::unique("workspace-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-            let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(120));
-            resp
-        });
-        if dim.inner.clicked() {
-            self.workspace.close();
+        if scrim.mounted {
+            let dim = egui::Area::new(Id::unique("workspace-dim"))
+                .order(egui::Order::Middle)
+                .fade_in(false)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(r, 0.0, pal.scrim.gamma_multiply(scrim.opacity));
+                    resp
+                });
+            if open && dim.inner.clicked() {
+                self.workspace.close();
+                return;
+            }
+        }
+        if !pres.mounted {
             return;
         }
+
         let connected = self.conn.status() == Status::Connected;
         let mut go_to: Option<String> = None;
         let mut pick: Option<String> = None;
         let mut create_name: Option<String> = None;
         let mut close = false;
+        let area_id = Id::unique("workspace-modal");
 
-        egui::Area::new(egui::Id::unique("workspace-modal")).order(egui::Order::Foreground).fixed_pos(modal_rect.min).show(ctx, |ui| {
-            ui.set_clip_rect(modal_rect.expand(2.0));
-            let bg = if self.settings.theme.is_light() {
-                style::lerp(pal.bg[0], Color32::WHITE, 0.55)
-            } else {
-                style::lerp(pal.bg[0], Color32::from_rgb(0x0b, 0x0d, 0x1c), 0.35)
-            };
-            ui.painter().rect_filled(modal_rect, 18.0, bg);
-            ui.painter().rect_stroke(modal_rect, 18.0, egui::Stroke::new(1.0, style::BORDER), egui::StrokeKind::Inside);
-            let inner = modal_rect.shrink(14.0);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 22.0), egui::Sense::hover());
-                    style::paint_icon(ui.painter(), Icon::Folder, r.center(), 15.0, pal.agent[0]);
-                    ui.label(RichText::new("Workspace folder").size(16.0).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::click());
-                        style::paint_icon(ui.painter(), Icon::Close, r.center(), 15.0, style::TEXT_SECONDARY);
-                        close = resp.on_hover_text("Close").clicked();
+        egui::Area::new(area_id)
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(modal_rect.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ctx.set_transform_layer(ui.layer_id(), pres.transform(modal_rect));
+                ui.set_opacity(pres.opacity);
+                if pres.exiting {
+                    ui.disable();
+                }
+                ui.set_clip_rect(modal_rect.expand(60.0));
+                fx::floating(ui.painter(), modal_rect, Floating::WorkspacePopover, &env);
+                let inner = modal_rect.shrink(14.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(18.0, 22.0), egui::Sense::hover());
+                        style::paint_icon(ui.painter(), Icon::Folder, r.center(), 15.0, pal.agent[0]);
+                        ui.label(RichText::new("Workspace folder").size(16.0).strong().color(pal.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::click());
+                            style::paint_icon(ui.painter(), Icon::Close, r.center(), 15.0, pal.text_secondary);
+                            close = resp.on_hover_text("Close").clicked();
+                        });
                     });
-                });
 
-                // Path input + Go
-                ui.horizontal(|ui| {
-                    let avail = (ui.available_width() - 62.0).max(80.0);
-                    let opts = TextFieldOptions { hint: "~/projects", kind: FieldKind::Url, accent: pal.agent[1], font_size: 13.5, ..Default::default() };
-                    let out = ui
-                        .allocate_ui_with_layout(vec2(avail, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            field_box(ui, false, pal, |ui| text_field(ui, "workspace-path", &mut self.workspace.input, &opts))
-                        })
-                        .inner;
-                    if button(ui, ButtonKind::Secondary, None, "Go", pal, connected && !self.workspace.loading).clicked() {
-                        go_to = Some(self.workspace.input.trim().to_owned());
-                    }
-                    if out.submitted && !self.workspace.input.trim().is_empty() {
-                        pick = Some(self.workspace.input.trim().to_owned());
-                    }
-                });
+                    // Path input + Go
+                    ui.horizontal(|ui| {
+                        let avail = (ui.available_width() - 62.0).max(80.0);
+                        if !pres.exiting {
+                            let opts = TextFieldOptions { hint: "~/projects", kind: FieldKind::Url, accent: pal.agent[1], font_size: 13.5, ..Default::default() };
+                            let out = ui
+                                .allocate_ui_with_layout(vec2(avail, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    field_box(ui, false, pal, |ui| text_field(ui, "workspace-path", &mut self.workspace.input, &opts))
+                                })
+                                .inner;
+                            if out.submitted && !self.workspace.input.trim().is_empty() {
+                                pick = Some(self.workspace.input.trim().to_owned());
+                            }
+                        } else {
+                            let _ = ui.allocate_exact_size(vec2(avail, 36.0), egui::Sense::hover());
+                        }
+                        if button(ui, ButtonKind::Secondary, None, "Go", pal, connected && !self.workspace.loading).clicked() {
+                            go_to = Some(self.workspace.input.trim().to_owned());
+                        }
+                    });
 
                 // Shortcuts: ~ Home, .. Up, recent workspaces, + Folder
                 let recent = self.settings.recent_cwds.clone();
@@ -320,6 +360,9 @@ impl OrbitApp {
                 });
             });
         });
+        if !pres.animating {
+            ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, area_id), TSTransform::IDENTITY);
+        }
 
         if close {
             self.workspace.close();

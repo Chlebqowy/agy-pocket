@@ -364,7 +364,7 @@ impl eframe::App for OrbitApp {
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
-        } else if self.workspace.open {
+        } else if self.workspace_mounted(&ctx) {
             self.workspace_modal(&ctx, screen, safe, &pal);
         } else {
             self.sessions_drawer(&ctx, screen, safe, &pal);
@@ -1538,14 +1538,28 @@ impl OrbitApp {
     }
 
     fn paint_toast(&mut self, ctx: &egui::Context, safe: Rect, pal: &Palette) {
-        let Some(t) = &self.toast else { return };
-        let left = t.until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            self.toast = None;
+        if let Some(t) = &self.toast {
+            let left = t.until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.toast = None;
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
+        let open = self.toast.is_some();
+        let pres = fx::presence(ctx, egui::Id::unique("orbit-toast-presence"), open, fx::Motion::FloatToast);
+        if !pres.mounted {
             return;
         }
-        ctx.request_repaint_after(left);
-        let text = t.text.clone();
+        let text = if let Some(t) = &self.toast {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("orbit-toast-last"), t.text.clone()));
+            t.text.clone()
+        } else {
+            ctx.data(|d| d.get_temp::<String>(egui::Id::unique("orbit-toast-last"))).unwrap_or_default()
+        };
+        if text.is_empty() {
+            return;
+        }
         let bottom_offset = if self.active_tab == ViewTab::Chat {
             self.composer_panel_height + 16.0
         } else {
@@ -1554,17 +1568,25 @@ impl OrbitApp {
         let fx_clock = fx::Fx::of(ctx);
         let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
         let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
-        egui::Area::new(egui::Id::unique("toast"))
+        let area_id = egui::Id::unique("toast");
+        egui::Area::new(area_id)
             .order(egui::Order::Tooltip)
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -(ctx.content_rect().bottom() - safe.bottom()) - bottom_offset))
             .show(ctx, |ui| {
                 let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
                     .galley_wrapped(ui, &text, pal.text, (safe.width() - 64.0).max(120.0));
                 let sz = vec2(g.size().x + 28.0, (g.size().y + 18.0).max(34.0));
                 let (rect, _) = ui.allocate_exact_size(sz, egui::Sense::hover());
+                ctx.set_transform_layer(ui.layer_id(), pres.transform(rect));
+                ui.set_opacity(pres.opacity);
+                ui.set_clip_rect(rect.expand(40.0));
                 fx::floating(ui.painter(), rect, fx::Floating::Toast, &env);
                 ui.painter().galley(rect.center() - g.size() / 2.0, g, pal.text);
             });
+        if !pres.animating {
+            ctx.set_transform_layer(egui::LayerId::new(egui::Order::Tooltip, area_id), egui::emath::TSTransform::IDENTITY);
+        }
     }
 }
 
