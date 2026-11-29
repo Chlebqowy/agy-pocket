@@ -4450,6 +4450,9 @@ function orbitShellTheme(theme, agent, palette) {
     `export FZF_DEFAULT_OPTS="--color=${fzf} --border=rounded --prompt='❯ ' --pointer='◈' --marker='✦' $ORBIT_FZF_USER_OPTS"`,
     `export LS_COLORS="rs=0:di=${lsDir}:ln=${lsLink}:ex=${lsExe}:*.tar=${lsArc}:*.gz=${lsArc}:*.zip=${lsArc}:*.xz=${lsArc}:*.md=38;2;${rgbSgr(c.fg)}:*~=${lsDim}"`,
     `export EZA_COLORS="di=${lsDir}:ex=${lsExe}:ln=${lsLink}:da=${lsDim}:uu=38;2;${rgbSgr(c.accent3)}:sn=38;2;${rgbSgr(c.accent2)}:sb=${lsDim}:ur=38;2;${rgbSgr(c.accent2)}:uw=38;2;${rgbSgr(c.warn)}:ux=38;2;${rgbSgr(c.ok)}:gu=${lsDim}:lp=${lsLink}:gm=38;2;${rgbSgr(c.warn)}:ga=38;2;${rgbSgr(c.ok)}:gd=38;2;${rgbSgr(c.err)}"`,
+    'if declare -F bleopt >/dev/null 2>&1; then',
+    '  bleopt input_encoding=UTF-8 2>/dev/null || true',
+    'fi',
     'if declare -F ble-face >/dev/null 2>&1; then',
     ...Object.entries(faces).map(([k, v]) => `  ble-face ${k}='${v}' 2>/dev/null || true`),
     'fi',
@@ -4520,14 +4523,18 @@ function orbitBashProfileBlock() {
 function orbitBashBlock() {
   return [
     'export PATH="$HOME/.local/bin:$PATH"',
-    '# Ensure a UTF-8 locale before ble.sh attaches (ble.sh breaks under C/POSIX or unset LANG).',
-    'if [[ ! "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then',
-    '  if locale -a 2>/dev/null | grep -qiE "^en_US\\.utf-?8$"; then',
-    '    export LANG="en_US.UTF-8"',
-    '  elif locale -a 2>/dev/null | grep -qiE "^C\\.utf-?8$"; then',
+    '# Ensure a valid UTF-8 locale before ble.sh attaches (Android/Termux Bionic only ships C.UTF-8).',
+    'if [[ "${PREFIX:-}" == *com.termux* ]]; then',
+    '  export LANG="C.UTF-8"',
+    '  export LC_CTYPE="C.UTF-8"',
+    '  unset LC_ALL',
+    'elif [[ ! "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then',
+    '  if locale -a 2>/dev/null | grep -qiE "^C\\.utf-?8$"; then',
     '    export LANG="C.UTF-8"',
-    '  else',
+    '  elif locale -a 2>/dev/null | grep -qiE "^en_US\\.utf-?8$"; then',
     '    export LANG="en_US.UTF-8"',
+    '  else',
+    '    export LANG="C.UTF-8"',
     '  fi',
     '  export LC_CTYPE="$LANG"',
     'fi',
@@ -6480,13 +6487,19 @@ function spawnPty(key, sig, spec, cols, rows) {
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') delete ptyEnv.ORBIT_NO_GREETING;
   else ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
+  const onTermux = String(process.env.PREFIX || '').includes('com.termux');
   const hasUtf8 = /utf-?8/i.test(ptyEnv.LC_ALL || ptyEnv.LC_CTYPE || ptyEnv.LANG || '');
-  const fallbackLocale = String(process.env.PREFIX || '').includes('com.termux') ? 'en_US.UTF-8' : 'C.UTF-8';
+  if (onTermux) {
+    // Android Bionic only provides C.UTF-8 (en_US.UTF-8 breaks ble.sh/gawk locale checks).
+    delete ptyEnv.LC_ALL;
+    ptyEnv.LANG = 'C.UTF-8';
+    ptyEnv.LC_CTYPE = 'C.UTF-8';
+  }
   const proc = spawn('python3', launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...ptyEnv,
-      ...(hasUtf8 ? {} : { LANG: fallbackLocale, LC_CTYPE: fallbackLocale }),
+      ...(hasUtf8 || onTermux ? {} : { LANG: 'C.UTF-8', LC_CTYPE: 'C.UTF-8' }),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
