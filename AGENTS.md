@@ -4,4 +4,4 @@ Please try to make all the UI consistent, maintain an aesthetic.
 Maintain ARCHITECTURE.md
 Test on a real phone if present, in a VM only when planning a new release or when it's not present
 Include support for aarch64 and x86_64
-Commit regularly, add yourself to commits
+Commit regularly with every feature, add yourself to your commits
