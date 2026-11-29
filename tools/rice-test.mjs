@@ -82,7 +82,7 @@ await step('starship has capsules, two lines, right prompt (and plain variant ha
   assert.ok(t.includes('╰─❯') && t.includes('$line_break'));
   assert.ok(t.includes('fg:#2887ed'));
   assert.doesNotMatch(read(P.starshipPlain), /right_format/);
-  assert.match(read(P.starshipPlain), /\$time\$line_break/);
+  assert.match(read(P.starshipPlain), /\$jobs\$line_break/);
 });
 
 await step('block is idempotent (reapply leaves bashrc/profile identical, one block)', async () => {

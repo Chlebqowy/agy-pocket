@@ -5,8 +5,10 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -243,6 +245,7 @@ class EguiActivity : GameActivity() {
         private val gutterBgPaint = Paint()
         private val lineBgPaint = Paint()
         private val dividerPaint = Paint()
+        private val syntaxGradPaint = Paint()
 
         private fun dp(v: Float): Float = v * resources.displayMetrics.density
 
@@ -332,6 +335,20 @@ class EguiActivity : GameActivity() {
 
             // 2. Draw native text, selection, and cursor
             super.onDraw(canvas)
+
+            // 2b. Global diagonal syntax gradient sweeping across the code viewport (.ve-syntax-gradient)
+            val gradAlpha = if (isLightTheme) 22 else 28
+            val c1 = Color.argb(gradAlpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            val c2 = if (isLightTheme) Color.argb(14, 0x36, 0xbd, 0xd8) else Color.argb(20, 0x67, 0xe8, 0xf9)
+            val c3 = if (isLightTheme) Color.argb(18, 0xa8, 0x55, 0xf7) else Color.argb(24, 0xc0, 0x84, 0xfc)
+            syntaxGradPaint.shader = LinearGradient(
+                sx + gutterW, sy,
+                sx + width.toFloat(), sy + height.toFloat(),
+                intArrayOf(c1, c2, c3),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(sx + gutterW, sy, sx + width.toFloat(), sy + height.toFloat(), syntaxGradPaint)
 
             // 3. Draw scroll-locked gutter + line numbers on top of the left margin
             gutterBgPaint.color = if (isLightTheme) Color.argb(235, 0xe8, 0xec, 0xf7) else Color.argb(235, 0x0f, 0x13, 0x24)
