@@ -17,7 +17,7 @@
   Prepare for F-Droid
   Fix custom prompt seperators, make there be multiple    
   Add spacing for find dialog
-          
+  Add bridge guide in settings and make it easier to prioretise bridge so that google play approval is realistic if I decide to pay.
 ## 2.3
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
@@ -35,3 +35,5 @@
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   Add a way to link certain lines of code to the agent from the editor    
+# 3.0 
+  Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
