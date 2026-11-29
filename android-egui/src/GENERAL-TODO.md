@@ -11,6 +11,6 @@
   Try to set up tts if fine enough TTS can run locally, make it opt-in
   Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
   (the 2.3 update won't be ready after you do this)
-  Add preview mode to the editor, currently only for md, maybe .svg in the future, make those files automatically previewable from the main screen.
+  Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.
   Don't make term editor a seperate button in agents dir
   Make vis/term switcher smaller
