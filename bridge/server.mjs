@@ -4527,7 +4527,7 @@ function orbitBashBlock() {
     'if [[ "${PREFIX:-}" == *com.termux* ]]; then',
     '  export LANG="C.UTF-8"',
     '  export LC_CTYPE="C.UTF-8"',
-    '  unset LC_ALL',
+    '  export LC_ALL="C.UTF-8"',
     'elif [[ ! "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then',
     '  if locale -a 2>/dev/null | grep -qiE "^C\\.utf-?8$"; then',
     '    export LANG="C.UTF-8"',
@@ -6491,9 +6491,9 @@ function spawnPty(key, sig, spec, cols, rows) {
   const hasUtf8 = /utf-?8/i.test(ptyEnv.LC_ALL || ptyEnv.LC_CTYPE || ptyEnv.LANG || '');
   if (onTermux) {
     // Android Bionic only provides C.UTF-8 (en_US.UTF-8 breaks ble.sh/gawk locale checks).
-    delete ptyEnv.LC_ALL;
     ptyEnv.LANG = 'C.UTF-8';
     ptyEnv.LC_CTYPE = 'C.UTF-8';
+    ptyEnv.LC_ALL = 'C.UTF-8';
   }
   const proc = spawn('python3', launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
