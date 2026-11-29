@@ -2,6 +2,7 @@
 
 > [!NOTE]
 > This project is **mostly vibe-coded** with AI coding agents, even where individual git commits do not have agents explicitly marked in the commit trailers.
+> Not all of the code has been read by a human but the app is actively used and tested
 
 A mobile-first Android client (native Rust/egui + legacy WebView) and lightweight zero-native-dep bridge for **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **PC-only Local LLMs** (`Ollama` / `coder`). Also pairs with **Orbit Deck** (companion desktop TUI — *not publicly released yet*).
 

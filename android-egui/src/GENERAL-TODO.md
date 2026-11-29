@@ -14,3 +14,4 @@
   Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.
   Don't make term editor a seperate button in agents dir
   Make vis/term switcher smaller
+  Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
