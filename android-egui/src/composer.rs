@@ -798,10 +798,9 @@ impl ComposerState {
         let top = ui.cursor().top();
         let comp = Rect::from_min_size(pos2(comp_left, top), vec2(comp_w, comp_h));
         ui.allocate_rect(Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), comp.bottom())), Sense::hover());
-        let mut painter = ui.painter().clone();
-        painter.set_clip_rect(ctx.content_rect());
+        let painter = ui.painter();
         let focus_line = (self.focused || self.show_models || self.show_slash).then_some(pal.agent_line);
-        fx::composer(&painter, comp, &env, focus_line);
+        fx::composer(painter, comp, &env, focus_line);
         let content = comp.shrink(1.0 + S2);
 
         // meta pills
@@ -870,12 +869,7 @@ impl ComposerState {
         let field_enabled = !(props.disabled && !props.is_streaming);
         let mounted = props.show_native_fields && field_enabled;
         let mut submit_now = false;
-        let ring = if self.focused && mounted { pal.agent_line } else { Color32::TRANSPARENT };
-        fx::fill_rrect(ui.painter(), area, TEXTAREA_R, fx::Fill::Solid(pal.surface));
-        if ring.a() > 0 {
-            fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| ring);
-        }
-        let inner = area.shrink2(vec2(1.0 + S3, 1.0));
+        let inner = input_surface(ui, pal, area, self.focused && mounted);
         let field_h_guess = (input_h - 22.0).max(0.0);
         let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
         if mounted {
@@ -1420,6 +1414,16 @@ fn paint_pill(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, pill: &Pill, galle
     });
 }
 
+fn input_surface(ui: &Ui, pal: &Palette, area: Rect, focused: bool) -> Rect {
+    fx::fill_rrect(ui.painter(), area, TEXTAREA_R, fx::Fill::Solid(pal.surface));
+    if focused {
+        fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| pal.agent_line);
+    }
+    area.shrink2(vec2(1.0 + S3, 1.0))
+}
+
+pub(crate) const TERMINAL_INPUT_HEIGHT: f32 = CONTROL_H + 2.0 * S2;
+
 /// The PTY text input uses the chat composer's glass, field and send affordance.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_input(
@@ -1432,17 +1436,16 @@ pub(crate) fn terminal_input(
     let focused_id = ui.scope_id().with((id_prefix, "pty-input-focused"));
     let was_focused = ui.ctx().data(|d| d.get_temp::<bool>(focused_id).unwrap_or(false));
     let env = fx::Env { t: &tokens, frost, busy, launching: false, fx };
-    fx::composer(ui.painter(), rect, &env, was_focused.then_some(pal.agent_line));
+    fx::composer(ui.painter(), rect, &env, (was_focused && show_native_fields && connected).then_some(pal.agent_line));
 
-    let inner = rect.shrink(8.0);
-    let send_rect = Rect::from_min_size(pos2(inner.right() - 44.0, inner.top()), vec2(44.0, 44.0));
-    let ta = Rect::from_min_max(inner.min, pos2(send_rect.left() - 8.0, inner.top() + 44.0));
-    let painter = ui.painter();
-    painter.rect(ta, 14.0, pal.surface, Stroke::new(1.0, if was_focused { pal.agent_line } else { Color32::TRANSPARENT }), egui::StrokeKind::Inside);
-    let field_rect = ta.shrink2(vec2(12.0, 1.0));
+    let inner = rect.shrink(S2);
+    let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.top()), Vec2::splat(CONTROL_H));
+    let text_rect = Rect::from_min_max(inner.min, pos2(send_rect.left() - S2, inner.bottom()));
+    let mounted = show_native_fields && connected;
+    let field_rect = input_surface(ui, pal, text_rect, was_focused && mounted);
     let mut submit = false;
     let mut focused = false;
-    if show_native_fields && connected {
+    if mounted {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let opts = TextFieldOptions {
             hint: placeholder,

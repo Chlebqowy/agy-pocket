@@ -29,8 +29,8 @@ pub fn font_weight_adjustment() -> i32 {
     { 0 }
 }
 
-/// Safe-area insets (left, top, right, bottom) in physical pixels: system bars, display
-/// cutout and the soft keyboard. GameActivity always draws edge-to-edge.
+/// Safe-area insets (left, top, right, bottom) in physical pixels for bars and cutouts. GameActivity always draws edge-to-edge.
+static IME_BOTTOM: AtomicI32 = AtomicI32::new(0);
 static INSETS: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
 /// To wake the UI when something arrives from Kotlin (nothing may be animating: Fast mode).
 static CTX: OnceLock<egui::Context> = OnceLock::new();
@@ -49,6 +49,10 @@ fn wake() {
 /// (left, top, right, bottom) in physical pixels.
 pub fn insets_px() -> [f32; 4] {
     INSETS.each_ref().map(|a| a.load(Ordering::Relaxed) as f32)
+}
+
+pub fn ime_bottom_px() -> f32 {
+    IME_BOTTOM.load(Ordering::Relaxed) as f32
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the JNI export (and tests) call it
@@ -130,7 +134,7 @@ pub use android::*;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::{FONT_SCALE, FONT_WEIGHT_ADJUSTMENT, set_insets, wake};
+    use super::{FONT_SCALE, FONT_WEIGHT_ADJUSTMENT, IME_BOTTOM, set_insets, wake};
     use crate::text_field::{FieldEvents, FieldHost, FieldSpec};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
@@ -372,9 +376,10 @@ mod android {
         with_inbox(key, |ev| ev.cursor_line = Some(line.max(1) as usize));
     }
 
-    /// `EguiActivity.nativeOnInsets(left, top, right, bottom)`.
+    /// `EguiActivity.nativeOnInsets` reports system bars separately from the keyboard.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint) {
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint, ime_bottom: jint) {
+        IME_BOTTOM.store(ime_bottom.max(0), std::sync::atomic::Ordering::Relaxed);
         set_insets([left, top, right, bottom]);
     }
 

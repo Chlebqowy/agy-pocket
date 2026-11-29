@@ -64,7 +64,7 @@ class EguiActivity : GameActivity() {
         }
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
-        @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
+        @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
         @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
 
         @JvmStatic external fun nativeFieldText(key: Int, text: String)
@@ -384,7 +384,7 @@ class EguiActivity : GameActivity() {
             val selStartLine = if (lay != null && selectionStart >= 0) lay.getLineForOffset(selMin) else -1
             val selEndLine = if (lay != null && selectionEnd >= 0) lay.getLineForOffset(selMax) else selStartLine
 
-            // 1. Orbital prompt aura behind focused/selected line(s) (matches terminal.rs::paint_prompt_effect)
+            // 1. Match the shared selected-line styling behind the native editor text.
             if (lay != null && selStartLine >= 0 && selStartLine < lay.lineCount) {
                 val endL = selEndLine.coerceIn(selStartLine, lay.lineCount - 1)
                 val top = lay.getLineTop(selStartLine) + totalPaddingTop.toFloat() - dp(1.5f)
@@ -407,10 +407,9 @@ class EguiActivity : GameActivity() {
                     )
                     canvas.drawRoundRect(bandRect, radius, radius, lineBgPaint)
 
-                    // 1b. Soft cursor-tracking halo centered under the caret
+                    // 1b. Soft halo centred in the visible row.
                     val haloW = dp(56f)
-                    val rawCursorX = lay.getPrimaryHorizontal(selMin) + totalPaddingLeft.toFloat()
-                    val haloCx = rawCursorX.coerceIn(left + dp(8f), right - dp(8f))
+                    val haloCx = (left + right) * 0.5f
                     val hLeft = (haloCx - haloW * 0.5f).coerceAtLeast(left)
                     val hRight = (haloCx + haloW * 0.5f).coerceAtMost(right)
                     if (hRight > hLeft + dp(2f)) {
@@ -675,10 +674,10 @@ class EguiActivity : GameActivity() {
      */
     override fun onApplyWindowInsets(v: View, insets: WindowInsetsCompat): WindowInsetsCompat {
         val result = super.onApplyWindowInsets(v, insets)
-        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
-            WindowInsetsCompat.Type.ime()
-        val i = insets.getInsets(types)
-        nativeOnInsets(i.left, i.top, i.right, i.bottom)
+        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val i = insets.getInsetsIgnoringVisibility(types)
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+        nativeOnInsets(i.left, i.top, i.right, i.bottom, keyboard.bottom)
         return result
     }
 }

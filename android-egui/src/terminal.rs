@@ -24,6 +24,7 @@ pub(crate) mod shell_tabs;
 use crate::fx::selected_line::{paint_inactive_line, paint_leading_arc, paint_selected_line};
 use prompt::*;
 
+use crate::composer::TERMINAL_INPUT_HEIGHT;
 use crate::fonts::{self, Weight};
 use crate::fx::{self, BoxShadow, Ease, Frost, Fx};
 use crate::style::{Icon, Palette, paint_icon};
@@ -47,8 +48,6 @@ pub(crate) const GAP: f32 = 12.0;
 pub(crate) const KEY_H: f32 = 30.0;
 /// `.segmented` in the toolbar: 36 px buttons + 3 px padding + 1 px border.
 pub(crate) const SEG_H: f32 = KEY_H;
-/// `.composer` (padding 8 + 44 px textarea + padding 8).
-const COMPOSER_H: f32 = 60.0;
 
 // ------------------------------------------------------------------------------------------
 // Keys
@@ -724,7 +723,7 @@ impl TerminalSession {
         // Reserve space for the input bar while direct keyboard mode is off.
         let composer = !self.direct_kbd;
         let composer_pad_b = 4.0;
-        let composer_space = if composer { COMPOSER_H + GAP + composer_pad_b } else { 0.0 };
+        let composer_space = if composer { TERMINAL_INPUT_HEIGHT + GAP + composer_pad_b } else { 0.0 };
         let bottom = area.bottom() - composer_space;
         let top = tb_rect.bottom() + GAP;
         let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom.max(top)));
@@ -734,7 +733,7 @@ impl TerminalSession {
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
-            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - COMPOSER_H - composer_pad_b), vec2(w, COMPOSER_H));
+            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - TERMINAL_INPUT_HEIGHT - composer_pad_b), vec2(w, TERMINAL_INPUT_HEIGHT));
             let placeholder = if is_editor {
                 "Type text for editor (Enter to send, Kbd for direct keys)…"
             } else if is_shell {
@@ -858,9 +857,7 @@ impl TerminalSession {
             }
             if let Some(rows) = active_rows {
                 let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
-                let pad_x = if shell_prompt { PROMPT_PAD_X } else { 0.0 };
-                let cursor_x = host.left() + pad_x + f32::from(cur_c) * cell_w;
-                paint_selected_line(&clip, prompt_rect, cursor_x, pal, fx);
+                paint_selected_line(&clip, prompt_rect, pal, fx);
                 fx.animate(ui.ctx());
                 if shell_prompt {
                     if has_context_separator(screen, rows) {

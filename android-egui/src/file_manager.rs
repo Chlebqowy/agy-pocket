@@ -285,7 +285,6 @@ impl OrbitApp {
                                         fx::selected_line::paint_selected_line(
                                             ui.painter(),
                                             row,
-                                            row.left() + 36.0,
                                             pal,
                                             fx,
                                         );

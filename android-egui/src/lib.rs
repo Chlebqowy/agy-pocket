@@ -144,8 +144,13 @@ pub struct OrbitApp {
 fn safe_area(ctx: &egui::Context, screen: Rect) -> Rect {
     let ppp = ctx.pixels_per_point();
     let [l, t, r, b] = platform::insets_px().map(|v| v / ppp);
-    let safe = Rect::from_min_max(pos2(screen.min.x + l, screen.min.y + t), pos2(screen.max.x - r, screen.max.y - b));
-    if safe.width() < 100.0 || safe.height() < 100.0 { screen } else { safe }
+    let left = (screen.left() + l).min(screen.right());
+    let top = (screen.top() + t).min(screen.bottom());
+    let right = (screen.right() - r).max(left);
+    let keyboard = platform::ime_bottom_px() / ppp;
+    let keyboard = if keyboard < screen.height() { keyboard } else { 0.0 };
+    let bottom = (screen.bottom() - b.max(keyboard)).max(top);
+    Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
 impl OrbitApp {
@@ -427,7 +432,12 @@ impl eframe::App for OrbitApp {
             } else {
                 Rect::from_min_max(pos2(main_safe.left() + 12.0, bar.bottom() + 8.0), pos2(main_safe.right() - 12.0, bottom))
             };
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal, docked));
+            if body.is_positive() {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(body));
+                    self.body(ui, &pal, docked);
+                });
+            }
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
@@ -482,18 +492,45 @@ impl OrbitApp {
         let p = ui.painter();
         p.rect(seg_rect, 12.0, pal.surface, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         let mut sx = seg_rect.left() + seg_pad;
-        for (i, (tab, icon, label, tip)) in tabs.into_iter().enumerate() {
-            let bw = btn_widths[i];
-            let brect = Rect::from_min_size(pos2(sx, seg_rect.top() + seg_pad), vec2(bw, btn_h));
-            let resp = ui.interact(brect, egui::Id::unique(("topbar-tab", i)), egui::Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, self.active_tab == tab, label));
-            let active = self.active_tab == tab;
-            let fg = if active { pal.on_fill } else if resp.hovered() { pal.text } else { pal.text_secondary };
-            if active {
-                theme::gradient_rect(ui.painter(), brect, 10.0, &pal.fill_grad);
-            } else if resp.hovered() {
+        let rects = btn_widths.map(|width| {
+            let rect = Rect::from_min_size(pos2(sx, seg_rect.top() + seg_pad), vec2(width, btn_h));
+            sx += width + seg_gap;
+            rect
+        });
+        let buttons = std::array::from_fn::<_, 4, _>(|index| {
+            ui.interact(rects[index], egui::Id::unique(("topbar-tab", index)), egui::Sense::click())
+        });
+        if let Some(index) = buttons.iter().position(egui::Response::clicked) {
+            let tab = tabs[index].0;
+            if self.active_tab != tab {
+                self.editor.cancel_trash_confirmation();
+                self.active_tab = tab;
+                platform::hide_keyboard();
+            }
+        }
+        let active_index = tabs.iter().position(|(tab, ..)| *tab == self.active_tab).unwrap_or(0);
+        let active_rect = rects[active_index];
+        // Animate the selector inside the fixed track. The page itself keeps its safe-area layout.
+        let selector = egui::Id::unique("topbar-tab-selector");
+        let left = fx::tween(ui.ctx(), selector.with("left"), active_rect.left() - seg_rect.left(), 0.16, fx::Ease::STANDARD);
+        let width = fx::tween(ui.ctx(), selector.with("width"), active_rect.width(), 0.16, fx::Ease::STANDARD);
+        let slide = if fx_clock.full() {
+            Rect::from_min_size(pos2(seg_rect.left() + left, active_rect.top()), vec2(width, btn_h))
+        } else {
+            active_rect
+        };
+
+        for ((brect, resp), (tab, ..)) in rects.into_iter().zip(&buttons).zip(tabs) {
+            if self.active_tab != tab && resp.hovered() {
                 ui.painter().rect_filled(brect, 10.0, pal.surface_hover);
             }
+        }
+        theme::gradient_rect(ui.painter(), slide, 10.0, &pal.fill_grad);
+        for (((tab, icon, label, tip), brect), resp) in tabs.into_iter().zip(rects).zip(buttons) {
+            let active = self.active_tab == tab;
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
+            let filled = slide.contains(brect.center());
+            let fg = if filled { pal.on_fill } else if resp.hovered() { pal.text } else { pal.text_secondary };
             if wide {
                 let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS).galley(ui, label, fg);
                 let total = 14.0 + 4.0 + g.size().x;
@@ -508,11 +545,7 @@ impl OrbitApp {
                 let dot_c = pos2(brect.right() - 5.0, brect.top() + 5.0);
                 ui.painter().circle_filled(dot_c, 3.0, if active { pal.on_fill } else { pal.agent[0] });
             }
-            if resp.on_hover_text(tip).clicked() {
-                self.editor.cancel_trash_confirmation();
-                self.active_tab = tab;
-            }
-            sx += bw + seg_gap;
+            resp.on_hover_text(tip);
         }
 
         // Left side: menu button + Orbit mark + strictly bounded title/chips column (zero overlap with seg_rect)
@@ -773,6 +806,7 @@ impl OrbitApp {
                     let height = ui.cursor().top() - top;
                     if (height - self.composer_panel_height).abs() > 0.5 {
                         self.composer_panel_height = height;
+                        ui.ctx().request_discard("Chat composer height changed");
                         ui.ctx().request_repaint();
                     }
                 });

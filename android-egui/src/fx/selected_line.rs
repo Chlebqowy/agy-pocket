@@ -6,7 +6,7 @@ use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 /// Paints the active row, with a shimmer and focus halo in Full effects mode.
 /// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
 /// Fast mode draws a crisp static tinted band with left accent rail.
-pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
+pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, pal: &Palette, fx: Fx) {
     let radius = 6.0;
     let a0 = pal.agent[0];
     let a1 = pal.agent[1];
@@ -17,23 +17,22 @@ pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, cursor_x:
         let base_grad = Gradient::new(90.0, &[(0.0, fade(a0, 0.16)), (0.45, fade(a1, 0.08)), (1.0, fade(a2, 0.03))]);
         theme::gradient_rect(painter, rect, radius, &base_grad);
 
-        // 2. Animated orbital shimmer sweep gliding across the prompt band (5.5s cycle)
-        let phase = ((fx.time as f32) / 5.5).fract();
+        // Let the entire gradient leave the row before the cycle wraps.
+        let phase = (fx.time / 5.5).rem_euclid(1.0) as f32;
         let sweep_w = (rect.width() * 0.42).clamp(64.0, 220.0);
-        let sweep_cx = rect.left() - sweep_w * 0.3 + phase * (rect.width() + sweep_w * 0.6);
-        let sweep = Rect::from_center_size(pos2(sweep_cx, rect.center().y), vec2(sweep_w, rect.height())).intersect(rect);
-        if sweep.width() > 2.0 {
+        let sweep_cx = rect.left() - sweep_w * 0.5 + phase * (rect.width() + sweep_w);
+        let sweep = Rect::from_center_size(pos2(sweep_cx, rect.center().y), vec2(sweep_w, rect.height()));
+        if sweep.intersects(rect) {
             let shimmer = Gradient::new(
                 90.0,
                 &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
             );
-            theme::gradient_rect(painter, sweep, radius, &shimmer);
+            theme::gradient_rect(&painter.with_clip_rect(rect), sweep, radius, &shimmer);
         }
 
-        // 3. Soft cursor-tracking halo centered under the editable cursor position
+        // 3. Soft halo centred in the selected row.
         let halo_w = 56.0;
-        let halo_cx = rect.center().x + (cursor_x.clamp(rect.left(), rect.right()) - rect.center().x) * 0.72;
-        let halo = Rect::from_center_size(pos2(halo_cx, rect.center().y), vec2(halo_w, rect.height())).intersect(rect);
+        let halo = Rect::from_center_size(rect.center(), vec2(halo_w, rect.height())).intersect(rect);
         if halo.width() > 2.0 {
             let halo_grad = Gradient::new(
                 90.0,
