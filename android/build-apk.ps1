@@ -7,7 +7,9 @@
 #>
 param(
   [switch]$Install,
-  [string]$Serial = ""
+  [string]$Serial = "",
+  [ValidateSet("all", "arm", "arm64", "x86", "x86_64")]
+  [string]$Abi = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,14 +94,19 @@ if (-not (Test-Path $GradleBin)) {
 $escapedSdk = $SdkRoot.Replace("\", "\\")
 Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$escapedSdk"
 
-# 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones + x86_64 emulators.
+# 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones and/or x86_64 emulators.
 # Needs the NDK (Sdk\ndk\<ver>), rustup targets aarch64/x86_64-linux-android and cargo-ndk.
-Write-Host "=== 4b. Building the egui UI (cargo ndk) ===" -ForegroundColor Cyan
+$ndkTargets = switch ($Abi) {
+  { $_ -in @("arm", "arm64") } { @("-t", "arm64-v8a") }
+  { $_ -in @("x86", "x86_64") } { @("-t", "x86_64") }
+  default { @("-t", "arm64-v8a", "-t", "x86_64") }
+}
+Write-Host "=== 4b. Building the egui UI (cargo ndk, ABI: $Abi) ===" -ForegroundColor Cyan
 $NdkDir = Get-ChildItem (Join-Path $SdkRoot "ndk") -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
 if (-not $NdkDir) { throw "No Android NDK in $SdkRoot\ndk (see PLAN-egui-android.md S1)" }
 $env:ANDROID_NDK_HOME = $NdkDir.FullName
 Push-Location (Join-Path $RootDir "android-egui")
-cargo ndk -t arm64-v8a -t x86_64 -P 26 -o (Join-Path $AndroidDir "app\src\native\jniLibs") build --release --lib
+cargo ndk @ndkTargets -P 26 -o (Join-Path $AndroidDir "app\src\native\jniLibs") build --release --lib
 $cargoExit = $LASTEXITCODE
 Pop-Location
 if ($cargoExit -ne 0) {
