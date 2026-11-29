@@ -9,7 +9,7 @@
 - [x] Address the native source TODOs for file actions, terminal input, prompt effects, and editor chrome.
 - [x] Let the Shell pill switch to the selected agent TUI and add independent Shell tabs.
 - [x] Preserve composer typography during overlays, including Android Bold text.
-- [ ] Verify the native APK on the test phone and prepare it for upload.
+- [x] Verified the native APK on the Nothing test phone and prepared the ARM64 and x86_64 build for upload.
 
 ## 2.3
 
