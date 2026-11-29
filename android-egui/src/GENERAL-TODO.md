@@ -18,6 +18,7 @@
   Fix custom prompt seperators, make there be multiple    
   Add spacing for find dialog
   Add bridge guide in settings and make it easier to prioretise bridge so that google play approval is realistic if I decide to pay.
+  Make sure the app is completely legal, particularly with ais, even with consumer accounts
 ## 2.3
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
@@ -37,3 +38,4 @@
   Add a way to link certain lines of code to the agent from the editor    
 # 3.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
+  Add agent pipelines, gate that behind premium if it's legal (might be a bit weird legally as it doesn't move user -> agent)
