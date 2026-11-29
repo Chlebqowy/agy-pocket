@@ -57,11 +57,8 @@ foreach ($bf in $bridgeFiles) {
   }
 }
 $gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
-$pkgVer = try {
-  $m = [regex]::Match((Get-Content (Join-Path $RootDir "android-egui\Cargo.toml") -Raw), '(?m)^version\s*=\s*"([^"]+)"')
-  if ($m.Success) { $m.Groups[1].Value } else { "2.0.0" }
-} catch { "2.0.0" }
-$buildTag = "$pkgVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
+$bridgeVer = try { (Get-Content (Join-Path $BridgeDir "package.json") -Raw | ConvertFrom-Json).version } catch { "1.2.0" }
+$buildTag = "$bridgeVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
 [System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan
 

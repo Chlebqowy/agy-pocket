@@ -2933,7 +2933,10 @@ impl OrbitApp {
             let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
             let app_v = env!("CARGO_PKG_VERSION");
             let app_tag = crate::platform::app_build_tag()
-                .filter(|t| t != app_v)
+                .map(|t| match t.split_once('-') {
+                    Some((_, suffix)) => format!("{app_v}-{suffix}"),
+                    None => format!("{app_v}-native"),
+                })
                 .or_else(|| Some(format!("{app_v}-native")));
             rows.push(("Orbit app".into(), format!("v{app_v}"), app_tag));
             let bridge_v = st("bridgeVersion").or_else(|| {
