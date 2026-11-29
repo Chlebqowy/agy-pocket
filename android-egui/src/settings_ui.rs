@@ -666,7 +666,7 @@ impl OrbitApp {
         target_bg.set_follow_agent(self.settings.follow_agent, true);
         let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| target_bg.token(i));
         let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-        let (bg, fg) = crate::terminal::terminal_colors(&pal);
+        let (bg, fg) = crate::theme::work_area_colors(&pal);
         let pal_json = serde_json::json!({
             "bg": hex(bg),
             "fg": hex(fg),

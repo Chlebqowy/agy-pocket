@@ -1,9 +1,9 @@
-//! Shared selected-line and terminal scrollback effects.
+//! Selection treatments shared by file rows, source lines and terminal cells.
 
 use crate::{fx::Fx, style::Palette, theme::{self, Gradient, fade}};
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 
-/// Renders the custom Orbit Native prompt aura behind the editable terminal line.
+/// Paints the active row, with a shimmer and focus halo in Full effects mode.
 /// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
 /// Fast mode draws a crisp static tinted band with left accent rail.
 pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
@@ -40,7 +40,7 @@ pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, cursor_x:
                 &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
             );
             theme::gradient_rect(painter, halo, radius, &halo_grad);
-        } // there is no cursor in shell but it is also used for the editor where it's nice
+        }
 
         // 4. Subtle top & bottom luminous hairline
         let pulse = 0.72 + 0.28 * ((fx.time as f32) * 2.1).sin();
@@ -57,17 +57,30 @@ pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, cursor_x:
         painter.rect(rect, radius, fade(a0, 0.11), Stroke::new(1.0, fade(a1, 0.22)), StrokeKind::Inside);
     }
 
-    // Left orbital accent rail anchoring the editable prompt line
+    // Left accent rail marks the selected row in both effects modes.
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.5, (rect.height() - 6.0).max(4.0)));
     let rail_grad = Gradient::new(180.0, &[(0.0, a0), (1.0, a1)]);
     theme::gradient_rect(painter, rail, 1.25, &rail_grad);
 }
 
-/// Subtle static orbital card painted behind past prompts (including while scrolled in scrollback).
-pub(super) fn paint_past_prompt_effect(painter: &egui::Painter, rect: Rect, pal: &Palette) {
+/// Subtle static tint for previously active rows.
+pub(crate) fn paint_inactive_line(painter: &egui::Painter, rect: Rect, pal: &Palette) {
     let a0 = pal.agent[0];
     let a1 = pal.agent[1];
     painter.rect(rect, 6.0, fade(a0, 0.10), Stroke::new(1.0, fade(a1, 0.19)), StrokeKind::Inside);
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
     painter.rect_filled(rail, 1.0, fade(a0, 0.55));
+}
+
+/// A short, thin slice of the circle centred on the leading accent rail.
+pub(crate) fn paint_leading_arc(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let center = pos2(rect.left() + 2.25, rect.center().y);
+    let radius = (rect.height() * 0.5 + 3.0).clamp(12.0, 24.0);
+    let points = (0..=8)
+        .map(|step| {
+            let angle = (-82.0_f32 + step as f32 * 3.5).to_radians();
+            center + radius * vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, Stroke::new(1.0, color)));
 }

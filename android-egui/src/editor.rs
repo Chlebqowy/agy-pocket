@@ -70,6 +70,7 @@ pub struct EditorState {
 
     // Open file
     pub open_path: Option<String>,
+    selected_file: Option<String>,
     pub mode: EditorMode,
     pub saved_content: String,
     pub draft: String,
@@ -114,6 +115,7 @@ impl Default for EditorState {
             trash_req: None,
             initialized_browser: false,
             open_path: None,
+            selected_file: None,
             mode: EditorMode::default(),
             saved_content: String::new(),
             draft: String::new(),
@@ -183,6 +185,7 @@ impl EditorState {
     pub(crate) fn demo_open(&mut self, path: &str, mode: EditorMode, content: &str) {
         self.initialized_browser = true;
         self.open_path = Some(path.to_owned());
+        self.selected_file = Some(path.to_owned());
         self.mode = mode;
         self.saved_content = content.to_owned();
         self.draft = content.to_owned();
@@ -375,6 +378,9 @@ impl EditorState {
                                     && !p.is_empty()
                                 {
                                     self.open_path = Some(p.to_owned());
+                                    if self.files.iter().any(|file| file.path == p) {
+                                        self.selected_file = Some(p.to_owned());
+                                    }
                                 }
                                 let content = value.get("content").and_then(Value::as_str).unwrap_or("").to_owned();
                                 self.saved_content = content.clone();
@@ -594,6 +600,7 @@ impl OrbitApp {
         }
         self.editor.close_file();
         self.editor.open_path = Some(clean.to_owned());
+        self.editor.selected_file = Some(clean.to_owned());
         self.editor.mode = mode;
         self.editor.file_error = None;
         self.record_recent_file(clean);
@@ -663,6 +670,9 @@ impl OrbitApp {
                         self.editor.close_file();
                     }
                     self.editor.files.retain(|entry| entry.path != p);
+                    if self.editor.selected_file.as_deref() == Some(&p) {
+                        self.editor.selected_file = None;
+                    }
                     self.settings.recent_files.retain(|path| path != &p);
                     self.mark_dirty();
                     let dir = self.editor.cwd.clone();
@@ -686,7 +696,10 @@ impl OrbitApp {
                 EditorMode::Terminal => self.editor_terminal_view(ui, pal, &open_path, connected, show_native_fields),
             }
         } else {
-            terminal::empty_hint(ui, ui.available_rect_before_wrap(), "No file open");
+            ui.add_space(terminal::KEY_H + terminal::GAP);
+            let area = ui.available_rect_before_wrap();
+            fx::work_surface(ui.painter(), area, pal, self.backdrop.frost(), Fx::of(ui.ctx()));
+            terminal::empty_hint(ui, area, "No file open");
         }
     }
 
@@ -708,6 +721,7 @@ impl OrbitApp {
             connected,
             show_native_fields,
             "editor-term",
+            |_| (),
         );
         if restart && connected {
             self.editor.term.restart(self.conn.origin, &target, kind, self.settings.agent, &cwd, ui.ctx());
@@ -834,6 +848,8 @@ impl OrbitApp {
             |ui| save.show(ui, pal).clicked(),
         );
 
+        ui.add_space(terminal::GAP);
+
         // 2. Find & Go-to-line bar (.ve-findbar)
         let goto_line = if self.editor.find_open {
             parse_goto_line(&self.editor.find_query, total_lines)
@@ -931,14 +947,13 @@ impl OrbitApp {
         let footer_gap = 8.0;
         let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(12.0);
         let is_light = pal.light;
-        let surface_bg = pal.code_bg;
         let gutter_bg = pal.surface;
         let text_col = pal.text;
         let active_line = self.editor.active_line;
         let font_size = self.editor.font_size;
 
         let surface = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), surface_h));
-        fx::work_surface(ui.painter(), surface, surface_bg, pal.border, self.backdrop.frost(), Fx::of(ui.ctx()));
+        fx::work_surface(ui.painter(), surface, pal, self.backdrop.frost(), Fx::of(ui.ctx()));
         egui::Frame::new()
             .inner_margin(egui::Margin::same(1))
             .show(ui, |ui| {
@@ -1135,7 +1150,7 @@ fn paint_focused_line_effect(ui: &egui::Ui, pal: &Palette, active_line: usize, f
     if visible.height() > 2.0 && visible.width() > 4.0 {
         let fx = Fx::of(ui.ctx());
         let painter = ui.painter().with_clip_rect(clip_rect);
-        terminal::effects::paint_selected_line(&painter, band, band.left() + 36.0, pal, fx);
+        fx::selected_line::paint_selected_line(&painter, band, band.left() + 36.0, pal, fx);
         fx.animate(ui.ctx());
     }
 }

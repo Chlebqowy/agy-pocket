@@ -71,6 +71,8 @@
 //! Fast (so Fast idle draws no frames). Blob drift is parked in Fast everywhere (user rule:
 //! "Fast = decorative loops parked on their first frame").
 
+pub(crate) mod selected_line;
+
 use crate::Effects;
 use crate::settings::ThemeMode;
 use crate::style::{Palette, alpha};
@@ -1773,10 +1775,11 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 }
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
-pub(crate) fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
+pub(crate) fn work_surface(painter: &Painter, rect: Rect, pal: &Palette, frost: Option<Frost>, fx: Fx) {
+    let (colour, _) = crate::theme::work_area_colors(pal);
     let surface = if frost.is_some() && fx.full() { alpha(colour, 0.88) } else { colour };
     glass(painter, rect, crate::theme::RADIUS_SM, &Glass {
-        border: Some((1.0, border)),
+        border: Some((1.0, pal.border)),
         frost,
         ..Glass::new(Fill::Solid(surface))
     }, fx);

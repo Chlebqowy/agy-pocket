@@ -113,7 +113,7 @@ pub struct OrbitApp {
     composer: ComposerState,
     composer_panel_height: f32,
     permissions: permissions::PermissionState,
-    shell_term: terminal::TerminalSession,
+    shells: terminal::shell_tabs::ShellTabs,
     agent_term: terminal::TerminalSession,
     show_agent_tui: bool,
     editor: editor::EditorState,
@@ -179,7 +179,7 @@ impl OrbitApp {
             composer: ComposerState::default(),
             composer_panel_height: 144.0,
             permissions: permissions::PermissionState::default(),
-            shell_term: terminal::TerminalSession::new(),
+            shells: terminal::shell_tabs::ShellTabs::new(),
             agent_term: terminal::TerminalSession::new(),
             show_agent_tui: false,
             editor: editor::EditorState::default(),
@@ -291,7 +291,12 @@ impl eframe::App for OrbitApp {
 
         // Connection: events in, and (re)connect unless the user is editing targets.
         if self.sheet.is_none() {
+            let previous_origin = self.conn.origin;
             self.conn.ensure(self.settings.active(), &ctx);
+            if self.conn.origin != previous_origin {
+                self.shells.disconnect();
+                self.agent_term.disconnect();
+            }
         }
         let events = self.conn.poll(&ctx);
         self.handle_session_result();
@@ -324,9 +329,7 @@ impl eframe::App for OrbitApp {
         }
         let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
         // Drain the hidden PTY as well so output stays bounded by its scrollback.
-        if self.active_tab != ViewTab::Shell || self.show_agent_tui {
-            self.shell_term.poll(&pal);
-        }
+        self.shells.poll(&pal);
         if self.active_tab != ViewTab::Shell || !self.show_agent_tui || self.settings.agent == Backend::Local {
             self.agent_term.poll(&pal);
         }
@@ -815,32 +818,7 @@ impl OrbitApp {
                     self.file_manager_view(ui, pal, show_native_fields);
                 }
                 ViewTab::Shell => {
-                    let cwd = self.current_cwd();
-                    let target = self.settings.active().ws_target();
-                    let backend = self.settings.agent;
-                    if backend == Backend::Local {
-                        self.show_agent_tui = false;
-                    }
-                    let (terminal, kind, id) = if self.show_agent_tui {
-                        (&mut self.agent_term, orbit_proto::PtyKind::Agent, "agent-tui")
-                    } else {
-                        (&mut self.shell_term, orbit_proto::PtyKind::Shell, "shell")
-                    };
-                    terminal.frost = self.backdrop.frost();
-                    let (action, restart) = terminal.show(
-                        ui, pal, &kind, backend, connected, show_native_fields, id,
-                    );
-                    if action == Some(terminal::TerminalAction::SwitchShellView) {
-                        self.show_agent_tui = !self.show_agent_tui;
-                        platform::hide_keyboard();
-                        ui.ctx().request_repaint();
-                    } else if connected {
-                        if restart {
-                            terminal.restart(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
-                        } else {
-                            terminal.ensure(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
-                        }
-                    }
+                    self.shell_view(ui, pal, connected, show_native_fields);
                 }
                 ViewTab::Editor => {
                     self.editor_view(ui, pal, show_native_fields);
@@ -982,7 +960,7 @@ impl OrbitApp {
                 ClientEvent::State(orbit_proto::ConnState::Disconnected { .. }) => {
                     self.pending_prompt_req = None;
                     self.pending_prompt = None;
-                    self.shell_term.disconnect();
+                    self.shells.disconnect();
                     self.agent_term.disconnect();
                     self.editor.reset_for_connection();
                 }

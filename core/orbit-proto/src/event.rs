@@ -70,6 +70,7 @@ pub fn content_text(c: &Value) -> String {
 pub struct Hello {
     pub version: String,
     pub platform: String,
+    pub multiple_shells: bool,
     pub host: String,
     pub sessions: Vec<SessionMeta>,
     pub pending_permissions: Vec<Permission>,
@@ -192,6 +193,7 @@ impl ServerEvent {
                 ServerEvent::Hello(Box::new(Hello {
                     version: s("version"),
                     platform: s("platform"),
+                    multiple_shells: v["multipleShells"].as_bool().unwrap_or_default(),
                     host: s("host"),
                     sessions: serde_json::from_value(de("sessions")).unwrap_or_default(),
                     pending_permissions: serde_json::from_value(de("pendingPermissions")).unwrap_or_default(),

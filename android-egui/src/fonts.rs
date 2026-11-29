@@ -164,6 +164,13 @@ impl TextStyle {
     }
 }
 
+/// Match the native input's accessibility weight when an overlay covers the EditText.
+pub(crate) fn obscured_input_style(size: f32) -> TextStyle {
+    let desired = 400 + crate::platform::font_weight_adjustment();
+    let weight = Weight::ALL.into_iter().min_by_key(|weight| (i32::from(weight.css()) - desired).abs()).unwrap_or(Weight::W400);
+    TextStyle::web(Family::Sans, weight, size)
+}
+
 pub fn web_size(css_px: f32) -> f32 {
     css_px * crate::platform::font_scale()
 }

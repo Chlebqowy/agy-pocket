@@ -952,6 +952,15 @@ impl Theme {
     }
 }
 
+/// Work-area background and default text, shared with the palette sent to Termux.
+pub(crate) fn work_area_colors(pal: &Theme) -> (Color32, Color32) {
+    if pal.mode.is_light() {
+        (lerp(pal.bg[0], Color32::WHITE, 0.45), hex(0x161a33))
+    } else {
+        (lerp(pal.bg[0], hex(0x070910), 0.55), hex(0xe6ebff))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

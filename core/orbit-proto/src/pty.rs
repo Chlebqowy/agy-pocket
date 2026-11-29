@@ -17,7 +17,14 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub enum PtyKind {
     Agent,
     Shell,
+    ExtraShell { id: String },
     Editor { file: String, editor: Option<String> },
+}
+
+impl PtyKind {
+    pub fn is_shell(&self) -> bool {
+        matches!(self, Self::Shell | Self::ExtraShell { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +52,10 @@ impl PtySpec {
         match &self.kind {
             PtyKind::Agent => {}
             PtyKind::Shell => params.push(("cmd".into(), "shell".into())),
+            PtyKind::ExtraShell { id } => {
+                params.push(("cmd".into(), "shell".into()));
+                params.push(("shellId".into(), id.clone()));
+            }
             PtyKind::Editor { file, editor } => {
                 params.push(("cmd".into(), "editor".into()));
                 params.push(("file".into(), file.clone()));
@@ -274,6 +285,12 @@ mod tests {
         assert!(url.contains("cmd=editor&file=%2Ftmp%2Fa%20b.rs&editor=micro"));
         assert!(url.contains("fresh=1"));
         assert!(url.contains("token=abc%20123"));
+
+        let shell = PtySpec { kind: PtyKind::Shell, ..spec.clone() }.ws_url();
+        assert!(shell.contains("cmd=shell") && !shell.contains("shellId="));
+        let extra = PtySpec { kind: PtyKind::ExtraShell { id: "client-2".into() }, ..spec }.ws_url();
+        assert!(extra.contains("cmd=shell&shellId=client-2"));
+        assert!(extra.contains("fresh=1"));
     }
 
     #[test]

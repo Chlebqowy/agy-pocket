@@ -37,10 +37,8 @@ pub(super) fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: Pro
     let cx = cell.center().x;
     let cy = cell.top() + cell.height() * 0.52;
     match glyph {
-        PromptGlyph::Separator => {
-            let r = (cell.height() * 0.085).clamp(1.2, 2.6);
-            painter.circle_stroke(pos2(cx, cy), r, Stroke::new(1.0, color));
-        }
+        // Drawn around the prompt's leading rail. Keep its cell width in the grid.
+        PromptGlyph::Separator => {}
         PromptGlyph::Chevron => {
             let radius = (cell.width() * 0.33).clamp(2.0, 5.0);
             painter.circle_filled(pos2(cx, cy), radius, color);
@@ -56,6 +54,17 @@ pub(super) fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: Pro
         }
     }
 }
+
+pub(super) fn has_context_separator(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
+    (first..=last).any(|row| {
+        (0..screen.size().1).any(|col| {
+            screen.cell(row, col).is_some_and(|cell| {
+                cell.fgcolor() == PROMPT_CONTEXT && cell.contents() == "·"
+            })
+        })
+    })
+}
+
 pub(super) fn legacy_prompt_input(screen: &vt100::Screen, row: u16) -> bool {
     let at = |col, glyph| screen.cell(row, col).is_some_and(|cell| cell.contents() == glyph);
     at(0, "╰") && at(1, "─") && at(2, "❯")

@@ -422,6 +422,7 @@ impl OrbitApp {
             version: "2.1.0".into(),
             platform: if snap.target == TargetKind::Pc { "win32" } else { "android" }.into(),
             host: String::new(),
+            multiple_shells: true,
             sessions: sessions.clone(),
             pending_permissions: Vec::new(),
             limits,
@@ -454,7 +455,7 @@ impl OrbitApp {
         // Tab content.
         app.active_tab = snap.tab;
         if let Some(text) = &snap.terminal {
-            app.shell_term.demo_feed(text.as_bytes());
+            app.shells.active(false).0.demo_feed(text.as_bytes());
             app.agent_term.demo_feed(b"");
         }
         if let Some((path, content)) = &snap.editing_file {

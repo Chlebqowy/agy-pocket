@@ -3,6 +3,7 @@ package com.agypocket.app
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -64,7 +65,7 @@ class EguiActivity : GameActivity() {
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
         @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int)
-        @JvmStatic external fun nativeOnFontScale(scale: Float)
+        @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
 
         @JvmStatic external fun nativeFieldText(key: Int, text: String)
         @JvmStatic external fun nativeFieldFocus(key: Int, focused: Boolean)
@@ -90,13 +91,25 @@ class EguiActivity : GameActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        nativeOnFontScale(resources.configuration.fontScale)
+        reportTypography(resources.configuration)
         fieldLayer = FrameLayout(this)
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Orbit Native is its own app (com.orbit.app): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reportTypography(newConfig)
+    }
+
+    private fun reportTypography(config: Configuration) {
+        val adjustment = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            config.fontWeightAdjustment != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED
+        ) config.fontWeightAdjustment else 0
+        nativeOnTypography(config.fontScale, adjustment)
     }
 
     /** Rust: start (or restart) the Termux bridge. False if the command couldn't be sent. */

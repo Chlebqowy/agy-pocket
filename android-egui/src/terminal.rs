@@ -18,10 +18,10 @@
 //! Shared chrome used by `editor.rs` too: [`TuiKey`] (`.tui-key`), [`segmented`] (`.segmented`
 //! in the toolbar), [`toolbar`] (`.tui-toolbar`), [`fx_tokens`].
 
-pub(crate) mod effects;
 mod prompt;
+pub(crate) mod shell_tabs;
 
-use effects::{paint_past_prompt_effect, paint_selected_line};
+use crate::fx::selected_line::{paint_inactive_line, paint_leading_arc, paint_selected_line};
 use prompt::*;
 
 use crate::fonts::{self, Weight};
@@ -328,15 +328,6 @@ pub(crate) fn toolbar<R>(ui: &mut Ui, id: &str, height: f32, right_w: f32, left:
         .inner
 }
 
-/// Default terminal colors shared with the palette sent to Termux.
-pub(crate) fn terminal_colors(pal: &Palette) -> (Color32, Color32) {
-    if pal.mode.is_light() {
-        (theme::lerp(pal.bg[0], Color32::WHITE, 0.45), hex(0x161a33))
-    } else {
-        (theme::lerp(pal.bg[0], hex(0x070910), 0.55), hex(0xe6ebff))
-    }
-}
-
 /// `.tui-empty-hint` text colour.
 pub(crate) const HINT: Color32 = Color32::from_rgba_premultiplied(156, 176, 164, 184);
 
@@ -550,7 +541,7 @@ impl TerminalSession {
                 }
                 PtyEvent::Output { bytes, replay } => {
                     self.has_output |= !bytes.is_empty();
-                    self.parser.callbacks_mut().reply_colors = (!replay).then(|| terminal_colors(pal));
+                    self.parser.callbacks_mut().reply_colors = (!replay).then(|| theme::work_area_colors(pal));
                     self.parser.process(&bytes);
                     let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
                     client.send_input(&replies);
@@ -617,14 +608,15 @@ impl TerminalSession {
         connected: bool,
         show_native_fields: bool,
         id_prefix: &str,
+        extra_tools: impl FnOnce(&mut Ui),
     ) -> (Option<TerminalAction>, bool) {
         self.poll(pal);
         let mut action: Option<TerminalAction> = None;
-                let area = ui.available_rect_before_wrap();
+        let area = ui.available_rect_before_wrap();
         ui.allocate_rect(area, Sense::hover());
         let window_id = ui.scope_id().with((id_prefix, "tui-window"));
         let is_editor = matches!(kind, PtyKind::Editor { .. });
-        let is_shell = matches!(kind, PtyKind::Shell);
+        let is_shell = kind.is_shell();
 
         // 1. `.tui-toolbar`
         let tb_h = if is_editor { SEG_H } else { KEY_H };
@@ -646,7 +638,7 @@ impl TerminalSession {
             restart_w,
             |ui| {
                 match kind {
-                    PtyKind::Shell => {
+                    PtyKind::Shell | PtyKind::ExtraShell { .. } => {
                         let supports_tui = backend != Backend::Local;
                         let hint = if supports_tui { "Switch to the selected agent's terminal UI" } else { "Local has no terminal UI" };
                         if TuiKey::new("Shell", KeyLook::Agent).enabled(supports_tui).show(ui, pal).on_hover_text(hint).clicked() {
@@ -679,6 +671,7 @@ impl TerminalSession {
                         }
                     }
                 }
+                extra_tools(ui);
                 let (label, look, tip) = if self.direct_kbd {
                     ("Kbd: ON", KeyLook::Agent, "Direct keyboard mode ON (tap to show bottom text input)")
                 } else {
@@ -782,9 +775,9 @@ impl TerminalSession {
         if win.height() <= 18.0 {
             return;
         }
-        let (bg, _) = terminal_colors(pal);
+        let (bg, _) = theme::work_area_colors(pal);
         let painter = ui.painter().clone();
-        fx::work_surface(&painter, win, bg, pal.border, self.frost, fx);
+        fx::work_surface(ui.painter(), win, pal, self.frost, fx);
         let host = win.shrink(1.0 + 8.0);
 
         let font = fonts::mono(Weight::W400, self.font_size);
@@ -794,7 +787,7 @@ impl TerminalSession {
             let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
             (w, h)
         });
-        let is_shell = matches!(kind, PtyKind::Shell);
+        let is_shell = kind.is_shell();
         let prompt_pad_x = if is_shell { PROMPT_PAD_X } else { 0.0 };
         let cols = ((host.width() - prompt_pad_x) / cell_w).floor().max(1.0) as u16;
         let rows = (host.height() / cell_h).floor().max(1.0) as u16;
@@ -854,7 +847,11 @@ impl TerminalSession {
             if shell_prompt {
                 for rows in past_prompt_lines(screen) {
                     if Some(rows) != active_rows {
-                        paint_past_prompt_effect(&clip, prompt_band_rect(host, win, rows, cell_h), pal);
+                        let rect = prompt_band_rect(host, win, rows, cell_h);
+                        paint_inactive_line(&clip, rect, pal);
+                        if has_context_separator(screen, rows) {
+                            paint_leading_arc(&clip, rect, fade(pal.agent[0], 0.65));
+                        }
                         prompt_bands.push(rows);
                     }
                 }
@@ -866,6 +863,9 @@ impl TerminalSession {
                 paint_selected_line(&clip, prompt_rect, cursor_x, pal, fx);
                 fx.animate(ui.ctx());
                 if shell_prompt {
+                    if has_context_separator(screen, rows) {
+                        paint_leading_arc(&clip, prompt_rect, pal.agent[0]);
+                    }
                     prompt_bands.push(rows);
                 }
             }
@@ -1028,7 +1028,7 @@ struct CellStyle {
 #[allow(clippy::too_many_arguments)]
 fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16, cols: u16, origin: egui::Pos2, cell: (f32, f32), fonts: (&FontId, &FontId), pal: &Palette, shell_prompt: bool) {
     let (cell_w, cell_h) = cell;
-    let (default_bg, default_fg) = terminal_colors(pal);
+    let (default_bg, default_fg) = theme::work_area_colors(pal);
     let mut run = String::new();
     let mut run_start = 0u16;
     let mut run_style: Option<CellStyle> = None;

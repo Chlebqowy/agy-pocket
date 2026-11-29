@@ -5481,6 +5481,7 @@ wssAcp.on('connection', (ws) => {
   const initialCodexError = initialErrors.codex;
   ws.send(JSON.stringify({
     type: 'bridge:hello',
+    multipleShells: process.platform !== 'win32',
     version: BRIDGE_VERSION,
     bridgeBuildTag: runningBuildTag(),
     versionInfo: cachedVersionInfo || getBaselineVersionInfo({
@@ -6605,7 +6606,7 @@ wssAcp.on('connection', (ws) => {
 /// Raw PTY WebSocket (/ws/tui). One persistent PTY per channel key:
 //   tui:<backend>      agent CLI TUI (agy / claude / codex)
 //   editor             terminal editor for one file (cmd=editor&file=...)
-//   shell              full login shell (cmd=shell)
+//   shell[:<id>]       independent login shells (cmd=shell, optional shellId)
 // PTYs survive WebSocket closes (tab switches, app backgrounding) and replay their recent
 // output on re-attach; they are reaped after PTY_IDLE_MS with nobody attached.
 const PTY_SCROLLBACK_BYTES = 256 * 1024;
@@ -6903,7 +6904,12 @@ wssTui.on('connection', (ws, req) => {
   const editor = sanitizeEditorCmd(u.searchParams.get('editor') || '');
   const kind = cmdKind === 'shell' ? 'shell' : (cmdKind === 'editor' || cmdKind === 'micro') && file ? 'editor' : 'agent';
   const fresh = u.searchParams.get('fresh') === '1';
-  const key = kind === 'shell' ? 'shell' : kind === 'editor' ? 'editor' : `tui:${backend}`;
+  const shellId = kind === 'shell' ? u.searchParams.get('shellId') : null;
+  if (shellId !== null && !/^[a-z0-9-]{1,64}$/.test(shellId)) {
+    ws.close(1008, 'Invalid shell session ID');
+    return;
+  }
+  const key = kind === 'shell' ? (shellId ? `shell:${shellId}` : 'shell') : kind === 'editor' ? 'editor' : `tui:${backend}`;
   // The working directory only matters for the agent TUI; a shell keeps running when the chat
   // session (and its folder) changes, and the editor is keyed by its file.
   const sig = JSON.stringify({ kind, backend: kind === 'agent' ? backend : '', file, editor, cwd: kind === 'agent' ? cwd : '' });

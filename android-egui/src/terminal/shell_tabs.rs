@@ -1,0 +1,203 @@
+//! Session routing and tab controls for the native Shell view.
+
+use super::{KeyLook, TerminalAction, TerminalSession, TuiKey};
+use crate::style::{Icon, Palette};
+use crate::theme::Tone;
+use crate::{OrbitApp, platform};
+use egui::Ui;
+use orbit_proto::{Backend, PtyKind};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct ShellTab {
+    number: u64,
+    id: String,
+    terminal: TerminalSession,
+}
+
+pub(crate) struct ShellTabs {
+    tabs: Vec<ShellTab>,
+    selected: usize,
+    next_number: u64,
+    seed: String,
+}
+
+impl ShellTabs {
+    pub(crate) fn new() -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        Self {
+            tabs: vec![ShellTab {
+                number: 1,
+                id: "shell".into(),
+                terminal: TerminalSession::new(),
+            }],
+            selected: 0,
+            next_number: 2,
+            seed: format!("{now:x}-{:x}", std::process::id()),
+        }
+    }
+
+    pub(crate) fn active(&mut self, supports_extra: bool) -> (&mut TerminalSession, PtyKind, &str) {
+        let index = if supports_extra { self.selected } else { 0 };
+        let tab = &mut self.tabs[index];
+        let kind = if index == 0 {
+            PtyKind::Shell
+        } else {
+            PtyKind::ExtraShell { id: tab.id.clone() }
+        };
+        (&mut tab.terminal, kind, &tab.id)
+    }
+
+    pub(crate) fn poll(&mut self, pal: &Palette) {
+        for tab in &mut self.tabs {
+            tab.terminal.poll(pal);
+        }
+    }
+
+    pub(crate) fn disconnect(&mut self) {
+        for tab in &mut self.tabs {
+            tab.terminal.disconnect();
+        }
+    }
+
+    fn tab_numbers(&self) -> Vec<u64> {
+        self.tabs.iter().map(|tab| tab.number).collect()
+    }
+
+    fn apply(&mut self, action: ShellAction) {
+        match action {
+            ShellAction::Add => {
+                let number = self.next_number;
+                self.next_number += 1;
+                self.tabs.push(ShellTab {
+                    number,
+                    id: format!("{}-{number:x}", self.seed),
+                    terminal: TerminalSession::new(),
+                });
+                self.selected = self.tabs.len() - 1;
+            }
+            ShellAction::Select(index) => self.selected = index,
+            ShellAction::Close => {
+                self.tabs.remove(self.selected);
+                self.selected -= 1;
+            }
+        }
+    }
+}
+
+enum ShellAction {
+    Add,
+    Select(usize),
+    Close,
+}
+
+fn shell_tools(
+    ui: &mut Ui,
+    pal: &Palette,
+    numbers: &[u64],
+    selected: usize,
+) -> Option<ShellAction> {
+    let mut action = None;
+    if TuiKey::new("+ Shell", KeyLook::Tone(Tone::Read))
+        .show(ui, pal)
+        .on_hover_text("Open a new shell")
+        .clicked()
+    {
+        action = Some(ShellAction::Add);
+    }
+    if numbers.len() > 1 {
+        let label = format!("Shell {}", numbers[selected]);
+        let picker = TuiKey::new(&label, KeyLook::Tone(Tone::Read))
+            .icon(Icon::ChevronDown, 12.0)
+            .show(ui, pal)
+            .on_hover_text("Switch shell");
+        egui::Popup::menu(&picker).show(|ui| {
+            egui::ScrollArea::vertical()
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    for (index, number) in numbers.iter().enumerate() {
+                        if ui
+                            .selectable_label(index == selected, format!("Shell {number}"))
+                            .clicked()
+                        {
+                            action = Some(ShellAction::Select(index));
+                            ui.close();
+                        }
+                    }
+                });
+            if selected > 0
+                && ui
+                    .button("Close tab")
+                    .on_hover_text("Detach this shell tab")
+                    .clicked()
+            {
+                action = Some(ShellAction::Close);
+                ui.close();
+            }
+        });
+    }
+    action
+}
+
+impl OrbitApp {
+    pub(crate) fn shell_view(
+        &mut self,
+        ui: &mut Ui,
+        pal: &Palette,
+        connected: bool,
+        show_native_fields: bool,
+    ) {
+        let cwd = self.current_cwd();
+        let target = self.settings.active().ws_target();
+        let backend = self.settings.agent;
+        if backend == Backend::Local {
+            self.show_agent_tui = false;
+        }
+        let supports_extra = self
+            .conn
+            .hello
+            .as_ref()
+            .is_some_and(|hello| hello.multiple_shells);
+        let numbers = supports_extra.then(|| self.shells.tab_numbers());
+        let selected = self.shells.selected;
+        let mut shell_action = None;
+        let (terminal, kind, id) = if self.show_agent_tui {
+            (&mut self.agent_term, PtyKind::Agent, "agent-tui")
+        } else {
+            self.shells.active(supports_extra)
+        };
+        terminal.frost = self.backdrop.frost();
+        let (action, restart) = terminal.show(
+            ui,
+            pal,
+            &kind,
+            backend,
+            connected,
+            show_native_fields,
+            id,
+            |ui| {
+                if let Some(numbers) = &numbers {
+                    shell_action = shell_tools(ui, pal, numbers, selected);
+                }
+            },
+        );
+        if let Some(action) = shell_action {
+            self.shells.apply(action);
+            self.show_agent_tui = false;
+            platform::hide_keyboard();
+            ui.ctx().request_repaint();
+        } else if action == Some(TerminalAction::SwitchShellView) {
+            self.show_agent_tui = !self.show_agent_tui;
+            platform::hide_keyboard();
+            ui.ctx().request_repaint();
+        } else if connected && !self.conn.is_demo() {
+            if restart {
+                terminal.restart(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
+            } else {
+                terminal.ensure(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
+            }
+        }
+    }
+}

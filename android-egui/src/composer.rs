@@ -918,7 +918,7 @@ impl ComposerState {
             // Overlay open or disabled: no native field, the text is painted in its place
             self.focused = false;
             let (text, colour) = if self.draft.is_empty() || !field_enabled { (placeholder.as_str(), pal.text_muted) } else { (self.draft.as_str(), pal.text) };
-            let mut job = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).job(text, colour, inner.width());
+            let mut job = crate::fonts::obscured_input_style(TEXT_SM).job(text, colour, inner.width());
             job.wrap.max_rows = 6;
             let g = ui.fonts_mut(|f| f.layout_job(job));
             let y = area.center().y - g.size().y.min(field_h_guess) / 2.0;
@@ -1459,12 +1459,9 @@ pub(crate) fn terminal_input(
         submit = out.submitted;
         focused = out.focused;
     } else {
-        let g = ui.fonts_mut(|f| {
-            let mut job = egui::text::LayoutJob::single_section(placeholder.to_owned(), egui::TextFormat { font_id: crate::fonts::sans(Weight::W400, crate::fonts::web_size(TEXT_SM)), color: pal.text_muted, ..Default::default() });
-            job.wrap = egui::text::TextWrapping::truncate_at_width(field_rect.width());
-            f.layout_job(job)
-        });
-        ui.painter().galley(pos2(field_rect.left(), field_rect.center().y - g.size().y / 2.0), g, pal.text_muted);
+        let (text, colour) = if input.is_empty() || !connected { (placeholder, pal.text_muted) } else { (input.as_str(), pal.text) };
+        let g = crate::fonts::obscured_input_style(TEXT_SM).galley_ellipsized(ui, text, colour, field_rect.width());
+        ui.painter().galley(pos2(field_rect.left(), field_rect.center().y - g.size().y / 2.0), g, colour);
     }
     ui.ctx().data_mut(|d| d.insert_temp(focused_id, focused));
     let send = send_button(ui, pal, send_rect, ui.scope_id().with((id_prefix, "pty-send")),

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 #[cfg(target_os = "android")]
 static FONT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+#[cfg(target_os = "android")]
+static FONT_WEIGHT_ADJUSTMENT: AtomicI32 = AtomicI32::new(0);
 
 /// The Android text scale, independent of the density used for control sizes.
 pub fn font_scale() -> f32 {
@@ -17,6 +19,14 @@ pub fn font_scale() -> f32 {
     { f32::from_bits(FONT_SCALE.load(Ordering::Relaxed)) }
     #[cfg(not(target_os = "android"))]
     { 1.0 }
+}
+
+/// Android's accessibility font weight change, expressed in typeface weight units.
+pub fn font_weight_adjustment() -> i32 {
+    #[cfg(target_os = "android")]
+    { FONT_WEIGHT_ADJUSTMENT.load(Ordering::Relaxed) }
+    #[cfg(not(target_os = "android"))]
+    { 0 }
 }
 
 /// Safe-area insets (left, top, right, bottom) in physical pixels: system bars, display
@@ -120,7 +130,7 @@ pub use android::*;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::{FONT_SCALE, set_insets, wake};
+    use super::{FONT_SCALE, FONT_WEIGHT_ADJUSTMENT, set_insets, wake};
     use crate::text_field::{FieldEvents, FieldHost, FieldSpec};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
@@ -369,7 +379,8 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnFontScale(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat) {
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnTypography(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat, weight_adjustment: jint) {
+        FONT_WEIGHT_ADJUSTMENT.store(weight_adjustment.clamp(-300, 600), std::sync::atomic::Ordering::Relaxed);
         if scale.is_finite() && scale > 0.0 {
             FONT_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
             wake();
