@@ -1,8 +1,10 @@
 # Dependencies
 node_modules/
 
+# Legacy web reference (kept locally, excluded from GitHub)
+web/
+
 # Build outputs
-web/dist/
 android/.gradle/
 android/build/
 android/app/build/
