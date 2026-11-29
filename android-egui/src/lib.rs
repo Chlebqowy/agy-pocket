@@ -32,14 +32,14 @@ pub use demo::DemoOptions;
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{AgentAvailability, Connection, Status};
-use egui::{Color32, Rect, RichText, pos2, vec2};
+use egui::{Color32, Rect, pos2, vec2};
 use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
 use settings_ui::{SettingsLive, SettingsSheet, SettingsTab};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use style::{ButtonKind, Chip, Icon, Palette, alpha, button, card};
+use style::{ButtonKind, Chip, Icon, Palette, alpha, button};
 
 /// Full = decorations move (blobs drift); Fast = everything parked, repaint only on input or
 /// while a colour transition runs. Same meaning as `<html data-effects>` in the web UI.
@@ -83,7 +83,7 @@ fn next_agent(b: Backend, kind: TargetKind) -> Backend {
 pub enum ViewTab {
     #[default]
     Chat,
-    Tui,
+    Files,
     Editor,
     Shell,
 }
@@ -107,12 +107,12 @@ pub struct OrbitApp {
     active_tab: ViewTab,
     active_session: Option<String>,
     topbar_renaming: bool,
+    topbar_rename_focus: bool,
     topbar_rename_draft: String,
     chat: chat::Chat,
     composer: ComposerState,
     composer_panel_height: f32,
     permissions: permissions::PermissionState,
-    tui_term: terminal::TerminalSession,
     shell_term: terminal::TerminalSession,
     editor: editor::EditorState,
     pending_prompt: Option<(Backend, String)>,
@@ -171,12 +171,12 @@ impl OrbitApp {
             active_tab: ViewTab::Chat,
             active_session: None,
             topbar_renaming: false,
+            topbar_rename_focus: false,
             topbar_rename_draft: String::new(),
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
             composer_panel_height: 144.0,
             permissions: permissions::PermissionState::default(),
-            tui_term: terminal::TerminalSession::new(),
             shell_term: terminal::TerminalSession::new(),
             editor: editor::EditorState::default(),
             pending_prompt: None,
@@ -293,7 +293,7 @@ impl eframe::App for OrbitApp {
         self.handle_session_result();
         self.handle_composer_events(&events);
         self.handle_editor_events(&events);
-        self.ingest_settings(&events, &ctx);
+        self.ingest_settings(&events);
         self.drawer_ingest(&events);
         if let Some(created) = self.workspace.ingest(&events) {
             self.toast("Created folder");
@@ -363,22 +363,30 @@ impl eframe::App for OrbitApp {
             self.last_termux_sync = None;
         }
         let safe = safe_area(&ctx, screen);
+        // `@media (min-width: 900px)` in web styles.css: permanent side-by-side drawer.
+        let docked = screen.width() >= 900.0;
+        if docked && self.drawer_open {
+            self.drawer_open = false;
+        }
 
         // Back dismisses the topmost overlay or keyboard first, else leaves the app (PLAN E2).
         let (browser_back, escape) = ctx.input(|i| (i.key_pressed(egui::Key::BrowserBack), i.key_pressed(egui::Key::Escape)));
         if browser_back || escape {
             if self.topbar_renaming {
                 self.topbar_renaming = false;
+                self.topbar_rename_focus = false;
             } else if self.composer.has_popup() {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
             } else if self.sheet.is_some() {
                 self.close_sheet(&ctx);
-            } else if self.drawer_open {
+            } else if !docked && self.drawer_open {
                 if !self.drawer.cancel_rename() {
                     self.dismiss_drawer();
                 }
+            } else if docked && self.drawer.cancel_rename() {
+                // Cancelled inline rename inside the docked drawer.
             } else if self.active_tab == ViewTab::Editor && self.editor.open_path.is_some() {
                 self.editor.close_file();
             } else if self.active_tab != ViewTab::Chat {
@@ -388,21 +396,30 @@ impl eframe::App for OrbitApp {
             }
         }
 
+        let inset_l = (safe.left() - screen.left()).max(0.0);
+        let drawer_w = if docked { (drawer::DRAWER_W + inset_l).min(screen.width() * 0.38) } else { 0.0 };
+        let drawer_rect = Rect::from_min_size(screen.min, vec2(drawer_w, screen.height()));
+        let main_screen = Rect::from_min_max(pos2(screen.left() + drawer_w, screen.top()), screen.max);
+        let main_safe = Rect::from_min_max(pos2(safe.left().max(main_screen.left()), safe.top()), safe.max);
+
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let bar = self.top_bar(ui, screen, safe, &pal);
-            let bottom = safe.bottom().min(screen.bottom() - 12.0);
+            if docked {
+                self.docked_drawer(ui, drawer_rect, safe, screen, &pal);
+            }
+            let bar = self.top_bar(ui, main_screen, main_safe, &pal, docked);
+            let bottom = main_safe.bottom().min(main_screen.bottom() - 12.0);
             let body = if self.active_tab == ViewTab::Chat {
-                Rect::from_min_max(pos2(safe.left(), bar.bottom()), pos2(safe.right(), bottom))
+                Rect::from_min_max(pos2(main_safe.left(), bar.bottom()), pos2(main_safe.right(), bottom))
             } else {
-                Rect::from_min_max(pos2(safe.left() + 12.0, bar.bottom() + 8.0), pos2(safe.right() - 12.0, bottom))
+                Rect::from_min_max(pos2(main_safe.left() + 12.0, bar.bottom() + 8.0), pos2(main_safe.right() - 12.0, bottom))
             };
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.body(ui, &pal, docked));
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
         } else if self.workspace_mounted(&ctx) {
-            self.workspace_modal(&ctx, screen, safe, &pal);
-        } else {
+            self.workspace_modal(&ctx, main_screen, main_safe, &pal);
+        } else if !docked {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
         self.paint_toast(&ctx, safe, &pal);
@@ -414,8 +431,8 @@ impl eframe::App for OrbitApp {
 impl OrbitApp {
     /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Orbit mark,
     /// title + pencil inline rename + status/agent chips, and right-aligned `.segmented-compact`.
-    fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette) -> Rect {
-        let height = (62.0 * platform::font_scale().max(1.0)).min(84.0);
+    fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette, docked: bool) -> Rect {
+        let height = (56.0 * platform::font_scale().max(1.0)).min(78.0);
         let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
         let painter = ui.painter().clone();
         let fx_clock = fx::Fx::of(ui.ctx());
@@ -429,29 +446,30 @@ impl OrbitApp {
         };
         fx::topbar(&painter, bar, &env);
 
-        let inner = Rect::from_min_max(pos2(safe.left() + 8.0, safe.top() + 6.0), pos2(safe.right() - 8.0, bar.bottom() - 6.0));
-        let wide = safe.width() >= 640.0;
-        let show_mark = safe.width() >= 360.0;
+        let inner = Rect::from_min_max(pos2(safe.left() + 8.0, safe.top() + 2.0), pos2(safe.right() - 8.0, bar.bottom() - 4.0));
+        // Web breakpoints: @media (max-width: 520px) hides tab labels, (max-width: 380px) hides mark, (max-width: 440px) shrinks mark to 24px.
+        let wide = safe.width() >= 520.0;
+        let show_mark = safe.width() >= 380.0;
+        let mark_size = if safe.width() <= 440.0 { 24.0 } else { 28.0 };
 
-        // Right-aligned `.segmented.segmented-compact` (Chat · TUI · Editor · Shell)
+        // Right-aligned `.segmented.segmented-compact` (Chat · Files · Editor · Shell)
         let tabs: [(ViewTab, Icon, &str, &str); 4] = [
             (ViewTab::Chat, Icon::Chat, "Chat", "Chat conversation"),
-            (ViewTab::Tui, Icon::Terminal, "TUI", "Native agent TUI terminal"),
-            (ViewTab::Editor, Icon::Code, "Editor", "Native file browser and editor"),
+            (ViewTab::Files, Icon::Folder, "Files", "File Manager"),
+            (ViewTab::Editor, Icon::Code, "Editor", "File editor"),
             (ViewTab::Shell, Icon::Shell, "Shell", "Native interactive shell"),
         ];
         let seg_h = 38.0;
         let seg_pad = 2.0;
         let seg_gap = 1.0;
         let btn_h = seg_h - seg_pad * 2.0;
-        let btn_widths: [f32; 4] = if wide { [64.0, 56.0, 70.0, 62.0] } else { [34.0, 34.0, 34.0, 34.0] };
+        let btn_widths: [f32; 4] = if wide { [64.0, 62.0, 70.0, 62.0] } else { [34.0, 34.0, 34.0, 34.0] };
         let seg_w: f32 = seg_pad * 2.0 + btn_widths.iter().sum::<f32>() + seg_gap * 3.0;
         let seg_rect = Rect::from_min_size(pos2(inner.right() - seg_w, inner.center().y - seg_h / 2.0), vec2(seg_w, seg_h));
 
         let p = ui.painter();
         p.rect(seg_rect, 12.0, pal.surface, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         let mut sx = seg_rect.left() + seg_pad;
-        let mut open_editor_clicked = false;
         for (i, (tab, icon, label, tip)) in tabs.into_iter().enumerate() {
             let bw = btn_widths[i];
             let brect = Rect::from_min_size(pos2(sx, seg_rect.top() + seg_pad), vec2(bw, btn_h));
@@ -479,16 +497,10 @@ impl OrbitApp {
                 ui.painter().circle_filled(dot_c, 3.0, if active { pal.on_fill } else { pal.agent[0] });
             }
             if resp.on_hover_text(tip).clicked() {
-                if tab == ViewTab::Editor {
-                    open_editor_clicked = true;
-                } else {
-                    self.active_tab = tab;
-                }
+                self.editor.cancel_trash_confirmation();
+                self.active_tab = tab;
             }
             sx += bw + seg_gap;
-        }
-        if open_editor_clicked {
-            self.open_editor_tab("", editor::EditorMode::Visual);
         }
 
         // Left side: menu button + Orbit mark + strictly bounded title/chips column (zero overlap with seg_rect)
@@ -497,24 +509,29 @@ impl OrbitApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.set_clip_rect(left_rect);
             ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
-            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 40.0), egui::Sense::click());
-            if resp.is_pointer_button_down_on() || resp.hovered() {
-                ui.painter().rect_filled(r, 8.0, pal.surface_raised);
+            if !docked {
+                let (r, resp) = ui.allocate_exact_size(vec2(36.0, 40.0), egui::Sense::click());
+                if resp.is_pointer_button_down_on() || resp.hovered() {
+                    ui.painter().rect_filled(r, 8.0, pal.surface_raised);
+                }
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open navigation"));
+                style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, pal.text_secondary);
+                if resp.on_hover_text("Open navigation").clicked() {
+                    self.drawer_open = true;
+                }
             }
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open navigation"));
-            style::paint_icon(ui.painter(), Icon::Menu, r.center(), 18.0, pal.text_secondary);
-            if resp.on_hover_text("Open navigation").clicked() {
-                self.drawer_open = true;
-            }
-            if show_mark {
-                let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::hover());
-                style::paint_orbit_mark(ui.painter(), r.center(), 28.0, pal);
+            if show_mark && (!self.topbar_renaming || wide) {
+                let (r, _) = ui.allocate_exact_size(vec2(mark_size, mark_size), egui::Sense::hover());
+                style::paint_orbit_mark(ui.painter(), r.center(), mark_size, pal);
             }
             let col_w = (left_rect.right() - ui.cursor().left()).max(40.0);
             let active_meta = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id)).cloned();
             if active_meta.is_none() {
                 self.topbar_renaming = false;
+                self.topbar_rename_focus = false;
             }
+            let show_native_rename =
+                (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.composer.has_popup();
             ui.allocate_ui_with_layout(vec2(col_w, left_rect.height()), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(col_w, left_rect.height())));
                 ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
@@ -525,9 +542,11 @@ impl OrbitApp {
                 {
                     let mut save = false;
                     let mut cancel = false;
+                    let input_h = (22.0 * platform::font_scale().max(1.0)).min(30.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let field_w = (col_w - 56.0).max(48.0);
+                        let field_w = (col_w - 56.0).clamp(48.0, 240.0);
+                        let focus = show_native_rename && std::mem::take(&mut self.topbar_rename_focus);
                         let opts = text_field::TextFieldOptions {
                             hint: "Session title",
                             kind: text_field::FieldKind::Text,
@@ -535,37 +554,53 @@ impl OrbitApp {
                             text_colour: pal.text,
                             hint_colour: pal.text_muted,
                             accent: pal.agent[1],
+                            request_focus: focus,
                             ..Default::default()
                         };
-                        let out = ui
-                            .allocate_ui_with_layout(vec2(field_w, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                style::field_box(ui, true, pal, |ui| text_field::text_field(ui, "topbar-rename", &mut self.topbar_rename_draft, &opts))
+                        let submitted = ui
+                            .allocate_ui_with_layout(vec2(field_w, input_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                style::field_box(ui, true, pal, |ui| {
+                                    if show_native_rename {
+                                        text_field::text_field(ui, "topbar-rename", &mut self.topbar_rename_draft, &opts).submitted
+                                    } else {
+                                        let g = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W600, theme::TEXT_SM)
+                                            .galley_ellipsized(ui, &self.topbar_rename_draft, pal.text, (field_w - 12.0).max(16.0));
+                                        let (r, _) = ui.allocate_exact_size(vec2((field_w - 12.0).max(16.0), input_h - 4.0), egui::Sense::hover());
+                                        ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, pal.text);
+                                        false
+                                    }
+                                })
                             })
                             .inner;
-                        if out.submitted {
+                        if submitted {
                             save = true;
                         }
                         let (sr, sresp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                        sresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Save session name"));
                         theme::gradient_rect(ui.painter(), sr, 6.0, &pal.fill_grad);
                         style::paint_icon(ui.painter(), Icon::Check, sr.center(), 13.0, pal.on_fill);
                         if sresp.on_hover_text("Save").clicked() {
                             save = true;
                         }
                         let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
-                        ui.painter().rect(cr, 6.0, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
-                        style::paint_icon(ui.painter(), Icon::Close, cr.center(), 13.0, pal.text_secondary);
+                        cresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel rename"));
+                        let cbg = if cresp.hovered() || cresp.is_pointer_button_down_on() { pal.surface_hover } else { pal.surface_raised };
+                        ui.painter().rect(cr, 6.0, cbg, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                        style::paint_icon(ui.painter(), Icon::Close, cr.center(), 13.0, if cresp.hovered() { pal.text } else { pal.text_secondary });
                         if cresp.on_hover_text("Cancel").clicked() {
                             cancel = true;
                         }
                     });
                     if save {
-                        let next = self.topbar_rename_draft.trim().to_owned();
+                        let next = self.topbar_rename_draft.split_whitespace().collect::<Vec<_>>().join(" ");
                         if !next.is_empty() {
                             commit_rename = Some((meta.id.clone(), next));
                         }
                         self.topbar_renaming = false;
+                        self.topbar_rename_focus = false;
                     } else if cancel {
                         self.topbar_renaming = false;
+                        self.topbar_rename_focus = false;
                     }
                 } else {
                     let title = active_meta.as_ref().map_or("New session", drawer::session_title);
@@ -574,17 +609,21 @@ impl OrbitApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let title_g = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_MD)
-                            .galley(ui, title, pal.text);
+                            .tracking(-0.01)
+                            .galley_ellipsized(ui, title, pal.text, title_w);
                         let draw_w = title_g.size().x.min(title_w);
-                        let (trect, tresp) = ui.allocate_exact_size(vec2(draw_w, title_g.size().y.max(20.0)), if has_session { egui::Sense::click() } else { egui::Sense::hover() });
+                        let (trect, tresp) = ui.allocate_exact_size(vec2(draw_w, title_g.size().y.max(24.0)), if has_session { egui::Sense::click() } else { egui::Sense::hover() });
                         ui.painter().with_clip_rect(trect).galley(pos2(trect.left(), trect.center().y - title_g.size().y / 2.0), title_g, pal.text);
                         let mut start_rename = has_session && tresp.clicked();
                         if has_session {
-                            let (pr, presp) = ui.allocate_exact_size(vec2(24.0, 22.0), egui::Sense::click());
-                            if presp.hovered() {
+                            let (pr, presp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                            presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Rename session"));
+                            let active_btn = presp.hovered() || presp.is_pointer_button_down_on();
+                            if active_btn {
                                 ui.painter().rect(pr, 6.0, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
                             }
-                            style::paint_icon(ui.painter(), Icon::Pencil, pr.center(), 13.0, if presp.hovered() { pal.text } else { pal.text_muted });
+                            let icon_fg = if active_btn { pal.text } else { alpha(pal.text_secondary, 0.82) };
+                            style::paint_icon(ui.painter(), Icon::Pencil, pr.center(), 13.0, icon_fg);
                             if presp.on_hover_text("Rename session").clicked() {
                                 start_rename = true;
                             }
@@ -592,23 +631,26 @@ impl OrbitApp {
                         if start_rename {
                             self.topbar_rename_draft = title.to_owned();
                             self.topbar_renaming = true;
+                            self.topbar_rename_focus = true;
                         }
                     });
                 }
 
-                // Row 2: `.topbar-chips` strictly sharing `col_w`
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                    let agent_label = agent_short(self.settings.agent);
-                    let ag_w = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
-                        .galley(ui, agent_label, pal.ink)
-                        .size()
-                        .x
-                        + 28.0;
-                    let status_max = (col_w - ag_w - 4.0).clamp(48.0, 180.0);
-                    self.status_chip(ui, pal, safe.width() < 520.0, status_max);
-                    self.agent_chip(ui, pal, ag_w.min((col_w - 48.0).max(40.0)));
-                });
+                // Row 2: `.topbar-chips` strictly sharing `col_w` (hidden while inline rename input is active so nothing clips)
+                if !self.topbar_renaming {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                        let agent_label = agent_short(self.settings.agent);
+                        let ag_w = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                            .galley(ui, agent_label, pal.ink)
+                            .size()
+                            .x
+                            + 28.0;
+                        let status_max = (col_w - ag_w - 4.0).clamp(48.0, 180.0);
+                        self.status_chip(ui, pal, safe.width() < 420.0, status_max);
+                        self.agent_chip(ui, pal, ag_w.min((col_w - 48.0).max(40.0)));
+                    });
+                }
             });
         });
         if let Some((id, title)) = commit_rename {
@@ -656,10 +698,10 @@ impl OrbitApp {
 
     /// Active conversation, empty chat, or connection status below the top bar, with the
     /// composer pinned to the bottom of the safe area.
-    fn body(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+    fn body(&mut self, ui: &mut egui::Ui, pal: &Palette, docked: bool) {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
-        let drawer_mounted = self.drawer_mounted(ui.ctx());
+        let drawer_mounted = !docked && self.drawer_mounted(ui.ctx());
         let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open;
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
@@ -760,40 +802,13 @@ impl OrbitApp {
                         }
                     }
                 },
-                ViewTab::Tui => {
-                    let cwd = self.current_cwd();
-                    let target = self.settings.active().ws_target();
-                    let backend = match self.settings.agent {
-                        Backend::Local => Backend::Agy,
-                        other => other,
-                    };
-                    if connected {
-                        self.tui_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Agent, backend, &cwd, ui.ctx());
-                    }
-                    self.tui_term.set_env(self.backdrop.frost(), self.chat.is_streaming());
-                    let (act, restart) = self.tui_term.show(
-                        ui,
-                        pal,
-                        &orbit_proto::PtyKind::Agent,
-                        backend,
-                        connected,
-                        show_native_fields,
-                        "tui",
-                    );
-                    if restart && connected {
-                        self.tui_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Agent, backend, &cwd, ui.ctx());
-                    }
-                    if let Some(terminal::TerminalAction::CycleBackend(next)) = act {
-                        self.switch_backend(next);
-                    }
+                ViewTab::Files => {
+                    self.file_manager_view(ui, pal, show_native_fields);
                 }
                 ViewTab::Shell => {
                     let cwd = self.current_cwd();
                     let target = self.settings.active().ws_target();
-                    if connected {
-                        self.shell_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
-                    }
-                    self.shell_term.set_env(self.backdrop.frost(), self.chat.is_streaming());
+                    self.shell_term.frost = self.backdrop.frost();
                     let (_act, restart) = self.shell_term.show(
                         ui,
                         pal,
@@ -803,8 +818,12 @@ impl OrbitApp {
                         show_native_fields,
                         "shell",
                     );
-                    if restart && connected {
-                        self.shell_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                    if connected {
+                        if restart {
+                            self.shell_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                        } else {
+                            self.shell_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                        }
                     }
                 }
                 ViewTab::Editor => {
@@ -846,7 +865,7 @@ impl OrbitApp {
                 }
             }
             chat::FileOpenMode::Visual => self.open_editor_tab(&req.path, editor::EditorMode::Visual),
-            chat::FileOpenMode::Tui => self.open_editor_tab(&req.path, editor::EditorMode::Terminal),
+            chat::FileOpenMode::Terminal => self.open_editor_tab(&req.path, editor::EditorMode::Terminal),
         }
     }
 
@@ -947,7 +966,6 @@ impl OrbitApp {
                 ClientEvent::State(orbit_proto::ConnState::Disconnected { .. }) => {
                     self.pending_prompt_req = None;
                     self.pending_prompt = None;
-                    self.tui_term.disconnect();
                     self.shell_term.disconnect();
                     self.editor.reset_for_connection();
                 }
@@ -1142,7 +1160,17 @@ impl OrbitApp {
             "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
             "/rename" => {
                 if rest_text.is_empty() {
-                    self.toast("Usage: /rename <new session title>");
+                    if let Some(meta) = self
+                        .active_session
+                        .as_ref()
+                        .and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id))
+                    {
+                        self.topbar_rename_draft = drawer::session_title(meta).to_owned();
+                        self.topbar_renaming = true;
+                        self.topbar_rename_focus = true;
+                    } else {
+                        self.toast("Usage: /rename <new session title>");
+                    }
                 } else if let Some(sid) = self.active_session.clone() {
                     self.conn.change_session(request::rename(&sid, rest_text));
                 } else {
@@ -1262,7 +1290,7 @@ impl OrbitApp {
             "/sync" | "/rc" => {
                 self.open_settings(SettingsTab::Bridges);
             }
-            "/tui" => self.active_tab = ViewTab::Tui,
+            "/files" => self.active_tab = ViewTab::Files,
             "/shell" => self.active_tab = ViewTab::Shell,
             "/edit" | "/open" => self.open_editor_tab(rest_text, editor::EditorMode::Visual),
             _ => self.send_prompt(trimmed.to_owned(), None),
@@ -1569,17 +1597,17 @@ impl OrbitApp {
         style::paint_icon(p, Icon::Folder, pos2(x + 6.5, cy), 13.0, pal.ink);
         x += 20.0;
 
-        let lbl = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, "Workspace", pal.text_muted);
-        p.galley(pos2(x, cy - lbl.size().y / 2.0), lbl.clone(), pal.text_muted);
-        x += lbl.size().x + 8.0;
-
         let act_text = if self.workspace.open { "Close" } else { "Change" };
         let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, act_text, pal.ink);
-        let act_x = trigger_rect.right() - 8.0 - act_g.size().x;
-        p.galley(pos2(act_x, cy - act_g.size().y / 2.0), act_g, pal.ink);
+        let pill_w = act_g.size().x + 16.0;
+        let pill_h = (act_g.size().y + 6.0).max(20.0);
+        let pill_rect = Rect::from_min_size(pos2(trigger_rect.right() - 6.0 - pill_w, cy - pill_h / 2.0), vec2(pill_w, pill_h));
+        p.rect(pill_rect, pill_h / 2.0, pal.agent_soft, egui::Stroke::new(1.0, pal.agent_line), egui::StrokeKind::Inside);
+        p.galley(pos2(pill_rect.center().x - act_g.size().x / 2.0, pill_rect.center().y - act_g.size().y / 2.0), act_g, pal.ink);
 
-        let path_clip = Rect::from_min_max(pos2(x, trigger_rect.top()), pos2((act_x - 8.0).max(x + 12.0), trigger_rect.bottom()));
-        let path_g = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0).galley(ui, display, pal.text);
+        let path_w = (pill_rect.left() - 8.0 - x).max(12.0);
+        let path_clip = Rect::from_min_max(pos2(x, trigger_rect.top()), pos2(x + path_w, trigger_rect.bottom()));
+        let path_g = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0).galley_ellipsized(ui, display, pal.text, path_w);
         p.with_clip_rect(path_clip).galley(pos2(x, cy - path_g.size().y / 2.0), path_g, pal.text);
 
         if resp.clicked() {
@@ -1591,7 +1619,8 @@ impl OrbitApp {
         }
     }
 
-    /// Web `ChatView` "Connection lost" banner, with the Termux steps on the phone.
+    /// Web `ChatView` "Connection lost" banner (`.banner.banner-error` + `.termux-req-box`),
+    /// with the Termux setup steps on the phone.
     fn offline_banner(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let target = self.settings.active().clone();
         let this_phone = target.is_this_phone() && platform::can_start_termux();
@@ -1601,53 +1630,210 @@ impl OrbitApp {
         let mut setup = false;
         let mut start = false;
         let mut copy = false;
+        let avail_w = ui.available_width();
+        let card_w = (avail_w - 24.0).clamp(180.0, 820.0);
+        let side_pad = ((avail_w - card_w) * 0.5).max(12.0);
+        let card_inner_w = (card_w - 32.0).max(140.0);
+        let req_inner_w = (card_inner_w - 24.0).max(120.0);
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-            card(ui, pal, Some(style::DANGER), |ui| {
-                banner_head(ui, Icon::Alert, style::DANGER, "Connection lost");
-                ui.label(RichText::new(&text).size(13.0).color(style::TEXT_SECONDARY));
-                if !raw.is_empty() {
-                    ui.label(RichText::new(&raw).size(11.0).monospace().color(style::TEXT_MUTED));
-                }
-                if this_phone && !permission {
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new("Orbit Native may not run Termux commands yet: allow it when Android asks, or in App info → Permissions → Additional permissions.")
-                            .size(13.0)
-                            .color(style::DANGER),
-                    );
-                }
-                if target.kind == TargetKind::Phone && this_phone {
+            egui::Frame::new()
+                .inner_margin(egui::Margin { left: side_pad.round() as i8, right: side_pad.round() as i8, top: 8, bottom: 8 })
+                .show(ui, |ui| {
+                    // `.banner.banner-error`: danger-tinted glass card
+                    let banner_bg = theme::mix(pal.danger, 0.14, pal.glass);
+                    let banner_border = theme::mix(pal.danger, 0.40, pal.border);
                     egui::Frame::new()
-                        .fill(Color32::from_black_alpha(60))
-                        .stroke(egui::Stroke::new(1.0, style::BORDER))
-                        .corner_radius(10)
-                        .inner_margin(egui::Margin::same(12))
+                        .fill(banner_bg)
+                        .stroke(egui::Stroke::new(1.0, banner_border))
+                        .corner_radius(theme::RADIUS_MD as u8)
+                        .inner_margin(egui::Margin::symmetric(16, 12))
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new("First time on this phone? Set up Termux once:").size(13.0).strong().color(style::TEXT));
-                            let step = |ui: &mut egui::Ui, n: u32, text: &str| {
-                                ui.horizontal_top(|ui| {
-                                    ui.label(RichText::new(format!("{n}.")).size(13.0).color(style::TEXT_MUTED));
-                                    ui.label(RichText::new(text).size(13.0).color(style::TEXT_SECONDARY));
+                            ui.set_width(card_inner_w);
+                            ui.set_max_width(card_inner_w);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+
+                            // `.banner-row`: 32x32 danger-tint icon box + `.banner-copy`
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                let (ir, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+                                ui.painter().rect_filled(ir, theme::RADIUS_SM, pal.danger_tint);
+                                style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 16.0, pal.danger);
+
+                                let copy_w = (card_inner_w - 44.0).max(100.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width(copy_w);
+                                    ui.set_max_width(copy_w);
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    ui.label(
+                                        fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_SM)
+                                            .rich("Connection lost")
+                                            .color(pal.text),
+                                    );
+                                    ui.label(
+                                        fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_XS)
+                                            .line_height(1.45)
+                                            .rich(&text)
+                                            .color(pal.text_secondary),
+                                    );
+                                    if !raw.is_empty() {
+                                        let mut job = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0)
+                                            .job(&raw, pal.text_muted, copy_w);
+                                        job.wrap.break_anywhere = true;
+                                        ui.label(job);
+                                    }
+                                    if this_phone && !permission {
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                                                .line_height(1.45)
+                                                .rich("Orbit Native may not run Termux commands yet: allow it when Android asks, or in App info → Permissions → Additional permissions.")
+                                                .color(pal.danger),
+                                        );
+                                    }
                                 });
-                            };
-                            step(ui, 1, "Install Termux from F-Droid or its GitHub releases (not Google Play) and open it once.");
-                            step(ui, 2, "In Termux, paste this to let Orbit run its setup there:");
-                            ui.label(RichText::new(TERMUX_ALLOW_CMD).size(11.5).monospace().color(style::TEXT));
-                            copy = button(ui, ButtonKind::Secondary, None, "Copy", pal, true).clicked();
-                            step(ui, 3, "Tap Set up Termux. Termux opens and installs the bridge (a few minutes), then come back and tap Retry.");
-                            step(ui, 4, "The setup also asks once for access to your files, so agents can reach them (you can deny).");
+                            });
+
+                            // `.termux-req-box` (parity with ChatView.tsx + styles.css)
+                            if target.kind == TargetKind::Phone {
+                                let edit_tone = pal.tone(theme::Tone::Edit);
+                                let req_bg = theme::mix(edit_tone, 0.08, pal.surface);
+                                let req_border = theme::mix(edit_tone, 0.35, pal.border);
+                                let body_fmt = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_XS)
+                                    .line_height(1.5)
+                                    .format(pal.text_secondary);
+                                let strong_fmt = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                                    .line_height(1.5)
+                                    .format(pal.text);
+                                let code_fmt = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0)
+                                    .line_height(1.45)
+                                    .format(pal.text);
+
+                                egui::Frame::new()
+                                    .fill(req_bg)
+                                    .stroke(egui::Stroke::new(1.0, req_border))
+                                    .corner_radius(theme::RADIUS_SM as u8)
+                                    .inner_margin(egui::Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.set_width(req_inner_w);
+                                        ui.set_max_width(req_inner_w);
+                                        ui.spacing_mut().item_spacing.y = 6.0;
+                                        ui.label(
+                                            fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                                                .rich("First time on this phone? Set up Termux once:")
+                                                .color(pal.text),
+                                        );
+
+                                        let step_text_w = (req_inner_w - 22.0).max(80.0);
+                                        let step_rich = |ui: &mut egui::Ui, n: u32, spans: &[(&str, &egui::TextFormat)]| {
+                                            ui.horizontal_top(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                ui.label(
+                                                    fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                                                        .line_height(1.5)
+                                                        .rich(format!("{n}."))
+                                                        .color(pal.text_muted),
+                                                );
+                                                let mut job = egui::text::LayoutJob::default();
+                                                job.wrap.max_width = step_text_w;
+                                                for (seg, fmt) in spans {
+                                                    job.append(seg, 0.0, (*fmt).clone());
+                                                }
+                                                let g = ui.fonts_mut(|f| f.layout_job(job));
+                                                let (r, _) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
+                                                ui.painter().galley(r.min, g, pal.text_secondary);
+                                            });
+                                        };
+
+                                        step_rich(
+                                            ui,
+                                            1,
+                                            &[
+                                                ("Install ", &body_fmt),
+                                                ("Termux from F-Droid", &strong_fmt),
+                                                (" or its GitHub releases (not Google Play) and open it once.", &body_fmt),
+                                            ],
+                                        );
+                                        step_rich(
+                                            ui,
+                                            2,
+                                            &[("In Termux, paste this to let Orbit run its setup there:", &body_fmt)],
+                                        );
+                                        // Indented code block + compact Copy button
+                                        let code_box_w = (req_inner_w - 16.0).max(80.0);
+                                        let code_text_w = (code_box_w - 16.0).max(60.0);
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(16.0);
+                                            ui.vertical(|ui| {
+                                                ui.set_width(code_box_w);
+                                                ui.set_max_width(code_box_w);
+                                                ui.spacing_mut().item_spacing.y = 6.0;
+                                                egui::Frame::new()
+                                                    .fill(pal.code_bg)
+                                                    .stroke(egui::Stroke::new(1.0, pal.border))
+                                                    .corner_radius(6)
+                                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width(code_text_w);
+                                                        ui.set_max_width(code_text_w);
+                                                        let mut job = egui::text::LayoutJob::single_section(
+                                                            TERMUX_ALLOW_CMD.to_owned(),
+                                                            code_fmt.clone(),
+                                                        );
+                                                        job.wrap.max_width = code_text_w;
+                                                        job.wrap.break_anywhere = true;
+                                                        ui.label(job);
+                                                    });
+                                                if button(ui, ButtonKind::Secondary, Some(Icon::Copy), "Copy", pal, true).clicked() {
+                                                    copy = true;
+                                                }
+                                            });
+                                        });
+                                        if this_phone {
+                                            step_rich(
+                                                ui,
+                                                3,
+                                                &[
+                                                    ("Tap ", &body_fmt),
+                                                    ("Set up Termux", &strong_fmt),
+                                                    (". Termux opens and installs the bridge (a few minutes), then come back and tap ", &body_fmt),
+                                                    ("Retry", &strong_fmt),
+                                                    (". Later Orbit updates sync it automatically.", &body_fmt),
+                                                ],
+                                            );
+                                        } else {
+                                            step_rich(
+                                                ui,
+                                                3,
+                                                &[
+                                                    ("Copy Orbit's ", &body_fmt),
+                                                    ("bridge/", &code_fmt),
+                                                    (" folder to the phone and run ", &body_fmt),
+                                                    ("bash termux-setup.sh", &code_fmt),
+                                                    (" from it in Termux.", &body_fmt),
+                                                ],
+                                            );
+                                        }
+                                        step_rich(
+                                            ui,
+                                            4,
+                                            &[("The setup also asks once for access to your files, so agents can reach them (you can deny).", &body_fmt)],
+                                        );
+                                    });
+                            }
+
+                            // `.banner-actions`
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                retry = button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Retry", pal, true).clicked();
+                                if target.kind == TargetKind::Phone && this_phone {
+                                    setup = button(ui, ButtonKind::Primary, None, "Set up Termux", pal, true).clicked();
+                                }
+                                if target.kind == TargetKind::Phone {
+                                    start = button(ui, ButtonKind::Ghost, None, "Start Termux bridge", pal, true).clicked();
+                                }
+                            });
                         });
-                }
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    retry = button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Retry", pal, true).clicked();
-                    if this_phone {
-                        setup = button(ui, ButtonKind::Primary, None, "Set up Termux", pal, true).clicked();
-                        start = button(ui, ButtonKind::Ghost, None, "Start Termux bridge", pal, true).clicked();
-                    }
                 });
-            });
         });
         let ctx = ui.ctx().clone();
         if retry {
@@ -1735,15 +1921,6 @@ fn pct_encode(s: &str) -> String {
         }
     }
     out
-}
-
-fn banner_head(ui: &mut egui::Ui, icon: Icon, colour: Color32, title: &str) {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, 9.0, alpha(colour, 0.15));
-        style::paint_icon(ui.painter(), icon, r.center(), 16.0, colour);
-        ui.label(RichText::new(title).size(15.0).strong().color(style::TEXT));
-    });
 }
 
 /// Window title / app id used by both entry points.

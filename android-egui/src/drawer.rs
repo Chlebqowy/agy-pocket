@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// `.drawer { width: 304px; max-width: 86vw }`.
-const DRAWER_W: f32 = 304.0;
+pub(crate) const DRAWER_W: f32 = 304.0;
 /// `.drawer-section` / `.drawer-head` side padding (`--space-4`).
 const PAD: f32 = 16.0;
 /// Delete needs a second tap on the same row within 3.5 s (Drawer.tsx).
@@ -52,8 +52,6 @@ pub(crate) struct DrawerState {
     armed_delete: Option<(String, Instant)>,
     /// Cloud conversations (web `cloudConversations`, `cloudBusy`, `cloudLog`).
     pub(crate) cloud: CloudState,
-    /// The Cloud section's height last frame (the session list scrolls in the rest).
-    cloud_h: f32,
 }
 
 impl DrawerState {
@@ -626,6 +624,38 @@ impl OrbitApp {
     // Drawing
     // ------------------------------------------------------------------------------------
 
+    /// Static side-by-side drawer for wide/landscape viewports (`@media (min-width: 900px)`).
+    pub(crate) fn docked_drawer(
+        &mut self,
+        ui: &mut Ui,
+        panel: Rect,
+        safe: Rect,
+        screen: Rect,
+        pal: &Palette,
+    ) {
+        let ctx = ui.ctx().clone();
+        let tokens = Tokens::resolve(
+            self.settings.theme,
+            pal,
+            custom_surface(&self.settings.custom_palette),
+        );
+        let frame_fx = Fx::of(&ctx);
+        let env = fx::Env {
+            t: &tokens,
+            frost: self.backdrop.frost(),
+            busy: self.chat.is_streaming(),
+            launching: false,
+            fx: frame_fx,
+        };
+        let actions = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+                ui.set_clip_rect(panel);
+                self.drawer_contents(ui, panel, safe, screen, pal, &env, true)
+            })
+            .inner;
+        self.apply_drawer_actions(actions, &ctx);
+    }
+
     /// The drawer, its scrim and their open/close motion. Call every frame (it draws nothing
     /// while closed and settled).
     pub(crate) fn sessions_drawer(
@@ -682,7 +712,7 @@ impl OrbitApp {
                     }
                     paint_drawer_shadow(ui.painter(), panel, screen, pal, slide);
                     ui.set_clip_rect(visible_panel);
-                    self.drawer_contents(ui, panel, safe, screen, pal, &env)
+                    self.drawer_contents(ui, panel, safe, screen, pal, &env, false)
                 });
             let mut actions = modal.inner;
             actions.close |= modal.backdrop_response.clicked();
@@ -695,7 +725,7 @@ impl OrbitApp {
                     paint_drawer_shadow(ui.painter(), panel, screen, pal, slide);
                     ui.set_clip_rect(visible_panel);
                     ui.set_min_size(panel.size());
-                    let _ = self.drawer_contents(ui, panel, safe, screen, pal, &env);
+                    let _ = self.drawer_contents(ui, panel, safe, screen, pal, &env, false);
                 }
             });
             DrawerActions::default()
@@ -795,7 +825,8 @@ impl OrbitApp {
         }
     }
 
-    /// Everything inside `.drawer`, at the panel's current (sliding) position.
+    /// Everything inside `.drawer`, at the panel's current (sliding or docked) position.
+    #[allow(clippy::too_many_arguments)]
     fn drawer_contents(
         &mut self,
         ui: &mut Ui,
@@ -804,6 +835,7 @@ impl OrbitApp {
         screen: Rect,
         pal: &Palette,
         env: &fx::Env<'_>,
+        docked: bool,
     ) -> DrawerActions {
         let mut act = DrawerActions::default();
         let painter = ui.painter().clone();
@@ -840,9 +872,11 @@ impl OrbitApp {
             &pal.agent_grad
         };
         gradient_text(&painter, pos, g, grad);
-        let close = Rect::from_min_max(pos2(head.right() - 44.0, head.top()), head.max);
-        if icon_button(ui, close, "Close navigation", Icon::Close, 18.0, true, pal).clicked() {
-            act.close = true;
+        if !docked {
+            let close = Rect::from_min_max(pos2(head.right() - 44.0, head.top()), head.max);
+            if icon_button(ui, close, "Close navigation", Icon::Close, 18.0, true, pal).clicked() {
+                act.close = true;
+            }
         }
 
         // Leave less space between the fixed-size header buttons and the first controls.
@@ -1231,69 +1265,88 @@ impl OrbitApp {
             self.drawer.rename = None;
         }
 
+        const HANDLE_H: f32 = 24.0;
         let list_top = head.bottom() + 8.0;
-        let cloud_h = if self.drawer.cloud_h > 0.0 {
-            self.drawer.cloud_h
-        } else {
-            90.0
-        };
-        let list_bottom = if sessions.is_empty() {
-            // .drawer-empty: margin 8 0, 12px muted
-            let g = TextStyle::web(Family::Sans, Weight::W400, 12.0).galley_wrapped(
-                ui,
-                "No sessions yet.",
-                pal.text_muted,
-                section.width(),
-            );
-            painter.galley(pos2(section.left(), list_top + 8.0), g, pal.text_muted);
-            list_top + 8.0 + 18.0 + 8.0
-        } else {
-            // .session-list: gap 4, padding-bottom 12, scrolls (max-height: the rest)
-            let rows_h: f32 = sessions
-                .iter()
-                .map(|s| {
-                    if self.drawer.rename.as_ref().is_some_and(|r| r.id == s.id) {
-                        RENAME_H
-                    } else {
-                        ROW_H
-                    }
-                })
-                .sum::<f32>()
-                + 4.0 * (sessions.len() - 1) as f32
-                + 12.0;
-            let room = (section.bottom() - list_top - 8.0 - cloud_h).max(ROW_H.min(rows_h));
-            let height = rows_h.min(room);
-            let rect = Rect::from_min_size(
-                pos2(section.left(), list_top),
-                vec2(section.width(), height),
-            ).expand2(vec2(SESSION_LIST_OUTSET, 0.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("drawer-sessions")
-                    .max_height(height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                        self.session_rows(ui, &sessions, can_change, pal);
-                        ui.add_space(8.0);
-                    });
-            });
-            rect.bottom()
-        };
-
-        // .drawer-cloud: border-top follows the session list.
-        let cloud_top = list_bottom + 6.0;
-        let used = self.drawer_cloud(
-            ui,
-            Rect::from_min_max(pos2(section.left(), cloud_top), section.max),
-            connected,
-            pal,
-            act,
-        );
-        if (used - self.drawer.cloud_h).abs() > 0.5 {
-            self.drawer.cloud_h = used;
-            ui.ctx().request_repaint();
+        let room = section.bottom() - list_top - HANDLE_H;
+        if room <= 0.0 {
+            return;
         }
+        let min_local = ROW_H.min(room * 0.4);
+        let min_cloud = (ROW_H + 36.0).min(room * 0.5);
+        let max_local = room - min_cloud;
+        let mut height = (room * self.settings.session_split).clamp(min_local, max_local);
+        let handle_rect = |height| Rect::from_min_size(
+            pos2(section.left(), list_top + height),
+            vec2(section.width(), HANDLE_H),
+        );
+        let handle = ui
+            .interact(handle_rect(height), ui.scope_id().with("session-split"), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
+            .on_hover_text("Resize local and cloud sessions");
+        handle.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Slider, true, "Resize local and cloud sessions")
+        });
+        let delta = if handle.dragged() {
+            handle.drag_delta().y
+        } else if handle.has_focus() {
+            ui.input_mut(|input| {
+                let down = input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                let up = input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                (i32::from(down) - i32::from(up)) as f32 * 12.0
+            })
+        } else {
+            0.0
+        };
+        if delta != 0.0 {
+            height = (height + delta).clamp(min_local, max_local);
+            self.settings.session_split = height / room;
+            self.mark_dirty();
+        }
+        let handle_y = handle_rect(height).center().y;
+        painter.hline(section.x_range(), handle_y, Stroke::new(1.0, pal.border));
+        let grip = if handle.hovered() || handle.dragged() || handle.has_focus() {
+            pal.agent[0]
+        } else {
+            pal.text_muted
+        };
+        painter.rect_filled(Rect::from_center_size(pos2(section.center().x, handle_y), vec2(32.0, 4.0)), 2.0, grip);
+
+        let local = Rect::from_min_size(pos2(section.left(), list_top), vec2(section.width(), height))
+            .expand2(vec2(SESSION_LIST_OUTSET, 0.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(local), |ui| {
+            ui.shrink_clip_rect(local);
+            egui::ScrollArea::vertical()
+                .id_salt("drawer-sessions")
+                .max_height(local.height())
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+                    if sessions.is_empty() {
+                        let g = TextStyle::web(Family::Sans, Weight::W400, 12.0)
+                            .galley_wrapped(ui, "No sessions yet.", pal.text_muted, section.width());
+                        ui.add_space(8.0);
+                        let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                        ui.painter().galley(rect.min + vec2(SESSION_LIST_OUTSET, 0.0), g, pal.text_muted);
+                    } else {
+                        self.session_rows(ui, &sessions, can_change, pal);
+                    }
+                    ui.add_space(8.0);
+                });
+        });
+
+        let cloud = Rect::from_min_max(pos2(section.left(), handle_rect(height).bottom()), section.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cloud), |ui| {
+            ui.shrink_clip_rect(cloud);
+            egui::ScrollArea::vertical()
+                .id_salt("drawer-cloud")
+                .max_height(cloud.height())
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let area = ui.available_rect_before_wrap();
+                    let used = self.drawer_cloud(ui, area, connected, pal, act);
+                    ui.advance_cursor_after_rect(Rect::from_min_size(area.min, vec2(area.width(), used)));
+                });
+        });
     }
 
     fn session_rows(
@@ -1372,11 +1425,6 @@ impl OrbitApp {
         act: &mut DrawerActions,
     ) -> f32 {
         let painter = ui.painter().clone();
-        painter.hline(
-            area.left()..=area.right(),
-            area.top() + 0.5,
-            Stroke::new(1.0, pal.border),
-        );
         let cloud = &self.drawer.cloud;
         let cfg = &self.settings.cloud;
         let visible: Vec<&CloudConversationMeta> =
@@ -1389,7 +1437,7 @@ impl OrbitApp {
             } else {
                 cloud.conversations.iter().collect()
             };
-        let mut y = area.top() + 1.0 + 12.0;
+        let mut y = area.top();
         // .section-row: GlobeIcon 12 + " Cloud (n)", actions (gap 4)
         let head = Rect::from_min_max(pos2(area.left(), y), pos2(area.right(), y + 28.0));
         section_label(
@@ -1496,75 +1544,53 @@ impl OrbitApp {
             painter.galley(pos2(area.left(), y + 8.0), g, pal.text_muted);
             y += 8.0 + h + 8.0;
         } else {
-            // .session-list of .session-row buttons (max 15), clipped to what is left
             let custom = self.settings.custom_palette.clone();
-            let list = Rect::from_min_max(
-                pos2(area.left(), y),
-                pos2(area.right(), area.bottom().max(y)),
-            );
-            let mut open = None;
-            ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("drawer-cloud")
-                    .max_height(list.height())
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                        for (i, c) in visible.iter().take(15).enumerate() {
-                            let (rect, _) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), ROW_H),
-                                Sense::hover(),
-                            );
-                            let r = interact(
-                                ui,
-                                rect,
-                                ("cloud-row", i),
-                                &format!("Open cloud conversation {}", c.title),
-                                true,
-                                None,
-                            );
-                            if r.hovered() {
-                                ui.painter().rect_filled(rect, 14.0, pal.surface_raised);
-                            }
-                            let sub = format!(
-                                "{}{} · {} msgs",
-                                if c.location_name.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("{} · ", c.location_name)
-                                },
-                                if c.source_host.is_empty() {
-                                    "cloud"
-                                } else {
-                                    &c.source_host
-                                },
-                                c.message_count
-                            );
-                            let tag = pal.with_agent(agent_of(c.backend), &custom);
-                            row_content(
-                                ui,
-                                rect.shrink(1.0),
-                                8.0,
-                                &c.id,
-                                &c.title,
-                                &sub,
-                                false,
-                                (agent_short(c.backend), &tag),
-                                &relative_time(c.updated_at as f64),
-                                pal,
-                            );
-                            if r.clicked() {
-                                open = Some((c.id.clone(), c.location_id.clone()));
-                            }
-                        }
-                        ui.add_space(8.0);
-                    });
-            });
-            let n = visible.len().min(15) as f32;
-            y += n * ROW_H + (n - 1.0) * 4.0 + 12.0;
-            if let Some(o) = open {
-                act.cloud_open = Some(o);
+            for (i, c) in visible.iter().take(15).enumerate() {
+                let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), ROW_H));
+                y += ROW_H + 4.0;
+                let r = interact(
+                    ui,
+                    rect,
+                    ("cloud-row", i),
+                    &format!("Open cloud conversation {}", c.title),
+                    true,
+                    None,
+                );
+                if r.hovered() {
+                    painter.rect_filled(rect, 14.0, pal.surface_raised);
+                }
+                let sub = format!(
+                    "{}{} · {} msgs",
+                    if c.location_name.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} · ", c.location_name)
+                    },
+                    if c.source_host.is_empty() {
+                        "cloud"
+                    } else {
+                        &c.source_host
+                    },
+                    c.message_count
+                );
+                let tag = pal.with_agent(agent_of(c.backend), &custom);
+                row_content(
+                    ui,
+                    rect.shrink(1.0),
+                    8.0,
+                    &c.id,
+                    &c.title,
+                    &sub,
+                    false,
+                    (agent_short(c.backend), &tag),
+                    &relative_time(c.updated_at as f64),
+                    pal,
+                );
+                if r.clicked() {
+                    act.cloud_open = Some((c.id.clone(), c.location_id.clone()));
+                }
             }
+            y += 8.0;
         }
         y - area.top()
     }
@@ -2444,6 +2470,41 @@ fn shorten_model_label(label: &str, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn dragging_session_split_moves_cloud_pane_at_phone_width() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut harness = Harness::builder()
+            .with_size(vec2(320.0, 640.0))
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_eframe(|cc| {
+                let demo = crate::DemoOptions::from_hash("state=populated&open=drawer&effects=fast").unwrap();
+                OrbitApp::with_demo(cc, demo)
+            });
+        harness.run_steps(20);
+        let grip = harness.get_by_label("Resize local and cloud sessions").rect().center();
+        let save = harness.get_by_label("Save").rect().top();
+        let end = grip - vec2(0.0, 32.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.event(egui::Event::PointerMoved(grip));
+        harness.event(button(grip, true));
+        harness.step();
+        harness.event(egui::Event::PointerMoved(end));
+        harness.step();
+        harness.event(button(end, false));
+        harness.run_steps(2);
+
+        assert!(harness.state().settings.session_split < 0.5);
+        assert!(harness.get_by_label("Save").rect().top() < save);
+    }
 
     #[test]
     fn session_path_keeps_the_workspace_name() {

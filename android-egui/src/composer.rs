@@ -13,6 +13,9 @@
 //! field; the custom model ID field inside the model menu is native too and is mounted once the
 //! menu has finished floating in.
 
+// TODO Make the terminal composer also be defined here, remove all differences between it and this other than the lack of buttons, maybe add new buttons for mod keys and arrows that are defined here when that gets added.
+// TODO make the terminal composer also get syntax hl from ble.sh and add a way to autocomplete
+
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Ease, Floating, Fx, Motion};
 use crate::style::{Icon, Palette, alpha, paint_icon};
@@ -186,7 +189,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/effort", description: "Set effort (low, medium, high, max)", hint: Some("/effort high") },
     SlashCommand { name: "/sync", description: "Sync .claude & .gemini git setup (pull|push|status)", hint: Some("/sync pull") },
     SlashCommand { name: "/login", description: "Sign in to the active agent", hint: None },
-    SlashCommand { name: "/tui", description: "Open the agent TUI tab", hint: None },
+    SlashCommand { name: "/files", description: "Open File Manager", hint: None },
     SlashCommand { name: "/edit", description: "Open a file in the Editor tab", hint: Some("/edit src/main.rs") },
     SlashCommand { name: "/shell", description: "Open the Shell tab (full terminal)", hint: None },
     SlashCommand { name: "/reconnect", description: "Restart / reconnect bridge", hint: None },

@@ -1,7 +1,6 @@
-//! Native Editor tab (PLAN Z2): file browser (`EditorHome`) + Visual editor + Terminal editor toggle.
+//! Native visual and terminal editors, with file browsing in the Files tab.
 //!
-//! Matches `web/src/components/EditorHome.tsx` and `web/src/components/VisualEditorView.tsx`:
-//! - Browse folders & files (`fs:list_dirs` with `includeFiles: true`), recent files, `+ File`, `+ Folder`.
+//! The Files tab renders its own browser view in `file_manager.rs`.
 //! - Visual mode: Close, `Visual | Terminal` toggle, dirty dot, Find bar (prev/next + match count),
 //!   Undo/Redo history, Wrap, Highlight preview (via `syntect`), Reload, Save (`file:write`), status bar.
 //! - Terminal mode: opens the same file in [`crate::terminal::TerminalSession`] (`cmd=editor`), and
@@ -10,13 +9,15 @@
 use crate::OrbitApp;
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
-use crate::fx::{self, Floating, Fx};
+use crate::fx::{self, BoxShadow, Fill, Fx, Glass};
+#[path = "file_manager.rs"]
+mod file_manager;
 use crate::settings_ui::SettingsTab;
-use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, pill};
+use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{self, RADIUS_SM, Tone};
-use egui::{Color32, CornerRadius, FontId, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
+use crate::theme::{self, RADIUS_SM, Tone, fade};
+use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
 use orbit_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -26,6 +27,9 @@ use syntect::parsing::SyntaxSet;
 
 const MAX_HISTORY: usize = 100;
 const MAX_HIGHLIGHT_LINES: usize = 4000;
+pub const DEFAULT_FONT_SIZE: f32 = 13.0;
+const MIN_FONT_SIZE: f32 = 8.0;
+const MAX_FONT_SIZE: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EditorMode {
@@ -46,9 +50,8 @@ pub struct FsEntry {
     pub path: String,
 }
 
-#[derive(Default)]
 pub struct EditorState {
-    // Home file browser
+    // File Manager
     pub cwd: String,
     pub path_input: String,
     pub parent: Option<String>,
@@ -61,6 +64,8 @@ pub struct EditorState {
     pub new_name: String,
     browse_req: Option<u64>,
     create_req: Option<u64>,
+    confirm_trash: Option<String>,
+    trash_req: Option<(u64, String)>,
     initialized_browser: bool,
 
     // Open file
@@ -83,24 +88,85 @@ pub struct EditorState {
     pub active_line: usize,
     pub wrap: bool,
     pub preview_highlight: bool,
+    /// Visual editor font size in points (default 13.0, zoomable 8.0..=24.0).
+    pub font_size: f32,
 
     // Terminal editor PTY
     pub term: TerminalSession,
 }
 
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            cwd: String::new(),
+            path_input: String::new(),
+            parent: None,
+            home: None,
+            dirs: Vec::new(),
+            files: Vec::new(),
+            loading_dir: false,
+            dir_error: String::new(),
+            creating: None,
+            new_name: String::new(),
+            browse_req: None,
+            create_req: None,
+            confirm_trash: None,
+            trash_req: None,
+            initialized_browser: false,
+            open_path: None,
+            mode: EditorMode::default(),
+            saved_content: String::new(),
+            draft: String::new(),
+            loading_file: false,
+            saving: false,
+            file_error: None,
+            read_req: None,
+            write_req: None,
+            history: Vec::new(),
+            history_idx: 0,
+            find_open: false,
+            find_query: String::new(),
+            match_idx: 0,
+            active_line: 1,
+            wrap: false,
+            preview_highlight: false,
+            font_size: DEFAULT_FONT_SIZE,
+            term: TerminalSession::default(),
+        }
+    }
+}
+
 pub enum EditorEvent {
     CreatedFile(String),
     CreatedDir(String),
+    Trashed(String),
     Saved(String),
 }
 
 impl EditorState {
+    /// Adjust visual editor font size by `delta` points, clamped to `8.0..=24.0`.
+    pub fn zoom_by(&mut self, delta: f32) {
+        self.font_size = (self.font_size + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+    }
+
+    /// Scale visual editor font size multiplicatively (pinch / Ctrl+scroll).
+    pub fn zoom_scale(&mut self, factor: f32) {
+        self.font_size = (self.font_size * factor).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+    }
+
+    /// Reset visual editor font size to the default `13.0` pt.
+    pub fn reset_zoom(&mut self) {
+        self.font_size = DEFAULT_FONT_SIZE;
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.open_path.is_some() && self.draft != self.saved_content
     }
 
     pub fn close_file(&mut self) {
         self.open_path = None;
+        self.read_req = None;
+        self.write_req = None;
         self.saved_content.clear();
         self.draft.clear();
         self.history.clear();
@@ -181,8 +247,26 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn cancel_trash_confirmation(&mut self) {
+        self.confirm_trash = None;
+    }
+
     pub fn reset_for_connection(&mut self) {
         self.initialized_browser = false;
+        self.confirm_trash = None;
+        self.trash_req = None;
+        self.cwd.clear();
+        self.path_input.clear();
+        self.parent = None;
+        self.home = None;
+        self.dirs.clear();
+        self.files.clear();
+        self.loading_dir = false;
+        self.dir_error.clear();
+        self.creating = None;
+        self.new_name.clear();
+        self.browse_req = None;
+        self.create_req = None;
         self.term.disconnect();
     }
 
@@ -231,6 +315,15 @@ impl EditorState {
         for ev in events {
             match ev {
                 ClientEvent::Event { event, req_id } => {
+                    if self.trash_req.as_ref().is_some_and(|(id, _)| Some(*id) == *req_id)
+                        && let Some((_, path)) = self.trash_req.take()
+                    {
+                        match event {
+                            ServerEvent::Other { kind, .. } if kind == "file:trashed" => out.push(EditorEvent::Trashed(path)),
+                            ServerEvent::Error { message } => self.dir_error = message.clone(),
+                            _ => self.dir_error = "Could not move file to Trash".into(),
+                        }
+                    }
                     if self.browse_req.is_some() && *req_id == self.browse_req {
                         self.browse_req = None;
                         self.loading_dir = false;
@@ -318,6 +411,10 @@ impl EditorState {
                     }
                 }
                 ClientEvent::SendFailed { req_id } => {
+                    if self.trash_req.as_ref().is_some_and(|(id, _)| id == req_id) {
+                        self.trash_req = None;
+                        self.dir_error = "Could not reach the bridge".into();
+                    }
                     if self.browse_req == Some(*req_id) {
                         self.browse_req = None;
                         self.loading_dir = false;
@@ -406,7 +503,7 @@ pub fn detect_filetype(path: &str) -> String {
         .unwrap_or_else(|| "Plain Text".into())
 }
 
-fn build_highlighted_code(path: &str, text: &str, is_light: bool, query: &str) -> egui::text::LayoutJob {
+fn build_highlighted_code(path: &str, text: &str, is_light: bool, query: &str, font_size: f32) -> egui::text::LayoutJob {
     let ss = syntax_set();
     let ts = theme_set();
     let theme_name = if is_light { "InspiredGitHub" } else { "base16-ocean.dark" };
@@ -415,7 +512,7 @@ fn build_highlighted_code(path: &str, text: &str, is_light: bool, query: &str) -
     let syntax = ss.find_syntax_by_extension(ext).unwrap_or_else(|| ss.find_syntax_plain_text());
     let mut hl = HighlightLines::new(syntax, theme);
 
-    let font = FontId::monospace(12.5);
+    let font = FontId::monospace(font_size);
     let gutter_col = style::TEXT_MUTED;
     let q_low = query.trim().to_lowercase();
     let mut job = egui::text::LayoutJob::default();
@@ -476,24 +573,7 @@ impl OrbitApp {
         let clean = file_path.trim();
         if !clean.is_empty() {
             self.open_editor_file(clean, mode);
-        } else if !self.editor.initialized_browser {
-            self.editor.initialized_browser = true;
-            let cwd = self.current_cwd();
-            self.browse_editor_dir(if cwd.is_empty() { None } else { Some(cwd.as_str()) });
         }
-    }
-
-    pub(crate) fn browse_editor_dir(&mut self, target: Option<&str>) {
-        if self.conn.status() != Status::Connected {
-            return;
-        }
-        if self.conn.is_demo() {
-            return; // demo
-        }
-        let base = self.current_cwd();
-        self.editor.loading_dir = true;
-        self.editor.dir_error.clear();
-        self.editor.browse_req = self.conn.send(request::list_dirs(target, (!base.is_empty()).then_some(base.as_str()), true));
     }
 
     pub(crate) fn open_editor_file(&mut self, path: &str, mode: EditorMode) {
@@ -501,6 +581,18 @@ impl OrbitApp {
         if clean.is_empty() {
             return;
         }
+        if self.editor.trash_req.as_ref().is_some_and(|(_, path)| path == clean) {
+            self.toast("This file is being moved to Trash");
+            return;
+        }
+        if self.editor.open_path.as_deref() == Some(clean) && self.editor.mode == mode {
+            return;
+        }
+        if self.editor.is_dirty() || self.editor.saving {
+            self.toast("Save the current file before opening another one");
+            return;
+        }
+        self.editor.close_file();
         self.editor.open_path = Some(clean.to_owned());
         self.editor.mode = mode;
         self.editor.file_error = None;
@@ -556,11 +648,28 @@ impl OrbitApp {
             match ev {
                 EditorEvent::CreatedFile(p) => {
                     self.toast(format!("Created {}", leaf_name(&p)));
-                    self.open_editor_file(&p, EditorMode::Visual);
+                    let dir = self.editor.cwd.clone();
+                    self.browse_editor_dir((!dir.is_empty()).then_some(dir.as_str()));
+                    if self.active_tab == crate::ViewTab::Files {
+                        self.open_editor_tab(&p, EditorMode::Visual);
+                    }
                 }
                 EditorEvent::CreatedDir(p) => {
                     self.toast(format!("Created folder {}", leaf_name(&p)));
                     self.browse_editor_dir(Some(&p));
+                }
+                EditorEvent::Trashed(p) => {
+                    if self.editor.open_path.as_deref() == Some(&p) {
+                        self.editor.close_file();
+                    }
+                    self.editor.files.retain(|entry| entry.path != p);
+                    self.settings.recent_files.retain(|path| path != &p);
+                    self.mark_dirty();
+                    let dir = self.editor.cwd.clone();
+                    if !self.editor.loading_dir {
+                        self.browse_editor_dir((!dir.is_empty()).then_some(dir.as_str()));
+                    }
+                    self.toast(format!("Moved {} to .orbit-trash", leaf_name(&p)));
                 }
                 EditorEvent::Saved(p) => {
                     self.toast(format!("Saved {}", leaf_name(&p)));
@@ -577,230 +686,7 @@ impl OrbitApp {
                 EditorMode::Terminal => self.editor_terminal_view(ui, pal, &open_path, connected, show_native_fields),
             }
         } else {
-            if connected && !self.editor.initialized_browser {
-                self.editor.initialized_browser = true;
-                let cwd = self.current_cwd();
-                self.browse_editor_dir(if cwd.is_empty() { None } else { Some(cwd.as_str()) });
-            }
-            self.editor_home_view(ui, pal, connected, show_native_fields);
-        }
-    }
-
-    fn editor_home_view(&mut self, ui: &mut egui::Ui, pal: &Palette, connected: bool, show_native_fields: bool) {
-        let mut go_dir: Option<String> = None;
-        let mut open_file: Option<String> = None;
-        let mut create_req: Option<(CreateKind, String)> = None;
-
-        // .editor-home-card: centered up to 640px, glass-strong + border-strong + decor blobs
-        let avail_w = ui.available_width();
-        let card_w = avail_w.clamp(160.0, 640.0);
-        let side_pad = ((avail_w - card_w) * 0.5).max(0.0);
-        let fx_clock = Fx::of(ui.ctx());
-        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
-        let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
-        let h_id = egui::Id::unique("orbit-editor-home-h");
-        let prev_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0);
-
-        egui::Frame::new()
-            .inner_margin(egui::Margin { left: side_pad.round() as i8, right: side_pad.round() as i8, top: 8, bottom: 8 })
-            .show(ui, |ui| {
-                ui.set_width(card_w);
-                let start = ui.cursor().min;
-                let slot = ui.painter().add(Shape::Noop);
-                if prev_h > 0.5 {
-                    fx::floating(ui.painter(), egui::Rect::from_min_size(start, vec2(card_w, prev_h)), Floating::EditorHomeCard, &env);
-                }
-
-                let inner = egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
-                    ui.set_width((card_w - 32.0).max(120.0));
-                    ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-
-                    // .editor-home-head: 28x28 .tool-icon.tone-edit + Display title
-                    ui.horizontal(|ui| {
-                        let edit_col = pal.tone(Tone::Edit);
-                        let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-                        ui.painter().rect_filled(r, RADIUS_SM, theme::fade(edit_col, 0.18));
-                        style::paint_icon(ui.painter(), Icon::Code, r.center(), 15.0, edit_col);
-                        let tg = TextStyle::web(Family::Display, Weight::W700, 16.0).galley(ui, "Open a file", pal.text);
-                        let (tr, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
-                        ui.painter().galley(tr.min, tg, pal.text);
-                    });
-
-                    if !connected {
-                        let g = TextStyle::web(Family::Sans, Weight::W400, 12.0).galley(ui, "Connect to a bridge to browse its files.", pal.text_muted);
-                        let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
-                        ui.painter().galley(r.min, g, pal.text_muted);
-                        return;
-                    }
-
-                    // Path bar + Go
-                    ui.horizontal(|ui| {
-                        let avail = (ui.available_width() - 56.0).max(80.0);
-                        if show_native_fields {
-                            let opts = TextFieldOptions {
-                                hint: "~/projects",
-                                kind: FieldKind::Url,
-                                accent: pal.agent[1],
-                                font_size: 13.0,
-                                ..Default::default()
-                            };
-                            let out = ui
-                                .allocate_ui_with_layout(vec2(avail, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    field_box(ui, false, pal, |ui| text_field(ui, "editor-path", &mut self.editor.path_input, &opts))
-                                })
-                                .inner;
-                            if out.submitted {
-                                go_dir = Some(self.editor.path_input.trim().to_owned());
-                            }
-                        } else {
-                            let _ = ui.allocate_exact_size(vec2(avail, 34.0), Sense::hover());
-                        }
-                        if button(ui, ButtonKind::Secondary, None, "Go", pal, !self.editor.loading_dir).clicked() {
-                            go_dir = Some(self.editor.path_input.trim().to_owned());
-                        }
-                    });
-
-                    // Quick chips: ~ Home, .. Up, + File, + Folder
-                    ui.horizontal_wrapped(|ui| {
-                        if pill(ui, "~ Home", None, false, pal).clicked() {
-                            go_dir = Some(self.editor.home.clone().unwrap_or_else(|| "~".into()));
-                        }
-                        if let Some(parent) = self.editor.parent.clone()
-                            && pill(ui, ".. Up", None, false, pal).clicked()
-                        {
-                            go_dir = Some(parent);
-                        }
-                        if pill(ui, "File", Some(Icon::Plus), self.editor.creating == Some(CreateKind::File), pal).clicked() {
-                            self.editor.creating = if self.editor.creating == Some(CreateKind::File) { None } else { Some(CreateKind::File) };
-                            self.editor.new_name.clear();
-                        }
-                        if pill(ui, "Folder", Some(Icon::Plus), self.editor.creating == Some(CreateKind::Dir), pal).clicked() {
-                            self.editor.creating = if self.editor.creating == Some(CreateKind::Dir) { None } else { Some(CreateKind::Dir) };
-                            self.editor.new_name.clear();
-                        }
-                    });
-
-                    // Recent files
-                    let recent = self.settings.recent_files.clone();
-                    if !recent.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            let rg = TextStyle::web(Family::Sans, Weight::W600, 12.0).galley(ui, "Recent:", pal.text_muted);
-                            let (rr, _) = ui.allocate_exact_size(vec2(rg.size().x, 28.0), Sense::hover());
-                            ui.painter().galley(pos2(rr.left(), rr.center().y - rg.size().y / 2.0), rg, pal.text_muted);
-                            for p in recent.iter().take(5) {
-                                if pill(ui, leaf_name(p), Some(Icon::File), false, pal).on_hover_text(p).clicked() {
-                                    open_file = Some(p.clone());
-                                }
-                            }
-                        });
-                    }
-
-                    // Inline new file / folder creator
-                    if let Some(kind) = self.editor.creating {
-                        ui.horizontal(|ui| {
-                            let avail = (ui.available_width() - 134.0).max(80.0);
-                            let hint = if kind == CreateKind::File { "New file name" } else { "New folder name" };
-                            let mut submit = false;
-                            if show_native_fields {
-                                let opts = TextFieldOptions {
-                                    hint,
-                                    kind: FieldKind::Url,
-                                    accent: pal.agent[1],
-                                    font_size: 13.0,
-                                    ..Default::default()
-                                };
-                                let out = ui
-                                    .allocate_ui_with_layout(vec2(avail, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        field_box(ui, false, pal, |ui| text_field(ui, "editor-new-item", &mut self.editor.new_name, &opts))
-                                    })
-                                    .inner;
-                                submit = out.submitted;
-                            } else {
-                                let _ = ui.allocate_exact_size(vec2(avail, 34.0), Sense::hover());
-                            }
-                            let can_create = !self.editor.new_name.trim().is_empty();
-                            if (button(ui, ButtonKind::Primary, None, "Create", pal, can_create).clicked() || submit) && can_create {
-                                create_req = Some((kind, self.editor.new_name.trim().to_owned()));
-                            }
-                            if button(ui, ButtonKind::Ghost, None, "Cancel", pal, true).clicked() {
-                                self.editor.creating = None;
-                            }
-                        });
-                    }
-
-                    if !self.editor.dir_error.is_empty() {
-                        ui.label(RichText::new(&self.editor.dir_error).size(12.0).color(pal.danger));
-                    }
-
-                    // Scrollable folders & files list inside a single clean `.dir-list` container
-                    let list_h = (ui.available_height() - 12.0).max(160.0);
-                    egui::Frame::new()
-                        .fill(pal.surface)
-                        .stroke(Stroke::new(1.0, pal.border))
-                        .corner_radius(CornerRadius::same(RADIUS_SM as u8))
-                        .inner_margin(egui::Margin::same(4))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("editor-home-entries")
-                                .max_height(list_h)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    if self.editor.loading_dir && self.editor.dirs.is_empty() && self.editor.files.is_empty() {
-                                        let g = TextStyle::web(Family::Sans, Weight::W400, 12.0).galley(ui, "Loading…", pal.text_muted);
-                                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-                                        ui.painter().galley(pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0), g, pal.text_muted);
-                                        return;
-                                    }
-                                    if self.editor.dirs.is_empty() && self.editor.files.is_empty() {
-                                        let g = TextStyle::web(Family::Sans, Weight::W400, 12.0).galley(ui, "Empty folder.", pal.text_muted);
-                                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-                                        ui.painter().galley(pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0), g, pal.text_muted);
-                                        return;
-                                    }
-                                    for d in self.editor.dirs.iter().take(120) {
-                                        let resp = entry_row(ui, pal, &d.path, &d.name, Icon::Folder, pal.agent[0], None, true);
-                                        if resp.clicked() {
-                                            go_dir = Some(d.path.clone());
-                                        }
-                                    }
-                                    for f in self.editor.files.iter().take(200) {
-                                        let ft = detect_filetype(&f.name);
-                                        let badge = (ft != "Plain text").then_some(ft);
-                                        let resp = entry_row(ui, pal, &f.path, &f.name, Icon::File, pal.tone(Tone::Edit), badge.as_deref(), false);
-                                        if resp.clicked() {
-                                            open_file = Some(f.path.clone());
-                                        }
-                                    }
-                                });
-                        });
-                });
-
-                let rect = inner.response.rect;
-                if (rect.height() - prev_h).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(h_id, rect.height()));
-                    ui.ctx().request_repaint();
-                }
-                if prev_h <= 0.5 {
-                    ui.painter().set(
-                        slot,
-                        Shape::Vec(vec![
-                            Shape::rect_filled(rect, CornerRadius::same(14), pal.glass_strong),
-                            Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside),
-                        ]),
-                    );
-                }
-            });
-
-        if let Some(p) = open_file {
-            self.open_editor_file(&p, EditorMode::Visual);
-        } else if let Some((kind, name)) = create_req {
-            let dir = if self.editor.cwd.is_empty() { self.editor.path_input.clone() } else { self.editor.cwd.clone() };
-            let base = self.current_cwd();
-            let k = if kind == CreateKind::File { "file" } else { "dir" };
-            self.editor.create_req = self.conn.send(request::fs_create(&dir, &name, k, (!base.is_empty()).then_some(base.as_str())));
-        } else if let Some(dir) = go_dir {
-            self.browse_editor_dir(if dir.is_empty() { None } else { Some(dir.as_str()) });
+            terminal::empty_hint(ui, ui.available_rect_before_wrap(), "No file open");
         }
     }
 
@@ -810,7 +696,7 @@ impl OrbitApp {
         let editor = (self.settings.editor_pref != "auto").then(|| self.settings.editor_pref.clone());
         let kind = PtyKind::Editor { file: file_path.to_owned(), editor };
         self.editor.term.editor_pref.clone_from(&self.settings.editor_pref);
-        self.editor.term.set_env(self.backdrop.frost(), self.chat.is_streaming());
+        self.editor.term.frost = self.backdrop.frost();
         if connected {
             self.editor.term.ensure(self.conn.origin, &target, kind.clone(), self.settings.agent, &cwd, ui.ctx());
         }
@@ -855,6 +741,10 @@ impl OrbitApp {
         }
         if !self.editor.loading_file {
             ui.input(|i| {
+                let z = i.zoom_delta();
+                if (z - 1.0).abs() > 0.01 {
+                    self.editor.zoom_scale(z);
+                }
                 if i.modifiers.command {
                     if i.key_pressed(egui::Key::S) {
                         want_save = true;
@@ -866,6 +756,12 @@ impl OrbitApp {
                         self.editor.undo();
                     } else if i.key_pressed(egui::Key::Y) || (i.key_pressed(egui::Key::Z) && i.modifiers.shift) {
                         self.editor.redo();
+                    } else if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+                        self.editor.zoom_by(1.0);
+                    } else if i.key_pressed(egui::Key::Minus) {
+                        self.editor.zoom_by(-1.0);
+                    } else if i.key_pressed(egui::Key::Num0) {
+                        self.editor.reset_zoom();
                     }
                 }
             });
@@ -913,6 +809,19 @@ impl OrbitApp {
                     .clicked()
                 {
                     self.editor.preview_highlight = !self.editor.preview_highlight;
+                }
+                // Editor font zoom controls (A− / size% / A+)
+                if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out editor text").clicked() {
+                    self.editor.zoom_by(-1.0);
+                }
+                if (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
+                    let pct = format!("{}%", ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
+                    if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset editor zoom to 100%").clicked() {
+                        self.editor.reset_zoom();
+                    }
+                }
+                if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in editor text").clicked() {
+                    self.editor.zoom_by(1.0);
                 }
                 if TuiKey::new("Reload", KeyLook::Tone(Tone::Edit)).enabled(!loading && connected).show(ui, pal).clicked() {
                     want_reload = true;
@@ -1013,14 +922,16 @@ impl OrbitApp {
             });
         }
 
-        // 4. Main editor surface (.visual-editor-surface with 44px .ve-gutter line numbers)
-        let footer_h = 28.0;
-        let surface_h = (ui.available_height() - footer_h - 8.0).max(140.0);
+        // 4. Main editor surface (.visual-editor-surface with line numbers + focused-line orbital prompt aura)
+        let footer_h = 38.0;
+        let footer_gap = 8.0;
+        let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(140.0);
         let is_light = pal.light;
         let surface_bg = pal.code_bg;
         let gutter_bg = pal.surface;
         let text_col = pal.text;
         let active_line = self.editor.active_line;
+        let font_size = self.editor.font_size;
 
         egui::Frame::new()
             .fill(surface_bg)
@@ -1037,7 +948,7 @@ impl OrbitApp {
                     });
                 } else if self.editor.preview_highlight {
                     let query = if self.editor.find_open && goto_line.is_none() { self.editor.find_query.as_str() } else { "" };
-                    let job = build_highlighted_code(file_path, &self.editor.draft, is_light, query);
+                    let job = build_highlighted_code(file_path, &self.editor.draft, is_light, query, font_size);
                     let mut scroll = egui::ScrollArea::both().id_salt("editor-highlight-scroll").max_height(inner_h).auto_shrink([false, false]);
                     if self.editor.wrap {
                         scroll = egui::ScrollArea::vertical().id_salt("editor-highlight-scroll").max_height(inner_h).auto_shrink([false, false]);
@@ -1045,10 +956,11 @@ impl OrbitApp {
                     scroll.show(ui, |ui| {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, 12.5, gutter_bg) {
+                            if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, font_size, gutter_bg) {
                                 self.editor.active_line = ln;
                             }
                             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                                paint_focused_line_effect(ui, pal, active_line, font_size);
                                 let mut label = egui::Label::new(job).selectable(true);
                                 if !self.editor.wrap {
                                     label = label.extend();
@@ -1065,13 +977,13 @@ impl OrbitApp {
                         min_rows: 8,
                         max_rows: 200,
                         fixed_height: Some((inner_h - 16.0).max(80.0)),
-                        font_size: 13.0,
+                        font_size,
                         text_colour: text_col,
                         hint_colour: pal.text_muted,
                         accent: pal.agent[1],
                         ..Default::default()
                     };
-                    // On Android, OrbitCodeEditText draws its own scroll-locked gutter flush on the left.
+                    // On Android, OrbitCodeEditText draws its own scroll-locked gutter & orbital focused-line effect flush on the left.
                     #[cfg(target_os = "android")]
                     let out = egui::Frame::new()
                         .inner_margin(egui::Margin { left: 0, right: 4, top: 2, bottom: 2 })
@@ -1085,13 +997,19 @@ impl OrbitApp {
                         .show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                paint_gutter(ui, pal, total_lines, active_line, 13.0, gutter_bg);
+                                if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, font_size, gutter_bg) {
+                                    self.editor.active_line = ln;
+                                }
                                 egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 8)).show(ui, |ui| {
+                                    paint_focused_line_effect(ui, pal, active_line, font_size);
                                     text_field(ui, "editor-code-body", &mut self.editor.draft, &opts)
                                 }).inner
                             }).inner
                         })
                         .inner;
+                    if let Some(ln) = out.cursor_line {
+                        self.editor.active_line = ln.clamp(1, total_lines);
+                    }
                     if out.changed {
                         let snapshot = self.editor.draft.clone();
                         self.editor.record_edit(&snapshot);
@@ -1101,31 +1019,81 @@ impl OrbitApp {
                 }
             });
 
-        // 5. Status bar footer (.ve-statusbar: micro badge, filetype, Ln, bracket match, lines, Wrap, Saved/Modified, path)
+        // 5. Floating glass status bar footer (reuses Orbit's glass + ribbons + sheen + edge_ring effect)
+        ui.add_space(footer_gap);
         let filetype = detect_filetype(file_path);
         let bracket_info = matching_bracket_line(&self.editor.draft, self.editor.active_line);
-        let bar_top = ui.cursor().top();
-        ui.painter().hline(ui.available_rect_before_wrap().x_range(), bar_top, Stroke::new(1.0, pal.border));
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
-            // .ve-engine-badge
-            let eng = TextStyle::new(Family::Mono, Weight::W700, 10.5).galley(ui, "micro", pal.ink);
-            let (er, _) = ui.allocate_exact_size(vec2(eng.size().x + 12.0, 18.0), Sense::hover());
-            ui.painter().rect_filled(er, 4.0, pal.soft());
-            ui.painter().galley(er.center() - eng.size() / 2.0, eng, pal.ink);
+        let zoomed = (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25;
+        let zoom_pct = ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32;
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), footer_h), Sense::hover());
+        paint_editor_bottom_bar_fx(ui, bar_rect, pal, self.backdrop.frost(), saving || loading, dirty);
 
-            ui.label(RichText::new(filetype).size(11.0).strong().color(pal.ink));
-            ui.label(RichText::new(format!("Ln {}/{}", self.editor.active_line, total_lines)).size(11.0).monospace().color(pal.text_muted));
-            if let Some((ch, match_ln)) = bracket_info {
-                ui.label(RichText::new(format!("{ch}→L{match_ln}")).size(11.0).monospace().color(pal.tone(Tone::Search)));
-            }
-            if self.editor.wrap {
-                ui.label(RichText::new("Wrap").size(11.0).monospace().color(pal.tone(Tone::Read)));
-            }
-            ui.label(RichText::new(if dirty { "Modified" } else { "Saved" }).size(11.0).color(if dirty { pal.agent[0] } else { pal.text_muted }));
-            ui.add(egui::Label::new(RichText::new(file_path).size(11.0).monospace().color(pal.text_muted)).truncate());
-        });
+        let inner_bar = bar_rect.shrink2(vec2(10.0, 4.0));
+        let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_bar).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        egui::ScrollArea::horizontal()
+            .id_salt("editor-statusbar-scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(&mut bar_ui, |ui| {
+                ui.set_min_height(inner_bar.height());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+
+                    // Filetype pill (agent-tinted soft badge)
+                    status_pill(ui, &filetype, pal.soft(), pal.ink, Some(fade(pal.agent[1], 0.32)), false);
+
+                    // Line counter pill
+                    let ln_text = format!("Ln {}/{}", self.editor.active_line, total_lines);
+                    status_pill(ui, &ln_text, fade(pal.surface, 0.72), pal.text_secondary, Some(pal.border), true);
+
+                    // Matching bracket pill
+                    if let Some((ch, match_ln)) = bracket_info {
+                        let br_col = pal.tone(Tone::Search);
+                        status_pill(ui, &format!("{ch}→L{match_ln}"), fade(br_col, 0.14), br_col, Some(fade(br_col, 0.34)), true);
+                    }
+
+                    // Interactive Wrap pill
+                    let wrap_col = pal.tone(Tone::Read);
+                    let (wrap_bg, wrap_fg, wrap_bd) = if self.editor.wrap {
+                        (fade(wrap_col, 0.18), wrap_col, Some(fade(wrap_col, 0.40)))
+                    } else {
+                        (fade(pal.surface, 0.55), pal.text_muted, Some(pal.border))
+                    };
+                    if status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap").clicked() {
+                        self.editor.wrap = !self.editor.wrap;
+                    }
+
+                    // Interactive Zoom pill when zoomed (tap to reset to 100%)
+                    if zoomed
+                        && status_pill_button(
+                            ui,
+                            &format!("{zoom_pct}%"),
+                            pal.soft(),
+                            pal.ink,
+                            Some(fade(pal.agent[0], 0.42)),
+                            true,
+                            "Reset editor zoom to 100%",
+                        )
+                        .clicked()
+                    {
+                        self.editor.reset_zoom();
+                    }
+
+                    // Live status dot + Saved/Modified/Saving pill
+                    let (status_label, status_col, status_bg) = if saving {
+                        ("Saving…", pal.agent[0], fade(pal.agent[0], 0.16))
+                    } else if dirty {
+                        ("● Modified", pal.agent[0], fade(pal.agent[0], 0.14))
+                    } else {
+                        ("Saved", pal.text_muted, fade(pal.surface, 0.55))
+                    };
+                    status_pill(ui, status_label, status_bg, status_col, Some(if dirty || saving { fade(pal.agent[0], 0.36) } else { pal.border }), false);
+
+                    // Path label on the right
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(RichText::new(file_path).size(11.0).monospace().color(pal.text_muted)).truncate())
+                        .on_hover_text(file_path);
+                });
+            });
 
         if want_close {
             self.editor.close_file();
@@ -1139,7 +1107,89 @@ impl OrbitApp {
     }
 }
 
-/// `.ve-gutter`: 44px right-aligned line number column with `.is-current` bold `--agent-ink` highlight.
+/// Paints the same orbital prompt aura used in the terminal behind the editor's focused line.
+fn paint_focused_line_effect(ui: &egui::Ui, pal: &Palette, active_line: usize, font_size: f32) {
+    let area = ui.available_rect_before_wrap();
+    if area.width() <= 8.0 {
+        return;
+    }
+    let font = FontId::monospace(font_size);
+    let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(12.0);
+    let y0 = ui.cursor().top() + (active_line.saturating_sub(1) as f32) * row_h;
+    let band = Rect::from_min_max(
+        pos2(area.left() - 4.0, y0 - 1.5),
+        pos2(area.right() + 4.0, y0 + row_h + 1.5),
+    );
+    let clip_rect = ui.clip_rect();
+    let visible = band.intersect(clip_rect);
+    if visible.height() > 2.0 && visible.width() > 4.0 {
+        let fx = Fx::of(ui.ctx());
+        let painter = ui.painter().with_clip_rect(clip_rect);
+        terminal::paint_prompt_effect(&painter, band, band.left() + 36.0, pal, Fx { time: 0.0, ..fx });
+    }
+}
+
+/// Paints the floating editor bottom bar reusing Orbit's glass + ribbons + sheen + edge_ring stack.
+fn paint_editor_bottom_bar_fx(ui: &egui::Ui, rect: Rect, pal: &Palette, frost: Option<fx::Frost>, busy: bool, dirty: bool) {
+    let fx = Fx::of(ui.ctx());
+    let t = terminal::fx_tokens(pal);
+    let radius = 14.0;
+    let painter = ui.painter();
+    let base_shadow = BoxShadow::new(0.0, -3.0, 20.0, 0.0, if t.fx.light_color {
+        Color32::from_rgba_unmultiplied(34, 48, 120, 32)
+    } else {
+        Color32::from_black_alpha(56)
+    });
+    let shadows = if busy {
+        vec![base_shadow, BoxShadow::new(0.0, 0.0, 20.0, 0.0, fade(t.agent[1], 0.24))]
+    } else if dirty {
+        vec![base_shadow, BoxShadow::new(0.0, 0.0, 14.0, 0.0, fade(t.agent[1], 0.16))]
+    } else {
+        vec![base_shadow, BoxShadow::new(0.0, 0.0, 0.0, 1.0, fade(t.agent[1], 0.10))]
+    };
+    let border = Some((1.0, if dirty || busy { pal.agent_line } else { pal.border }));
+    let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
+    fx::glass(
+        painter,
+        rect,
+        radius,
+        &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) },
+        fx,
+    );
+    let (pr, pc) = fx::padding_box(rect, radius, 1.0);
+    fx::ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
+    fx::sheen(painter, pr, pc, t.agent, &t.fx, false);
+    fx::inset_highlight(painter, pr, pc, 1.0, Color32::from_white_alpha(if pal.light { 96 } else { 36 }));
+    fx::edge_ring(painter, rect.expand(1.0), radius + 1.0, 1.5, t.agent, if dirty || busy { 0.95 } else { 0.72 }, busy, fx);
+} // TODO bring it closer to the composer, especially with the border, fix cutoff
+
+fn status_pill(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32, border: Option<Color32>, mono: bool) {
+    let style = TextStyle::new(if mono { Family::Mono } else { Family::Sans }, Weight::W600, 11.0);
+    let g = style.galley(ui, text, fg);
+    let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 22.0), Sense::hover());
+    let radius = rect.height() / 2.0;
+    ui.painter().rect_filled(rect, radius, bg);
+    if let Some(bc) = border {
+        ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
+    }
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
+}
+
+fn status_pill_button(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32, border: Option<Color32>, mono: bool, tip: &str) -> egui::Response {
+    let style = TextStyle::new(if mono { Family::Mono } else { Family::Sans }, Weight::W600, 11.0);
+    let g = style.galley(ui, text, fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 22.0), Sense::click());
+    let radius = rect.height() / 2.0;
+    let fill = if resp.hovered() { theme::lerp(bg, fg, 0.14) } else { bg };
+    ui.painter().rect_filled(rect, radius, fill);
+    if let Some(bc) = border {
+        ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
+    }
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
+    resp.on_hover_text(tip)
+}
+
+/// `.ve-gutter`: right-aligned line number column with `.is-current` bold `--agent-ink` highlight.
 fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usize, font_size: f32, bg: Color32) -> Option<usize> {
     let shown = lines.clamp(1, MAX_HIGHLIGHT_LINES);
     let mut job = egui::text::LayoutJob::default();
@@ -1150,9 +1200,10 @@ fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usi
         let s = if n < shown { format!("{n:>4}\n") } else { format!("{n:>4}") };
         job.append(&s, 0.0, fmt);
     }
+    let min_w = (font_size * 2.65).max(34.0);
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 6, top: 8, bottom: 8 }).show(ui, |ui| {
-        ui.set_min_width(34.0);
+        ui.set_min_width(min_w);
         ui.add(egui::Label::new(job).selectable(false))
     });
     let rect = inner.response.rect;
@@ -1227,53 +1278,6 @@ pub fn matching_bracket_line(text: &str, line_1based: usize) -> Option<(char, us
     None
 }
 
-#[allow(clippy::too_many_arguments)]
-fn entry_row(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    id: &str,
-    name: &str,
-    icon: Icon,
-    tint: Color32,
-    badge: Option<&str>,
-    is_dir: bool,
-) -> egui::Response {
-    ui.push_id(id, |ui| {
-        let w = ui.available_width().max(80.0);
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
-        if resp.hovered() || resp.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface_hover);
-        }
-        // Left icon
-        let icon_c = pos2(rect.left() + 17.0, rect.center().y);
-        style::paint_icon(ui.painter(), icon, icon_c, 14.0, tint);
-
-        // Right trailing chevron (dir) or filetype badge (file)
-        let mut right_edge = rect.right() - 10.0;
-        if is_dir {
-            style::paint_icon(ui.painter(), Icon::ChevronRight, pos2(right_edge - 6.0, rect.center().y), 12.0, pal.text_muted);
-            right_edge -= 18.0;
-        } else if let Some(b) = badge {
-            let bg = TextStyle::web(Family::Mono, Weight::W400, 11.0).galley(ui, b, pal.text_muted);
-            let bw = bg.size().x;
-            ui.painter().galley(pos2(right_edge - bw, rect.center().y - bg.size().y / 2.0), bg, pal.text_muted);
-            right_edge -= bw + 10.0;
-        }
-
-        // Entry name (`.dir-item` = pal.text for dirs, `.dir-item-file` = pal.text_secondary for files)
-        let fg = if is_dir { pal.text } else { pal.text_secondary };
-        let text_left = rect.left() + 32.0;
-        let text_max = (right_edge - text_left).max(24.0);
-        let st = TextStyle::web(Family::Mono, Weight::W400, 13.0);
-        let mut job = st.job(name, fg, text_max);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(text_max);
-        let ng = ui.fonts_mut(|f| f.layout_job(job));
-        ui.painter().galley(pos2(text_left, rect.center().y - ng.size().y / 2.0), ng, fg);
-        resp
-    })
-    .inner
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,5 +1333,19 @@ mod tests {
         ed.duplicate_line(1);
         assert_eq!(ed.draft, "a\na\nb");
         assert_eq!(ed.active_line, 2);
+    }
+
+    #[test]
+    fn editor_zoom_clamps_and_resets() {
+        let mut ed = EditorState::default();
+        assert_eq!(ed.font_size, DEFAULT_FONT_SIZE);
+        ed.zoom_by(20.0);
+        assert_eq!(ed.font_size, MAX_FONT_SIZE);
+        ed.zoom_by(-50.0);
+        assert_eq!(ed.font_size, MIN_FONT_SIZE);
+        ed.zoom_scale(1.5);
+        assert!((ed.font_size - 12.0).abs() < 0.01);
+        ed.reset_zoom();
+        assert_eq!(ed.font_size, DEFAULT_FONT_SIZE);
     }
 }

@@ -32,7 +32,7 @@ enum HistoryState {
 pub enum FileOpenMode {
     Default,
     Visual,
-    Tui,
+    Terminal,
 }
 
 #[derive(Debug, Clone)]
@@ -957,7 +957,7 @@ fn trim_tail_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// `.file-row`: badge + name/diff + path on left, Visual | TUI buttons on right.
+/// `.file-row`: badge + name/diff + path on left, Visual | Terminal buttons on right.
 fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Option<FileOpenRequest> {
     let mut req = None;
     let slot = ui.painter().add(Shape::Noop);
@@ -968,7 +968,7 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         let (rect, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
 
         let vis_w = 58.0;
-        let tui_w = 46.0;
+        let tui_w = 76.0;
         let tui_rect = Rect::from_min_max(pos2(rect.right() - tui_w, rect.top()), rect.max);
         let vis_rect = Rect::from_min_max(pos2(tui_rect.left() - vis_w, rect.top()), pos2(tui_rect.left(), rect.bottom()));
         let open_rect = Rect::from_min_max(rect.min, pos2(vis_rect.left(), rect.bottom()));
@@ -1025,11 +1025,11 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         let vg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Visual", pal.ink);
         p.galley(vis_rect.center() - vg.size() / 2.0, vg, pal.ink);
 
-        // TUI button (.file-micro-btn)
+        // Terminal editor button
         let tui_bg = if tui_resp.hovered() { pal.surface_hover } else { pal.surface_raised };
         p.rect_filled(tui_rect, CornerRadius { nw: 0, sw: 0, ne: (RADIUS_SM - 1.0) as u8, se: (RADIUS_SM - 1.0) as u8 }, tui_bg);
         p.vline(tui_rect.left(), tui_rect.y_range(), Stroke::new(1.0, pal.border));
-        let tg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "TUI", pal.text_secondary);
+        let tg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Terminal", pal.text_secondary);
         p.galley(tui_rect.center() - tg.size() / 2.0, tg, pal.text_secondary);
 
         if open_resp.clicked() {
@@ -1037,7 +1037,7 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         } else if vis_resp.clicked() {
             req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
         } else if tui_resp.clicked() {
-            req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Tui });
+            req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
         }
     });
 

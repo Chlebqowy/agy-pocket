@@ -147,6 +147,13 @@ impl TextStyle {
     pub fn galley_wrapped(&self, ui: &Ui, text: &str, color: Color32, max_width: f32) -> Arc<egui::Galley> {
         ui.fonts_mut(|f| f.layout_job(self.job(text, color, max_width)))
     }
+    /// One line of text truncated with `…` at `max_width` (CSS `text-overflow: ellipsis`).
+    pub fn galley_ellipsized(&self, ui: &Ui, text: &str, color: Color32, max_width: f32) -> Arc<egui::Galley> {
+        let mut job = self.job(text, color, max_width.max(1.0));
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        ui.fonts_mut(|f| f.layout_job(job))
+    }
     /// `RichText` in this style (no letter-spacing: `RichText` has none; use `galley` for that).
     pub fn rich(&self, text: impl Into<String>) -> egui::RichText {
         let mut r = egui::RichText::new(text).font(self.font_id());

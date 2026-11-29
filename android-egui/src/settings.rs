@@ -252,6 +252,8 @@ pub struct Settings {
     /// Cloud conversations (web localStorage `agy-pocket.cloud.v1`); saving also sends
     /// `configure_request()`. Settings > Sync and the drawer's Cloud section.
     pub cloud: orbit_proto::sync::CloudConfig,
+    /// Fraction of the drawer's session area used for local sessions.
+    pub session_split: f32,
     /// Agent config git sync (web `agy-pocket.sync.v1`); saving also sends `configure_request()`.
     pub sync: orbit_proto::sync::SyncConfig,
     /// Preferred terminal editor (web `agy-pocket.editor.v1`): `auto` or a command name.
@@ -272,6 +274,7 @@ impl Default for Settings {
             recent_cwds: Vec::new(),
             recent_files: Vec::new(),
             cloud: Default::default(),
+            session_split: 0.5,
             sync: Default::default(),
             editor_pref: "auto".into(),
         }
@@ -709,6 +712,7 @@ mod tests {
         s.active_target = id.clone();
         s.set_effects(Effects::Fast);
         s.follow_agent = false;
+        s.session_split = 0.65;
         s.save(&dir).unwrap();
         let back = Settings::load(&dir);
         assert_eq!(back, s);

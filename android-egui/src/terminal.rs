@@ -20,13 +20,13 @@
 
 use crate::fonts::{self, Weight};
 use crate::fx::{self, BoxShadow, Ease, Env, Frost, Fx};
-use crate::settings::ThemeMode;
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, hex, mix};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2};
 use orbit_proto::{Backend, PtyClient, PtyEvent, PtyKind, PtySpec, Target};
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 const SCROLLBACK_LINES: usize = 1500;
@@ -117,7 +117,7 @@ const SHELL_KEYS: &[TouchKey] = &[
     key("Ctrl+C", "\x03", "Interrupt", KeyGroup::Ctrl),
     key("Ctrl+D", "\x04", "End of input / exit", KeyGroup::Ctrl),
     key("Ctrl+L", "\x0c", "Clear screen", KeyGroup::Cmd),
-    key("Ctrl+R", "\x12", "Search history", KeyGroup::Cmd),
+    key("Ctrl+R", "\x12", "Search history", KeyGroup::Cmd), // TODO replace these with modifier keys and make the user actually use them
     key("Tab", "\t", "Complete", KeyGroup::Nav),
     key("Esc", "\x1b", "Escape", KeyGroup::Nav),
     key("↑", "\x1b[A", "Previous command", KeyGroup::Nav),
@@ -371,13 +371,12 @@ pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, icon: Icon, en
     resp
 }
 
-/// `.tui-window` background per theme (`#090b14`; `[data-theme=light|light-color]` `#101326`;
-/// black-hole `#000`).
-pub(crate) fn window_fill(pal: &Palette) -> Color32 {
-    match pal.mode {
-        ThemeMode::Light | ThemeMode::LightColor => hex(0x101326),
-        ThemeMode::BlackHole => Color32::BLACK,
-        _ => hex(0x090b14),
+/// Default terminal colors shared with the palette sent to Termux.
+pub(crate) fn terminal_colors(pal: &Palette) -> (Color32, Color32) {
+    if pal.mode.is_light() {
+        (theme::lerp(pal.bg[0], Color32::WHITE, 0.45), hex(0x161a33))
+    } else {
+        (theme::lerp(pal.bg[0], hex(0x070910), 0.55), hex(0xe6ebff))
     }
 }
 
@@ -425,13 +424,13 @@ pub enum TerminalAction {
 }
 
 pub struct TerminalSession {
-    parser: vt100::Parser,
+    parser: vt100::Parser<TerminalEvents>,
     client: Option<PtyClient>,
     bound: Option<BindKey>,
     status: TerminalStatus,
     cols: u16,
     rows: u16,
-    scrollback: usize,
+    scroll_pixels: f32,
     meta_editor: String,
     input: String,
     /// The web's `keyboardOn` (direct keyboard mode): input bar hidden, keys go to the PTY.
@@ -443,12 +442,41 @@ pub struct TerminalSession {
     pub(crate) editor_pref: String,
     /// Backdrop blur source for the input bar's glass (`Backdrop::frost`); set by the caller.
     pub(crate) frost: Option<Frost>,
-    /// `<html data-busy>` (agent streaming): the input bar's edges flow.
-    pub(crate) busy: bool,
     /// Terminal font size in points (default 13.0, zoomable 8.0..=24.0).
     font_size: f32,
     /// demo: fed from `demo.rs`, never connects
     demo: bool,
+}
+
+#[derive(Default)]
+struct TerminalEvents {
+    running: bool,
+    reply_colors: Option<(Color32, Color32)>,
+    replies: String,
+}
+
+impl vt100::Callbacks for TerminalEvents {
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        match params {
+            [b"133", b"C", ..] => self.running = true,
+            [b"133", b"A" | b"D", ..] => self.running = false,
+            [number @ (b"10" | b"11"), b"?"] => {
+                if let Some((bg, fg)) = self.reply_colors {
+                    let (number, color) = if *number == b"10" { (10, fg) } else { (11, bg) };
+                    let _ = write!(self.replies, "\x1b]{number};rgb:{:04x}/{:04x}/{:04x}\x07",
+                        u16::from(color.r()) * 257, u16::from(color.g()) * 257, u16::from(color.b()) * 257);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn unhandled_csi(&mut self, screen: &mut vt100::Screen, first: Option<u8>, second: Option<u8>, params: &[&[u16]], ch: char) {
+        if self.reply_colors.is_some() && first.is_none() && second.is_none() && ch == 'n' && params == [&[6][..]] {
+            let (row, col) = screen.cursor_position();
+            let _ = write!(self.replies, "\x1b[{};{}R", row + 1, (col + 1).min(screen.size().1));
+        }
+    }
 }
 
 impl Default for TerminalSession {
@@ -460,20 +488,19 @@ impl Default for TerminalSession {
 impl TerminalSession {
     pub fn new() -> Self {
         Self {
-            parser: vt100::Parser::new(28, 80, SCROLLBACK_LINES),
+            parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
             client: None,
             bound: None,
             status: TerminalStatus::Idle,
             cols: 80,
             rows: 28,
-            scrollback: 0,
+            scroll_pixels: 0.0,
             meta_editor: String::new(),
             input: String::new(),
             direct_kbd: false,
             has_output: false,
             editor_pref: String::new(),
-            frost: None,
-            busy: false,
+            frost: None, // Activate, make it the same with file man and editor but make the contrast good
             font_size: FONT_SIZE,
             demo: false,
         }
@@ -493,12 +520,6 @@ impl TerminalSession {
         self.client = None;
         self.bound = None;
         self.status = TerminalStatus::Idle;
-    }
-
-    /// The caller's effect inputs for this frame (backdrop blur source, `data-busy`).
-    pub(crate) fn set_env(&mut self, frost: Option<Frost>, busy: bool) {
-        self.frost = frost;
-        self.busy = busy;
     }
 
     /// The editor the PTY reported (`pty:meta`), else the preference, else "editor".
@@ -534,8 +555,8 @@ impl TerminalSession {
     #[allow(clippy::too_many_arguments)]
     fn connect_internal(&mut self, key: BindKey, target: Target, kind: PtyKind, backend: Backend, cwd: &str, fresh: bool, ctx: &egui::Context) {
         self.client = None;
-        self.parser = vt100::Parser::new(self.rows, self.cols, SCROLLBACK_LINES);
-        self.scrollback = 0;
+        self.parser = vt100::Parser::new_with_callbacks(self.rows, self.cols, SCROLLBACK_LINES, TerminalEvents::default());
+        self.scroll_pixels = 0.0;
         self.meta_editor.clear();
         self.has_output = false;
         self.status = TerminalStatus::Connecting;
@@ -553,7 +574,7 @@ impl TerminalSession {
         self.parser.process(bytes);
     }
 
-    pub fn poll(&mut self) {
+    fn poll(&mut self, pal: &Palette) {
         let Some(client) = &self.client else { return };
         let events = client.poll();
         for ev in events {
@@ -566,9 +587,12 @@ impl TerminalSession {
                         self.meta_editor = editor;
                     }
                 }
-                PtyEvent::Output(bytes) => {
+                PtyEvent::Output { bytes, replay } => {
                     self.has_output |= !bytes.is_empty();
+                    self.parser.callbacks_mut().reply_colors = (!replay).then(|| terminal_colors(pal));
                     self.parser.process(&bytes);
+                    let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
+                    client.send_input(&replies);
                 }
                 PtyEvent::Exit { code } => {
                     self.status = TerminalStatus::Exited(code);
@@ -588,23 +612,32 @@ impl TerminalSession {
     }
 
     pub fn send(&mut self, data: &str) {
-        if self.scrollback > 0 {
-            self.scrollback = 0;
-            self.parser.set_scrollback(0);
-        }
+        self.parser.screen_mut().set_scrollback(0);
+        self.scroll_pixels = 0.0;
         if let Some(c) = &self.client {
             c.send_input(data);
         }
     }
 
     fn update_size(&mut self, cols: u16, rows: u16) {
-        // xterm fit: at least 20 x 8 (TuiView.tsx `syncFit`)
+        // Keep short windows (such as when the keyboard is visible) in sync with the PTY.
         let cols = cols.clamp(20, 240);
-        let rows = rows.clamp(8, 120);
+        let rows = rows.clamp(2, 120);
         if cols != self.cols || rows != self.rows {
+            let screen = self.parser.screen();
+            let (row, col) = screen.cursor_position();
+            if row >= rows && !screen.alternate_screen() {
+                // Move the excess lines into scrollback before vt100 truncates the grid.
+                // Use a separate parser for these controls to leave partial PTY sequences intact.
+                let mut resize = vt100::Parser::default();
+                std::mem::swap(self.parser.screen_mut(), resize.screen_mut());
+                resize.process(format!("\x1b[r\x1b[{}S\x1b[{rows};{}H",
+                    row + 1 - rows, (col + 1).min(self.cols)).as_bytes());
+                std::mem::swap(self.parser.screen_mut(), resize.screen_mut());
+            }
             self.cols = cols;
             self.rows = rows;
-            self.parser.set_size(rows, cols);
+            self.parser.screen_mut().set_size(rows, cols);
             if let Some(c) = &self.client {
                 c.resize(cols, rows);
             }
@@ -624,7 +657,7 @@ impl TerminalSession {
         show_native_fields: bool,
         id_prefix: &str,
     ) -> (Option<TerminalAction>, bool) {
-        self.poll();
+        self.poll(pal);
         let mut action: Option<TerminalAction> = None;
         let mut want_restart = false;
         let area = ui.available_rect_before_wrap();
@@ -712,52 +745,16 @@ impl TerminalSession {
         );
         want_restart |= restart_clicked;
 
-        // 2. Pure egui Orbit prompt strip (Shell tab) + bottom input bar while direct keyboard mode is off.
+        // Reserve space for the input bar while direct keyboard mode is off.
         let composer = !self.direct_kbd;
         let composer_pad_b = 4.0;
-        let prompt_bar_h = if is_shell { 30.0 } else { 0.0 };
-        let prompt_gap = if is_shell { 6.0 } else { 0.0 };
         let composer_space = if composer { COMPOSER_H + GAP + composer_pad_b } else { 0.0 };
-        let bottom = area.bottom() - composer_space - prompt_bar_h - prompt_gap;
-        let win = Rect::from_min_max(pos2(area.left(), tb_rect.bottom() + GAP), pos2(area.right(), bottom.max(tb_rect.bottom() + GAP + 80.0)));
+        let bottom = area.bottom() - composer_space;
+        let top = tb_rect.bottom() + GAP;
+        let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom.max(top)));
 
         // 3. `.tui-window`
         want_restart |= self.window(ui, pal, win, kind, backend, connected, id_prefix);
-
-        // 3b. Pure egui Orbit prompt bar (replaces Starship inside the Orbit app Shell tab;
-        // standalone Termux still gets the full Starship capsule prompt).
-        if is_shell {
-            let pb_top = win.bottom() + prompt_gap;
-            let pb_rect = Rect::from_min_size(pos2(area.left(), pb_top), vec2(area.width(), prompt_bar_h));
-            let live_dir = self.parser.screen().title();
-            let dir_label = if live_dir.trim().is_empty() { "~" } else { live_dir.trim() };
-            let fx = Fx::of(ui.ctx());
-            paint_prompt_effect(ui.painter(), pb_rect, pb_rect.left() + 84.0, pal, fx);
-            if fx.full() {
-                fx.animate(ui.ctx());
-            }
-            // Agent capsule pill (`◈ agy` / `◈ claude` / `◈ codex` / `◈ local`)
-            let ag_txt = format!("◈ {}", backend.as_str());
-            let ag_g = fonts::TextStyle::web(fonts::Family::Sans, Weight::W600, 11.0).galley(ui, &ag_txt, pal.on_fill);
-            let ag_w = ag_g.size().x + 14.0;
-            let ag_rect = Rect::from_min_size(pos2(pb_rect.left() + 8.0, pb_rect.center().y - 10.0), vec2(ag_w, 20.0));
-            theme::gradient_rect(ui.painter(), ag_rect, 10.0, &pal.fill_grad);
-            ui.painter().galley(ag_rect.center() - ag_g.size() / 2.0, ag_g, pal.on_fill);
-
-            // Right chevron indicator (`❯` or `Kbd`)
-            let right_txt = if self.direct_kbd { "Kbd ❯" } else { "❯" };
-            let rg = fonts::TextStyle::web(fonts::Family::Mono, Weight::W700, 12.0).galley(ui, right_txt, pal.agent[0]);
-            let rx = pb_rect.right() - 10.0 - rg.size().x;
-            ui.painter().galley(pos2(rx, pb_rect.center().y - rg.size().y / 2.0), rg, pal.agent[0]);
-
-            // Live working directory from OSC title (`\e]0;\w\a`)
-            let dir_x = ag_rect.right() + 8.0;
-            let dir_max = (rx - dir_x - 8.0).max(24.0);
-            let mut dir_job = fonts::TextStyle::web(fonts::Family::Mono, Weight::W400, 12.0).job(dir_label, pal.text, dir_max);
-            dir_job.wrap = TextWrapping::truncate_at_width(dir_max);
-            let dir_g = ui.fonts_mut(|f| f.layout_job(dir_job));
-            ui.painter().galley(pos2(dir_x, pb_rect.center().y - dir_g.size().y / 2.0), dir_g, pal.text);
-        }
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
@@ -787,7 +784,10 @@ impl TerminalSession {
     #[allow(clippy::too_many_arguments)]
     fn window(&mut self, ui: &mut Ui, pal: &Palette, win: Rect, kind: &PtyKind, backend: Backend, connected: bool, id_prefix: &str) -> bool {
         let fx = Fx::of(ui.ctx());
-        let bg = window_fill(pal);
+        if win.height() <= 18.0 {
+            return false;
+        }
+        let (bg, _) = terminal_colors(pal);
         let painter = ui.painter().clone();
         painter.rect(win, theme::RADIUS_SM, bg, Stroke::new(1.0, pal.border), StrokeKind::Inside);
         let host = win.shrink(1.0 + 8.0);
@@ -799,7 +799,9 @@ impl TerminalSession {
             let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
             (w, h)
         });
-        let cols = (host.width() / cell_w).floor().max(1.0) as u16;
+        let is_shell = matches!(kind, PtyKind::Shell);
+        let prompt_pad_x = if is_shell { PROMPT_PAD_X } else { 0.0 };
+        let cols = ((host.width() - prompt_pad_x) / cell_w).floor().max(1.0) as u16;
         let rows = (host.height() / cell_h).floor().max(1.0) as u16;
         self.update_size(cols, rows);
 
@@ -818,17 +820,18 @@ impl TerminalSession {
             resp.surrender_focus();
         }
         // Scrollback by wheel / touch drag
-        if resp.hovered() {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            if dy.abs() > 1.0 {
-                self.adjust_scrollback((dy / cell_h).round() as isize);
-            }
-        }
-        if resp.dragged() {
-            let dy = resp.drag_delta().y;
-            if dy.abs() >= cell_h * 0.5 {
-                self.adjust_scrollback((dy / cell_h).round() as isize);
-            }
+        let dy = if resp.dragged() {
+            resp.drag_delta().y
+        } else if resp.hovered() {
+            ui.input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
+        if dy != 0.0 {
+            self.scroll_pixels += dy;
+            let lines = (self.scroll_pixels / cell_h).trunc() as isize;
+            self.scroll_pixels -= lines as f32 * cell_h;
+            self.adjust_scrollback(lines);
         }
         let focused = self.direct_kbd && resp.has_focus();
         if focused {
@@ -843,35 +846,46 @@ impl TerminalSession {
         let screen = self.parser.screen();
         let (s_rows, s_cols) = screen.size();
         let (cur_r, cur_c) = screen.cursor_position();
-        // Z4 custom egui prompt effect: painted behind both past Orbit prompts (works while
-        // scrolled in scrollback too) and the active editable line, keeping prompt text,
-        // Nerd Font glyphs, cursor, wrapping, and selection completely intact on top.
+        let shell_prompt = is_shell && !screen.alternate_screen();
+        let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
         if self.has_output && !screen.alternate_screen() {
-            let active_band = (screen.scrollback() == 0 && cur_r < s_rows)
-                .then(|| prompt_band_rect(host, win, screen, cur_r, s_rows, cell_h))
-                .flatten();
-            // Paint subtle static orbital bands behind past Orbit prompts visible in viewport
-            // (including while scrolled up in scrollback).
-            for past_rect in past_prompt_bands(host, win, screen, s_rows, cell_h) {
-                if active_band.is_some_and(|ab| ab.intersects(past_rect)) {
-                    continue;
+            let active_rows = (screen.scrollback() == 0)
+                .then(|| prompt_line(screen, cur_r, shell_prompt));
+            if shell_prompt {
+                for rows in past_prompt_lines(screen) {
+                    if Some(rows) != active_rows {
+                        paint_past_prompt_effect(&clip, prompt_band_rect(host, win, rows, cell_h), pal);
+                        prompt_bands.push(rows);
+                    }
                 }
-                paint_past_prompt_effect(&clip, past_rect, pal);
             }
-            if let Some(prompt_rect) = active_band {
-                let cursor_x = host.left() + f32::from(cur_c) * cell_w;
-                paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, fx);
-                if fx.full() {
+            if let Some(rows) = active_rows {
+                let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
+                let pad_x = if shell_prompt { PROMPT_PAD_X } else { 0.0 };
+                let cursor_x = host.left() + pad_x + f32::from(cur_c) * cell_w;
+                let busy = self.command_running();
+                paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, if busy { fx } else { Fx { time: 0.0, ..fx } });
+                if shell_prompt {
+                    prompt_bands.push(rows);
+                }
+                if busy {
                     fx.animate(ui.ctx());
                 }
             }
         }
+        let row_pad_x = |r: u16| -> f32 {
+            if shell_prompt && prompt_bands.iter().any(|&(s, e)| r >= s && r <= e) {
+                PROMPT_PAD_X
+            } else {
+                0.0
+            }
+        };
         for r in 0..s_rows {
             let y = host.top() + f32::from(r) * cell_h;
             if y + cell_h > win.bottom() {
                 break;
             }
-            paint_row(ui, &clip, screen, r, s_cols, pos2(host.left(), y), (cell_w, cell_h), (&font, &bold), pal);
+            paint_row(ui, &clip, screen, r, s_cols, pos2(host.left() + row_pad_x(r), y), (cell_w, cell_h), (&font, &bold), pal, shell_prompt);
         }
         // xterm's focused cursor: a blinking 1 px bar (cursorStyle 'bar', cursorBlink).
         if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
@@ -879,20 +893,20 @@ impl TerminalSession {
             if fx.full() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
+            let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
+            let y = host.top() + f32::from(cur_r) * cell_h;
             if blink_on {
-                let x = host.left() + f32::from(cur_c) * cell_w;
-                let y = host.top() + f32::from(cur_r) * cell_h;
                 clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.0, cell_h)), 0.0, pal.agent[0]);
             }
             // Android: ask for the soft keyboard (direct typing into the PTY)
-            let cursor = Rect::from_min_size(pos2(host.left() + f32::from(cur_c) * cell_w, host.top() + f32::from(cur_r) * cell_h), vec2(1.0, cell_h));
+            let cursor = Rect::from_min_size(pos2(x, y), vec2(1.0, cell_h));
             ui.ctx().output_mut(|o| {
                 o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Terminal, rect: win, cursor_rect: cursor, should_interrupt_composition: false });
             });
         }
 
-        if self.scrollback > 0 {
-            let text = format!("↑ {} lines", self.scrollback);
+        if screen.scrollback() > 0 {
+            let text = format!("↑ {} lines", screen.scrollback());
             let g = ui.fonts_mut(|f| f.layout_no_wrap(text, fonts::sans(Weight::W600, 11.0), pal.on_fill));
             let br = Rect::from_min_size(pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0), vec2(g.size().x + 20.0, 22.0));
             theme::gradient_rect(&clip, br, 11.0, &pal.fill_grad);
@@ -951,9 +965,9 @@ impl TerminalSession {
         let tokens = fx_tokens(pal);
         let focused_id = ui.scope_id().with((id_prefix, "pty-input-focused"));
         let was_focused = ui.ctx().data(|d| d.get_temp::<bool>(focused_id).unwrap_or(false));
-        let env = Env { t: &tokens, frost: self.frost, busy: self.busy, launching: false, fx };
+        let busy = connected && self.command_running();
+        let env = Env { t: &tokens, frost: self.frost, busy, launching: false, fx };
         fx::composer(ui.painter(), rect, &env, was_focused.then_some(pal.agent_line));
-        fx.animate(ui.ctx());
 
         let inner = rect.shrink(8.0);
         let send_rect = Rect::from_min_size(pos2(inner.right() - 44.0, inner.top()), vec2(44.0, 44.0));
@@ -995,9 +1009,12 @@ impl TerminalSession {
     }
 
     fn adjust_scrollback(&mut self, delta_lines: isize) {
-        let next = if delta_lines >= 0 { self.scrollback.saturating_add(delta_lines as usize) } else { self.scrollback.saturating_sub((-delta_lines) as usize) };
-        self.parser.set_scrollback(next);
-        self.scrollback = self.parser.screen().scrollback();
+        let next = self.parser.screen().scrollback().saturating_add_signed(delta_lines);
+        self.parser.screen_mut().set_scrollback(next);
+    }
+
+    fn command_running(&self) -> bool {
+        matches!(self.status, TerminalStatus::Connected) && self.parser.callbacks().running
     }
 }
 
@@ -1015,6 +1032,7 @@ fn leaf(p: &str) -> &str {
     p.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(p)
 }
 
+// start
 fn cli_label(b: Backend) -> &'static str {
     match b {
         Backend::Agy | Backend::Local => "agy",
@@ -1039,43 +1057,98 @@ fn next_cli_backend(b: Backend) -> Backend {
         Backend::Codex | Backend::Local => Backend::Agy,
     }
 }
+// TODO remove this code (from start) as it's pointless as there is already a button to do that at the top of the screen. Make sure it's unused
 
 // ------------------------------------------------------------------------------------------
 // Z4 custom egui terminal prompt effect
 // ------------------------------------------------------------------------------------------
 
-/// Computes the screen-space band covering the active editable terminal line (and any soft-wrapped
-/// continuation rows) so the effect sits cleanly behind the prompt without disturbing wrapping.
-fn prompt_band_rect(host: Rect, win: Rect, screen: &vt100::Screen, cur_r: u16, s_rows: u16, cell_h: f32) -> Option<Rect> {
-    if cur_r >= s_rows || cell_h <= 0.0 {
+// SGR foreground tags from the bridge's Bash startup. The terminal grid retains them with the
+// text through redraws, wrapping and scrollback, and the bridge's raw replay restores both.
+const PROMPT_BODY: vt100::Color = vt100::Color::Rgb(222, 231, 248);
+const PROMPT_CONTEXT: vt100::Color = vt100::Color::Rgb(180, 198, 235);
+const PROMPT_CHEVRON: vt100::Color = vt100::Color::Rgb(111, 214, 244);
+/// Extra left inset for shell prompt rows so text clears the left orbital accent rail.
+const PROMPT_PAD_X: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptGlyph {
+    /// Segment separator (`·`) between directory, Git status, and language tags.
+    Separator,
+    /// Prompt-to-command chevron (`❯`).
+    Chevron,
+}
+
+fn prompt_vector_glyph(shell_prompt: bool, fg: vt100::Color, contents: &str) -> Option<PromptGlyph> {
+    if !shell_prompt {
         return None;
     }
-    let mut start_r = cur_r;
-    while start_r > 0 && screen.row_wrapped(start_r - 1) {
-        start_r -= 1;
+    match (fg, contents) {
+        (PROMPT_CONTEXT, "·") => Some(PromptGlyph::Separator),
+        (PROMPT_CHEVRON, "❯") => Some(PromptGlyph::Chevron),
+        _ => None,
     }
-    // Unify Starship's 2-line Orbit prompt (`╭─ ...` header directly above `╰─❯ ...`) into one band.
-    if start_r > 0
-        && screen.cell(start_r - 1, 0).is_some_and(|c| c.contents() == "╭")
+}
+
+fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: PromptGlyph, color: Color32) {
+	// TODO make the color more vibrant
+    let cx = cell.center().x;
+    let cy = cell.top() + cell.height() * 0.52;
+    match glyph {
+        PromptGlyph::Separator => {
+            let r = (cell.height() * 0.085).clamp(1.2, 2.6);
+            painter.circle_filled(pos2(cx, cy), r, fade(color, 0.72));
+            // TODO Make it a part of a thin circle based around the start
+        }
+        PromptGlyph::Chevron => {
+            let hw = (cell.width() * 0.26).clamp(1.8, 4.5);
+            let hh = (cell.height() * 0.19).clamp(2.6, 6.5);
+            let stroke_w = (cell.height() * 0.08).clamp(1.4, 2.6);
+            painter.add(egui::Shape::line(
+                vec![pos2(cx - hw, cy - hh), pos2(cx + hw, cy), pos2(cx - hw, cy + hh)],
+                Stroke::new(stroke_w, color),
+            ));
+            // TODO Make it more round, can be any round thing, should just be circular though, wider than the regular one
+        }
+        // TODO add git push/pull etc. support, add glyphs here. Also add git diffs
+    }
+} 
+fn legacy_prompt_input(screen: &vt100::Screen, row: u16) -> bool {
+    let at = |col, glyph| screen.cell(row, col).is_some_and(|cell| cell.contents() == glyph);
+    at(0, "╰") && at(1, "─") && at(2, "❯")
+}
+
+fn logical_line_end(screen: &vt100::Screen, mut row: u16) -> u16 {
+    while row + 1 < screen.size().0 && screen.row_wrapped(row) {
+        row += 1;
+    }
+    row
+}
+
+fn prompt_line(screen: &vt100::Screen, row: u16, shell: bool) -> (u16, u16) {
+    let mut start = row;
+    while start > 0 && screen.row_wrapped(start - 1) {
+        start -= 1;
+    }
+    if shell && start > 0 && legacy_prompt_input(screen, start)
+        && screen.cell(start - 1, 0).is_some_and(|cell| cell.contents() == "╭")
     {
-        start_r -= 1;
+        start -= 1;
     }
-    let mut end_r = cur_r;
-    while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
-        end_r += 1;
-    }
-    let top = (host.top() + f32::from(start_r) * cell_h - 2.0).max(win.top() + 2.0);
-    let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
-    if bottom <= top {
-        return None;
-    }
-    Some(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)))
+    (start, logical_line_end(screen, row))
+} // TODO make it get_prompt_line instead of just prompt_line
+
+fn prompt_band_rect(host: Rect, win: Rect, (start, end): (u16, u16), cell_h: f32) -> Rect {
+    Rect::from_min_max(
+        pos2(host.left() - 4.0, host.top() + f32::from(start) * cell_h - 2.0),
+        pos2(host.right() + 4.0, host.top() + f32::from(end + 1) * cell_h + 2.0),
+    ).intersect(win.shrink(2.0))
 }
 
 /// Renders the custom Orbit Native prompt aura behind the editable terminal line.
 /// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
 /// Fast mode draws a crisp static tinted band with left accent rail.
-fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
+pub(crate) fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
     let radius = 6.0;
     let a0 = pal.agent[0];
     let a1 = pal.agent[1];
@@ -1109,7 +1182,8 @@ fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: 
                 &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
             );
             theme::gradient_rect(painter, halo, radius, &halo_grad);
-        }
+        } // there is no cursor in shell but it is also used for the editor where it's nice
+          // TODO make it less biased to the right
 
         // 4. Subtle top & bottom luminous hairline
         let pulse = 0.72 + 0.28 * ((fx.time as f32) * 2.1).sin();
@@ -1130,57 +1204,46 @@ fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: 
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.5, (rect.height() - 6.0).max(4.0)));
     let rail_grad = Gradient::new(180.0, &[(0.0, a0), (1.0, a1)]);
     theme::gradient_rect(painter, rail, 1.25, &rail_grad);
-}
+} // TODO make an effects file and put them all there
+  // TODO animate when passive
+  // TODO rename to selected line, this is not necessarily the prompt, especially with micro
 
-/// Scans visible terminal rows (works in scrollback too) for past Orbit Starship 2-line prompts
-/// (`╭─ ...` followed by `╰─❯ ...`) so they keep a subtle cohesive orbital card behind them.
-fn past_prompt_bands(host: Rect, win: Rect, screen: &vt100::Screen, s_rows: u16, cell_h: f32) -> Vec<Rect> {
-    let mut out = Vec::new();
-    if cell_h <= 0.0 {
-        return out;
-    }
-    let mut r = 0u16;
-    while r < s_rows {
-        let is_top = screen.cell(r, 0).is_some_and(|c| c.contents() == "╭");
-        let is_bot = screen.cell(r, 0).is_some_and(|c| c.contents() == "╰");
-        if is_top && r + 1 < s_rows && screen.cell(r + 1, 0).is_some_and(|c| c.contents() == "╰") {
-            let mut end_r = r + 1;
-            while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
-                end_r += 1;
+/// Find prompt lines in the visible grid, including legacy Orbit prompts from older bridges.
+fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = (u16, u16)> + '_ {
+    let (rows, cols) = screen.size();
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        while start < rows {
+            let end = logical_line_end(screen, start);
+            let line = start..=end;
+            start = end + 1;
+            if legacy_prompt_input(screen, *line.start()) {
+                return Some(prompt_line(screen, *line.start(), true));
             }
-            let top = (host.top() + f32::from(r) * cell_h - 2.0).max(win.top() + 2.0);
-            let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
-            if bottom > top {
-                out.push(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)));
+            if line.clone().any(|row| (0..cols).any(|col| {
+                screen.cell(row, col).is_some_and(|cell| {
+                    cell.has_contents()
+                        && matches!(cell.fgcolor(), PROMPT_BODY | PROMPT_CONTEXT | PROMPT_CHEVRON)
+                })
+            })) || screen.cell(*line.start(), 0).is_some_and(|cell| {
+                // The previous in-app Bash prompt was a bold cyan chevron.
+                cell.contents() == "❯" && cell.bold() && cell.fgcolor() == vt100::Color::Idx(6)
+            }) {
+                return Some((*line.start(), end));
             }
-            r = end_r + 1;
-            continue;
-        } else if is_bot {
-            let mut end_r = r;
-            while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
-                end_r += 1;
-            }
-            let top = (host.top() + f32::from(r) * cell_h - 2.0).max(win.top() + 2.0);
-            let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
-            if bottom > top {
-                out.push(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)));
-            }
-            r = end_r + 1;
-            continue;
         }
-        r += 1;
-    }
-    out
+        None
+    })
 }
 
 /// Subtle static orbital card painted behind past prompts (including while scrolled in scrollback).
 fn paint_past_prompt_effect(painter: &egui::Painter, rect: Rect, pal: &Palette) {
     let a0 = pal.agent[0];
     let a1 = pal.agent[1];
-    painter.rect(rect, 6.0, fade(a0, 0.06), Stroke::new(1.0, fade(a1, 0.12)), StrokeKind::Inside);
+    painter.rect(rect, 6.0, fade(a0, 0.10), Stroke::new(1.0, fade(a1, 0.19)), StrokeKind::Inside);
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
     painter.rect_filled(rail, 1.0, fade(a0, 0.55));
-}
+} // TODO move prompt into another file
 
 // ------------------------------------------------------------------------------------------
 // Grid painting
@@ -1199,8 +1262,9 @@ struct CellStyle {
 /// cell grid (ASCII runs share a galley; any other glyph sits in its own cell so fallback fonts
 /// can't shift the columns).
 #[allow(clippy::too_many_arguments)]
-fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16, cols: u16, origin: egui::Pos2, cell: (f32, f32), fonts: (&FontId, &FontId), pal: &Palette) {
+fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16, cols: u16, origin: egui::Pos2, cell: (f32, f32), fonts: (&FontId, &FontId), pal: &Palette, shell_prompt: bool) {
     let (cell_w, cell_h) = cell;
+    let (default_bg, default_fg) = terminal_colors(pal);
     let mut run = String::new();
     let mut run_start = 0u16;
     let mut run_style: Option<CellStyle> = None;
@@ -1241,14 +1305,34 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         {
             fg_c = vt100::Color::Idx(i + 8);
         }
-        let mut fg = ansi_color(fg_c, DEFAULT_FG, pal);
+        let mut fg = if shell_prompt {
+            match fg_c {
+                PROMPT_BODY => default_fg,
+                PROMPT_CONTEXT => theme::lerp(default_fg, default_bg, 0.22),
+                PROMPT_CHEVRON => theme::lerp(pal.agent[0], default_fg, 0.28),
+                _ => ansi_color(fg_c, default_fg, pal),
+            }
+        } else {
+            ansi_color(fg_c, default_fg, pal)
+        };
         let mut bg = ansi_color(cell_ref.bgcolor(), Color32::TRANSPARENT, pal);
         if cell_ref.inverse() {
-            let real_bg = if bg == Color32::TRANSPARENT { BG } else { bg };
+            let real_bg = if bg == Color32::TRANSPARENT { default_bg } else { bg };
             (fg, bg) = (real_bg, fg);
         }
         let style = CellStyle { fg, bg, bold: cell_ref.bold(), italic: cell_ref.italic(), underline: cell_ref.underline() };
         let contents = cell_ref.contents();
+        if let Some(glyph) = prompt_vector_glyph(shell_prompt, fg_c, contents) {
+            flush(&mut run, run_start, run_style);
+            run_style = None;
+            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
+            if style.bg != Color32::TRANSPARENT {
+                painter.rect_filled(cell_rect, 0.0, style.bg);
+            }
+            paint_prompt_glyph(painter, cell_rect, glyph, style.fg);
+            run_start = c + if cell_ref.is_wide() { 2 } else { 1 };
+            continue;
+        }
         let ascii = contents.is_empty() || contents.is_ascii();
         if run_style != Some(style) || !ascii {
             flush(&mut run, run_start, run_style);
@@ -1258,7 +1342,7 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         if contents.is_empty() {
             run.push(' ');
         } else {
-            run.push_str(&contents);
+            run.push_str(contents);
         }
         if !ascii {
             flush(&mut run, run_start, run_style);
@@ -1268,10 +1352,6 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
     flush(&mut run, run_start, run_style);
 }
 
-/// xterm theme `background` / `foreground` (TuiView.tsx:130).
-const BG: Color32 = hex(0x090b14);
-const DEFAULT_FG: Color32 = hex(0xe4ecfa);
-
 fn ansi_color(c: vt100::Color, fallback: Color32, pal: &Palette) -> Color32 {
     match c {
         vt100::Color::Default => fallback,
@@ -1280,24 +1360,25 @@ fn ansi_color(c: vt100::Color, fallback: Color32, pal: &Palette) -> Color32 {
     }
 }
 
-/// The web's xterm palette (TuiView.tsx:136-151) with the native agent sync: blue, magenta and
-/// cyan lean towards the active agent's ramp (bright variants are the ramp itself).
+/// The Termux appearance palette for ANSI 0–15; preserve the xterm extended palette.
 fn xterm_256(idx: u8, pal: &Palette) -> Color32 {
-    const ANSI16: [u32; 16] = [
-        0x1a1f2e, 0xff6b7a, 0x75ff98, 0xffd166, 0x6cb6ff, 0xd29bff, 0x5ce1e6, 0xe4ecfa, // normal
-        0x6b7694, 0xff8a96, 0x9dffb6, 0xffe08a, 0x8cc9ff, 0xe2bcff, 0x88eef2, 0xffffff, // bright
+    const DARK: [u32; 16] = [
+        0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4,
+        0x5a6282, 0xf6a98f, 0x6ee7b7, 0xf8c684, 0, 0, 0, 0xffffff,
+    ];
+    const LIGHT: [u32; 16] = [
+        0x161a33, 0xbd382b, 0x1c7a45, 0x8f6000, 0, 0, 0, 0xd9e0f5,
+        0x5a6185, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xffffff,
     ];
     match idx {
-        4 => return theme::lerp(pal.agent[0], hex(ANSI16[4]), 0.25),
-        5 => return theme::lerp(pal.agent[1], hex(ANSI16[5]), 0.25),
-        6 => return theme::lerp(pal.agent[2], hex(ANSI16[6]), 0.25),
-        12 => return pal.agent[0],
-        13 => return pal.agent[1],
-        14 => return pal.agent[2],
+        4 | 12 => return pal.agent[0],
+        5 | 13 => return pal.agent[1],
+        6 | 14 => return pal.agent[2],
         _ => {}
     }
     if idx < 16 {
-        return hex(ANSI16[idx as usize]);
+        let colors = if pal.mode.is_light() { LIGHT } else { DARK };
+        return hex(colors[usize::from(idx)]);
     }
     if idx < 232 {
         let n = idx - 16;
@@ -1422,7 +1503,7 @@ mod tests {
         assert_eq!(screen.cursor_position(), (1, 5));
         let host = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 120.0));
         let win = host.expand(8.0);
-        let band = prompt_band_rect(host, win, screen, 1, 6, 20.0).expect("prompt band");
+        let band = prompt_band_rect(host, win, prompt_line(screen, 1, true), 20.0);
         // Should cover both row 0 and row 1 (40 px + 4 px vertical padding = 44 px).
         assert!((band.height() - 44.0).abs() < 0.5, "got height {}", band.height());
 
@@ -1431,8 +1512,73 @@ mod tests {
         p2.process("╭─ agy ~/app\r\n╰─❯ ".as_bytes());
         let s2 = p2.screen();
         assert_eq!(s2.cursor_position().0, 1);
-        let b2 = prompt_band_rect(host, win, s2, 1, 6, 20.0).expect("2-line prompt band");
+        let b2 = prompt_band_rect(host, win, prompt_line(s2, 1, true), 20.0);
         assert!((b2.height() - 44.0).abs() < 0.5, "2-line prompt height {}", b2.height());
+    }
+
+    #[test]
+    fn tagged_shell_prompt_survives_scrollback_and_split_output() {
+        let mut parser = vt100::Parser::new(4, 12, 32);
+        parser.process(b"\x1b[38;2;222;231;");
+        parser.process("248m~/app\x1b[38;2;180;198;235m · Rust \x1b[38;2;111;214;244m❯\x1b[0m echo\r\n".as_bytes());
+        for _ in 0..12 {
+            parser.process(b"output\r\n");
+        }
+        parser.screen_mut().set_scrollback(32);
+        let screen = parser.screen();
+        assert!(screen.scrollback() > usize::from(screen.size().0));
+        assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), PROMPT_BODY);
+        assert_eq!(screen.cell(1, 0).unwrap().fgcolor(), PROMPT_CONTEXT);
+        assert_eq!(past_prompt_lines(screen).collect::<Vec<_>>(), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn terminal_activity_tracks_split_shell_markers() {
+        let mut parser = TerminalSession::new().parser;
+        for (chunk, running) in [
+            (b"\x1b]133;".as_slice(), false),
+            (b"C\x07", true),
+            (b"command output\r\n", true),
+            (b"\x1b]133;A\x07", false),
+        ] {
+            parser.process(chunk);
+            assert_eq!(parser.callbacks().running, running);
+        }
+    }
+
+    #[test]
+    fn cursor_queries_capture_the_position_at_the_query_and_skip_replay() {
+        let mut parser = TerminalSession::new().parser;
+        parser.process(b"\x1b[12;8H\x1b[6n");
+        assert!(parser.callbacks().replies.is_empty());
+        parser.callbacks_mut().reply_colors = Some((Color32::BLACK, Color32::WHITE));
+        parser.process(b"\x1b[6");
+        parser.process(b"n\x1b[20;4H\x1b]11;?\x07");
+        assert_eq!(parser.callbacks().replies, "\x1b[12;8R\x1b]11;rgb:0000/0000/0000\x07");
+    }
+
+    #[test]
+    fn shrinking_keeps_the_current_prompt_and_moves_old_rows_into_scrollback() {
+        let mut session = TerminalSession::new();
+        session.update_size(32, 8);
+        session.parser.process(b"first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth\r\nseventh\r\nprompt\x1b]133;");
+        session.update_size(32, 3);
+        session.parser.process(b"A\x07");
+        let screen = session.parser.screen_mut();
+        assert_eq!(screen.cursor_position(), (2, 6));
+        assert_eq!(screen.contents(), "sixth\nseventh\nprompt");
+        screen.set_scrollback(5);
+        assert_eq!(screen.contents(), "first\nsecond\nthird");
+    }
+
+    #[test]
+    fn prompt_vector_glyph_matches_only_tagged_shell_separators() {
+        assert_eq!(prompt_vector_glyph(true, PROMPT_CONTEXT, "·"), Some(PromptGlyph::Separator));
+        assert_eq!(prompt_vector_glyph(true, PROMPT_CHEVRON, "❯"), Some(PromptGlyph::Chevron));
+        assert_eq!(prompt_vector_glyph(false, PROMPT_CONTEXT, "·"), None);
+        assert_eq!(prompt_vector_glyph(false, PROMPT_CHEVRON, "❯"), None);
+        assert_eq!(prompt_vector_glyph(true, vt100::Color::Default, "·"), None);
+        assert_eq!(prompt_vector_glyph(true, vt100::Color::Default, "❯"), None);
     }
 
     #[test]

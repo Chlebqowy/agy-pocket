@@ -357,6 +357,11 @@ mod android {
         with_inbox(key, |ev| ev.submitted = true);
     }
 
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldCursorLine(_env: JNIEnv, _class: JClass, key: jint, line: jint) {
+        with_inbox(key, |ev| ev.cursor_line = Some(line.max(1) as usize));
+    }
+
     /// `EguiActivity.nativeOnInsets(left, top, right, bottom)`.
     #[unsafe(no_mangle)]
     extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint) {

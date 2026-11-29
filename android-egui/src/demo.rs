@@ -4,7 +4,7 @@
 //! The data is fed through the same types a bridge would send (`ServerEvent`s into
 //! `orbit_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
 //! Hash keys (same as the web): `state=populated|empty|loading|error|permission|question|
-//! launching|tui|shell|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
+//! launching|shell|files|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
 //! `open=drawer|settings`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
 //! Native-only extras: `settings-tab=accounts|bridges|look|diagnostics`, `time=<secs>`.
 
@@ -245,26 +245,12 @@ pub fn flush_batch(conn: &mut Connection, rows: &[MetricRow]) -> Result<Duration
 }
 "#;
 
-const TUI_LINES: &[&str] = &[
-    "agy v2.4.1  ·  workspace: ~/projects/metrics-collector  ·  model: gemini-4-neon",
-    "────────────────────────────────────────────────────────────────────────",
-    "● Connected to Antigravity ACP session (Termux arm64)",
-    "> cargo test --release --test sqlite_concurrency",
-    "   Compiling metrics-collector v0.4.2",
-    "    Finished `release` profile in 3.41s",
-    "     Running tests/sqlite_concurrency.rs",
-    "test concurrent_wal_writers ... ok (1,234,567 rows in 1.84s)",
-    "",
-    "› _",
-];
-
 const SHELL_LINES: &[&str] = &[
-    "\x1b[32m~/projects/metrics-collector\x1b[0m $ git status -sb",
-    "## main...origin/main",
-    " M src/db/writer.rs",
-    "\x1b[32m~/projects/metrics-collector\x1b[0m $ ls",
+    "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m pwd",
+    "/home/orbit/db",
+    "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m ls",
     "Cargo.lock  Cargo.toml  README.md  src  tests",
-    "\x1b[32m~/projects/metrics-collector\x1b[0m $ _",
+    "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m ",
 ];
 
 fn build(state: &str, now: f64) -> Snapshot {
@@ -335,15 +321,14 @@ fn build(state: &str, now: f64) -> Snapshot {
                 ServerEvent::Phase { session_id: first.clone(), phase: "launching".into() },
             ];
         }
-        "tui" => {
-            s.tab = ViewTab::Tui;
-            s.chat.push(plan);
-            s.terminal = Some(TUI_LINES.join("\r\n"));
-        }
         "shell" => {
             s.tab = ViewTab::Shell;
             s.chat.push(plan);
             s.terminal = Some(SHELL_LINES.join("\r\n"));
+        }
+        "files" => {
+            s.tab = ViewTab::Files;
+            s.chat.push(plan);
         }
         "editor-home" => {
             s.tab = ViewTab::Editor;
@@ -381,8 +366,9 @@ fn build(state: &str, now: f64) -> Snapshot {
 
 fn version_info(target: TargetKind) -> Value {
     let mut v = json!({
-        "appVersion": "1.2.0", "appBuildTag": "1.2.0-demo", "bridgeVersion": "1.2.0", "bridgeBuildTag": "1.2.0-demo",
-        "hostKind": "termux", "nodeVersion": "v22.14.0", "termuxVersion": "0.118.1", "termuxSetupVersion": "1.2.0",
+        "appVersion": env!("CARGO_PKG_VERSION"), "appBuildTag": concat!(env!("CARGO_PKG_VERSION"), "-demo"),
+        "bridgeVersion": "2.1.0", "bridgeBuildTag": "2.1.0-demo",
+        "hostKind": "termux", "nodeVersion": "v22.14.0", "termuxVersion": "0.118.1", "termuxSetupVersion": "2.1.0",
         "agents": {
             "agy": {"installed": true, "version": "2.4.1"},
             "claude": {"installed": true, "version": "2.1.112"},
@@ -433,7 +419,7 @@ impl OrbitApp {
             o.iter().filter_map(|(k, l)| Some((Backend::parse(k)?, serde_json::from_value(l.clone()).ok()?))).collect()
         });
         let hello = Hello {
-            version: "1.2.0".into(),
+            version: "2.1.0".into(),
             platform: if snap.target == TargetKind::Pc { "win32" } else { "android" }.into(),
             host: String::new(),
             sessions: sessions.clone(),
@@ -468,14 +454,11 @@ impl OrbitApp {
         // Tab content.
         app.active_tab = snap.tab;
         if let Some(text) = &snap.terminal {
-            match snap.tab {
-                ViewTab::Shell => app.shell_term.demo_feed(text.as_bytes()),
-                _ => app.tui_term.demo_feed(text.as_bytes()),
-            }
+            app.shell_term.demo_feed(text.as_bytes());
         }
         if let Some((path, content)) = &snap.editing_file {
             app.editor.demo_open(path, EditorMode::Visual, content);
-        } else if snap.tab == ViewTab::Editor {
+        } else if matches!(snap.tab, ViewTab::Files | ViewTab::Editor) {
             app.editor.initialized_browser_demo();
         }
 
@@ -510,7 +493,7 @@ mod tests {
 
     #[test]
     fn every_state_builds() {
-        for s in ["populated", "empty", "loading", "error", "permission", "question", "launching", "tui", "shell", "editor-home", "visual", "limit", "warn"] {
+        for s in ["populated", "empty", "loading", "error", "permission", "question", "launching", "shell", "files", "editor-home", "visual", "limit", "warn"] {
             let snap = build(s, 1.0e12);
             assert_eq!(snap.sessions.is_empty(), s == "empty", "{s}");
         }

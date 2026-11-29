@@ -24,7 +24,7 @@ use crate::settings::{
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, mix};
-use crate::{Effects, OrbitApp, ViewTab, platform};
+use crate::{Effects, OrbitApp, platform};
 use egui::{Color32, Id, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use orbit_proto::sync::{
     BranchSyncDirection, ClaudeRcStatus, CloudConfig, CloudLocation, SyncConfig,
@@ -33,7 +33,6 @@ use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
@@ -112,6 +111,7 @@ pub struct SettingsSheet {
     pub auth_reply: String,
     pub log_view: Option<LogView>,
     scroll_to_tab: bool,
+    reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
     fields_live: bool,
 }
@@ -128,6 +128,8 @@ pub struct SettingsLive {
     pub auth_url: String,
     pub auth_url_auto: Option<String>,
     pub auth_url_manual: Option<String>,
+    pub auth_url_device: Option<String>,
+    pub auth_device_code: Option<String>,
     pub auth_prompt: Option<String>,
     pub auth_logs: String,
     pub logs_events: String,
@@ -160,8 +162,6 @@ pub struct SettingsLive {
     cloud_req: Option<u64>,
     /// (action, location name) of the running cloud request.
     cloud_job: (String, String),
-    /// `/login` goes to the Claude TUI 3.5 s after it opens (web `handleOpenAuthTui`).
-    tui_login_at: Option<Instant>,
     toasts: Vec<String>,
 }
 
@@ -213,6 +213,9 @@ impl SettingsLive {
                 ServerEvent::AuthDone { ok, auth_status } => {
                     self.auth_running = false;
                     self.auth_prompt = None;
+                    if *ok {
+                        self.auth_device_code = None;
+                    }
                     if let Some(s) = auth_status {
                         self.set_auth(s);
                     }
@@ -220,7 +223,7 @@ impl SettingsLive {
                         if *ok {
                             "Sign-in complete"
                         } else {
-                            "Sign-in finished (check log or try TUI)"
+                            "Sign-in finished (check the log)"
                         }
                         .into(),
                     );
@@ -359,6 +362,8 @@ impl SettingsLive {
                         self.auth_url.clear();
                         self.auth_url_auto = None;
                         self.auth_url_manual = None;
+                        self.auth_url_device = None;
+                        self.auth_device_code = None;
                         self.auth_prompt = None;
                         self.auth_logs = format!(
                             "Running {}…\n",
@@ -375,13 +380,25 @@ impl SettingsLive {
                             .filter(|u| !u.is_empty())
                         {
                             self.auth_url = url.to_owned();
-                            if value.get("kind").and_then(Value::as_str) == Some("auto") {
-                                self.auth_url_auto = Some(url.to_owned());
-                            } else {
-                                self.auth_url_manual = Some(url.to_owned());
+                            match value.get("kind").and_then(Value::as_str) {
+                                Some("device") => self.auth_url_device = Some(url.to_owned()),
+                                Some("auto") => self.auth_url_auto = Some(url.to_owned()),
+                                _ => self.auth_url_manual = Some(url.to_owned()),
                             }
                             self.toasts
                                 .push("Sign-in link ready: tap Open sign-in page".into());
+                        }
+                    }
+                    "auth:device_code" => {
+                        if let Some(code) = value
+                            .get("code")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|c| !c.is_empty())
+                        {
+                            self.auth_device_code = Some(code.to_owned());
+                            self.toasts
+                                .push(format!("One-time code ready: {code}"));
                         }
                     }
                     "auth:prompt" => {
@@ -407,6 +424,7 @@ impl SettingsLive {
                     "auth:cancelled" => {
                         self.auth_running = false;
                         self.auth_prompt = None;
+                        self.auth_device_code = None;
                     }
                     "logs:content" => {
                         self.logs_loading = false;
@@ -555,6 +573,7 @@ impl OrbitApp {
             auth_reply: String::new(),
             log_view: None,
             scroll_to_tab: true,
+            reset_scroll: true,
             fields_live: false,
         });
     }
@@ -569,7 +588,7 @@ impl OrbitApp {
 
     /// Every frame (lib.rs): bridge events -> settings state, toasts, `syncDefaults`, LAN token,
     /// setup availability, the delayed Claude `/login`.
-    pub(crate) fn ingest_settings(&mut self, events: &[ClientEvent], ctx: &egui::Context) {
+    pub(crate) fn ingest_settings(&mut self, events: &[ClientEvent]) {
         self.settings_live.ingest(events);
         for ev in events {
             let ClientEvent::Event { event, req_id } = ev else {
@@ -609,14 +628,6 @@ impl OrbitApp {
         for t in std::mem::take(&mut self.settings_live.toasts) {
             self.toast(t);
         }
-        if let Some(at) = self.settings_live.tui_login_at {
-            if at.elapsed() >= Duration::from_millis(3500) {
-                self.settings_live.tui_login_at = None;
-                self.tui_term.send("/login\r");
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(3500).saturating_sub(at.elapsed()));
-            }
-        }
     }
 
     pub(crate) fn start_auth(&mut self, backend: Backend) {
@@ -630,6 +641,8 @@ impl OrbitApp {
         l.auth_url.clear();
         l.auth_url_auto = None;
         l.auth_url_manual = None;
+        l.auth_url_device = None;
+        l.auth_device_code = None;
         l.auth_prompt = None;
         l.auth_logs = format!("Starting {} sign-in…\n", backend.as_str());
         self.conn.send(request::auth_start(backend));
@@ -646,17 +659,7 @@ impl OrbitApp {
         target_bg.set_follow_agent(self.settings.follow_agent, true);
         let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| target_bg.token(i));
         let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-        let is_light = self.settings.theme.is_light();
-        let bg = if is_light {
-            theme::lerp(pal.bg[0], Color32::WHITE, 0.45)
-        } else {
-            theme::lerp(pal.bg[0], Color32::from_rgb(0x07, 0x09, 0x10), 0.55)
-        };
-        let fg = if is_light {
-            Color32::from_rgb(0x16, 0x1a, 0x33)
-        } else {
-            Color32::from_rgb(0xe6, 0xeb, 0xff)
-        };
+        let (bg, fg) = crate::terminal::terminal_colors(&pal);
         let pal_json = serde_json::json!({
             "bg": hex(bg),
             "fg": hex(fg),
@@ -776,12 +779,15 @@ impl OrbitApp {
             fx: fxc,
         };
 
-        // .modal-sheet geometry (phone layout): margin-top max(8dvh, safe-top), max-width 520
-        let abs_top = screen.top() + (screen.height() * 0.08).max(safe.top() - screen.top());
+        // .modal-sheet geometry: phone = margin-top max(8dvh, safe-top), min-height fills to bottom;
+        // desktop/landscape >= 900px = margin: 6dvh auto, min-height: 0.
+        let wide_sheet = screen.width() >= 900.0;
+        let v_margin = screen.height() * if wide_sheet { 0.06 } else { 0.08 };
+        let abs_top = screen.top() + v_margin.max(safe.top() - screen.top());
         let view = Rect::from_min_max(pos2(screen.left(), safe.top()), screen.max);
         let sheet_w = screen.width().min(520.0);
         let x0 = screen.center().x - sheet_w / 2.0;
-        let min_h = screen.bottom() - abs_top;
+        let min_h = if wide_sheet { 0.0 } else { screen.bottom() - abs_top };
         let bottom_pad = (screen.bottom() - safe.bottom()).max(32.0);
         let h_mem = Id::unique("settings-sheet-height");
         let prev_h: f32 = ctx.data(|d| d.get_temp(h_mem)).unwrap_or(min_h);
@@ -793,76 +799,84 @@ impl OrbitApp {
             .show(ctx, |ui| {
                 ui.set_opacity(sheet_alpha);
                 ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
-                    egui::ScrollArea::vertical()
+                    // Prevent rubber-band overscroll so the user cannot pull past the bottom of the sheet.
+                    ui.spacing_mut().scroll.kinetic.rubber_band = false;
+                    let header_h = 121.0;
+                    let mut header_top = abs_top.max(view.top());
+                    let mut scroll = egui::ScrollArea::vertical()
                         .id_salt("settings-backdrop-scroll")
                         .auto_shrink([false, false])
-                        .max_height(view.height())
-                        .show_viewport(ui, |ui, _viewport| {
-                            let origin = ui.min_rect().min;
-                            let sheet_top = origin.y + (abs_top - view.top());
-                            // outside the sheet = the backdrop: tap closes
-                            let bg = ui.interact(
-                                Rect::from_min_size(
-                                    origin,
-                                    vec2(view.width(), prev_h + sheet_top - origin.y),
-                                ),
-                                Id::unique("settings-backdrop-hit"),
-                                Sense::click(),
-                            );
-                            let sheet_rect =
-                                Rect::from_min_size(pos2(x0, sheet_top), vec2(sheet_w, prev_h));
-                            let swallow = ui.interact(
-                                sheet_rect,
-                                Id::unique("settings-sheet-hit"),
-                                Sense::click(),
-                            );
-                            if bg.clicked() && !swallow.hovered() && open {
-                                close = true;
-                            }
-                            fx::floating(ui.painter(), sheet_rect, Floating::ModalSheet, &env);
+                        .max_height(view.height());
+                    if s.reset_scroll {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                        s.reset_scroll = false;
+                    }
+                    scroll.show_viewport(ui, |ui, _viewport| {
+                        let origin = ui.min_rect().min;
+                        let sheet_top = origin.y + (abs_top - view.top());
+                        header_top = sheet_top.max(view.top());
+                        // outside the sheet = the backdrop: tap closes
+                        let bg = ui.interact(
+                            Rect::from_min_size(
+                                origin,
+                                vec2(view.width(), prev_h + sheet_top - origin.y),
+                            ),
+                            Id::unique("settings-backdrop-hit"),
+                            Sense::click(),
+                        );
+                        let sheet_rect =
+                            Rect::from_min_size(pos2(x0, sheet_top), vec2(sheet_w, prev_h));
+                        let swallow = ui.interact(
+                            sheet_rect,
+                            Id::unique("settings-sheet-hit"),
+                            Sense::click(),
+                        );
+                        if bg.clicked() && !swallow.hovered() && open {
+                            close = true;
+                        }
+                        fx::floating(ui.painter(), sheet_rect, Floating::ModalSheet, &env);
 
-                            // sticky .modal-sheet-top
-                            let header_h = 121.0;
-                            let header_top = sheet_top.max(view.top());
-                            let header =
-                                Rect::from_min_size(pos2(x0, header_top), vec2(sheet_w, header_h));
+                        // .modal-sheet-body: padding 12 16 max(32, safe-bottom); gap 16
+                        let header_bottom = header_top + header_h;
+                        let body_top = sheet_top + header_h + 12.0;
+                        let body_rect = Rect::from_min_max(
+                            pos2(x0 + 16.0, body_top),
+                            pos2(x0 + sheet_w - 16.0, body_top + 100_000.0),
+                        );
+                        let body =
+                            ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                                let clip = ui.clip_rect().intersect(Rect::from_min_max(
+                                    pos2(f32::NEG_INFINITY, header_bottom),
+                                    pos2(f32::INFINITY, f32::INFINITY),
+                                ));
+                                ui.set_clip_rect(clip);
+                                ui.set_width(body_rect.width());
+                                ui.spacing_mut().item_spacing = vec2(8.0, 16.0);
+                                self.sheet_body(ui, &mut s, pal);
+                            });
+                        let content_h =
+                            header_h + 12.0 + body.response.rect.height() + bottom_pad;
+                        let h = content_h.max(min_h);
+                        if (h - prev_h).abs() > 0.5 {
+                            ui.ctx().data_mut(|d| d.insert_temp(h_mem, h));
+                            ui.ctx().request_repaint();
+                        }
+                        ui.allocate_rect(
+                            Rect::from_min_size(
+                                origin,
+                                vec2(view.width(), sheet_top - origin.y + h),
+                            ),
+                            Sense::hover(),
+                        );
+                    });
 
-                            // .modal-sheet-body: padding 12 16 max(32, safe-bottom); gap 16
-                            let body_top = sheet_top + header_h + 12.0;
-                            let body_rect = Rect::from_min_max(
-                                pos2(x0 + 16.0, body_top),
-                                pos2(x0 + sheet_w - 16.0, body_top + 100_000.0),
-                            );
-                            let body =
-                                ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
-                                    let clip = ui.clip_rect().intersect(Rect::from_min_max(
-                                        pos2(f32::NEG_INFINITY, header.bottom()),
-                                        pos2(f32::INFINITY, f32::INFINITY),
-                                    ));
-                                    ui.set_clip_rect(clip);
-                                    ui.set_width(body_rect.width());
-                                    ui.spacing_mut().item_spacing = vec2(8.0, 16.0);
-                                    self.sheet_body(ui, &mut s, pal);
-                                });
-                            let content_h =
-                                header_h + 12.0 + body.response.rect.height() + bottom_pad;
-                            let h = content_h.max(min_h);
-                            if (h - prev_h).abs() > 0.5 {
-                                ui.ctx().data_mut(|d| d.insert_temp(h_mem, h));
-                                ui.ctx().request_repaint();
-                            }
-                            ui.allocate_rect(
-                                Rect::from_min_size(
-                                    origin,
-                                    vec2(view.width(), sheet_top - origin.y + h),
-                                ),
-                                Sense::hover(),
-                            );
-
-                            if self.sheet_header(ui, &mut s, header, &env, pal) {
-                                close = true;
-                            }
-                        });
+                    // Paint the sticky header outside the ScrollArea so it never inflates
+                    // the scroll content height when scrolled down.
+                    let header =
+                        Rect::from_min_size(pos2(x0, header_top), vec2(sheet_w, header_h));
+                    if self.sheet_header(ui, &mut s, header, &env, pal) {
+                        close = true;
+                    }
                 });
             });
         if close {
@@ -947,6 +961,7 @@ impl OrbitApp {
                             if r.clicked() && !selected {
                                 s.tab = tab;
                                 s.link_open = false;
+                                s.reset_scroll = true;
                                 if tab == SettingsTab::Look && self.connected() {
                                     self.conn.send(request::termux_appearance_status());
                                 }
@@ -1108,7 +1123,7 @@ impl OrbitApp {
                 };
                 let setup_ok = connected && !self.settings_live.setup_running;
                 let auth_ok = connected && !self.settings_live.auth_running;
-                match auth_row(ui, pal, &row, setup_ok, auth_ok, connected) {
+                match auth_row(ui, pal, &row, setup_ok, auth_ok) {
                     Some(AuthAction::Setup) => {
                         self.settings_live.setup_running = true;
                         self.settings_live.setup_logs = format!(
@@ -1122,23 +1137,6 @@ impl OrbitApp {
                         });
                     }
                     Some(AuthAction::SignIn) => self.start_auth(b),
-                    Some(AuthAction::Tui) => {
-                        // web handleOpenAuthTui
-                        self.settings.agent = b;
-                        self.active_session = None;
-                        self.active_tab = ViewTab::Tui;
-                        self.mark_dirty();
-                        self.toast(match b {
-                            Backend::Claude => "Opening Claude Code TUI to sign in…",
-                            Backend::Codex => "Opening Codex TUI to sign in…",
-                            _ => "Opening Antigravity TUI — follow its sign-in prompt",
-                        });
-                        if b == Backend::Claude {
-                            self.settings_live.tui_login_at = Some(Instant::now());
-                            ctx.request_repaint_after(Duration::from_millis(3500));
-                        }
-                        s.closing = true;
-                    }
                     None => {}
                 }
             }
@@ -1167,24 +1165,57 @@ impl OrbitApp {
         }
 
         let l = &self.settings_live;
-        if l.auth_running || !l.auth_url.is_empty() || !l.auth_logs.is_empty() {
+        if l.auth_running || !l.auth_url.is_empty() || !l.auth_logs.is_empty() || l.auth_device_code.is_some() {
             let mut act = None;
             pbox(ui, pal, |ui| {
                 let l = &self.settings_live;
+                let device_code = l.auth_device_code.clone();
+                let is_device_auth = l.auth_url_device.is_some() || device_code.is_some();
+                if let Some(code) = &device_code {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                        let code_g = TextStyle::web(Family::Mono, Weight::W700, 16.0)
+                            .tracking(0.08)
+                            .galley(ui, code, pal.text);
+                        let pad = vec2(12.0, 6.0);
+                        let (cr, _) = ui.allocate_exact_size(code_g.size() + pad * 2.0, Sense::hover());
+                        ui.painter().rect(
+                            cr,
+                            8.0,
+                            pal.surface_raised,
+                            Stroke::new(1.0, pal.agent_line),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().galley(cr.min + pad, code_g, pal.text);
+                        if btn(ui, pal, Kind::Primary, Size::Sm, Some(Icon::Copy), "Copy code", true)
+                            .clicked()
+                        {
+                            act = Some(("copy_code", code.clone()));
+                        }
+                    });
+                }
                 if !l.auth_url.is_empty() {
                     let prefer_auto = self.settings.active().is_this_phone();
-                    let primary = if prefer_auto {
-                        l.auth_url_auto.clone().or(l.auth_url_manual.clone())
-                    } else {
-                        l.auth_url_manual.clone().or(l.auth_url_auto.clone())
-                    }
-                    .unwrap_or_else(|| l.auth_url.clone());
-                    let secondary = if Some(&primary) == l.auth_url_auto.as_ref() {
+                    let primary = l
+                        .auth_url_device
+                        .clone()
+                        .or_else(|| {
+                            if prefer_auto {
+                                l.auth_url_auto.clone().or(l.auth_url_manual.clone())
+                            } else {
+                                l.auth_url_manual.clone().or(l.auth_url_auto.clone())
+                            }
+                        })
+                        .unwrap_or_else(|| l.auth_url.clone());
+                    let primary_is_device = Some(&primary) == l.auth_url_device.as_ref();
+                    let secondary = if primary_is_device {
+                        None
+                    } else if Some(&primary) == l.auth_url_auto.as_ref() {
                         l.auth_url_manual.clone()
                     } else {
                         l.auth_url_auto.clone()
                     };
-                    let primary_is_manual = Some(&primary) == l.auth_url_manual.as_ref();
+                    let primary_is_manual = !primary_is_device && Some(&primary) == l.auth_url_manual.as_ref();
                     let secondary_is_manual = secondary.is_some() && secondary == l.auth_url_manual;
                     actions(ui, |ui| {
                         if btn(
@@ -1219,7 +1250,9 @@ impl OrbitApp {
                     hint(
                         ui,
                         pal,
-                        if primary_is_manual {
+                        if primary_is_device {
+                            "Copy the one-time code above, open the sign-in page, and enter it. Orbit finishes automatically."
+                        } else if primary_is_manual {
                             "After signing in, copy the code the page shows and paste it below."
                         } else {
                             "Sign in in the browser; Orbit finishes the login automatically."
@@ -1249,7 +1282,7 @@ impl OrbitApp {
                                 act = Some(("prompt", String::new()));
                             }
                         }
-                        if b != Backend::Claude || prompt.as_deref() == Some("code") {
+                        if !is_device_auth && (b != Backend::Claude || prompt.as_deref() == Some("code")) {
                             let send_w = btn_width(ui, Size::Sm, None, "Send");
                             let stop_w = btn_width(ui, Size::Sm, None, "Stop");
                             let field_w = (w - send_w - stop_w - 16.0).max(60.0);
@@ -1288,6 +1321,7 @@ impl OrbitApp {
                 let b = self.settings_live.auth_backend.unwrap_or(Backend::Claude);
                 match what {
                     "copy" => self.copy(&ctx, &text, "Sign-in link"),
+                    "copy_code" => self.copy(&ctx, &text, "One-time code"),
                     "prompt" | "code" => {
                         self.settings_live.auth_prompt = None;
                         self.conn.send(request::auth_input(b, &text));
@@ -1295,6 +1329,7 @@ impl OrbitApp {
                     _ => {
                         self.settings_live.auth_running = false;
                         self.settings_live.auth_prompt = None;
+                        self.settings_live.auth_device_code = None;
                         self.conn.send(request::auth_cancel(b));
                     }
                 }
@@ -2817,7 +2852,7 @@ impl OrbitApp {
             hint(
                 ui,
                 pal,
-                "The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log (off by default) records what the TUI, editor and shell tabs printed.",
+                "The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log (off by default) records what the terminal editor and shell printed.",
             );
             let mut rec = self.settings_live.terminal_log_enabled;
             if checkbox_row(
@@ -3006,7 +3041,7 @@ impl OrbitApp {
 
             let g = TextStyle::new(Family::Sans, Weight::W700, 11.0)
                 .tracking(0.05)
-                .galley(ui, "AGENT TUIS", pal.text_muted);
+                .galley(ui, "AGENTS", pal.text_muted);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.5), Sense::hover());
             ui.painter().galley(
                 pos2(r.left(), r.center().y - g.size().y / 2.0),
@@ -4102,18 +4137,16 @@ struct AuthRow {
 enum AuthAction {
     Setup,
     SignIn,
-    Tui,
 }
 
 /// `.auth-row`: name / status · model / install line, and the Update|Install, Sign in|Re-auth,
-/// TUI `.btn-xs` group (drops below the text when both don't fit: `flex-wrap`).
+/// buttons (wrap below the text when needed).
 fn auth_row(
     ui: &mut Ui,
     pal: &Palette,
     a: &AuthRow,
     setup_ok: bool,
     auth_ok: bool,
-    connected: bool,
 ) -> Option<AuthAction> {
     let w = ui.available_width();
     let inner_w = w - 24.0 - 2.0;
@@ -4153,12 +4186,12 @@ fn auth_row(
     let meta_h = 21.0 + 2.0 + 18.0 + 2.0 + 18.0;
     let setup_label = if a.installed { "Update" } else { "Install" };
     let auth_label = if a.signed_in { "Re-auth" } else { "Sign in" };
-    let labels = [setup_label, auth_label, "TUI"];
+    let labels = [setup_label, auth_label];
     let bws: Vec<f32> = labels
         .iter()
         .map(|l| btn_width(ui, Size::Xs, None, l))
         .collect();
-    let btns_w = bws.iter().sum::<f32>() + 4.0 * 2.0;
+    let btns_w = bws.iter().sum::<f32>() + 4.0;
     let inline = meta_w + 8.0 + btns_w <= inner_w;
     let content_h = if inline { meta_h } else { meta_h + 8.0 + 28.0 };
     let (rect, _) = ui.allocate_exact_size(vec2(w, content_h + 16.0 + 2.0), Sense::hover());
@@ -4225,12 +4258,6 @@ fn auth_row(
         }
         if btn(ui, pal, Kind::Primary, Size::Xs, None, auth_label, auth_ok).clicked() {
             act = Some(AuthAction::SignIn);
-        }
-        if btn(ui, pal, Kind::Secondary, Size::Xs, None, "TUI", connected)
-            .on_hover_text("Open interactive TUI login")
-            .clicked()
-        {
-            act = Some(AuthAction::Tui);
         }
     }
     act

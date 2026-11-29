@@ -88,6 +88,8 @@ pub struct TextFieldOutput {
     /// Single-line: the keyboard's action key (Done) was pressed.
     pub submitted: bool,
     pub focused: bool,
+    /// 1-based logical line of the caret when known (multiline editors).
+    pub cursor_line: Option<usize>,
 }
 
 /// What the native side reported since the last frame.
@@ -98,6 +100,8 @@ pub struct FieldEvents {
     /// (text layout height, line height) in physical pixels.
     pub heights: Option<(i32, i32)>,
     pub submitted: bool,
+    /// 1-based logical line of the caret when the selection moved.
+    pub cursor_line: Option<usize>,
 }
 
 /// Where a native field is and how it looks, in physical pixels (surface coordinates).
@@ -265,7 +269,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     if changed {
         ctx.request_repaint();
     }
-    TextFieldOutput { response, changed, submitted: ev.submitted, focused }
+    TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line }
 }
 
 /// The desktop path: an egui `TextEdit` with the same options.
@@ -290,8 +294,18 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
     if opts.request_focus {
         response.request_focus();
     }
+    let cursor_line = if opts.multiline {
+        egui::TextEdit::load_state(ui.ctx(), id)
+            .and_then(|st| st.cursor.char_range())
+            .map(|range| {
+                let char_idx = range.primary.index;
+                text.chars().take(char_idx.into()).filter(|&c| c == '\n').count() + 1
+            })
+    } else {
+        None
+    };
     let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), response }
+    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), cursor_line, response }
 }
 
 #[cfg(test)]
