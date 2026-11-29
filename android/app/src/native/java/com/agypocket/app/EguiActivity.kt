@@ -338,16 +338,18 @@ class EguiActivity : GameActivity() {
             // 2. Draw native text, selection, and cursor
             super.onDraw(canvas)
 
-            // 2b. Global diagonal syntax gradient sweeping across the code viewport (.ve-syntax-gradient)
-            val gradAlpha = if (isLightTheme) 42 else 54
-            val c1 = Color.argb(gradAlpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-            val c2 = if (isLightTheme) Color.argb(30, 0x36, 0xbd, 0xd8) else Color.argb(38, 0x67, 0xe8, 0xf9)
-            val c3 = if (isLightTheme) Color.argb(36, 0xa8, 0x55, 0xf7) else Color.argb(46, 0xc0, 0x84, 0xfc)
+            // 2b. Subtle theme/agent-harmonized diagonal syntax gradient (derived strictly from accentColor so it never muddies terracotta/purple themes with cyan/green)
+            val rA = Color.red(accentColor)
+            val gA = Color.green(accentColor)
+            val bA = Color.blue(accentColor)
+            val c1 = Color.argb(if (isLightTheme) 24 else 30, rA, gA, bA)
+            val c2 = Color.argb(if (isLightTheme) 10 else 14, (rA + 255) / 2, (gA + 255) / 2, (bA + 255) / 2)
+            val c3 = Color.argb(0, rA, gA, bA)
             syntaxGradPaint.shader = LinearGradient(
                 sx + gutterW, sy,
                 sx + width.toFloat(), sy + height.toFloat(),
                 intArrayOf(c1, c2, c3),
-                floatArrayOf(0f, 0.5f, 1f),
+                floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(sx + gutterW, sy, sx + width.toFloat(), sy + height.toFloat(), syntaxGradPaint)

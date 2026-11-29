@@ -4593,14 +4593,20 @@ function orbitBashBlock() {
     '    fi',
     '    unset _orbit_cols',
     '  fi',
-    '  # Plain prompt (no right side) unless ble.sh can draw the right prompt.',
-    '  if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.agy-pocket/termux-appearance/starship-plain.toml" ]; then',
-    '    export STARSHIP_CONFIG="$HOME/.agy-pocket/termux-appearance/starship-plain.toml"',
+    '  # Inside Orbit app Shell tab (ORBIT_APP_SHELL=1): use a minimal prompt + OSC title for the pure egui prompt bar.',
+    '  # In standalone Termux: keep the full Starship capsule prompt.',
+    '  if [ -n "${ORBIT_APP_SHELL-}" ]; then',
+    '    PS1="\\[\\e]0;\\w\\a\\]\\[\\e[1;36m\\]❯\\[\\e[0m\\] "',
     '  else',
-    '    unset STARSHIP_CONFIG',
-    '  fi',
-    '  if command -v starship >/dev/null 2>&1; then',
-    '    eval "$(starship init bash)"',
+    '    # Plain prompt (no right side) unless ble.sh can draw the right prompt.',
+    '    if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.agy-pocket/termux-appearance/starship-plain.toml" ]; then',
+    '      export STARSHIP_CONFIG="$HOME/.agy-pocket/termux-appearance/starship-plain.toml"',
+    '    else',
+    '      unset STARSHIP_CONFIG',
+    '    fi',
+    '    if command -v starship >/dev/null 2>&1; then',
+    '      eval "$(starship init bash)"',
+    '    fi',
     '  fi',
     '  if [ -n "${BLE_VERSION-}" ]; then',
     '    blehook PRECMD+=_orbit_sync_theme',
@@ -6485,8 +6491,13 @@ function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
   const ptyEnv = { ...process.env };
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
-  if (spec.kind === 'shell') delete ptyEnv.ORBIT_NO_GREETING;
-  else ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
+  if (spec.kind === 'shell') {
+    delete ptyEnv.ORBIT_NO_GREETING;
+    ptyEnv.ORBIT_APP_SHELL = '1'; // lets ~/.bashrc yield to Orbit's pure egui prompt while keeping Starship in standalone Termux
+  } else {
+    ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
+    delete ptyEnv.ORBIT_APP_SHELL;
+  }
   const onTermux = String(process.env.PREFIX || '').includes('com.termux');
   const hasUtf8 = /utf-?8/i.test(ptyEnv.LC_ALL || ptyEnv.LC_CTYPE || ptyEnv.LANG || '');
   if (onTermux) {

@@ -712,14 +712,52 @@ impl TerminalSession {
         );
         want_restart |= restart_clicked;
 
-        // 2. Input bar (`.tui-composer-wrap`) at the bottom while direct keyboard mode is off.
+        // 2. Pure egui Orbit prompt strip (Shell tab) + bottom input bar while direct keyboard mode is off.
         let composer = !self.direct_kbd;
         let composer_pad_b = 4.0;
-        let bottom = if composer { area.bottom() - COMPOSER_H - GAP - composer_pad_b } else { area.bottom() };
+        let prompt_bar_h = if is_shell { 30.0 } else { 0.0 };
+        let prompt_gap = if is_shell { 6.0 } else { 0.0 };
+        let composer_space = if composer { COMPOSER_H + GAP + composer_pad_b } else { 0.0 };
+        let bottom = area.bottom() - composer_space - prompt_bar_h - prompt_gap;
         let win = Rect::from_min_max(pos2(area.left(), tb_rect.bottom() + GAP), pos2(area.right(), bottom.max(tb_rect.bottom() + GAP + 80.0)));
 
         // 3. `.tui-window`
         want_restart |= self.window(ui, pal, win, kind, backend, connected, id_prefix);
+
+        // 3b. Pure egui Orbit prompt bar (replaces Starship inside the Orbit app Shell tab;
+        // standalone Termux still gets the full Starship capsule prompt).
+        if is_shell {
+            let pb_top = win.bottom() + prompt_gap;
+            let pb_rect = Rect::from_min_size(pos2(area.left(), pb_top), vec2(area.width(), prompt_bar_h));
+            let live_dir = self.parser.screen().title();
+            let dir_label = if live_dir.trim().is_empty() { "~" } else { live_dir.trim() };
+            let fx = Fx::of(ui.ctx());
+            paint_prompt_effect(ui.painter(), pb_rect, pb_rect.left() + 84.0, pal, fx);
+            if fx.full() {
+                fx.animate(ui.ctx());
+            }
+            // Agent capsule pill (`◈ agy` / `◈ claude` / `◈ codex` / `◈ local`)
+            let ag_txt = format!("◈ {}", backend.as_str());
+            let ag_g = fonts::TextStyle::web(fonts::Family::Sans, Weight::W600, 11.0).galley(ui, &ag_txt, pal.on_fill);
+            let ag_w = ag_g.size().x + 14.0;
+            let ag_rect = Rect::from_min_size(pos2(pb_rect.left() + 8.0, pb_rect.center().y - 10.0), vec2(ag_w, 20.0));
+            theme::gradient_rect(ui.painter(), ag_rect, 10.0, &pal.fill_grad);
+            ui.painter().galley(ag_rect.center() - ag_g.size() / 2.0, ag_g, pal.on_fill);
+
+            // Right chevron indicator (`❯` or `Kbd`)
+            let right_txt = if self.direct_kbd { "Kbd ❯" } else { "❯" };
+            let rg = fonts::TextStyle::web(fonts::Family::Mono, Weight::W700, 12.0).galley(ui, right_txt, pal.agent[0]);
+            let rx = pb_rect.right() - 10.0 - rg.size().x;
+            ui.painter().galley(pos2(rx, pb_rect.center().y - rg.size().y / 2.0), rg, pal.agent[0]);
+
+            // Live working directory from OSC title (`\e]0;\w\a`)
+            let dir_x = ag_rect.right() + 8.0;
+            let dir_max = (rx - dir_x - 8.0).max(24.0);
+            let mut dir_job = fonts::TextStyle::web(fonts::Family::Mono, Weight::W400, 12.0).job(dir_label, pal.text, dir_max);
+            dir_job.wrap = TextWrapping::truncate_at_width(dir_max);
+            let dir_g = ui.fonts_mut(|f| f.layout_job(dir_job));
+            ui.painter().galley(pos2(dir_x, pb_rect.center().y - dir_g.size().y / 2.0), dir_g, pal.text);
+        }
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
