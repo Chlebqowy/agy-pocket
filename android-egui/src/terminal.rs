@@ -771,6 +771,20 @@ impl TerminalSession {
         let screen = self.parser.screen();
         let (s_rows, s_cols) = screen.size();
         let (cur_r, cur_c) = screen.cursor_position();
+        // Z4 custom egui prompt effect: painted behind the editable line(s) so prompt text,
+        // Nerd Font glyphs, cursor, wrapping, and selection remain completely intact on top.
+        if self.has_output
+            && screen.scrollback() == 0
+            && !screen.alternate_screen()
+            && cur_r < s_rows
+            && let Some(prompt_rect) = prompt_band_rect(host, win, screen, cur_r, s_rows, cell_h)
+        {
+            let cursor_x = host.left() + f32::from(cur_c) * cell_w;
+            paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, fx);
+            if fx.full() {
+                fx.animate(ui.ctx());
+            }
+        }
         for r in 0..s_rows {
             let y = host.top() + f32::from(r) * cell_h;
             if y + cell_h > win.bottom() {
@@ -943,6 +957,92 @@ fn next_cli_backend(b: Backend) -> Backend {
         Backend::Claude => Backend::Codex,
         Backend::Codex | Backend::Local => Backend::Agy,
     }
+}
+
+// ------------------------------------------------------------------------------------------
+// Z4 custom egui terminal prompt effect
+// ------------------------------------------------------------------------------------------
+
+/// Computes the screen-space band covering the active editable terminal line (and any soft-wrapped
+/// continuation rows) so the effect sits cleanly behind the prompt without disturbing wrapping.
+fn prompt_band_rect(host: Rect, win: Rect, screen: &vt100::Screen, cur_r: u16, s_rows: u16, cell_h: f32) -> Option<Rect> {
+    if cur_r >= s_rows || cell_h <= 0.0 {
+        return None;
+    }
+    let mut start_r = cur_r;
+    while start_r > 0 && screen.row_wrapped(start_r - 1) {
+        start_r -= 1;
+    }
+    let mut end_r = cur_r;
+    while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
+        end_r += 1;
+    }
+    let top = (host.top() + f32::from(start_r) * cell_h - 2.0).max(win.top() + 2.0);
+    let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
+    if bottom <= top {
+        return None;
+    }
+    Some(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)))
+}
+
+/// Renders the custom Orbit Native prompt aura behind the editable terminal line.
+/// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
+/// Fast mode draws a crisp static tinted band with left accent rail.
+fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
+    let radius = 6.0;
+    let a0 = pal.agent[0];
+    let a1 = pal.agent[1];
+    let a2 = pal.agent[2];
+
+    if fx.full() {
+        // 1. Base agent-tinted horizontal aura band
+        let base_grad = Gradient::new(90.0, &[(0.0, fade(a0, 0.16)), (0.45, fade(a1, 0.08)), (1.0, fade(a2, 0.03))]);
+        theme::gradient_rect(painter, rect, radius, &base_grad);
+
+        // 2. Animated orbital shimmer sweep gliding across the prompt band (5.5s cycle)
+        let phase = ((fx.time as f32) / 5.5).fract();
+        let sweep_w = (rect.width() * 0.42).clamp(64.0, 220.0);
+        let sweep_cx = rect.left() - sweep_w * 0.3 + phase * (rect.width() + sweep_w * 0.6);
+        let sweep = Rect::from_center_size(pos2(sweep_cx, rect.center().y), vec2(sweep_w, rect.height())).intersect(rect);
+        if sweep.width() > 2.0 {
+            let shimmer = Gradient::new(
+                90.0,
+                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
+            );
+            theme::gradient_rect(painter, sweep, radius, &shimmer);
+        }
+
+        // 3. Soft cursor-tracking halo centered under the editable cursor position
+        let halo_w = 56.0;
+        let halo_cx = cursor_x.clamp(rect.left() + 8.0, rect.right() - 8.0);
+        let halo = Rect::from_center_size(pos2(halo_cx, rect.center().y), vec2(halo_w, rect.height())).intersect(rect);
+        if halo.width() > 2.0 {
+            let halo_grad = Gradient::new(
+                90.0,
+                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
+            );
+            theme::gradient_rect(painter, halo, radius, &halo_grad);
+        }
+
+        // 4. Subtle top & bottom luminous hairline
+        let pulse = 0.72 + 0.28 * ((fx.time as f32) * 2.1).sin();
+        let top_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top()), vec2((rect.width() - 12.0).max(0.0), 1.0));
+        let bot_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.bottom() - 1.0), vec2((rect.width() - 12.0).max(0.0), 1.0));
+        let edge_grad = Gradient::new(
+            90.0,
+            &[(0.0, fade(a0, 0.34 * pulse)), (0.55, fade(a1, 0.20 * pulse)), (1.0, Color32::TRANSPARENT)],
+        );
+        theme::gradient_rect(painter, top_line, 0.0, &edge_grad);
+        theme::gradient_rect(painter, bot_line, 0.0, &edge_grad);
+    } else {
+        // Fast mode: crisp static tinted band + hairline border, zero animation cost.
+        painter.rect(rect, radius, fade(a0, 0.11), Stroke::new(1.0, fade(a1, 0.22)), StrokeKind::Inside);
+    }
+
+    // Left orbital accent rail anchoring the editable prompt line
+    let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.5, (rect.height() - 6.0).max(4.0)));
+    let rail_grad = Gradient::new(180.0, &[(0.0, a0), (1.0, a1)]);
+    theme::gradient_rect(painter, rail, 1.25, &rail_grad);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1174,5 +1274,19 @@ mod tests {
         assert_eq!(s.editor_name(), "nano");
         s.meta_editor = "micro".into();
         assert_eq!(s.editor_name(), "micro");
+    }
+
+    #[test]
+    fn prompt_band_spans_wrapped_editable_lines() {
+        let mut parser = vt100::Parser::new(6, 10, 0);
+        // 15 chars on a 10-col terminal wraps row 0 -> row 1.
+        parser.process(b"abcdefghijklmno");
+        let screen = parser.screen();
+        assert_eq!(screen.cursor_position(), (1, 5));
+        let host = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 120.0));
+        let win = host.expand(8.0);
+        let band = prompt_band_rect(host, win, screen, 1, 6, 20.0).expect("prompt band");
+        // Should cover both row 0 and row 1 (40 px + 4 px vertical padding = 44 px).
+        assert!((band.height() - 44.0).abs() < 0.5, "got height {}", band.height());
     }
 }
