@@ -369,11 +369,7 @@ impl eframe::App for OrbitApp {
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let bar = self.top_bar(ui, screen, safe, &pal);
-            let bottom = if self.active_tab == ViewTab::Chat {
-                safe.bottom().min(screen.bottom() - 12.0)
-            } else {
-                safe.bottom() - 8.0
-            };
+            let bottom = safe.bottom().min(screen.bottom() - 12.0);
             let body = if self.active_tab == ViewTab::Chat {
                 Rect::from_min_max(pos2(safe.left(), bar.bottom()), pos2(safe.right(), bottom))
             } else {
@@ -423,15 +419,16 @@ impl OrbitApp {
             (ViewTab::Editor, Icon::Code, "Editor", "Native file browser and editor"),
             (ViewTab::Shell, Icon::Shell, "Shell", "Native interactive shell"),
         ];
-        let seg_h = 34.0;
-        let seg_pad = 3.0;
+        let seg_h = 38.0;
+        let seg_pad = 2.0;
+        let seg_gap = 1.0;
         let btn_h = seg_h - seg_pad * 2.0;
-        let btn_widths: [f32; 4] = if wide { [62.0, 54.0, 68.0, 60.0] } else { [28.0, 28.0, 28.0, 28.0] };
-        let seg_w: f32 = seg_pad * 2.0 + btn_widths.iter().sum::<f32>() + 2.0 * 3.0;
+        let btn_widths: [f32; 4] = if wide { [64.0, 56.0, 70.0, 62.0] } else { [34.0, 34.0, 34.0, 34.0] };
+        let seg_w: f32 = seg_pad * 2.0 + btn_widths.iter().sum::<f32>() + seg_gap * 3.0;
         let seg_rect = Rect::from_min_size(pos2(inner.right() - seg_w, inner.center().y - seg_h / 2.0), vec2(seg_w, seg_h));
 
         let p = ui.painter();
-        p.rect(seg_rect, seg_h / 2.0, pal.surface, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        p.rect(seg_rect, 12.0, pal.surface, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         let mut sx = seg_rect.left() + seg_pad;
         let mut open_editor_clicked = false;
         for (i, (tab, icon, label, tip)) in tabs.into_iter().enumerate() {
@@ -442,9 +439,9 @@ impl OrbitApp {
             let active = self.active_tab == tab;
             let fg = if active { pal.on_fill } else if resp.hovered() { pal.text } else { pal.text_secondary };
             if active {
-                theme::gradient_rect(ui.painter(), brect, btn_h / 2.0, &pal.fill_grad);
+                theme::gradient_rect(ui.painter(), brect, 10.0, &pal.fill_grad);
             } else if resp.hovered() {
-                ui.painter().rect_filled(brect, btn_h / 2.0, pal.surface_hover);
+                ui.painter().rect_filled(brect, 10.0, pal.surface_hover);
             }
             if wide {
                 let g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS).galley(ui, label, fg);
@@ -467,7 +464,7 @@ impl OrbitApp {
                     self.active_tab = tab;
                 }
             }
-            sx += bw + 2.0;
+            sx += bw + seg_gap;
         }
         if open_editor_clicked {
             self.open_editor_tab("", editor::EditorMode::Visual);

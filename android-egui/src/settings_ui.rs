@@ -2931,11 +2931,11 @@ impl OrbitApp {
             let termux_host =
                 st("termuxVersion").is_some() || st("hostKind").as_deref() == Some("termux");
             let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
-            let app_v = st("appVersion").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+            let app_v = env!("CARGO_PKG_VERSION");
             rows.push((
                 "Orbit app".into(),
-                format!("v{app_v}"),
-                Some("native".into()),
+                format!("Orbit v{app_v}"),
+                Some(format!("Release {app_v} · native")),
             ));
             let bridge_v = st("bridgeVersion").or_else(|| {
                 self.conn
@@ -3409,7 +3409,7 @@ fn size_spec(size: Size) -> (f32, f32, f32, f32, f32, f32) {
     match size {
         Size::Md => (44.0, 16.0, 14.0, 8.0, 8.0, 16.0),
         Size::Sm => (36.0, 12.0, 12.0, 8.0, 8.0, 14.0),
-        Size::Xs => (28.0, 12.0, 12.0, 16.0, 4.0, 12.0),
+        Size::Xs => (28.0, 12.0, 12.0, 8.0, 4.0, 12.0),
         Size::Refresh => (26.0, 8.0, 12.0, 16.0, 4.0, 12.0),
     }
 }

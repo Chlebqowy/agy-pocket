@@ -6,7 +6,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application
         android:icon="@mipmap/ic_launcher_egui"
-        android:label="Orbit Native"
+        android:label="Orbit"
         tools:replace="android:icon,android:label">
         <activity
             android:name=".EguiActivity"

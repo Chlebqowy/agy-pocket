@@ -18,9 +18,11 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 - **ws** (`ws`) — MIT License — Copyright (c) Einar Otto Stangvik.
 
 ## Android Wrapper (`android/app/build.gradle.kts`)
-- **AndroidX Core KTX, AppCompat, WebKit** (`androidx.*`) — Apache License 2.0 — Copyright (c) The Android Open Source Project.
+- **AndroidX Core KTX, AppCompat, WebKit, Games Activity** (`androidx.*`) — Apache License 2.0 — Copyright (c) The Android Open Source Project.
 
-## Orbit Native chat (`android-egui/Cargo.toml`)
+## Orbit Native (`android-egui/Cargo.toml`)
+- **egui / eframe** (`egui`, `eframe`) — MIT / Apache-2.0 License — Copyright (c) Emil Ernerfeldt.
+- **winit / android-activity / jni / ndk-context** — MIT / Apache-2.0 License.
 - **pulldown-cmark** — MIT License — CommonMark parsing.
 - **syntect** — MIT License — syntax and theme assets for fenced code.
 - **qrcode** — MIT / Apache-2.0 License — QR code matrix generation for pairing links.

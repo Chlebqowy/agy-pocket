@@ -445,6 +445,8 @@ pub struct TerminalSession {
     pub(crate) frost: Option<Frost>,
     /// `<html data-busy>` (agent streaming): the input bar's edges flow.
     pub(crate) busy: bool,
+    /// Terminal font size in points (default 13.0, zoomable 8.0..=24.0).
+    font_size: f32,
     /// demo: fed from `demo.rs`, never connects
     demo: bool,
 }
@@ -472,8 +474,19 @@ impl TerminalSession {
             editor_pref: String::new(),
             frost: None,
             busy: false,
+            font_size: FONT_SIZE,
             demo: false,
         }
+    }
+
+    /// Adjust terminal font size by `delta` points, clamped to `8.0..=24.0`.
+    pub fn zoom_by(&mut self, delta: f32) {
+        self.font_size = (self.font_size + delta).clamp(8.0, 24.0);
+    }
+
+    /// Reset terminal font size to the default `13.0` pt.
+    pub fn reset_zoom(&mut self) {
+        self.font_size = FONT_SIZE;
     }
 
     pub fn disconnect(&mut self) {
@@ -681,6 +694,19 @@ impl TerminalSession {
                         self.send(k.seq);
                     }
                 }
+                // Terminal font zoom controls (A- / size / A+)
+                if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out terminal text").clicked() {
+                    self.zoom_by(-1.0);
+                }
+                if (self.font_size - FONT_SIZE).abs() > 0.25 {
+                    let pct = format!("{}%", ((self.font_size / FONT_SIZE) * 100.0).round() as i32);
+                    if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset terminal zoom to 100%").clicked() {
+                        self.reset_zoom();
+                    }
+                }
+                if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in terminal text").clicked() {
+                    self.zoom_by(1.0);
+                }
             },
             |ui| restart_key.show(ui, pal).on_hover_text("Restart the process").clicked(),
         );
@@ -688,15 +714,16 @@ impl TerminalSession {
 
         // 2. Input bar (`.tui-composer-wrap`) at the bottom while direct keyboard mode is off.
         let composer = !self.direct_kbd;
-        let bottom = if composer { area.bottom() - COMPOSER_H - GAP } else { area.bottom() };
+        let composer_pad_b = 4.0;
+        let bottom = if composer { area.bottom() - COMPOSER_H - GAP - composer_pad_b } else { area.bottom() };
         let win = Rect::from_min_max(pos2(area.left(), tb_rect.bottom() + GAP), pos2(area.right(), bottom.max(tb_rect.bottom() + GAP + 80.0)));
 
         // 3. `.tui-window`
         want_restart |= self.window(ui, pal, win, kind, backend, connected, id_prefix);
 
         if composer {
-            let w = area.width().min(820.0);
-            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - COMPOSER_H), vec2(w, COMPOSER_H));
+            let w = (area.width() - 4.0).clamp(120.0, 820.0);
+            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - COMPOSER_H - composer_pad_b), vec2(w, COMPOSER_H));
             let placeholder = if is_editor {
                 "Type text for editor (Enter to send, Kbd for direct keys)…"
             } else if is_shell {
@@ -727,11 +754,11 @@ impl TerminalSession {
         painter.rect(win, theme::RADIUS_SM, bg, Stroke::new(1.0, pal.border), StrokeKind::Inside);
         let host = win.shrink(1.0 + 8.0);
 
-        let font = fonts::mono(Weight::W400, FONT_SIZE);
-        let bold = fonts::mono(Weight::W700, FONT_SIZE);
+        let font = fonts::mono(Weight::W400, self.font_size);
+        let bold = fonts::mono(Weight::W700, self.font_size);
         let (cell_w, cell_h) = ui.fonts_mut(|f| {
             let w = f.glyph_width(&font, 'W').max(5.0);
-            let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(14.0);
+            let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
             (w, h)
         });
         let cols = (host.width() / cell_w).floor().max(1.0) as u16;
@@ -739,6 +766,13 @@ impl TerminalSession {
         self.update_size(cols, rows);
 
         let resp = ui.interact(win, ui.scope_id().with((id_prefix, "tui-window")), Sense::click_and_drag());
+        // Pinch-to-zoom (Android/touchpad) and Ctrl+scroll zoom on the terminal window
+        if resp.hovered() || resp.is_pointer_button_down_on() {
+            let z = ui.input(|i| i.zoom_delta());
+            if (z - 1.0).abs() > 0.01 {
+                self.font_size = (self.font_size * z).clamp(8.0, 24.0);
+            }
+        }
         if resp.clicked() && self.direct_kbd {
             resp.request_focus();
         }
@@ -771,18 +805,27 @@ impl TerminalSession {
         let screen = self.parser.screen();
         let (s_rows, s_cols) = screen.size();
         let (cur_r, cur_c) = screen.cursor_position();
-        // Z4 custom egui prompt effect: painted behind the editable line(s) so prompt text,
-        // Nerd Font glyphs, cursor, wrapping, and selection remain completely intact on top.
-        if self.has_output
-            && screen.scrollback() == 0
-            && !screen.alternate_screen()
-            && cur_r < s_rows
-            && let Some(prompt_rect) = prompt_band_rect(host, win, screen, cur_r, s_rows, cell_h)
-        {
-            let cursor_x = host.left() + f32::from(cur_c) * cell_w;
-            paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, fx);
-            if fx.full() {
-                fx.animate(ui.ctx());
+        // Z4 custom egui prompt effect: painted behind both past Orbit prompts (works while
+        // scrolled in scrollback too) and the active editable line, keeping prompt text,
+        // Nerd Font glyphs, cursor, wrapping, and selection completely intact on top.
+        if self.has_output && !screen.alternate_screen() {
+            let active_band = (screen.scrollback() == 0 && cur_r < s_rows)
+                .then(|| prompt_band_rect(host, win, screen, cur_r, s_rows, cell_h))
+                .flatten();
+            // Paint subtle static orbital bands behind past Orbit prompts visible in viewport
+            // (including while scrolled up in scrollback).
+            for past_rect in past_prompt_bands(host, win, screen, s_rows, cell_h) {
+                if active_band.is_some_and(|ab| ab.intersects(past_rect)) {
+                    continue;
+                }
+                paint_past_prompt_effect(&clip, past_rect, pal);
+            }
+            if let Some(prompt_rect) = active_band {
+                let cursor_x = host.left() + f32::from(cur_c) * cell_w;
+                paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, fx);
+                if fx.full() {
+                    fx.animate(ui.ctx());
+                }
             }
         }
         for r in 0..s_rows {
@@ -973,6 +1016,12 @@ fn prompt_band_rect(host: Rect, win: Rect, screen: &vt100::Screen, cur_r: u16, s
     while start_r > 0 && screen.row_wrapped(start_r - 1) {
         start_r -= 1;
     }
+    // Unify Starship's 2-line Orbit prompt (`╭─ ...` header directly above `╰─❯ ...`) into one band.
+    if start_r > 0
+        && screen.cell(start_r - 1, 0).is_some_and(|c| c.contents() == "╭")
+    {
+        start_r -= 1;
+    }
     let mut end_r = cur_r;
     while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
         end_r += 1;
@@ -1043,6 +1092,56 @@ fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: 
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.5, (rect.height() - 6.0).max(4.0)));
     let rail_grad = Gradient::new(180.0, &[(0.0, a0), (1.0, a1)]);
     theme::gradient_rect(painter, rail, 1.25, &rail_grad);
+}
+
+/// Scans visible terminal rows (works in scrollback too) for past Orbit Starship 2-line prompts
+/// (`╭─ ...` followed by `╰─❯ ...`) so they keep a subtle cohesive orbital card behind them.
+fn past_prompt_bands(host: Rect, win: Rect, screen: &vt100::Screen, s_rows: u16, cell_h: f32) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if cell_h <= 0.0 {
+        return out;
+    }
+    let mut r = 0u16;
+    while r < s_rows {
+        let is_top = screen.cell(r, 0).is_some_and(|c| c.contents() == "╭");
+        let is_bot = screen.cell(r, 0).is_some_and(|c| c.contents() == "╰");
+        if is_top && r + 1 < s_rows && screen.cell(r + 1, 0).is_some_and(|c| c.contents() == "╰") {
+            let mut end_r = r + 1;
+            while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
+                end_r += 1;
+            }
+            let top = (host.top() + f32::from(r) * cell_h - 2.0).max(win.top() + 2.0);
+            let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
+            if bottom > top {
+                out.push(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)));
+            }
+            r = end_r + 1;
+            continue;
+        } else if is_bot {
+            let mut end_r = r;
+            while end_r + 1 < s_rows && screen.row_wrapped(end_r) {
+                end_r += 1;
+            }
+            let top = (host.top() + f32::from(r) * cell_h - 2.0).max(win.top() + 2.0);
+            let bottom = (host.top() + f32::from(end_r + 1) * cell_h + 2.0).min(win.bottom() - 2.0);
+            if bottom > top {
+                out.push(Rect::from_min_max(pos2((host.left() - 4.0).max(win.left() + 3.0), top), pos2((host.right() + 4.0).min(win.right() - 3.0), bottom)));
+            }
+            r = end_r + 1;
+            continue;
+        }
+        r += 1;
+    }
+    out
+}
+
+/// Subtle static orbital card painted behind past prompts (including while scrolled in scrollback).
+fn paint_past_prompt_effect(painter: &egui::Painter, rect: Rect, pal: &Palette) {
+    let a0 = pal.agent[0];
+    let a1 = pal.agent[1];
+    painter.rect(rect, 6.0, fade(a0, 0.06), Stroke::new(1.0, fade(a1, 0.12)), StrokeKind::Inside);
+    let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
+    painter.rect_filled(rail, 1.0, fade(a0, 0.55));
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1288,5 +1387,25 @@ mod tests {
         let band = prompt_band_rect(host, win, screen, 1, 6, 20.0).expect("prompt band");
         // Should cover both row 0 and row 1 (40 px + 4 px vertical padding = 44 px).
         assert!((band.height() - 44.0).abs() < 0.5, "got height {}", band.height());
+
+        // 2-line Starship prompt (`╭─` header above `╰─❯` input) unifies into one band.
+        let mut p2 = vt100::Parser::new(6, 30, 0);
+        p2.process("╭─ agy ~/app\r\n╰─❯ ".as_bytes());
+        let s2 = p2.screen();
+        assert_eq!(s2.cursor_position().0, 1);
+        let b2 = prompt_band_rect(host, win, s2, 1, 6, 20.0).expect("2-line prompt band");
+        assert!((b2.height() - 44.0).abs() < 0.5, "2-line prompt height {}", b2.height());
+    }
+
+    #[test]
+    fn terminal_zoom_clamps_and_resets() {
+        let mut s = TerminalSession::new();
+        assert_eq!(s.font_size, FONT_SIZE);
+        s.zoom_by(20.0);
+        assert_eq!(s.font_size, 24.0);
+        s.zoom_by(-50.0);
+        assert_eq!(s.font_size, 8.0);
+        s.reset_zoom();
+        assert_eq!(s.font_size, FONT_SIZE);
     }
 }

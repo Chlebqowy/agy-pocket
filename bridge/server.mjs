@@ -4273,7 +4273,7 @@ function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {})
   const sfmt = (bg, fg, inner, bold = false) =>
     `[${NF.capL}](fg:${bg})[ ${inner} ](${bold ? 'bold ' : ''}fg:${fg} bg:${bg})[${NF.capR}](fg:${bg}) `;
   const lang = () => `'${sfmt(c.surface, c.fg, '$symbol($version)')}'`;
-  const rightMods = '$cmd_duration$status$jobs$time';
+  const rightMods = '$cmd_duration$status$jobs';
   const left = [
     `[╭─](fg:${c.dim})`,
     '${env_var.ORBIT_AGENT}',
@@ -4352,9 +4352,7 @@ function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {})
     `format = '[ $symbol$number ](fg:${c.accent2})'`,
     '',
     '[time]',
-    'disabled = false',
-    'time_format = "%H:%M"',
-    `format = '[ ${NF.clock} $time ](fg:${c.dim})'`,
+    'disabled = true',
     '',
     '[character]',
     `success_symbol = '[╰─❯](bold fg:${c.accent})'`,
@@ -4418,7 +4416,7 @@ function orbitShellTheme(theme, agent, palette) {
     'export ORBIT_FZF_USER_OPTS',
     `export FZF_DEFAULT_OPTS="--color=${fzf} --border=rounded --prompt='❯ ' --pointer='◈' --marker='✦' $ORBIT_FZF_USER_OPTS"`,
     `export LS_COLORS="rs=0:di=${lsDir}:ln=${lsLink}:ex=${lsExe}:*.tar=${lsArc}:*.gz=${lsArc}:*.zip=${lsArc}:*.xz=${lsArc}:*.md=38;2;${rgbSgr(c.fg)}:*~=${lsDim}"`,
-    `export EZA_COLORS="da=${lsDim}:uu=38;2;${rgbSgr(c.accent3)}:sn=38;2;${rgbSgr(c.accent2)}:sb=${lsDim}:ur=38;2;${rgbSgr(c.accent2)}:uw=38;2;${rgbSgr(c.warn)}:ux=38;2;${rgbSgr(c.ok)}:gu=${lsDim}:lp=${lsLink}"`,
+    `export EZA_COLORS="di=${lsDir}:ex=${lsExe}:ln=${lsLink}:da=${lsDim}:uu=38;2;${rgbSgr(c.accent3)}:sn=38;2;${rgbSgr(c.accent2)}:sb=${lsDim}:ur=38;2;${rgbSgr(c.accent2)}:uw=38;2;${rgbSgr(c.warn)}:ux=38;2;${rgbSgr(c.ok)}:gu=${lsDim}:lp=${lsLink}:gm=38;2;${rgbSgr(c.warn)}:ga=38;2;${rgbSgr(c.ok)}:gd=38;2;${rgbSgr(c.err)}"`,
     'if declare -F ble-face >/dev/null 2>&1; then',
     ...Object.entries(faces).map(([k, v]) => `  ble-face ${k}='${v}' 2>/dev/null || true`),
     'fi',

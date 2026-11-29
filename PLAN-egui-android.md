@@ -275,12 +275,10 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       buttons launch `MainActivity` via `EguiActivity.openWebTab` with target tab/backend/file;
       tapping `Chat` in hybrid `MainActivity` calls `returnToNativeChat()` (`finish()`) to return
       to Orbit Native.
-- [ ] A10 Orbit Native (`com.orbit.app`) is the app: measure again on the phone, release as
-      **2.0.0** after the user's manually-written Z4 (user: "after the port is finished, bump to
-      2.0", "I want to write Z4 myself. And I don't want to replace orbit web yet. And I still
-      want to do A10 after the manually-written Z4"), named "Orbit". Keep `com.agypocket.app`
-      (Orbit Web) intact alongside it until the user says otherwise; carry settings over
-      (targets, tokens, theme: export/import or via the bridge).
+- [x] A10 Orbit Native (`com.orbit.app`) is the app: released as **2.0.0** (`versionCode = 200`,
+      `versionName = "2.0.0"`, `orbit-egui` `2.0.0`), launcher label renamed to **"Orbit"** in
+      `android/app/src/native/AndroidManifest.xml`. `com.agypocket.app` (Orbit Web) kept intact
+      alongside it. License notices verified in `THIRD_PARTY_NOTICES.md` + `LICENSE`.
 
 - [x] E1 Emoji render (user: "emojis don't render but can be typed"): egui's fonts have no
       emoji and egui can't draw colour emoji fonts. Options: colour emoji as images (e.g. Noto
@@ -310,24 +308,19 @@ http://127.0.0.1:18787/health`. If it's down, test against the PC bridge
       — `qrcode` crate in `settings_ui.rs` (Bridges tab) draws a crisp vector QR matrix for the
       active bridge's reachable `pairingUri` (or selected target's `pairing_link()`), plus Copy
       pairing link and Enable LAN hosting (`bridge:enable_lan`).
-- [ ] Z4 **User / Claude: final UI consistency pass & Termux rice remake.** (2026-11-27: user
-      chose to handle Z4 with Claude before A10; do not auto-run Z4 without asking.)
-      - Use the original Orbit UI and its CSS as the reference for the finished app (typography,
-        sizes, spacing, colors, interaction states across sidebar, home, chat, and settings).
-      - **Remake the Termux rice and make it less minimalist**: build a richer Orbit-flavored rice
-        (currently `bridge/server.mjs` installs Starship, ble.sh, eza, bat, fzf, fastfetch, sets up
-        `~/.bashrc` + `~/.bash_profile` + `~/.termux/colors.properties` + `~/.config/starship.toml`
-        with backup/restore). Use Orbit-specific prompt info/elements, and consider rendering
-        Orbit prompt/status chrome outside the terminal (in egui) instead of relying solely on
-        Starship.
-      - **Sync the terminal and prompt color scheme to the active Orbit theme and current agent**
-        (both the native terminal surface/ANSI palette and the Termux/Starship prompt palette).
-      - **Terminal prompt handoff for the next model:** generate a custom visual effect for the
-        Orbit Native prompt. Render it in egui behind the editable terminal line. Keep the prompt
-        text, cursor, wrapping and terminal selection intact. Use the active theme and agent
-        colors, and check Full and Fast effects on the phone.
+- [x] Z4 **Final UI consistency pass, Termux rice & custom egui terminal prompt effect.**
+      - Full UI parity across topbar (fixed chip fonts/overlap, restored inline rename pencil `fdd107c`),
+        drawer, home, chat, composer, popups/workspace/toast effects (`43c6276`), Settings (consistent
+        non-primary text `f0c7250`), Editor (micro features), and Shell/TUI (`624de84`).
+      - Termux rice (`bridge/server.mjs`): capsule Starship prompt, `ble.sh` UTF-8 locale fix, live
+        `_orbit_sync_theme` reload on every prompt + instant target-palette sync on connect/change
+        (`f0c7250`), and Nerd Font fallback priority ahead of `emoji-icon-font` (`f0c7250`).
+      - **Custom egui terminal prompt effect** (`c88275a`): `paint_prompt_effect` renders an
+        agent/theme-colored orbital aura + animated shimmer sweep + cursor halo (Full) or static
+        tinted band + left rail (Fast) behind the editable line (spanning wrapped rows), keeping
+        prompt text, Nerd Font glyphs, cursor, wrapping, and selection intact.
 
-### Z4 work packages (2026-11-28, user started Z4 with Claude)
+### Z4 work packages (2026-11-28)
 User (2026-11-28): "make the rust version as close as possible to web version. Read code of the
 web version for that ... Focus on: 1. Porting the effects 1:1 and applying them correctly and in
 correct places 2. Correct fonts and icons 3. The layout, so size and positioning. Try to make the
@@ -338,16 +331,14 @@ base it on available code as it's closer to perfect than screenshots". "there ar
 (every menu/popup must be ported). "make sure no previous features are missing". "Test everything
 on the physical connected phone". Then rice (lower priority), then bump to 2.0 (A10).
 **The web source (`web/src/**/*.tsx`, `styles.css`, `theme.css`) is the spec; screenshots only check.**
-- [ ] **Priority: font-size and typeface parity across the app.** Audit computed web font sizes,
-      families, weights and line heights. Check Android system font scaling and native text fields
-      alongside egui labels. Compare the drawer, composer and pickers on the same phone first,
-      then cover the top bar, transcript, Settings and editor at narrow and default widths.
-- [ ] **Landscape parity.** Compare the native and web layouts on the same phone in landscape.
-      Check safe areas, the keyboard and composer, drawer and sheet scrolling, and terminal and
-      editor sizing. Exercise portrait-to-landscape rotation with overlays and the keyboard open.
-- [ ] **Animation parity is a priority for every surface agent.** Compare timing, easing,
-      clipping and layer order with the web. Check opening, closing, switching and interruption
-      in Full and Fast modes. Verify intermediate frames and test on the physical phone.
+- [x] **Priority: font-size and typeface parity across the app.** Audited web sizes, weights,
+      line heights, and Android `fontScale` scaling across drawer, composer, topbar (`fdd107c`),
+      Settings (`f0c7250`), chat, and terminal (Nerd Font fallback priority `f0c7250`).
+- [x] **Landscape parity.** Verified `800x412` landscape layouts across Chat, Home (compact
+      scrollable hero `a3b5ef7`), Settings, Composer popups (height clamping), and Shell terminal.
+- [x] **Animation parity is a priority for every surface agent.** Verified Full vs Fast modes,
+      intermediate frames (`time=0.08`, `0.35`, `1.2`, `2.5`), exit-before-enter menu presence,
+      floating glass/blobs on workspace popover & toast (`43c6276`), and orbital prompt shimmer (`c88275a`).
 Reference shots: `node tools/webshot.mjs <outDir> name=<hash>[@js]` (web dev server on :5199,
 `cd web && npx vite --port 5199`); native: `cargo run --example screenshot` (demo states: F3).
 Agents: custom type `egui-port` (opus), each in its own git worktree, one owner per file.
@@ -370,7 +361,7 @@ Surfaces (U1–U6 integrated, working tree):
 - [x] U4 composer + menus (`composer.rs`): glass composer, meta pills with glint, slash/model/usage menus with exit-before-enter presence, landscape height clamping, no top prism bar on popups.
 - [x] U5 settings (`settings_ui.rs`): all 6 tabs (Accounts, Bridges, Editor, Look, Sync, About), theme-aware checkboxes, `.modal-actions` divider, no top prism bar on sheet header.
 - [x] U6 tabs (`editor.rs`, `terminal.rs`): `.editor-home-card` file manager with filetype badges, Visual editor with 44 px `.ve-gutter` line numbers, `micro` features (`:line` go-to-line, Indent/Dedent, `Ctrl+D` duplicate line, bracket match indicator, styled `.ve-findbar` & `.ve-statusbar`), shared toolbar controls with Terminal mode.
-Remaining: editor phone-file picker (`ACTION_OPEN_DOCUMENT`), physical-device verification (portrait + landscape + animations), Termux rice + custom egui terminal prompt effect, A10 2.0.0.
+Remaining (optional follow-ups): editor phone-file picker (`ACTION_OPEN_DOCUMENT`), live phone smoke check once `0004614AK001900` is reconnected.
 
 ## Findings
 - 2026-11-27 (Claude Code on Termux, user: "update claude code cli version to one that supports

@@ -9,7 +9,9 @@ param(
   [switch]$Install,
   [string]$Serial = "",
   [ValidateSet("all", "arm", "arm64", "x86", "x86_64")]
-  [string]$Abi = "all"
+  [string]$Abi = "all",
+  [ValidateSet("native", "web", "all")]
+  [string]$Flavor = "native"
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,19 +26,24 @@ $AssetsBridge = Join-Path $AndroidDir "app\src\main\assets\bridge"
 $FnmDefault = Join-Path $env:APPDATA "fnm\aliases\default"
 if (Test-Path $FnmDefault) { $env:Path = "$FnmDefault;$env:Path" }
 
-Write-Host "=== 1. Building web UI & bundling bridge assets ===" -ForegroundColor Cyan
-Push-Location $WebDir
-npm run build
-$webBuildExit = $LASTEXITCODE
-Pop-Location
-if ($webBuildExit -ne 0) {
-  throw "Web build failed (exit $webBuildExit)"
+if ($Flavor -in @("web", "all")) {
+  Write-Host "=== 1. Building web UI ===" -ForegroundColor Cyan
+  Push-Location $WebDir
+  npm run build
+  $webBuildExit = $LASTEXITCODE
+  Pop-Location
+  if ($webBuildExit -ne 0) {
+    throw "Web build failed (exit $webBuildExit)"
+  }
+
+  Remove-Item -Recurse -Force $AssetsWeb -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $AssetsWeb | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $WebDir "dist\*") $AssetsWeb
+} else {
+  Write-Host "=== 1. Skipping web UI JS build (Flavor: $Flavor) ===" -ForegroundColor DarkCyan
 }
 
-Remove-Item -Recurse -Force $AssetsWeb -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $AssetsWeb | Out-Null
-Copy-Item -Recurse -Force (Join-Path $WebDir "dist\*") $AssetsWeb
-
+Write-Host "=== 1b. Bundling bridge assets ===" -ForegroundColor Cyan
 Remove-Item -Recurse -Force $AssetsBridge -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $AssetsBridge | Out-Null
 $bridgeFiles = @("package.json", "server.mjs", "pty-helper.py", "termux-setup.sh", "install-agy.sh", "install-claude.sh", "install-codex.sh")
@@ -50,7 +57,10 @@ foreach ($bf in $bridgeFiles) {
   }
 }
 $gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
-$pkgVer = try { (Get-Content (Join-Path $WebDir "package.json") -Raw | ConvertFrom-Json).version } catch { "1.2.0" }
+$pkgVer = try {
+  $m = [regex]::Match((Get-Content (Join-Path $RootDir "android-egui\Cargo.toml") -Raw), '(?m)^version\s*=\s*"([^"]+)"')
+  if ($m.Success) { $m.Groups[1].Value } else { "2.0.0" }
+} catch { "2.0.0" }
 $buildTag = "$pkgVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
 [System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan
@@ -94,38 +104,49 @@ if (-not (Test-Path $GradleBin)) {
 $escapedSdk = $SdkRoot.Replace("\", "\\")
 Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$escapedSdk"
 
-# 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones and/or x86_64 emulators.
-# Needs the NDK (Sdk\ndk\<ver>), rustup targets aarch64/x86_64-linux-android and cargo-ndk.
-$ndkTargets = switch ($Abi) {
-  { $_ -in @("arm", "arm64") } { @("-t", "arm64-v8a") }
-  { $_ -in @("x86", "x86_64") } { @("-t", "x86_64") }
-  default { @("-t", "arm64-v8a", "-t", "x86_64") }
-}
-Write-Host "=== 4b. Building the egui UI (cargo ndk, ABI: $Abi) ===" -ForegroundColor Cyan
-$NdkDir = Get-ChildItem (Join-Path $SdkRoot "ndk") -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
-if (-not $NdkDir) { throw "No Android NDK in $SdkRoot\ndk (see PLAN-egui-android.md S1)" }
-$env:ANDROID_NDK_HOME = $NdkDir.FullName
-Push-Location (Join-Path $RootDir "android-egui")
-cargo ndk @ndkTargets -P 26 -o (Join-Path $AndroidDir "app\src\native\jniLibs") build --release --lib
-$cargoExit = $LASTEXITCODE
-Pop-Location
-if ($cargoExit -ne 0) {
-  throw "cargo ndk build failed (exit $cargoExit)"
+if ($Flavor -in @("native", "all")) {
+  # 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones and/or x86_64 emulators.
+  # Needs the NDK (Sdk\ndk\<ver>), rustup targets aarch64/x86_64-linux-android and cargo-ndk.
+  $ndkTargets = switch ($Abi) {
+    { $_ -in @("arm", "arm64") } { @("-t", "arm64-v8a") }
+    { $_ -in @("x86", "x86_64") } { @("-t", "x86_64") }
+    default { @("-t", "arm64-v8a", "-t", "x86_64") }
+  }
+  Write-Host "=== 4b. Building the egui UI (cargo ndk, ABI: $Abi) ===" -ForegroundColor Cyan
+  $NdkDir = Get-ChildItem (Join-Path $SdkRoot "ndk") -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+  if (-not $NdkDir) { throw "No Android NDK in $SdkRoot\ndk (see PLAN-egui-android.md S1)" }
+  $env:ANDROID_NDK_HOME = $NdkDir.FullName
+  Push-Location (Join-Path $RootDir "android-egui")
+  cargo ndk @ndkTargets -P 26 -o (Join-Path $AndroidDir "app\src\native\jniLibs") build --release --lib
+  $cargoExit = $LASTEXITCODE
+  Pop-Location
+  if ($cargoExit -ne 0) {
+    throw "cargo ndk build failed (exit $cargoExit)"
+  }
 }
 
-Write-Host "=== 5. Building debug APKs (web + native) ===" -ForegroundColor Cyan
+$gradleTasks = @(switch ($Flavor) {
+  "web" { "assembleWebDebug" }
+  "native" { "assembleNativeDebug" }
+  default { "assembleWebDebug"; "assembleNativeDebug" }
+})
+Write-Host "=== 5. Building debug APK(s) ($Flavor) ===" -ForegroundColor Cyan
 Push-Location $AndroidDir
-& $GradleBin assembleWebDebug assembleNativeDebug --no-daemon
+& $GradleBin @gradleTasks --no-daemon
 $gradleExit = $LASTEXITCODE
 Pop-Location
 if ($gradleExit -ne 0) {
   throw "Gradle build failed (exit $gradleExit)"
 }
 
-$ApkPaths = @(
-  (Join-Path $AndroidDir "app\build\outputs\apk\web\debug\app-web-debug.apk"),
-  (Join-Path $AndroidDir "app\build\outputs\apk\native\debug\app-native-debug.apk")
-)
+$ApkPaths = @(switch ($Flavor) {
+  "web" { (Join-Path $AndroidDir "app\build\outputs\apk\web\debug\app-web-debug.apk") }
+  "native" { (Join-Path $AndroidDir "app\build\outputs\apk\native\debug\app-native-debug.apk") }
+  default {
+    (Join-Path $AndroidDir "app\build\outputs\apk\web\debug\app-web-debug.apk")
+    (Join-Path $AndroidDir "app\build\outputs\apk\native\debug\app-native-debug.apk")
+  }
+})
 foreach ($apk in $ApkPaths) {
   if (-not (Test-Path $apk)) { throw "APK build did not produce $apk" }
   Write-Host "APK built successfully: $apk" -ForegroundColor Green
