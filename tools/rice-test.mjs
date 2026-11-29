@@ -134,6 +134,20 @@ await step('status reports applied files', async () => {
   assert.ok(s.files.some((f) => f.path === P.fastfetchConfig));
 });
 
+await step('previous backup restores the pre-reapply files and pauses automatic sync', async () => {
+  fs.appendFileSync(P.bashrc, '# local edit\n');
+  const before = read(P.starshipToml);
+  const applied = await rice.applyTermuxAppearance({ theme: 'dark', agent: 'codex' }, home, internal);
+  assert.deepEqual(applied.backups.map((backup) => backup.id), ['original', 'previous']);
+  const restored = rice.restoreTermuxAppearance(home, internal, 'previous');
+  assert.ok(restored.ok && restored.applied && restored.syncPaused);
+  assert.equal(restored.theme, 'light');
+  assert.equal(read(P.starshipToml), before);
+  assert.ok(read(P.bashrc).endsWith('# local edit\n'));
+  await rice.applyTermuxAppearance({ theme: 'dark', agent: 'codex', syncOnly: true }, home, internal);
+  assert.equal(read(P.starshipToml), before);
+});
+
 await step('restore puts originals back and removes created files', async () => {
   const r = await rice.restoreTermuxAppearance(home, internal);
   assert.ok(r.ok, r.log);

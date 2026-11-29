@@ -173,8 +173,8 @@ pub fn termux_appearance_apply(theme: &str, agent: &str, palette: Option<Value>,
     )
 }
 
-pub fn termux_appearance_restore() -> Value {
-    obj("termux:appearance_restore", json!({}))
+pub fn termux_appearance_restore(backup: &str) -> Value {
+    obj("termux:appearance_restore", json!({ "backup": backup }))
 }
 
 pub fn bridge_enable_lan() -> Value {

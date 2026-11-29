@@ -4,10 +4,11 @@ use super::{CreateKind, EditorMode, leaf_name};
 use crate::{OrbitApp, ViewTab};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
-use crate::fx::{self, Floating, Fx};
-use crate::style::{self, ButtonKind, Icon, Palette, button, field_box, pill};
+use crate::fx::{self, Fx};
+use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
+use crate::terminal::{KeyLook, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{self, RADIUS_SM, Tone};
+use crate::theme::{RADIUS_SM, Tone};
 use egui::{CornerRadius, RichText, Sense, Shape, Stroke, pos2, vec2};
 use orbit_proto::request;
 
@@ -49,9 +50,7 @@ impl OrbitApp {
         let card_w = avail_w.clamp(160.0, 640.0);
         let side_pad = ((avail_w - card_w) * 0.5).clamp(0.0, f32::from(i8::MAX)) as i8;
         let fx_clock = Fx::of(ui.ctx());
-        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
-        let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
-          // TODO make frost more interesting, bring parity to frost as it's different for the term, editor and file manager, make sure to keep the constrast good
+        let frost = self.backdrop.frost();
         let h_id = egui::Id::unique("orbit-file-manager-h");
         let prev_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0);
 
@@ -62,7 +61,7 @@ impl OrbitApp {
                 let start = ui.cursor().min;
                 let slot = ui.painter().add(Shape::Noop);
                 if prev_h > 0.5 {
-                    fx::floating(ui.painter(), egui::Rect::from_min_size(start, vec2(card_w, prev_h)), Floating::EditorHomeCard, &env);
+                    fx::work_surface(ui.painter(), egui::Rect::from_min_size(start, vec2(card_w, prev_h)), pal.surface, pal.border, frost, fx_clock);
                 }
 
                 let inner = egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
@@ -95,40 +94,33 @@ impl OrbitApp {
                         }
                     });
 
-                    // Quick chips: ~ Home, .. Up, + File, + Folder
                     ui.horizontal_wrapped(|ui| {
-                        if pill(ui, "~ Home", None, false, pal).clicked() {
+                        if TuiKey::new("Home", KeyLook::Tone(Tone::Read)).icon(Icon::Folder, 13.0).show(ui, pal).clicked() {
                             go_dir = Some(self.editor.home.clone().unwrap_or_else(|| "~".into()));
                         }
-                        if let Some(parent) = self.editor.parent.clone()
-                            && pill(ui, ".. Up", None, false, pal).clicked()
+                        if let Some(parent) = &self.editor.parent
+                            && TuiKey::new("Up", KeyLook::Tone(Tone::Read)).show(ui, pal).clicked()
                         {
-                            go_dir = Some(parent);
+                            go_dir = Some(parent.clone());
                         }
-                        if pill(ui, "File", Some(Icon::Plus), self.editor.creating == Some(CreateKind::File), pal).clicked() {
-                            self.editor.creating = if self.editor.creating == Some(CreateKind::File) { None } else { Some(CreateKind::File) };
-                            self.editor.new_name.clear();
-                        }
-                        if pill(ui, "Folder", Some(Icon::Plus), self.editor.creating == Some(CreateKind::Dir), pal).clicked() {
-                            self.editor.creating = if self.editor.creating == Some(CreateKind::Dir) { None } else { Some(CreateKind::Dir) };
-                            self.editor.new_name.clear();
-                        }
-                    }); // TODO make more like SHELL_KEYS, EDITOR_KEYS etc, also move them there
-
-                    // Recent files
-                    let recent = self.settings.recent_files.clone();
-                    if !recent.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            let rg = TextStyle::web(Family::Sans, Weight::W600, 12.0).galley(ui, "Recent:", pal.text_muted);
-                            let (rr, _) = ui.allocate_exact_size(vec2(rg.size().x, 28.0), Sense::hover());
-                            ui.painter().galley(pos2(rr.left(), rr.center().y - rg.size().y / 2.0), rg, pal.text_muted);
-                            for p in recent.iter().take(3) {
-                                if pill(ui, leaf_name(p), Some(Icon::File), false, pal).on_hover_text(p).clicked() {
-                                    open_file = Some(p.clone());
-                                }
+                        for (kind, label) in [(CreateKind::File, "File"), (CreateKind::Dir, "Folder")] {
+                            let selected = self.editor.creating == Some(kind);
+                            let look = if selected { KeyLook::Agent } else { KeyLook::Tone(Tone::Edit) };
+                            if TuiKey::new(label, look).icon(Icon::Plus, 12.0).show(ui, pal).clicked() {
+                                self.editor.creating = (!selected).then_some(kind);
+                                self.editor.new_name.clear();
                             }
-                        });
-                    } // TODO put in the same line as horizontal_wrapped, remove title
+                        }
+                        for path in self.settings.recent_files.iter().take(3) {
+                            let selected = self.editor.open_path.as_deref() == Some(path.as_str());
+                            let look = if selected { KeyLook::Agent } else { KeyLook::Tone(Tone::Read) };
+                            if TuiKey::new(leaf_name(path), look).icon(Icon::File, 12.0).max_width(145.0)
+                                .show(ui, pal).on_hover_text(path).clicked()
+                            {
+                                open_file = Some(path.clone());
+                            }
+                        }
+                    });
 
                     // Inline new file / folder creator
                     if let Some(kind) = self.editor.creating {
@@ -194,7 +186,7 @@ impl OrbitApp {
                                         return;
                                     }
                                     for d in &self.editor.dirs {
-                                        let resp = entry_row(ui, pal, &d.path, &d.name, true);
+                                        let resp = entry_row(ui, pal, &d.path, &d.name, true, false);
                                         if resp.clicked() {
                                             go_dir = Some(d.path.clone());
                                         }
@@ -202,38 +194,32 @@ impl OrbitApp {
                                     for f in &self.editor.files {
                                         ui.push_id(&f.path, |ui| {
                                             ui.horizontal(|ui| {
-                                                let link_width = 56.0;
-                                                let trash_width = 68.0;
-                                                let entry_width = ui.available_width() - link_width - trash_width - 2.0 * ui.spacing().item_spacing.x;
+                                                let confirming = self.editor.confirm_trash.as_deref() == Some(&f.path);
+                                                let pending = self.editor.trash_req.is_some();
+                                                let link = TuiKey::new("Link", KeyLook::Tone(Tone::Read));
+                                                let trash = TuiKey::new(
+                                                    if confirming { "Confirm" } else { "Trash" },
+                                                    if confirming { KeyLook::Agent } else { KeyLook::Tone(Tone::Edit) },
+                                                ).enabled(!pending);
+                                                let entry_width = ui.available_width() - link.width(ui) - trash.width(ui)
+                                                    - 2.0 * ui.spacing().item_spacing.x;
                                                 ui.allocate_ui(vec2(entry_width, 44.0), |ui| {
                                                     ui.set_width(entry_width);
-                                                    if entry_row(ui, pal, &f.path, &f.name, false).clicked() {
+                                                    let selected = self.editor.open_path.as_deref() == Some(&f.path);
+                                                    if entry_row(ui, pal, &f.path, &f.name, false, selected).clicked() {
                                                         open_file = Some(f.path.clone());
                                                     }
                                                 });
-                                                let label = format!("Link {} to chat", f.name);
-                                                let response = ui.add_sized([link_width, 44.0], egui::Button::new(
-                                                    RichText::new("Link").color(pal.text),
-                                                ).fill(pal.surface_raised));
-                                                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-                                                if response.on_hover_text(label).clicked() {
+                                                if link.show(ui, pal).on_hover_text(format!("Link {} to chat", f.name)).clicked() {
                                                     link_file = Some(f.path.clone());
                                                 }
-                                                let confirming = self.editor.confirm_trash.as_deref() == Some(&f.path);
-                                                let pending = self.editor.trash_req.is_some();
-                                                let trash_label = if confirming { "Confirm" } else { "Trash" };
-                                                let label = format!("{trash_label} {}", f.name);
-                                                let response = ui.add_enabled(!pending, egui::Button::new(
-                                                    RichText::new(trash_label).color(pal.danger),
-                                                ).min_size(vec2(trash_width, 44.0)));
-                                                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !pending, &label));
-                                                if response.on_hover_text("Move to .orbit-trash").clicked() {
+                                                if trash.show(ui, pal).on_hover_text("Move to .orbit-trash").clicked() {
                                                     if confirming {
                                                         trash_file = Some(f.path.clone());
                                                     } else {
                                                         self.editor.confirm_trash = Some(f.path.clone());
                                                     }
-                                                } // TODO make them pills
+                                                }
                                             });
                                         });
                                     }
@@ -300,12 +286,15 @@ fn entry_row(
     id: &str,
     name: &str,
     is_dir: bool,
+    selected: bool,
 ) -> egui::Response {
     ui.push_id(id, |ui| {
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-        if resp.hovered() || resp.is_pointer_button_down_on() {
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+        if selected {
+            ui.painter().rect(rect, RADIUS_SM, pal.agent_soft, Stroke::new(1.0, pal.agent_line), egui::StrokeKind::Inside);
+        } else if resp.hovered() || resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface_hover);
         }
         // Left icon
@@ -321,7 +310,7 @@ fn entry_row(
         }
 
         // Entry name (`.dir-item` = pal.text for dirs, `.dir-item-file` = pal.text_secondary for files)
-        let fg = if is_dir { pal.text } else { pal.text_secondary };
+        let fg = if selected { pal.ink } else if is_dir { pal.text } else { pal.text_secondary };
         let text_left = rect.left() + 32.0;
         let text_max = (right_edge - text_left).max(24.0);
         let st = TextStyle::web(Family::Mono, Weight::W400, 13.0);

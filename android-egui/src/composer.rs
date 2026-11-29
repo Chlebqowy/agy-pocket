@@ -13,8 +13,6 @@
 //! field; the custom model ID field inside the model menu is native too and is mounted once the
 //! menu has finished floating in.
 
-// TODO Make the terminal composer also be defined here, remove all differences between it and this other than the lack of buttons, maybe add new buttons for mod keys and arrows that are defined here when that gets added.
-// TODO make the terminal composer also get syntax hl from ble.sh and add a way to autocomplete
 
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Ease, Floating, Fx, Motion};
@@ -642,7 +640,7 @@ impl ComposerState {
         let backend = props.backend;
         let ctx = ui.ctx().clone();
         let fxc = Fx::of(&ctx);
-        let tokens = fx_tokens(pal);
+        let tokens = fx::Tokens::from_palette(pal);
         let env = fx::Env { t: &tokens, frost: props.frost, busy: props.is_streaming, launching: false, fx: fxc };
 
         let current_mode = agent_mode(backend, props.session_mode.unwrap_or(&self.mode_pref));
@@ -878,6 +876,8 @@ impl ComposerState {
             fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| ring);
         }
         let inner = area.shrink2(vec2(1.0 + S3, 1.0));
+        let field_h_guess = (input_h - 22.0).max(0.0);
+        let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
         if mounted {
             let focus = std::mem::take(&mut self.focus_draft);
             let opts = TextFieldOptions {
@@ -896,8 +896,6 @@ impl ComposerState {
             // Desktop: Enter without Shift submits
             let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             // The field is centred in the textarea (11 px padding at its tallest)
-            let field_h_guess = (input_h - 22.0).max(0.0);
-            let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
             let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + TEXTAREA_MAX_H)));
             field_ui.set_clip_rect(ui.clip_rect().intersect(area));
             let out = text_field(&mut field_ui, "composer-input", &mut self.draft, &opts);
@@ -921,21 +919,21 @@ impl ComposerState {
             self.focused = false;
             let (text, colour) = if self.draft.is_empty() || !field_enabled { (placeholder.as_str(), pal.text_muted) } else { (self.draft.as_str(), pal.text) };
             let mut job = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).job(text, colour, inner.width());
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
+            job.wrap.max_rows = 6;
             let g = ui.fonts_mut(|f| f.layout_job(job));
-            ui.painter().with_clip_rect(area).galley(pos2(inner.left(), area.center().y - g.size().y / 2.0), g, colour);
+            let y = area.center().y - g.size().y.min(field_h_guess) / 2.0;
+            ui.painter().with_clip_rect(area).galley(pos2(field_rect.left(), y), g, colour);
         }
 
         // .btn-send: round primary (send) or danger (stop)
         if props.is_streaming {
-            if send_button(ui, pal, send, true, true).on_hover_text("Cancel current turn").clicked() {
+            if send_button(ui, pal, send, Id::unique("composer-stop"), "Stop generation", true, true).on_hover_text("Cancel current turn").clicked() {
                 actions.push(ComposerAction::Stop);
             }
         } else {
             let can_send = !props.disabled && !self.draft.trim().is_empty();
             let tip = if props.disabled { props.disabled_reason.unwrap_or("Not connected") } else { "Send prompt (Enter)" };
-            if send_button(ui, pal, send, false, can_send).on_hover_text(tip).clicked() {
+            if send_button(ui, pal, send, Id::unique("composer-send"), "Send prompt", false, can_send).on_hover_text(tip).clicked() {
                 submit_now = true;
             }
         }
@@ -1422,19 +1420,69 @@ fn paint_pill(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, pill: &Pill, galle
     });
 }
 
+/// The PTY text input uses the chat composer's glass, field and send affordance.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn terminal_input(
+    ui: &mut Ui, pal: &Palette, rect: Rect, placeholder: &str, input: &mut String,
+    connected: bool, show_native_fields: bool, id_prefix: &str, frost: Option<fx::Frost>,
+    busy: bool, request_focus: bool,
+) -> bool {
+    let fx = Fx::of(ui.ctx());
+    let tokens = fx::Tokens::from_palette(pal);
+    let focused_id = ui.scope_id().with((id_prefix, "pty-input-focused"));
+    let was_focused = ui.ctx().data(|d| d.get_temp::<bool>(focused_id).unwrap_or(false));
+    let env = fx::Env { t: &tokens, frost, busy, launching: false, fx };
+    fx::composer(ui.painter(), rect, &env, was_focused.then_some(pal.agent_line));
+
+    let inner = rect.shrink(8.0);
+    let send_rect = Rect::from_min_size(pos2(inner.right() - 44.0, inner.top()), vec2(44.0, 44.0));
+    let ta = Rect::from_min_max(inner.min, pos2(send_rect.left() - 8.0, inner.top() + 44.0));
+    let painter = ui.painter();
+    painter.rect(ta, 14.0, pal.surface, Stroke::new(1.0, if was_focused { pal.agent_line } else { Color32::TRANSPARENT }), egui::StrokeKind::Inside);
+    let field_rect = ta.shrink2(vec2(12.0, 1.0));
+    let mut submit = false;
+    let mut focused = false;
+    if show_native_fields && connected {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let opts = TextFieldOptions {
+            hint: placeholder,
+            request_focus,
+            kind: FieldKind::Url,
+            fixed_height: Some(field_rect.height()),
+            font_size: crate::fonts::web_size(TEXT_SM),
+            text_colour: pal.text,
+            hint_colour: pal.text_muted,
+            accent: pal.agent[1],
+            ..Default::default()
+        };
+        let out = text_field(&mut child, (id_prefix, "pty-input"), input, &opts);
+        submit = out.submitted;
+        focused = out.focused;
+    } else {
+        let g = ui.fonts_mut(|f| {
+            let mut job = egui::text::LayoutJob::single_section(placeholder.to_owned(), egui::TextFormat { font_id: crate::fonts::sans(Weight::W400, crate::fonts::web_size(TEXT_SM)), color: pal.text_muted, ..Default::default() });
+            job.wrap = egui::text::TextWrapping::truncate_at_width(field_rect.width());
+            f.layout_job(job)
+        });
+        ui.painter().galley(pos2(field_rect.left(), field_rect.center().y - g.size().y / 2.0), g, pal.text_muted);
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(focused_id, focused));
+    let send = send_button(ui, pal, send_rect, ui.scope_id().with((id_prefix, "pty-send")),
+        "Send terminal input", false, connected);
+    (send.clicked() || submit) && connected
+}
+
 /// `.btn-primary.btn-icon.btn-send` (send, SendIcon 18) or `.btn-danger…` (stop, StopIcon 16):
 /// a 44 px circle; `:active` scale(.96) over 180 ms, hover brightness(1.12), disabled .42.
-fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, stop: bool, enabled: bool) -> egui::Response {
-    let id = Id::unique(if stop { "composer-stop" } else { "composer-send" });
+pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, label: &str, stop: bool, enabled: bool) -> egui::Response {
     let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    let label = if stop { "Stop generation" } else { "Send prompt" };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let pressed = enabled && resp.is_pointer_button_down_on();
     let hovered = enabled && resp.hovered();
     let s = fx::tween(ui.ctx(), id.with("scale"), if pressed { 0.96 } else { 1.0 }, 0.18, Ease::STANDARD);
     let h = fx::tween(ui.ctx(), id.with("hover"), if hovered { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
     let t = TSTransform::new(rect.center().to_vec2() * (1.0 - s), s);
-    let r = CONTROL_H / 2.0;
+    let r = rect.height() / 2.0;
     ui.with_visual_transform(t, |ui| {
         let mut painter = ui.painter().clone();
         if !enabled {
@@ -1470,27 +1518,6 @@ fn ghost_icon_button(ui: &Ui, pal: &Palette, rect: Rect, icon: Icon, size: f32, 
         fx::fill_rrect(ui.painter(), rect, RADIUS_SM, fx::Fill::Solid(pal.surface_raised.gamma_multiply(h)));
     }
     paint_icon(ui.painter(), icon, rect.center(), size, crate::theme::lerp(pal.text_secondary, pal.text, h));
-}
-
-/// The effect tokens from the frame's full token set (local stand-in for a shared
-/// `fx::Tokens::from_theme`; `Tokens::resolve` recomputes what `Theme` already has).
-fn fx_tokens(pal: &Palette) -> fx::Tokens {
-    fx::Tokens {
-        agent: pal.agent,
-        glass: pal.glass,
-        glass_strong: pal.glass_strong,
-        glass_grad: [pal.glass_grad.first(), pal.glass_grad.last()],
-        glass_strong_grad: [pal.glass_strong_grad.first(), pal.glass_strong_grad.last()],
-        border: pal.border,
-        border_strong: pal.border_strong,
-        scrim: pal.scrim,
-        bg: pal.bg_base,
-        warning: pal.warning,
-        danger: pal.danger,
-        tone_search: pal.tone(Tone::Search),
-        tone_edit_2: pal.tone_2(Tone::Edit),
-        fx: fx::FxTheme::of(pal.mode),
-    }
 }
 
 /// Local clock text for [`format_reset`] (`toLocaleTimeString({hour: '2-digit', minute:

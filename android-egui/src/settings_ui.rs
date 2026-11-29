@@ -139,6 +139,9 @@ pub struct SettingsLive {
     pub termux_supported: bool,
     pub termux_applied: bool,
     pub termux_has_backup: bool,
+    pub termux_has_previous: bool,
+    pub termux_restore_previous: bool,
+    pub termux_sync_paused: bool,
     pub termux_theme: Option<String>,
     pub termux_busy: bool,
     pub termux_log: String,
@@ -472,6 +475,10 @@ impl SettingsLive {
                             .get("hasBackup")
                             .and_then(Value::as_bool)
                             .unwrap_or(self.termux_has_backup);
+                        self.termux_has_previous = value.get("backups").and_then(Value::as_array)
+                            .is_some_and(|backups| backups.iter().any(|backup| backup["id"] == "previous"));
+                        self.termux_restore_previous &= self.termux_has_previous;
+                        self.termux_sync_paused = value["syncPaused"].as_bool().unwrap_or(false);
                         self.termux_theme = value
                             .get("theme")
                             .and_then(Value::as_str)
@@ -2187,6 +2194,7 @@ impl OrbitApp {
         let connected = self.connected();
         if self.settings_live.termux_supported || self.settings.active().kind == TargetKind::Phone {
             let mut act = None;
+            let mut previous = self.settings_live.termux_restore_previous;
             section(ui, pal, |ui| {
                 section_head(
                     ui,
@@ -2202,7 +2210,9 @@ impl OrbitApp {
                     "Installs Starship, ble.sh, and shell rice packages (eza, bat, fzf, fastfetch), sets up ~/.bashrc and ~/.bash_profile, and syncs Termux + prompt colors to your theme and active agent. Backs up existing configs before changing them.",
                 );
                 let l = &self.settings_live;
-                let status = if l.termux_applied {
+                let status = if l.termux_sync_paused {
+                    "Previous configuration restored · theme sync paused".into()
+                } else if l.termux_applied {
                     format!(
                         "Applied ({}) · original backup preserved",
                         l.termux_theme.as_deref().unwrap_or("orbit")
@@ -2222,6 +2232,12 @@ impl OrbitApp {
                         pal.text_secondary
                     },
                 );
+                if l.termux_has_previous {
+                    actions(ui, |ui| {
+                        ui.selectable_value(&mut previous, false, "Original configuration");
+                        ui.selectable_value(&mut previous, true, "Before last reapply");
+                    });
+                }
                 actions(ui, |ui| {
                     let apply = if l.termux_busy {
                         "Installing & applying…"
@@ -2261,11 +2277,12 @@ impl OrbitApp {
                     pre(ui, pal, "termux-log", &l.termux_log.clone(), 140.0, 12.0);
                 }
             });
+            self.settings_live.termux_restore_previous = previous;
             match act {
                 Some(true) => self.send_termux_appearance(false),
                 Some(false) => {
-                    self.settings_live.termux_busy = true;
-                    self.conn.send(request::termux_appearance_restore());
+                    let backup = if previous { "previous" } else { "original" };
+                    self.settings_live.termux_busy = self.conn.send(request::termux_appearance_restore(backup)).is_some();
                 }
                 None => {}
             }

@@ -18,10 +18,15 @@
 //! Shared chrome used by `editor.rs` too: [`TuiKey`] (`.tui-key`), [`segmented`] (`.segmented`
 //! in the toolbar), [`toolbar`] (`.tui-toolbar`), [`fx_tokens`].
 
+pub(crate) mod effects;
+mod prompt;
+
+use effects::{paint_past_prompt_effect, paint_selected_line};
+use prompt::*;
+
 use crate::fonts::{self, Weight};
-use crate::fx::{self, BoxShadow, Ease, Env, Frost, Fx};
+use crate::fx::{self, BoxShadow, Ease, Frost, Fx};
 use crate::style::{Icon, Palette, paint_icon};
-use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, hex, mix};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2};
@@ -41,7 +46,7 @@ pub(crate) const GAP: f32 = 12.0;
 /// `.tui-key` min-height.
 pub(crate) const KEY_H: f32 = 30.0;
 /// `.segmented` in the toolbar: 36 px buttons + 3 px padding + 1 px border.
-pub(crate) const SEG_H: f32 = 44.0;
+pub(crate) const SEG_H: f32 = KEY_H;
 /// `.composer` (padding 8 + 44 px textarea + padding 8).
 const COMPOSER_H: f32 = 60.0;
 
@@ -115,9 +120,6 @@ const EDITOR_KEYS: &[TouchKey] = &[
 /// `SHELL_KEYS` (TuiView.tsx:57) + the native Enter.
 const SHELL_KEYS: &[TouchKey] = &[
     key("Ctrl+C", "\x03", "Interrupt", KeyGroup::Ctrl),
-    key("Ctrl+D", "\x04", "End of input / exit", KeyGroup::Ctrl),
-    key("Ctrl+L", "\x0c", "Clear screen", KeyGroup::Cmd),
-    key("Ctrl+R", "\x12", "Search history", KeyGroup::Cmd), // TODO replace these with modifier keys and make the user actually use them
     key("Tab", "\t", "Complete", KeyGroup::Nav),
     key("Esc", "\x1b", "Escape", KeyGroup::Nav),
     key("↑", "\x1b[A", "Previous command", KeyGroup::Nav),
@@ -130,27 +132,6 @@ const SHELL_KEYS: &[TouchKey] = &[
 // ------------------------------------------------------------------------------------------
 // Shared chrome: `.tui-key`, `.segmented`, `.tui-toolbar`
 // ------------------------------------------------------------------------------------------
-
-/// The `fx` recipe tokens from this frame's palette (F1's token set, so the recipes see the
-/// exact theme values). Local helper until `fx`/`theme` offer one.
-pub(crate) fn fx_tokens(pal: &Palette) -> fx::Tokens {
-    fx::Tokens {
-        agent: pal.agent,
-        glass: pal.glass,
-        glass_strong: pal.glass_strong,
-        glass_grad: [pal.glass_grad.first(), pal.glass_grad.last()],
-        glass_strong_grad: [pal.glass_strong_grad.first(), pal.glass_strong_grad.last()],
-        border: pal.border,
-        border_strong: pal.border_strong,
-        scrim: pal.scrim,
-        bg: pal.bg_base,
-        warning: pal.warning,
-        danger: pal.danger,
-        tone_search: pal.tone(Tone::Search),
-        tone_edit_2: pal.tone_2(Tone::Edit),
-        fx: fx::FxTheme::of(pal.mode),
-    }
-}
 
 /// `filter: brightness(b)` on every stop.
 pub(crate) fn brighten(g: &Gradient, b: f32) -> Gradient {
@@ -290,7 +271,7 @@ pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usi
     let font = fonts::sans(Weight::W600, theme::TEXT_XS);
     let galleys: Vec<Arc<egui::Galley>> =
         labels.iter().map(|l| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), Color32::WHITE))).collect();
-    let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 24.0;
+    let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 12.0;
     let n = labels.len() as f32;
     let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0).max(0.0) * 2.0, SEG_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -301,7 +282,7 @@ pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usi
     painter.rect_stroke(rect, radius, Stroke::new(1.0, pal.border), StrokeKind::Inside);
     let mut clicked = None;
     for (i, g) in galleys.into_iter().enumerate() {
-        let b = Rect::from_min_size(pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0), vec2(btn_w, 36.0));
+        let b = Rect::from_min_size(pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0), vec2(btn_w, SEG_H - 8.0));
         let resp = ui.interact(b, ui.scope_id().with(("seg", labels[i])), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == active, labels[i]));
         let fg = if i == active {
@@ -345,30 +326,6 @@ pub(crate) fn toolbar<R>(ui: &mut Ui, id: &str, height: f32, right_w: f32, left:
             .inner
         })
         .inner
-}
-
-/// `.btn-primary.btn-icon.btn-send`: 44 px circle, `--fill-grad`, `0 4px 16px` agent-2 35 % +
-/// inset highlight, `icon` 18 px in `--on-fill`; hover brightness 1.12, active scale .96.
-pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, icon: Icon, enabled: bool, id: egui::Id) -> Response {
-    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Send terminal input"));
-    let ctx = ui.ctx().clone();
-    let hover = fx::tween(&ctx, id.with("hover"), if enabled && resp.hovered() { 1.0 } else { 0.0 }, theme::EASE_SECS, Ease::STANDARD);
-    let press = fx::tween(&ctx, id.with("press"), if enabled && resp.is_pointer_button_down_on() { 1.0 } else { 0.0 }, theme::EASE_SECS, Ease::STANDARD);
-    let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press));
-    let o = if enabled { 1.0 } else { 0.42 };
-    let painter = ui.painter();
-    let radius = r.width() / 2.0;
-    if enabled {
-        fx::box_shadows(painter, r, radius, &[BoxShadow::new(0.0, 4.0, 16.0, 0.0, fade(pal.agent[1], 0.35))]);
-    }
-    theme::gradient_rect(painter, r, radius, &brighten(&pal.fill_grad, 1.0 + 0.12 * hover).gamma_multiply(o));
-    if enabled {
-        let (pr, pc) = fx::padding_box(r, radius, 1.0);
-        fx::inset_highlight(painter, pr, pc, 1.0, Color32::from_white_alpha(51));
-    }
-    paint_icon(painter, icon, r.center(), 18.0, pal.on_fill.gamma_multiply(o));
-    resp
 }
 
 /// Default terminal colors shared with the palette sent to Termux.
@@ -416,7 +373,6 @@ struct BindKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalAction {
-    CycleBackend(Backend),
     SwitchToVisual,
     CloseEditor,
     /// The editor badge: "Tap to change preferred terminal editor in Settings".
@@ -433,6 +389,8 @@ pub struct TerminalSession {
     scroll_pixels: f32,
     meta_editor: String,
     input: String,
+    ctrl_next: bool,
+    focus_input: bool,
     /// The web's `keyboardOn` (direct keyboard mode): input bar hidden, keys go to the PTY.
     pub direct_kbd: bool,
     /// Output arrived since the last (re)connect (`hasOutput`: hides the empty hint).
@@ -497,6 +455,8 @@ impl TerminalSession {
             scroll_pixels: 0.0,
             meta_editor: String::new(),
             input: String::new(),
+            ctrl_next: false,
+            focus_input: false,
             direct_kbd: false,
             has_output: false,
             editor_pref: String::new(),
@@ -659,9 +619,9 @@ impl TerminalSession {
     ) -> (Option<TerminalAction>, bool) {
         self.poll(pal);
         let mut action: Option<TerminalAction> = None;
-        let mut want_restart = false;
-        let area = ui.available_rect_before_wrap();
+                let area = ui.available_rect_before_wrap();
         ui.allocate_rect(area, Sense::hover());
+        let window_id = ui.scope_id().with((id_prefix, "tui-window"));
         let is_editor = matches!(kind, PtyKind::Editor { .. });
         let is_shell = matches!(kind, PtyKind::Shell);
 
@@ -707,12 +667,7 @@ impl TerminalSession {
                             action = Some(TerminalAction::OpenEditorSettings);
                         }
                     }
-                    PtyKind::Agent => {
-                        let label = format!("CLI: {}", cli_label(backend));
-                        if TuiKey::new(&label, KeyLook::Agent).show(ui, pal).on_hover_text("Switch between agy, claude, and codex TUI").clicked() {
-                            action = Some(TerminalAction::CycleBackend(next_cli_backend(backend)));
-                        }
-                    }
+                    PtyKind::Agent => {}
                 }
                 let (label, look, tip) = if self.direct_kbd {
                     ("Kbd: ON", KeyLook::Agent, "Direct keyboard mode ON (tap to show bottom text input)")
@@ -722,8 +677,27 @@ impl TerminalSession {
                 if TuiKey::new(label, look).enabled(connected).show(ui, pal).on_hover_text(tip).clicked() {
                     self.direct_kbd = !self.direct_kbd;
                 }
+                if is_shell {
+                    let look = if self.ctrl_next { KeyLook::Agent } else { KeyLook::Tone(Tone::Search) };
+                    if TuiKey::new("Ctrl", look).enabled(connected).show(ui, pal)
+                        .on_hover_text("Apply Ctrl to the next letter (for example R to search history)").clicked()
+                    {
+                        self.ctrl_next = !self.ctrl_next;
+                        if self.direct_kbd {
+                            focus_terminal(ui, window_id);
+                        } else {
+                            self.focus_input = self.ctrl_next;
+                        }
+                    }
+                }
                 for k in keys {
                     if TuiKey::new(k.label, k.group.look()).enabled(connected).show(ui, pal).on_hover_text(k.title).clicked() {
+                        if is_shell && k.seq == "\t" {
+                            let draft = take_shell_completion_draft(&mut self.input);
+                            self.send(&draft);
+                            self.direct_kbd = true;
+                            focus_terminal(ui, window_id);
+                        }
                         self.send(k.seq);
                     }
                 }
@@ -743,7 +717,6 @@ impl TerminalSession {
             },
             |ui| restart_key.show(ui, pal).on_hover_text("Restart the process").clicked(),
         );
-        want_restart |= restart_clicked;
 
         // Reserve space for the input bar while direct keyboard mode is off.
         let composer = !self.direct_kbd;
@@ -754,7 +727,7 @@ impl TerminalSession {
         let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom.max(top)));
 
         // 3. `.tui-window`
-        want_restart |= self.window(ui, pal, win, kind, backend, connected, id_prefix);
+        self.window(ui, pal, win, kind, backend, connected, id_prefix);
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
@@ -766,7 +739,19 @@ impl TerminalSession {
             } else {
                 "Type input or slash command…"
             };
-            if let Some(text) = self.input_bar(ui, pal, crect, placeholder, connected, show_native_fields, id_prefix) {
+            let before_ctrl = self.ctrl_next.then(|| self.input.clone());
+            let busy = connected && self.command_running();
+            let focus = show_native_fields && std::mem::take(&mut self.focus_input);
+            let submit = crate::composer::terminal_input(ui, pal, crect, placeholder, &mut self.input,
+                connected, show_native_fields, id_prefix, self.frost, busy, focus);
+            if let Some(before) = before_ctrl
+                && let Some(control) = take_control_edit(&before, &self.input)
+            {
+                self.input = before;
+                self.ctrl_next = false;
+                self.send(control.encode_utf8(&mut [0; 4]));
+            } else if submit {
+                let text = std::mem::take(&mut self.input);
                 // TuiView.tsx `submit`: empty = Enter; the editor gets the text as typed
                 if text.is_empty() {
                     self.send("\r");
@@ -777,19 +762,19 @@ impl TerminalSession {
                 }
             }
         }
-        (action, want_restart)
+        (action, restart_clicked)
     }
 
-    /// `.tui-window` with the xterm host. Returns true when the notice's Restart was tapped.
+    /// Terminal grid and session feedback.
     #[allow(clippy::too_many_arguments)]
-    fn window(&mut self, ui: &mut Ui, pal: &Palette, win: Rect, kind: &PtyKind, backend: Backend, connected: bool, id_prefix: &str) -> bool {
+    fn window(&mut self, ui: &mut Ui, pal: &Palette, win: Rect, kind: &PtyKind, backend: Backend, connected: bool, id_prefix: &str) {
         let fx = Fx::of(ui.ctx());
         if win.height() <= 18.0 {
-            return false;
+            return;
         }
         let (bg, _) = terminal_colors(pal);
         let painter = ui.painter().clone();
-        painter.rect(win, theme::RADIUS_SM, bg, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+        fx::work_surface(&painter, win, bg, pal.border, self.frost, fx);
         let host = win.shrink(1.0 + 8.0);
 
         let font = fonts::mono(Weight::W400, self.font_size);
@@ -837,7 +822,12 @@ impl TerminalSession {
         if focused {
             for s in collect_keyboard_input(ui) {
                 if connected {
-                    self.send(&s);
+                    if self.ctrl_next && let Some(control) = control_letter(&s) {
+                        self.ctrl_next = false;
+                        self.send(control.encode_utf8(&mut [0; 4]));
+                    } else {
+                        self.send(&s);
+                    }
                 }
             }
         }
@@ -850,7 +840,7 @@ impl TerminalSession {
         let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
         if self.has_output && !screen.alternate_screen() {
             let active_rows = (screen.scrollback() == 0)
-                .then(|| prompt_line(screen, cur_r, shell_prompt));
+                .then(|| get_prompt_line(screen, cur_r, shell_prompt));
             if shell_prompt {
                 for rows in past_prompt_lines(screen) {
                     if Some(rows) != active_rows {
@@ -863,13 +853,10 @@ impl TerminalSession {
                 let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
                 let pad_x = if shell_prompt { PROMPT_PAD_X } else { 0.0 };
                 let cursor_x = host.left() + pad_x + f32::from(cur_c) * cell_w;
-                let busy = self.command_running();
-                paint_prompt_effect(&clip, prompt_rect, cursor_x, pal, if busy { fx } else { Fx { time: 0.0, ..fx } });
+                paint_selected_line(&clip, prompt_rect, cursor_x, pal, fx);
+                fx.animate(ui.ctx());
                 if shell_prompt {
                     prompt_bands.push(rows);
-                }
-                if busy {
-                    fx.animate(ui.ctx());
                 }
             }
         }
@@ -913,8 +900,6 @@ impl TerminalSession {
             clip.galley(br.center() - g.size() / 2.0, g, pal.on_fill);
         }
 
-        let is_editor = matches!(kind, PtyKind::Editor { .. });
-        let is_shell = matches!(kind, PtyKind::Shell);
         if !self.has_output {
             let hint = if !connected {
                 "Connect to a bridge to use this tab.".to_owned()
@@ -932,7 +917,6 @@ impl TerminalSession {
             };
             empty_hint(ui, win, &hint);
         }
-        let _ = is_editor;
 
         // Native: the session ended / failed -> a notice with Restart at the window's foot.
         let notice = match &self.status {
@@ -940,14 +924,11 @@ impl TerminalSession {
             TerminalStatus::Error(err) if connected => Some(format!("Terminal error: {err}")),
             _ => None,
         };
-        let mut restart = false;
         if let Some(text) = notice {
             let strip = Rect::from_min_max(pos2(win.left() + 1.0, win.bottom() - 1.0 - 46.0), pos2(win.right() - 1.0, win.bottom() - 1.0));
             clip.rect_filled(strip, egui::CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(bg, 0.92));
             clip.rect_filled(Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)), 0.0, pal.border);
-            let mut row = ui.new_child(UiBuilder::new().max_rect(strip.shrink2(vec2(8.0, 8.0))).layout(Layout::right_to_left(Align::Center)));
-            restart = TuiKey::new("Restart", KeyLook::Tone(Tone::Edit)).show(&mut row, pal).clicked();
-            let avail = row.available_rect_before_wrap();
+            let avail = strip.shrink2(vec2(8.0, 8.0));
             let g = ui.fonts_mut(|f| {
                 let mut job = LayoutJob::single_section(text, TextFormat { font_id: fonts::mono(Weight::W400, theme::TEXT_XS), color: HINT, ..Default::default() });
                 job.wrap = TextWrapping::truncate_at_width(avail.width() - 8.0);
@@ -955,57 +936,6 @@ impl TerminalSession {
             });
             clip.galley(pos2(avail.left(), avail.center().y - g.size().y / 2.0), g, HINT);
         }
-        restart
-    }
-
-    /// `.composer` holding `.composer-textarea` + `.btn-send`. Returns the text to send.
-    #[allow(clippy::too_many_arguments)]
-    fn input_bar(&mut self, ui: &mut Ui, pal: &Palette, rect: Rect, placeholder: &str, connected: bool, show_native_fields: bool, id_prefix: &str) -> Option<String> {
-        let fx = Fx::of(ui.ctx());
-        let tokens = fx_tokens(pal);
-        let focused_id = ui.scope_id().with((id_prefix, "pty-input-focused"));
-        let was_focused = ui.ctx().data(|d| d.get_temp::<bool>(focused_id).unwrap_or(false));
-        let busy = connected && self.command_running();
-        let env = Env { t: &tokens, frost: self.frost, busy, launching: false, fx };
-        fx::composer(ui.painter(), rect, &env, was_focused.then_some(pal.agent_line));
-
-        let inner = rect.shrink(8.0);
-        let send_rect = Rect::from_min_size(pos2(inner.right() - 44.0, inner.top()), vec2(44.0, 44.0));
-        let ta = Rect::from_min_max(inner.min, pos2(send_rect.left() - 8.0, inner.top() + 44.0));
-        let painter = ui.painter();
-        painter.rect(ta, 14.0, pal.surface, Stroke::new(1.0, if was_focused { pal.agent_line } else { Color32::TRANSPARENT }), StrokeKind::Inside);
-        let field_rect = ta.shrink2(vec2(12.0, 1.0));
-        let mut submit = false;
-        let mut focused = false;
-        if show_native_fields && connected {
-            let mut child = ui.new_child(UiBuilder::new().max_rect(field_rect).layout(Layout::left_to_right(Align::Center)));
-            let opts = TextFieldOptions {
-                hint: placeholder,
-                kind: FieldKind::Url,
-                fixed_height: Some(field_rect.height()),
-                font_size: theme::TEXT_SM,
-                text_colour: pal.text,
-                hint_colour: pal.text_muted,
-                accent: pal.agent[1],
-                ..Default::default()
-            };
-            let out = text_field(&mut child, (id_prefix, "pty-input"), &mut self.input, &opts);
-            submit = out.submitted;
-            focused = out.focused;
-        } else {
-            let g = ui.fonts_mut(|f| {
-                let mut job = LayoutJob::single_section(placeholder.to_owned(), TextFormat { font_id: fonts::sans(Weight::W400, theme::TEXT_SM), color: pal.text_muted, ..Default::default() });
-                job.wrap = TextWrapping::truncate_at_width(field_rect.width());
-                f.layout_job(job)
-            });
-            ui.painter().galley(pos2(field_rect.left(), field_rect.center().y - g.size().y / 2.0), g, pal.text_muted);
-        }
-        ui.ctx().data_mut(|d| d.insert_temp(focused_id, focused));
-        let send = send_button(ui, pal, send_rect, Icon::Send, connected, ui.scope_id().with((id_prefix, "pty-send")));
-        if (send.clicked() || submit) && connected {
-            return Some(std::mem::take(&mut self.input));
-        }
-        None
     }
 
     fn adjust_scrollback(&mut self, delta_lines: isize) {
@@ -1016,6 +946,30 @@ impl TerminalSession {
     fn command_running(&self) -> bool {
         matches!(self.status, TerminalStatus::Connected) && self.parser.callbacks().running
     }
+}
+
+fn focus_terminal(ui: &Ui, window_id: egui::Id) {
+    ui.memory_mut(|memory| memory.request_focus(window_id));
+}
+
+fn take_shell_completion_draft(input: &mut String) -> String {
+    // Completion edits the live Bash line. Paste the local draft without submitting it.
+    std::mem::take(input).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect()
+}
+
+fn control_letter(input: &str) -> Option<char> {
+    match input.as_bytes() {
+        [letter] if letter.is_ascii_alphabetic() => Some(char::from(letter.to_ascii_uppercase() - b'@')),
+        _ => None,
+    }
+}
+
+fn take_control_edit(before: &str, after: &str) -> Option<char> {
+    if after.len() != before.len() + 1 { return None; }
+    let index = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
+    let suffix = after.get(index..)?;
+    let letter = suffix.get(..1)?;
+    (suffix.get(1..)? == before.get(index..)?).then(|| control_letter(letter)).flatten()
 }
 
 fn bind_key(origin: u64, kind: &PtyKind, backend: Backend, cwd: &str) -> BindKey {
@@ -1032,15 +986,6 @@ fn leaf(p: &str) -> &str {
     p.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(p)
 }
 
-// start
-fn cli_label(b: Backend) -> &'static str {
-    match b {
-        Backend::Agy | Backend::Local => "agy",
-        Backend::Claude => "claude",
-        Backend::Codex => "codex",
-    }
-}
-
 /// `cliLabel` in the empty hint.
 fn cli_name(b: Backend) -> &'static str {
     match b {
@@ -1050,200 +995,9 @@ fn cli_name(b: Backend) -> &'static str {
     }
 }
 
-fn next_cli_backend(b: Backend) -> Backend {
-    match b {
-        Backend::Agy => Backend::Claude,
-        Backend::Claude => Backend::Codex,
-        Backend::Codex | Backend::Local => Backend::Agy,
-    }
-}
-// TODO remove this code (from start) as it's pointless as there is already a button to do that at the top of the screen. Make sure it's unused
-
 // ------------------------------------------------------------------------------------------
 // Z4 custom egui terminal prompt effect
 // ------------------------------------------------------------------------------------------
-
-// SGR foreground tags from the bridge's Bash startup. The terminal grid retains them with the
-// text through redraws, wrapping and scrollback, and the bridge's raw replay restores both.
-const PROMPT_BODY: vt100::Color = vt100::Color::Rgb(222, 231, 248);
-const PROMPT_CONTEXT: vt100::Color = vt100::Color::Rgb(180, 198, 235);
-const PROMPT_CHEVRON: vt100::Color = vt100::Color::Rgb(111, 214, 244);
-/// Extra left inset for shell prompt rows so text clears the left orbital accent rail.
-const PROMPT_PAD_X: f32 = 6.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PromptGlyph {
-    /// Segment separator (`·`) between directory, Git status, and language tags.
-    Separator,
-    /// Prompt-to-command chevron (`❯`).
-    Chevron,
-}
-
-fn prompt_vector_glyph(shell_prompt: bool, fg: vt100::Color, contents: &str) -> Option<PromptGlyph> {
-    if !shell_prompt {
-        return None;
-    }
-    match (fg, contents) {
-        (PROMPT_CONTEXT, "·") => Some(PromptGlyph::Separator),
-        (PROMPT_CHEVRON, "❯") => Some(PromptGlyph::Chevron),
-        _ => None,
-    }
-}
-
-fn paint_prompt_glyph(painter: &egui::Painter, cell: Rect, glyph: PromptGlyph, color: Color32) {
-	// TODO make the color more vibrant
-    let cx = cell.center().x;
-    let cy = cell.top() + cell.height() * 0.52;
-    match glyph {
-        PromptGlyph::Separator => {
-            let r = (cell.height() * 0.085).clamp(1.2, 2.6);
-            painter.circle_filled(pos2(cx, cy), r, fade(color, 0.72));
-            // TODO Make it a part of a thin circle based around the start
-        }
-        PromptGlyph::Chevron => {
-            let hw = (cell.width() * 0.26).clamp(1.8, 4.5);
-            let hh = (cell.height() * 0.19).clamp(2.6, 6.5);
-            let stroke_w = (cell.height() * 0.08).clamp(1.4, 2.6);
-            painter.add(egui::Shape::line(
-                vec![pos2(cx - hw, cy - hh), pos2(cx + hw, cy), pos2(cx - hw, cy + hh)],
-                Stroke::new(stroke_w, color),
-            ));
-            // TODO Make it more round, can be any round thing, should just be circular though, wider than the regular one
-        }
-        // TODO add git push/pull etc. support, add glyphs here. Also add git diffs
-    }
-} 
-fn legacy_prompt_input(screen: &vt100::Screen, row: u16) -> bool {
-    let at = |col, glyph| screen.cell(row, col).is_some_and(|cell| cell.contents() == glyph);
-    at(0, "╰") && at(1, "─") && at(2, "❯")
-}
-
-fn logical_line_end(screen: &vt100::Screen, mut row: u16) -> u16 {
-    while row + 1 < screen.size().0 && screen.row_wrapped(row) {
-        row += 1;
-    }
-    row
-}
-
-fn prompt_line(screen: &vt100::Screen, row: u16, shell: bool) -> (u16, u16) {
-    let mut start = row;
-    while start > 0 && screen.row_wrapped(start - 1) {
-        start -= 1;
-    }
-    if shell && start > 0 && legacy_prompt_input(screen, start)
-        && screen.cell(start - 1, 0).is_some_and(|cell| cell.contents() == "╭")
-    {
-        start -= 1;
-    }
-    (start, logical_line_end(screen, row))
-} // TODO make it get_prompt_line instead of just prompt_line
-
-fn prompt_band_rect(host: Rect, win: Rect, (start, end): (u16, u16), cell_h: f32) -> Rect {
-    Rect::from_min_max(
-        pos2(host.left() - 4.0, host.top() + f32::from(start) * cell_h - 2.0),
-        pos2(host.right() + 4.0, host.top() + f32::from(end + 1) * cell_h + 2.0),
-    ).intersect(win.shrink(2.0))
-}
-
-/// Renders the custom Orbit Native prompt aura behind the editable terminal line.
-/// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
-/// Fast mode draws a crisp static tinted band with left accent rail.
-pub(crate) fn paint_prompt_effect(painter: &egui::Painter, rect: Rect, cursor_x: f32, pal: &Palette, fx: Fx) {
-    let radius = 6.0;
-    let a0 = pal.agent[0];
-    let a1 = pal.agent[1];
-    let a2 = pal.agent[2];
-
-    if fx.full() {
-        // 1. Base agent-tinted horizontal aura band
-        let base_grad = Gradient::new(90.0, &[(0.0, fade(a0, 0.16)), (0.45, fade(a1, 0.08)), (1.0, fade(a2, 0.03))]);
-        theme::gradient_rect(painter, rect, radius, &base_grad);
-
-        // 2. Animated orbital shimmer sweep gliding across the prompt band (5.5s cycle)
-        let phase = ((fx.time as f32) / 5.5).fract();
-        let sweep_w = (rect.width() * 0.42).clamp(64.0, 220.0);
-        let sweep_cx = rect.left() - sweep_w * 0.3 + phase * (rect.width() + sweep_w * 0.6);
-        let sweep = Rect::from_center_size(pos2(sweep_cx, rect.center().y), vec2(sweep_w, rect.height())).intersect(rect);
-        if sweep.width() > 2.0 {
-            let shimmer = Gradient::new(
-                90.0,
-                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
-            );
-            theme::gradient_rect(painter, sweep, radius, &shimmer);
-        }
-
-        // 3. Soft cursor-tracking halo centered under the editable cursor position
-        let halo_w = 56.0;
-        let halo_cx = cursor_x.clamp(rect.left() + 8.0, rect.right() - 8.0);
-        let halo = Rect::from_center_size(pos2(halo_cx, rect.center().y), vec2(halo_w, rect.height())).intersect(rect);
-        if halo.width() > 2.0 {
-            let halo_grad = Gradient::new(
-                90.0,
-                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
-            );
-            theme::gradient_rect(painter, halo, radius, &halo_grad);
-        } // there is no cursor in shell but it is also used for the editor where it's nice
-          // TODO make it less biased to the right
-
-        // 4. Subtle top & bottom luminous hairline
-        let pulse = 0.72 + 0.28 * ((fx.time as f32) * 2.1).sin();
-        let top_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top()), vec2((rect.width() - 12.0).max(0.0), 1.0));
-        let bot_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.bottom() - 1.0), vec2((rect.width() - 12.0).max(0.0), 1.0));
-        let edge_grad = Gradient::new(
-            90.0,
-            &[(0.0, fade(a0, 0.34 * pulse)), (0.55, fade(a1, 0.20 * pulse)), (1.0, Color32::TRANSPARENT)],
-        );
-        theme::gradient_rect(painter, top_line, 0.0, &edge_grad);
-        theme::gradient_rect(painter, bot_line, 0.0, &edge_grad);
-    } else {
-        // Fast mode: crisp static tinted band + hairline border, zero animation cost.
-        painter.rect(rect, radius, fade(a0, 0.11), Stroke::new(1.0, fade(a1, 0.22)), StrokeKind::Inside);
-    }
-
-    // Left orbital accent rail anchoring the editable prompt line
-    let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.5, (rect.height() - 6.0).max(4.0)));
-    let rail_grad = Gradient::new(180.0, &[(0.0, a0), (1.0, a1)]);
-    theme::gradient_rect(painter, rail, 1.25, &rail_grad);
-} // TODO make an effects file and put them all there
-  // TODO animate when passive
-  // TODO rename to selected line, this is not necessarily the prompt, especially with micro
-
-/// Find prompt lines in the visible grid, including legacy Orbit prompts from older bridges.
-fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = (u16, u16)> + '_ {
-    let (rows, cols) = screen.size();
-    let mut start = 0;
-    std::iter::from_fn(move || {
-        while start < rows {
-            let end = logical_line_end(screen, start);
-            let line = start..=end;
-            start = end + 1;
-            if legacy_prompt_input(screen, *line.start()) {
-                return Some(prompt_line(screen, *line.start(), true));
-            }
-            if line.clone().any(|row| (0..cols).any(|col| {
-                screen.cell(row, col).is_some_and(|cell| {
-                    cell.has_contents()
-                        && matches!(cell.fgcolor(), PROMPT_BODY | PROMPT_CONTEXT | PROMPT_CHEVRON)
-                })
-            })) || screen.cell(*line.start(), 0).is_some_and(|cell| {
-                // The previous in-app Bash prompt was a bold cyan chevron.
-                cell.contents() == "❯" && cell.bold() && cell.fgcolor() == vt100::Color::Idx(6)
-            }) {
-                return Some((*line.start(), end));
-            }
-        }
-        None
-    })
-}
-
-/// Subtle static orbital card painted behind past prompts (including while scrolled in scrollback).
-fn paint_past_prompt_effect(painter: &egui::Painter, rect: Rect, pal: &Palette) {
-    let a0 = pal.agent[0];
-    let a1 = pal.agent[1];
-    painter.rect(rect, 6.0, fade(a0, 0.10), Stroke::new(1.0, fade(a1, 0.19)), StrokeKind::Inside);
-    let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
-    painter.rect_filled(rail, 1.0, fade(a0, 0.55));
-} // TODO move prompt into another file
 
 // ------------------------------------------------------------------------------------------
 // Grid painting
@@ -1468,17 +1222,10 @@ mod tests {
     }
 
     #[test]
-    fn cli_backend_cycles_agent_clis() {
-        assert_eq!(next_cli_backend(Backend::Agy), Backend::Claude);
-        assert_eq!(next_cli_backend(Backend::Claude), Backend::Codex);
-        assert_eq!(next_cli_backend(Backend::Codex), Backend::Agy);
-    }
-
-    #[test]
     fn web_key_sets_come_first() {
         let labels = |keys: &[TouchKey]| keys.iter().map(|k| k.label).collect::<Vec<_>>();
         assert_eq!(&labels(AGENT_KEYS)[..6], ["Ctrl+K", "Ctrl+C", "Esc", "Tab", "↑", "↓"]);
-        assert_eq!(&labels(SHELL_KEYS)[..4], ["Ctrl+C", "Ctrl+D", "Ctrl+L", "Ctrl+R"]);
+        assert_eq!(&labels(SHELL_KEYS)[..3], ["Ctrl+C", "Tab", "Esc"]);
         assert!(labels(EDITOR_KEYS).contains(&"Ctrl+O"));
     }
 
@@ -1503,7 +1250,7 @@ mod tests {
         assert_eq!(screen.cursor_position(), (1, 5));
         let host = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 120.0));
         let win = host.expand(8.0);
-        let band = prompt_band_rect(host, win, prompt_line(screen, 1, true), 20.0);
+        let band = prompt_band_rect(host, win, get_prompt_line(screen, 1, true), 20.0);
         // Should cover both row 0 and row 1 (40 px + 4 px vertical padding = 44 px).
         assert!((band.height() - 44.0).abs() < 0.5, "got height {}", band.height());
 
@@ -1512,7 +1259,7 @@ mod tests {
         p2.process("╭─ agy ~/app\r\n╰─❯ ".as_bytes());
         let s2 = p2.screen();
         assert_eq!(s2.cursor_position().0, 1);
-        let b2 = prompt_band_rect(host, win, prompt_line(s2, 1, true), 20.0);
+        let b2 = prompt_band_rect(host, win, get_prompt_line(s2, 1, true), 20.0);
         assert!((b2.height() - 44.0).abs() < 0.5, "2-line prompt height {}", b2.height());
     }
 

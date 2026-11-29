@@ -308,6 +308,26 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    /// Reuse the resolved palette, including its current colour transition.
+    pub(crate) fn from_palette(pal: &Palette) -> Self {
+        Self {
+            agent: pal.agent,
+            glass: pal.glass,
+            glass_strong: pal.glass_strong,
+            glass_grad: [pal.glass_grad.first(), pal.glass_grad.last()],
+            glass_strong_grad: [pal.glass_strong_grad.first(), pal.glass_strong_grad.last()],
+            border: pal.border,
+            border_strong: pal.border_strong,
+            scrim: pal.scrim,
+            bg: pal.bg_base,
+            warning: pal.warning,
+            danger: pal.danger,
+            tone_search: pal.tone(crate::theme::Tone::Search),
+            tone_edit_2: pal.tone_2(crate::theme::Tone::Edit),
+            fx: FxTheme::of(pal.mode),
+        }
+    }
+
     /// The tokens of `theme` for the frame's (animated) palette. Custom uses its own surface
     /// colour (`custom_surface`, `custom_bg`; Orbit's defaults when `None`).
     pub fn resolve(theme: ThemeMode, pal: &Palette, custom: Option<(Color32, Color32)>) -> Self {
@@ -1750,6 +1770,16 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
     let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.4, t.bg) };
     fill_rrect(painter, rect, c, Fill::Solid(fill));
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, t.border);
+}
+
+/// Frosted work area with a contrast-preserving wash over the backdrop texture.
+pub(crate) fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
+    let surface = if frost.is_some() && fx.full() { alpha(colour, 0.88) } else { colour };
+    glass(painter, rect, crate::theme::RADIUS_SM, &Glass {
+        border: Some((1.0, border)),
+        frost,
+        ..Glass::new(Fill::Solid(surface))
+    }, fx);
 }
 
 #[cfg(test)]

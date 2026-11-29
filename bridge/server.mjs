@@ -4170,7 +4170,12 @@ function getTermuxAppearanceStatus(homeDir = os.homedir()) {
     supported: process.platform !== 'win32',
     isTermux: isTermuxEnv,
     applied: Boolean(manifest?.applied),
-    hasBackup: Boolean(manifest && manifest.files.length > 0),
+    syncPaused: Boolean(manifest?.syncPaused),
+    hasBackup: Boolean(manifest?.files.length),
+    backups: [
+      ...(manifest?.files.length ? [{ id: 'original', createdAt: manifest.createdAt }] : []),
+      ...(manifest?.previous ? [{ id: 'previous', createdAt: manifest.previous.createdAt }] : []),
+    ],
     font: Boolean(manifest?.files.some((f) => f.key === 'font')),
     nerdFontVersion: ORBIT_NERD_FONT_VERSION,
     appliedAt: manifest?.appliedAt || null,
@@ -4844,27 +4849,13 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
   fs.mkdirSync(p.backupsDir, { recursive: true });
   const logs = [];
   let manifest = readAppearanceManifest(p.manifestPath);
-  const preservingBackup = Boolean(manifest && manifest.files.length > 0);
+  if (syncOnly && (!manifest?.applied || manifest.syncPaused)) {
+    return { ok: true, ...getTermuxAppearanceStatus(homeDir) };
+  }
+  const preservingBackup = Boolean(manifest?.files.length);
   if (!manifest) {
     manifest = { version: 1, createdAt: new Date().toISOString(), applied: false, files: [] };
   }
-
-  const recordBackup = (key, targetPath) => {
-    if (manifest.files.some((f) => f.key === key)) {
-      return; // Preserve original backup on reapply
-    }
-    const existed = fs.existsSync(targetPath);
-    const entry = { key, path: targetPath, existed, backup: null };
-    if (existed) {
-      const backupFile = path.join(p.backupsDir, `${key}.bak`);
-      fs.copyFileSync(targetPath, backupFile);
-      entry.backup = backupFile;
-      logs.push(`Backed up ${targetPath}`);
-    } else {
-      logs.push(`Recorded newly created ${targetPath}`);
-    }
-    manifest.files.push(entry);
-  };
 
   if (!syncOnly && !internal.skipInstall) {
     try {
@@ -4875,34 +4866,60 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
   }
 
   // Nerd Font (optional, non-fatal, skipped when only re-theming).
+  const fontMarker = path.join(p.stateDir, 'font.version');
+  let downloadedFont = null;
   if (!syncOnly && !internal.skipFont && (onTermux || internal.fontUrl)) {
-    const fontMarker = path.join(p.stateDir, 'font.version');
     const alreadyOurs = fs.existsSync(p.termuxFont) && fs.existsSync(fontMarker) &&
       fs.readFileSync(fontMarker, 'utf8').trim() === ORBIT_NERD_FONT_VERSION;
     if (alreadyOurs) {
       logs.push(`Nerd Font ${ORBIT_NERD_FONT_VERSION} already installed.`);
     } else {
       logs.push('Downloading JetBrains Mono Nerd Font Mono…');
-      const tmp = await downloadNerdFont(p, internal.fontUrl || ORBIT_NERD_FONT_URL, logs);
-      if (tmp) {
-        recordBackup('font', p.termuxFont);
-        fs.mkdirSync(path.dirname(p.termuxFont), { recursive: true });
-        fs.copyFileSync(tmp, p.termuxFont);
-        fs.rmSync(tmp, { force: true });
-        fs.writeFileSync(fontMarker, `${ORBIT_NERD_FONT_VERSION}\n`, 'utf8');
-        logs.push(`Installed ${p.termuxFont} (JetBrains Mono Nerd Font Mono ${ORBIT_NERD_FONT_VERSION})`);
-      }
+      downloadedFont = await downloadNerdFont(p, internal.fontUrl || ORBIT_NERD_FONT_URL, logs);
     }
   }
 
-  recordBackup('bashrc', p.bashrc);
-  recordBackup('bash_profile', p.bashProfile);
-  recordBackup('starship', p.starshipToml);
-  recordBackup('colors', p.termuxColors);
-  recordBackup('fastfetch', p.fastfetchConfig);
-  recordBackup('state_env', p.stateEnv);
-  recordBackup('theme_sh', p.themeSh);
-  recordBackup('starship_plain', p.starshipPlain);
+  const targets = new Map([
+    ['bashrc', p.bashrc], ['bash_profile', p.bashProfile], ['starship', p.starshipToml],
+    ['colors', p.termuxColors], ['fastfetch', p.fastfetchConfig], ['state_env', p.stateEnv],
+    ['theme_sh', p.themeSh], ['starship_plain', p.starshipPlain],
+  ]);
+  if (downloadedFont) {
+    targets.set('font', p.termuxFont);
+  }
+
+  // Commit the recovery data before changing the live configuration.
+  const oldPrevious = manifest.previous;
+  if (preservingBackup && !syncOnly) {
+    for (const entry of manifest.files) targets.set(entry.key, entry.path);
+    const previousTargets = new Map(targets);
+    previousTargets.set('font_marker', fontMarker);
+    const directory = fs.mkdtempSync(path.join(p.backupsDir, 'previous-'));
+    manifest.previous = {
+      directory,
+      createdAt: new Date().toISOString(),
+      applied: manifest.applied,
+      appliedAt: manifest.appliedAt,
+      theme: manifest.theme,
+      agent: manifest.agent,
+      files: [...previousTargets].map(([key, file]) => snapshotAppearanceFile(directory, key, file)),
+    };
+  }
+  for (const [key, file] of targets) {
+    if (!manifest.files.some((entry) => entry.key === key)) {
+      manifest.files.push(snapshotAppearanceFile(p.backupsDir, key, file));
+    }
+  }
+  saveAppearanceManifest(p.manifestPath, manifest);
+  if (oldPrevious && oldPrevious !== manifest.previous) removePreviousAppearanceBackup(p, oldPrevious);
+
+  if (downloadedFont) {
+    fs.mkdirSync(path.dirname(p.termuxFont), { recursive: true });
+    fs.copyFileSync(downloadedFont, p.termuxFont);
+    fs.rmSync(downloadedFont, { force: true });
+    fs.writeFileSync(fontMarker, `${ORBIT_NERD_FONT_VERSION}\n`, 'utf8');
+    logs.push(`Installed ${p.termuxFont} (JetBrains Mono Nerd Font Mono ${ORBIT_NERD_FONT_VERSION})`);
+  }
 
   fs.writeFileSync(p.stateEnv, orbitStateEnv(theme, agent, palette), 'utf8');
   fs.writeFileSync(p.themeSh, orbitShellTheme(theme, agent, palette), 'utf8');
@@ -4932,10 +4949,11 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
   logs.push(`Wrote ${p.termuxColors} (${theme} / ${agent})`);
 
   manifest.applied = true;
+  manifest.syncPaused = false;
   manifest.appliedAt = new Date().toISOString();
   manifest.theme = theme;
   manifest.agent = agent;
-  fs.writeFileSync(p.manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  saveAppearanceManifest(p.manifestPath, manifest);
 
   if (preservingBackup) {
     logs.push('Preserved original config backups from first setup.');
@@ -4951,27 +4969,59 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
   return { ok: true, log: logs.join('\n'), ...getTermuxAppearanceStatus(homeDir) };
 }
 
-function restoreTermuxAppearance(homeDir = os.homedir(), internal = {}) {
+function snapshotAppearanceFile(directory, key, file) {
+  const existed = fs.existsSync(file);
+  const backup = existed ? path.join(directory, `${key}.bak`) : null;
+  if (backup) fs.copyFileSync(file, backup);
+  return { key, path: file, existed, backup };
+}
+
+function saveAppearanceManifest(file, manifest) {
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(manifest, null, 2), 'utf8');
+  fs.renameSync(temp, file);
+}
+
+function removePreviousAppearanceBackup(paths, backup) {
+  const directory = backup?.directory;
+  if (directory && path.dirname(directory) === paths.backupsDir && path.basename(directory).startsWith('previous-')) {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function restoreTermuxAppearance(homeDir = os.homedir(), internal = {}, backupId = 'original') {
   const p = termuxAppearancePaths(homeDir);
   const manifest = readAppearanceManifest(p.manifestPath);
-  if (!manifest || manifest.files.length === 0) {
-    return { ok: false, log: 'No Orbit Termux appearance backup found to restore.', ...getTermuxAppearanceStatus(homeDir) };
+  const backup = backupId === 'original' ? manifest : backupId === 'previous' ? manifest?.previous : null;
+  if (!backup?.files.length) {
+    return { ok: false, log: 'The selected Termux appearance backup is unavailable.', ...getTermuxAppearanceStatus(homeDir) };
+  }
+  const missing = backup.files.find((entry) => entry.existed && (!entry.backup || !fs.existsSync(entry.backup)));
+  if (missing) {
+    return { ok: false, log: `Missing backup for ${missing.path}`, ...getTermuxAppearanceStatus(homeDir) };
   }
   const logs = [];
-  for (const entry of manifest.files) {
-    if (entry.existed && entry.backup && fs.existsSync(entry.backup)) {
+  for (const entry of backup.files) {
+    if (entry.existed) {
       fs.mkdirSync(path.dirname(entry.path), { recursive: true });
       fs.copyFileSync(entry.backup, entry.path);
       logs.push(`Restored ${entry.path}`);
-    } else if (!entry.existed && fs.existsSync(entry.path)) {
+    } else if (fs.existsSync(entry.path)) {
       fs.unlinkSync(entry.path);
       logs.push(`Removed created file ${entry.path}`);
     }
   }
-  try { fs.unlinkSync(path.join(p.stateDir, 'font.version')); } catch {}
-  try {
+  if (backupId === 'original') {
+    // V1 manifests tracked the font but didn't have a separate marker entry.
+    if (!backup.files.some((entry) => entry.key === 'font_marker')) {
+      fs.rmSync(path.join(p.stateDir, 'font.version'), { force: true });
+    }
     fs.unlinkSync(p.manifestPath);
-  } catch {}
+    removePreviousAppearanceBackup(p, manifest.previous);
+  } else {
+    const { applied, appliedAt, theme, agent } = backup;
+    saveAppearanceManifest(p.manifestPath, { ...manifest, applied, appliedAt, theme, agent, syncPaused: true });
+  }
   if ((internal.termux ?? isTermuxEnv) && !internal.skipReload) {
     try {
       execFileSync('termux-reload-settings', [], { timeout: 5000, stdio: 'ignore' });
@@ -4981,6 +5031,7 @@ function restoreTermuxAppearance(homeDir = os.homedir(), internal = {}) {
   return { ok: true, log: logs.join('\n'), ...getTermuxAppearanceStatus(homeDir) };
 }
 
+let termuxAppearanceQueue = Promise.resolve();
 const activeAuthProcs = new Map();
 let activeClaudeRc = { proc: null, running: false, url: '', log: '' };
 
@@ -6396,20 +6447,16 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'termux:appearance_status', ...getTermuxAppearanceStatus() });
           break;
         }
-        case 'termux:appearance_apply': {
-          applyTermuxAppearance({
-            theme: typeof msg.theme === 'string' ? msg.theme : 'dark',
-            agent: typeof msg.agent === 'string' ? msg.agent : 'agy',
-            palette: msg.palette && typeof msg.palette === 'object' ? msg.palette : null,
-            syncOnly: Boolean(msg.syncOnly),
-          })
+        case 'termux:appearance_apply':
+        case 'termux:appearance_restore': {
+          const apply = msg.type === 'termux:appearance_apply';
+          const operation = termuxAppearanceQueue.then(() => apply
+            ? applyTermuxAppearance(msg)
+            : restoreTermuxAppearance(os.homedir(), {}, msg.backup ?? 'original'));
+          termuxAppearanceQueue = operation.catch(() => {});
+          operation
             .then((res) => reply({ type: 'termux:appearance_result', ...res }))
             .catch((err) => reply({ type: 'termux:appearance_result', ok: false, log: err?.message || String(err), ...getTermuxAppearanceStatus() }));
-          break;
-        }
-        case 'termux:appearance_restore': {
-          const res = restoreTermuxAppearance();
-          reply({ type: 'termux:appearance_result', ...res });
           break;
         }
         case 'claude:rc_status': {
@@ -6625,6 +6672,15 @@ _orbit_shell_context() {
     [[ -n $ahead && $ahead != 0 ]] && changes+="↑$ahead"
     [[ -n $behind && $behind != 0 ]] && changes+="↓$behind"
     if [[ -n $branch ]]; then
+        local added removed name total_added=0 total_removed=0
+        while IFS=$'\t' read -r added removed name; do
+            if [[ $added =~ ^[0-9]+$ && $removed =~ ^[0-9]+$ ]]; then
+                total_added=$((total_added + added))
+                total_removed=$((total_removed + removed))
+            fi
+        done < <(GIT_OPTIONAL_LOCKS=0 git diff --no-ext-diff --no-textconv --numstat HEAD -- 2>/dev/null)
+        (( total_added )) && changes+=" +$total_added"
+        (( total_removed )) && changes+=" −$total_removed"
         parts+=("Git $branch\${changes:+ ($changes)}")
     fi
 

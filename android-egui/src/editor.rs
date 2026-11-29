@@ -9,7 +9,7 @@
 use crate::OrbitApp;
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
-use crate::fx::{self, BoxShadow, Fill, Fx, Glass};
+use crate::fx::{self, Fx};
 #[path = "file_manager.rs"]
 mod file_manager;
 use crate::settings_ui::SettingsTab;
@@ -778,7 +778,11 @@ impl OrbitApp {
                     want_close = true;
                 }
                 if terminal::segmented(ui, pal, &["Visual", "Terminal"], 0) == Some(1) {
-                    want_terminal = true;
+                    if dirty || saving {
+                        self.toast("Save the current file before switching to the terminal editor");
+                    } else {
+                        want_terminal = true;
+                    }
                 }
                 let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
                 TuiKey::new(&badge, KeyLook::Tone(Tone::Edit)).static_label().max_width(190.0).show(ui, pal).on_hover_text(file_path);
@@ -915,7 +919,7 @@ impl OrbitApp {
                     if button(ui, ButtonKind::Secondary, None, "Retry", pal, connected).clicked() {
                         want_reload = true;
                     }
-                    if button(ui, ButtonKind::Ghost, None, "Open in terminal editor", pal, connected).clicked() {
+                    if button(ui, ButtonKind::Ghost, None, "Open in terminal editor", pal, connected && !dirty && !saving).clicked() {
                         want_terminal = true;
                     }
                 });
@@ -925,7 +929,7 @@ impl OrbitApp {
         // 4. Main editor surface (.visual-editor-surface with line numbers + focused-line orbital prompt aura)
         let footer_h = 38.0;
         let footer_gap = 8.0;
-        let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(140.0);
+        let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(12.0);
         let is_light = pal.light;
         let surface_bg = pal.code_bg;
         let gutter_bg = pal.surface;
@@ -933,16 +937,16 @@ impl OrbitApp {
         let active_line = self.editor.active_line;
         let font_size = self.editor.font_size;
 
+        let surface = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), surface_h));
+        fx::work_surface(ui.painter(), surface, surface_bg, pal.border, self.backdrop.frost(), Fx::of(ui.ctx()));
         egui::Frame::new()
-            .fill(surface_bg)
-            .stroke(Stroke::new(1.0, pal.line()))
-            .corner_radius(10)
             .inner_margin(egui::Margin::same(1))
             .show(ui, |ui| {
-                let inner_h = (surface_h - 4.0).max(100.0);
+                let inner_h = surface_h - 2.0;
+                ui.set_clip_rect(ui.clip_rect().intersect(surface));
                 if loading {
                     egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                        ui.allocate_ui(vec2(ui.available_width(), inner_h - 20.0), |ui| {
+                        ui.allocate_ui(vec2(ui.available_width(), (inner_h - 20.0).max(0.0)), |ui| {
                             ui.label(RichText::new(format!("Loading {file_name}…")).size(13.0).color(pal.text_muted));
                         });
                     });
@@ -976,7 +980,7 @@ impl OrbitApp {
                         multiline: true,
                         min_rows: 8,
                         max_rows: 200,
-                        fixed_height: Some((inner_h - 16.0).max(80.0)),
+                        fixed_height: Some((inner_h - 4.0).max(1.0)),
                         font_size,
                         text_colour: text_col,
                         hint_colour: pal.text_muted,
@@ -1026,7 +1030,13 @@ impl OrbitApp {
         let zoomed = (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25;
         let zoom_pct = ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32;
         let (bar_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), footer_h), Sense::hover());
-        paint_editor_bottom_bar_fx(ui, bar_rect, pal, self.backdrop.frost(), saving || loading, dirty);
+        let tokens = fx::Tokens::from_palette(pal);
+        let env = fx::Env {
+            t: &tokens, frost: self.backdrop.frost(), busy: saving || loading,
+            launching: false, fx: Fx::of(ui.ctx()),
+        };
+        let painter = ui.painter().with_clip_rect(ui.ctx().content_rect());
+        fx::composer(&painter, bar_rect, &env, (dirty || saving).then_some(pal.agent_line));
 
         let inner_bar = bar_rect.shrink2(vec2(10.0, 4.0));
         let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_bar).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1125,43 +1135,10 @@ fn paint_focused_line_effect(ui: &egui::Ui, pal: &Palette, active_line: usize, f
     if visible.height() > 2.0 && visible.width() > 4.0 {
         let fx = Fx::of(ui.ctx());
         let painter = ui.painter().with_clip_rect(clip_rect);
-        terminal::paint_prompt_effect(&painter, band, band.left() + 36.0, pal, Fx { time: 0.0, ..fx });
+        terminal::effects::paint_selected_line(&painter, band, band.left() + 36.0, pal, fx);
+        fx.animate(ui.ctx());
     }
 }
-
-/// Paints the floating editor bottom bar reusing Orbit's glass + ribbons + sheen + edge_ring stack.
-fn paint_editor_bottom_bar_fx(ui: &egui::Ui, rect: Rect, pal: &Palette, frost: Option<fx::Frost>, busy: bool, dirty: bool) {
-    let fx = Fx::of(ui.ctx());
-    let t = terminal::fx_tokens(pal);
-    let radius = 14.0;
-    let painter = ui.painter();
-    let base_shadow = BoxShadow::new(0.0, -3.0, 20.0, 0.0, if t.fx.light_color {
-        Color32::from_rgba_unmultiplied(34, 48, 120, 32)
-    } else {
-        Color32::from_black_alpha(56)
-    });
-    let shadows = if busy {
-        vec![base_shadow, BoxShadow::new(0.0, 0.0, 20.0, 0.0, fade(t.agent[1], 0.24))]
-    } else if dirty {
-        vec![base_shadow, BoxShadow::new(0.0, 0.0, 14.0, 0.0, fade(t.agent[1], 0.16))]
-    } else {
-        vec![base_shadow, BoxShadow::new(0.0, 0.0, 0.0, 1.0, fade(t.agent[1], 0.10))]
-    };
-    let border = Some((1.0, if dirty || busy { pal.agent_line } else { pal.border }));
-    let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    fx::glass(
-        painter,
-        rect,
-        radius,
-        &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) },
-        fx,
-    );
-    let (pr, pc) = fx::padding_box(rect, radius, 1.0);
-    fx::ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
-    fx::sheen(painter, pr, pc, t.agent, &t.fx, false);
-    fx::inset_highlight(painter, pr, pc, 1.0, Color32::from_white_alpha(if pal.light { 96 } else { 36 }));
-    fx::edge_ring(painter, rect.expand(1.0), radius + 1.0, 1.5, t.agent, if dirty || busy { 0.95 } else { 0.72 }, busy, fx);
-} // TODO bring it closer to the composer, especially with the border, fix cutoff
 
 fn status_pill(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32, border: Option<Color32>, mono: bool) {
     let style = TextStyle::new(if mono { Family::Mono } else { Family::Sans }, Weight::W600, 11.0);

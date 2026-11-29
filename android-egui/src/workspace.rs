@@ -6,7 +6,7 @@ use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, pill};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::OrbitApp;
-use egui::{Id, Rect, RichText, emath::TSTransform, pos2, vec2};
+use egui::{Id, Rect, RichText, pos2, vec2};
 use orbit_proto::{ClientEvent, ServerEvent, request};
 use serde_json::Value;
 
@@ -165,16 +165,12 @@ impl OrbitApp {
         self.workspace.close();
     }
 
-    pub(crate) fn workspace_mounted(&self, ctx: &egui::Context) -> bool {
-        self.workspace.open || fx::presence(ctx, Id::unique("workspace-popover-presence"), false, Motion::Float).mounted
-    }
-
-    pub(crate) fn workspace_modal(&mut self, ctx: &egui::Context, screen: Rect, safe: Rect, pal: &Palette) {
+    pub(crate) fn workspace_modal(&mut self, ctx: &egui::Context, screen: Rect, safe: Rect, pal: &Palette) -> bool {
         let open = self.workspace.open;
         let scrim = fx::presence(ctx, Id::unique("workspace-scrim-presence"), open, Motion::Scrim);
         let pres = fx::presence(ctx, Id::unique("workspace-popover-presence"), open, Motion::Float);
         if !pres.mounted && !scrim.mounted {
-            return;
+            return false;
         }
         let fx_clock = Fx::of(ctx);
         let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
@@ -186,7 +182,7 @@ impl OrbitApp {
             fx: fx_clock,
         };
 
-        let top = safe.top() + (screen.height() * 0.10).max(16.0);
+        let top = safe.top() + (safe.height() * 0.10).clamp(8.0, 48.0);
         let modal_rect = Rect::from_min_max(
             pos2((screen.center().x - 240.0).max(screen.left() + 12.0), top),
             pos2((screen.center().x + 240.0).min(screen.right() - 12.0), (safe.bottom() - 12.0).min(top + 540.0)),
@@ -203,11 +199,12 @@ impl OrbitApp {
                 });
             if open && dim.inner.clicked() {
                 self.workspace.close();
-                return;
+                ctx.request_repaint();
+                return true;
             }
         }
         if !pres.mounted {
-            return;
+            return true;
         }
 
         let connected = self.conn.status() == Status::Connected;
@@ -247,7 +244,7 @@ impl OrbitApp {
                     // Path input + Go
                     ui.horizontal(|ui| {
                         let avail = (ui.available_width() - 62.0).max(80.0);
-                        if !pres.exiting {
+                        if !pres.animating {
                             let opts = TextFieldOptions { hint: "~/projects", kind: FieldKind::Url, accent: pal.agent[1], font_size: 13.5, ..Default::default() };
                             let out = ui
                                 .allocate_ui_with_layout(vec2(avail, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -258,7 +255,11 @@ impl OrbitApp {
                                 pick = Some(self.workspace.input.trim().to_owned());
                             }
                         } else {
-                            let _ = ui.allocate_exact_size(vec2(avail, 36.0), egui::Sense::hover());
+                            let (rect, _) = ui.allocate_exact_size(vec2(avail, 36.0), egui::Sense::hover());
+                            let text = if self.workspace.input.is_empty() { "~/projects" } else { &self.workspace.input };
+                            let g = crate::fonts::TextStyle::web(crate::fonts::Family::Sans, crate::fonts::Weight::W400, 13.5)
+                                .galley_ellipsized(ui, text, pal.text_secondary, (rect.width() - 16.0).max(1.0));
+                            ui.painter().galley(pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text_secondary);
                         }
                         if button(ui, ButtonKind::Secondary, None, "Go", pal, connected && !self.workspace.loading).clicked() {
                             go_to = Some(self.workspace.input.trim().to_owned());
@@ -360,10 +361,6 @@ impl OrbitApp {
                 });
             });
         });
-        if !pres.animating {
-            ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, area_id), TSTransform::IDENTITY);
-        }
-
         if close {
             self.workspace.close();
         } else if let Some(path) = pick {
@@ -375,5 +372,6 @@ impl OrbitApp {
         } else if let Some(dir) = go_to {
             self.browse_workspace(if dir.is_empty() { None } else { Some(dir.as_str()) });
         }
+        true
     }
 }

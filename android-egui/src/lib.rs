@@ -346,7 +346,7 @@ impl eframe::App for OrbitApp {
                 }));
                 self.toast("Updating Termux bridge…");
             }
-            if self.settings_live.termux_applied && !self.settings_live.termux_busy {
+            if self.settings_live.termux_applied && !self.settings_live.termux_busy && !self.settings_live.termux_sync_paused {
                 let cur = (
                     self.settings.theme,
                     self.settings.agent,
@@ -417,9 +417,7 @@ impl eframe::App for OrbitApp {
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
-        } else if self.workspace_mounted(&ctx) {
-            self.workspace_modal(&ctx, main_screen, main_safe, &pal);
-        } else if !docked {
+        } else if !self.workspace_modal(&ctx, main_screen, main_safe, &pal) && !docked {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
         self.paint_toast(&ctx, safe, &pal);
@@ -1597,8 +1595,7 @@ impl OrbitApp {
         style::paint_icon(p, Icon::Folder, pos2(x + 6.5, cy), 13.0, pal.ink);
         x += 20.0;
 
-        let act_text = if self.workspace.open { "Close" } else { "Change" };
-        let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, act_text, pal.ink);
+        let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, "Change", pal.ink);
         let pill_w = act_g.size().x + 16.0;
         let pill_h = (act_g.size().y + 6.0).max(20.0);
         let pill_rect = Rect::from_min_size(pos2(trigger_rect.right() - 6.0 - pill_w, cy - pill_h / 2.0), vec2(pill_w, pill_h));
