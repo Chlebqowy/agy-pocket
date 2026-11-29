@@ -1,3 +1,4 @@
+Build one last web build and upload it to my phone.
   Define the aesthetic in a file in the root dir of the project, base it off the web version
   Look for todos in other files, complete them
 - Fix workspace change animation, don't make the "change" pill change to close
