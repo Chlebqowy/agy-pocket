@@ -43,6 +43,7 @@ def main() -> None:
 
     pid, master_fd = pty.fork()
     if pid == 0:
+        set_winsize(0, rows, cols)
         try:
             os.chdir(cwd)
         except OSError:
@@ -52,7 +53,6 @@ def main() -> None:
         os.execvp(cmd[0], cmd)
         os._exit(127)
 
-    set_winsize(master_fd, rows, cols)
     stdin_fd = sys.stdin.fileno()
     buf = b""
 

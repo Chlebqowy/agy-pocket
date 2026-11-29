@@ -18,9 +18,9 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BRIDGE_VERSION = '1.2.0';
+const BRIDGE_VERSION = '2.1.0';
 const ORBIT_RUNTIME_NOTE =
-  '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /tui, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
+  '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
 // CLI / env configuration
 function parseArgs(argv) {
@@ -2575,7 +2575,7 @@ class AcpManager {
             if (isErr) {
               const errMsg = String(ev.result || client.stderrTail.join('\n') || 'Claude turn failed');
               if (/\/login|invalid api key|not logged in|authenticat|oauth/i.test(errMsg)) {
-                turn.reject(new Error(`${errMsg}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
+                turn.reject(new Error(`${errMsg}\n\nClaude Code isn't signed in. Use /login to sign in, then retry.`));
               } else {
                 turn.reject(new Error(errMsg));
               }
@@ -2636,7 +2636,7 @@ class AcpManager {
             });
           }
           if (/\/login|invalid api key|not logged in|authenticat|oauth/i.test(errText)) {
-            turn.reject(new Error(`${errText}\n\nClaude Code isn't signed in. Type /login (opens the TUI tab) to sign in, then retry.`));
+            turn.reject(new Error(`${errText}\n\nClaude Code isn't signed in. Use /login to sign in, then retry.`));
           } else {
             turn.reject(new Error(errText));
           }
@@ -4001,8 +4001,9 @@ function loadCloudConversation(id, locationOpt = null) {
 }
 
 let claudeAuthCache = null;
-/** Full auth check incl. `claude auth status` (covers keychain logins on PC). */
-function refreshAuthStatus() {
+let codexAuthCache = null;
+
+function probeClaudeAuthStatus() {
   return new Promise((resolve) => {
     let out = '';
     let proc;
@@ -4013,7 +4014,7 @@ function refreshAuthStatus() {
         const parsed = JSON.parse(out.trim() || '{}');
         if (typeof parsed?.loggedIn === 'boolean') claudeAuthCache = parsed.loggedIn;
       } catch {}
-      resolve(checkAuthStatus());
+      resolve();
     };
     try {
       proc = spawn(config.claudeBin, ['auth', 'status'], {
@@ -4023,7 +4024,7 @@ function refreshAuthStatus() {
         windowsHide: true,
       });
     } catch {
-      resolve(checkAuthStatus());
+      resolve();
       return;
     }
     timer = setTimeout(() => {
@@ -4036,6 +4037,55 @@ function refreshAuthStatus() {
   });
 }
 
+function probeCodexAuthStatus() {
+  return new Promise((resolve) => {
+    let out = '';
+    let proc;
+    let timer = null;
+    let failedToSpawn = false;
+    const done = (code) => {
+      clearTimeout(timer);
+      if (!failedToSpawn && typeof code === 'number') {
+        const lower = out.toLowerCase();
+        if (code === 0 && !lower.includes('not logged in')) {
+          codexAuthCache = true;
+        } else if (code !== 0 || lower.includes('not logged in')) {
+          codexAuthCache = false;
+        }
+      }
+      resolve();
+    };
+    try {
+      proc = spawn(config.codexBin, ['login', 'status'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+    } catch {
+      resolve();
+      return;
+    }
+    timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+    }, 15_000);
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', (c) => { out += c; });
+    proc.stderr.on('data', (c) => { out += c; });
+    proc.on('error', () => {
+      failedToSpawn = true;
+      done(null);
+    });
+    proc.on('close', (code) => done(code));
+  });
+}
+
+/** Full auth check incl. `claude auth status` and `codex login status` (covers keyring logins on PC). */
+function refreshAuthStatus() {
+  return Promise.all([probeClaudeAuthStatus(), probeCodexAuthStatus()]).then(() => checkAuthStatus());
+}
+
 function checkAuthStatus() {
   const home = os.homedir();
   const hasFile = (...segs) => {
@@ -4045,16 +4095,19 @@ function checkAuthStatus() {
       return false;
     }
   };
-  // File checks only (never blocks): `claude auth status` is slow on phones and runs async
-  // in refreshAuthStatus(), whose answer is cached here.
+  // File checks only (never blocks): `claude auth status` and `codex login status` run async
+  // in refreshAuthStatus(), whose answers are cached here.
   const claudeAuthed =
     Boolean(process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN) ||
     hasFile('.claude', '.credentials.json') ||
     claudeAuthCache === true;
+  const codexAuthed =
+    Boolean(process.env.OPENAI_API_KEY) ||
+    (codexAuthCache !== null ? codexAuthCache : hasFile('.codex', 'auth.json'));
   return {
     agy: Boolean(process.env.GEMINI_API_KEY) || hasFile('.gemini', 'antigravity-cli'),
     claude: claudeAuthed,
-    codex: Boolean(process.env.OPENAI_API_KEY) || hasFile('.codex', 'auth.json'),
+    codex: codexAuthed,
     local: true,
   };
 }
@@ -4523,6 +4576,7 @@ function orbitBashProfileBlock() {
 function orbitBashBlock() {
   return [
     'export PATH="$HOME/.local/bin:$PATH"',
+    'if [[ -z "${USER:-}" ]]; then export USER="$(id -un)"; fi',
     '# Ensure a valid UTF-8 locale before ble.sh attaches (Android/Termux Bionic only ships C.UTF-8).',
     'if [[ "${PREFIX:-}" == *com.termux* ]]; then',
     '  export LANG="C.UTF-8"',
@@ -4593,11 +4647,8 @@ function orbitBashBlock() {
     '    fi',
     '    unset _orbit_cols',
     '  fi',
-    '  # Inside Orbit app Shell tab (ORBIT_APP_SHELL=1): use a minimal prompt + OSC title for the pure egui prompt bar.',
-    '  # In standalone Termux: keep the full Starship capsule prompt.',
-    '  if [ -n "${ORBIT_APP_SHELL-}" ]; then',
-    '    PS1="\\[\\e]0;\\w\\a\\]\\[\\e[1;36m\\]❯\\[\\e[0m\\] "',
-    '  else',
+    '  # The Orbit Bash startup file sets the in-terminal prompt for the Shell tab.',
+    '  if [ -z "${ORBIT_APP_SHELL-}" ]; then',
     '    # Plain prompt (no right side) unless ble.sh can draw the right prompt.',
     '    if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.agy-pocket/termux-appearance/starship-plain.toml" ]; then',
     '      export STARSHIP_CONFIG="$HOME/.agy-pocket/termux-appearance/starship-plain.toml"',
@@ -4610,7 +4661,12 @@ function orbitBashBlock() {
     '  fi',
     '  if [ -n "${BLE_VERSION-}" ]; then',
     '    blehook PRECMD+=_orbit_sync_theme',
-    '    ble-attach',
+    '    # Termux Bionic reports its internal C probe as broken even when the shell uses UTF-8.',
+    '    if [[ $OSTYPE == linux-android && "${PREFIX:-}" == *com.termux* ]] && declare -F ble/gdict#set >/dev/null; then',
+    '      ble/gdict#set _ble_util_locale_broken_notified C 1',
+    '    fi',
+    '    # Inside Orbit, attach after the app shell installs its prompt and command hooks.',
+    '    if [ -z "${ORBIT_APP_SHELL-}" ]; then ble-attach; fi',
     '  else',
     '    PROMPT_COMMAND="_orbit_sync_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
     '  fi',
@@ -5826,6 +5882,38 @@ wssAcp.on('connection', (ws) => {
           reply({ type: 'setup:accepted' });
           break;
         }
+        case 'file:trash': {
+          const source = msg.path;
+          if (typeof source !== 'string' || !path.isAbsolute(source)) {
+            throw new Error('Trash requires an absolute file path.');
+          }
+          // Resolve the parent only, so a symlink is moved without touching its target.
+          const full = path.join(fs.realpathSync(path.dirname(source)), path.basename(source));
+          const info = fs.lstatSync(full);
+          if (!info.isFile() && !info.isSymbolicLink()) {
+            throw new Error('Only files can be moved to Trash.');
+          }
+          const trash = path.join(fs.realpathSync(os.homedir()), '.orbit-trash');
+          fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
+          if (!fs.lstatSync(trash).isDirectory()) {
+            throw new Error('.orbit-trash must be a directory.');
+          }
+          const relative = path.relative(trash, full);
+          if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
+            throw new Error('This file is already in .orbit-trash.');
+          }
+          const entry = fs.mkdtempSync(path.join(trash, 'item-'));
+          const destination = path.join(entry, path.basename(full));
+          try {
+            fs.renameSync(full, destination);
+          } catch (err) {
+            try { fs.rmdirSync(entry); } catch {}
+            if (err.code === 'EXDEV') throw new Error('The file and .orbit-trash are on different drives.');
+            throw err;
+          }
+          reply({ type: 'file:trashed', path: source, trashPath: destination });
+          break;
+        }
         case 'file:open': {
           const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
           if (!full || !fs.existsSync(full)) {
@@ -6087,159 +6175,200 @@ wssAcp.on('connection', (ws) => {
           const usePty = process.platform !== 'win32' && fs.existsSync(helperPath);
           // The interactive Claude login reads pasted codes. `claude auth login` only waits for a browser callback.
           const claudeCodeLogin = b === 'claude' && usePty;
-          const cmdSpec =
+          // Codex `login` binds http://localhost:1455/auth/callback, which fails from a phone browser
+          // connected to a remote PC bridge and is fragile on Termux. `--device-auth` works everywhere.
+          const codexDeviceAuth = b === 'codex' && msg.mode !== 'browser';
+          const initialCmdSpec =
             b === 'claude'
               ? [config.claudeBin, claudeCodeLogin ? ['/login'] : ['auth', 'login']]
               : b === 'codex'
-                ? [config.codexBin, ['login']]
+                ? [config.codexBin, codexDeviceAuth ? ['login', '--device-auth'] : ['login']]
                 : [config.agyBin, ['acp', '--login']];
 
-          acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
-          const seenUrls = new Set();
-          let urlScan = '';
-          let claudeScreen = '';
-          let claudePrompt = null;
-          let finishClaudeLogin;
-          const showClaudePrompt = (prompt) => {
-            if (claudePrompt === prompt) return;
-            claudePrompt = prompt;
-            acp.broadcast({ type: 'auth:prompt', backend: b, prompt });
-          };
-          const emitUrl = (raw) => {
-            const trimmedUrl = raw.replace(/[.,;:]+$/, '');
-            if (!/^https?:\/\/[^/\s]+\.[^/\s]+/.test(trimmedUrl) || seenUrls.has(trimmedUrl)) return;
-            seenUrls.add(trimmedUrl);
-            // "auto" URLs redirect to a localhost callback on the bridge host (only works when the
-            // browser runs on that same device); "manual" ones show a code to paste back.
-            const kind = /redirect_uri=https?%3A%2F%2F(?:localhost|127\.0\.0\.1)/i.test(trimmedUrl) ? 'auto' : 'manual';
-            acp.broadcast({ type: 'auth:url', backend: b, url: trimmedUrl, kind });
-          };
-          const emitCleanText = (rawText) => {
-            // OSC 8 hyperlinks carry the full, unwrapped URL: take those first.
-            for (const m of rawText.matchAll(/\x1b\]8;[^;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g)) emitUrl(m[1]);
-            const clean = rawText
-              .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-              .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
-            if (claudeCodeLogin) {
-              // Terminal redraws can include account details and pasted input. Only send known prompts.
-              claudeScreen = (claudeScreen + clean).slice(-8000);
-              const screen = claudeScreen.toLowerCase().replace(/\s/g, '');
-              if (screen.includes('loginsuccessful')) finishClaudeLogin?.(0);
-              else if (screen.includes('oautherror:')) showClaudePrompt('retry');
-              else if (screen.includes('pastecodehereifprompted')) showClaudePrompt('code');
-              else if (screen.includes('selectloginmethod:')) showClaudePrompt('method');
-              else if (screen.includes('choosethetextstyle')) showClaudePrompt('theme');
-            } else if (clean) {
-              acp.broadcast({ type: 'auth:log', backend: b, text: clean });
-            }
-            // URLs can arrive split across output chunks: only take ones that have ended.
-            urlScan = (urlScan + clean).slice(-8000);
-            let lastEnd = 0;
-            for (const m of urlScan.matchAll(/https?:\/\/[^\s"'<>)\]]+(?=[\s"'<>)\]])/g)) {
-              emitUrl(m[0]);
-              lastEnd = m.index + m[0].length;
-            }
-            if (lastEnd > 0) urlScan = urlScan.slice(lastEnd);
-          };
-
-          if (usePty) {
-            const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
-              cwd: config.workspaceRoot,
-              stdio: ['pipe', 'pipe', 'pipe'],
-              env: {
-                ...process.env,
-                DISABLE_AUTOUPDATER: '1',
-                BROWSER: 'echo',
-                AGY_POCKET_CWD: config.workspaceRoot,
-                // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
-                AGY_POCKET_COLS: '4000',
-                AGY_POCKET_ROWS: '28',
-              },
-            });
-            activeAuthProcs.set(b, {
-              kill: () => { try { proc.kill('SIGTERM'); } catch {} },
-              sendInput: (txt) => {
-                if (proc.stdin && proc.stdin.writable) {
-                  if (claudeCodeLogin) claudeScreen = '';
-                  // Text and Enter go separately: TUIs treat one chunk as a paste and would
-                  // swallow a trailing \r instead of submitting it.
-                  proc.stdin.write(JSON.stringify({ type: 'input', data: String(txt) }) + '\n');
-                  setTimeout(() => {
-                    if (proc.stdin.writable) proc.stdin.write(JSON.stringify({ type: 'input', data: '\r' }) + '\n');
-                  }, 250);
-                  return true;
-                }
-                return false;
-              },
-            });
-            let buf = '';
-            let finished = false;
-            const finish = (code) => {
-              if (finished) return;
-              finished = true;
-              activeAuthProcs.delete(b);
-              bridgeLog('auth', `${b} login finished`);
-              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
+          const launchAuthProc = (cmdSpec, allowCodexBrowserFallback) => {
+            const isCodexDevice = b === 'codex' && cmdSpec[1].includes('--device-auth');
+            acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
+            const seenUrls = new Set();
+            let urlScan = '';
+            let deviceScan = '';
+            let deviceCodeSent = null;
+            let combinedOutput = '';
+            let claudeScreen = '';
+            let claudePrompt = null;
+            let finishClaudeLogin;
+            const showClaudePrompt = (prompt) => {
+              if (claudePrompt === prompt) return;
+              claudePrompt = prompt;
+              acp.broadcast({ type: 'auth:prompt', backend: b, prompt });
             };
-            finishClaudeLogin = (code) => {
-              finish(code);
-              proc.stdin.end();
+            const emitUrl = (raw) => {
+              const trimmedUrl = raw.replace(/[.,;:]+$/, '');
+              if (!/^https?:\/\/[^/\s]+\.[^/\s]+/.test(trimmedUrl) || seenUrls.has(trimmedUrl)) return;
+              seenUrls.add(trimmedUrl);
+              // "device" URLs (Codex --device-auth) ask the user to enter a one-time code on the web page;
+              // "auto" URLs redirect to a localhost callback on the bridge host;
+              // "manual" ones show a code to paste back into the CLI.
+              const kind =
+                isCodexDevice || /\/codex\/device(?:[/?#]|$)/i.test(trimmedUrl)
+                  ? 'device'
+                  : /redirect_uri=https?%3A%2F%2F(?:localhost|127\.0\.0\.1)/i.test(trimmedUrl)
+                    ? 'auto'
+                    : 'manual';
+              acp.broadcast({ type: 'auth:url', backend: b, url: trimmedUrl, kind });
             };
-            proc.stdout.setEncoding('utf8');
-            proc.stdout.on('data', (chunk) => {
-              buf += chunk;
-              let idx;
-              while ((idx = buf.indexOf('\n')) !== -1) {
-                const line = buf.slice(0, idx).trim();
-                buf = buf.slice(idx + 1);
-                if (!line) continue;
-                try {
-                  const parsed = JSON.parse(line);
-                  if (parsed.type === 'output' && parsed.data) {
-                    emitCleanText(Buffer.from(parsed.data, 'base64').toString('utf8'));
-                  } else if (parsed.type === 'exit') {
-                    finish(claudeCodeLogin ? 1 : Number(parsed.code ?? 1));
-                  }
-                } catch {}
+            const emitCleanText = (rawText) => {
+              // OSC 8 hyperlinks carry the full, unwrapped URL: take those first.
+              for (const m of rawText.matchAll(/\x1b\]8;[^;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g)) emitUrl(m[1]);
+              const clean = rawText
+                .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+                .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+              combinedOutput = (combinedOutput + clean).slice(-4000);
+              if (claudeCodeLogin) {
+                // Terminal redraws can include account details and pasted input. Only send known prompts.
+                claudeScreen = (claudeScreen + clean).slice(-8000);
+                const screen = claudeScreen.toLowerCase().replace(/\s/g, '');
+                if (screen.includes('loginsuccessful')) finishClaudeLogin?.(0);
+                else if (screen.includes('oautherror:')) showClaudePrompt('retry');
+                else if (screen.includes('pastecodehereifprompted')) showClaudePrompt('code');
+                else if (screen.includes('selectloginmethod:')) showClaudePrompt('method');
+                else if (screen.includes('choosethetextstyle')) showClaudePrompt('theme');
+              } else if (clean) {
+                acp.broadcast({ type: 'auth:log', backend: b, text: clean });
               }
-            });
-            proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
-            proc.on('error', (err) => {
-              acp.broadcast({ type: 'auth:log', backend: b, text: `\nFailed to start auth PTY: ${err.message}\n` });
-              finish(1);
-            });
-            proc.on('close', (code) => finish(claudeCodeLogin ? 1 : code ?? 1));
-          } else {
-            const proc = spawn(cmdSpec[0], cmdSpec[1], {
-              cwd: config.workspaceRoot,
-              stdio: ['pipe', 'pipe', 'pipe'],
-              env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
-              shell: process.platform === 'win32',
-            });
-            activeAuthProcs.set(b, {
-              kill: () => { try { proc.kill('SIGTERM'); } catch {} },
-              sendInput: (txt) => {
-                if (proc.stdin && proc.stdin.writable) {
-                  proc.stdin.write(`${txt}\n`);
-                  return true;
+              if (isCodexDevice && !deviceCodeSent) {
+                deviceScan = (deviceScan + clean.replace(/\r/g, '\n')).slice(-4000);
+                const dm = deviceScan.match(/^[ \t]*([A-Z0-9]{4,5}-[A-Z0-9]{4,5})[ \t]*$/m);
+                if (dm && /[A-Z]/.test(dm[1])) {
+                  deviceCodeSent = dm[1];
+                  acp.broadcast({ type: 'auth:device_code', backend: b, code: deviceCodeSent });
                 }
-                return false;
-              },
-            });
-            proc.stdout.on('data', (c) => emitCleanText(c.toString('utf8')));
-            proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
-            proc.on('error', (err) => {
-              activeAuthProcs.delete(b);
-              emitCleanText(`\nFailed to start auth: ${err.message}\n`);
-              bridgeLog('auth', `${b} login finished`);
-              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus }));
-            });
-            proc.on('close', (code) => {
-              activeAuthProcs.delete(b);
-              bridgeLog('auth', `${b} login finished`);
-              refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
-            });
-          }
+              }
+              // URLs can arrive split across output chunks: only take ones that have ended.
+              urlScan = (urlScan + clean).slice(-8000);
+              let lastEnd = 0;
+              for (const m of urlScan.matchAll(/https?:\/\/[^\s"'<>)\]]+(?=[\s"'<>)\]])/g)) {
+                emitUrl(m[0]);
+                lastEnd = m.index + m[0].length;
+              }
+              if (lastEnd > 0) urlScan = urlScan.slice(lastEnd);
+            };
+
+            const shouldFallbackCodex = (code) =>
+              allowCodexBrowserFallback &&
+              isCodexDevice &&
+              code !== 0 &&
+              /unexpected argument ['"]?--device-auth|unknown (?:option|flag).*--device-auth/i.test(combinedOutput);
+
+            if (usePty) {
+              const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
+                cwd: config.workspaceRoot,
+                stdio: ['pipe', 'pipe', 'pipe'],
+                env: {
+                  ...process.env,
+                  DISABLE_AUTOUPDATER: '1',
+                  BROWSER: 'echo',
+                  AGY_POCKET_CWD: config.workspaceRoot,
+                  // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
+                  AGY_POCKET_COLS: '4000',
+                  AGY_POCKET_ROWS: '28',
+                },
+              });
+              activeAuthProcs.set(b, {
+                kill: () => { try { proc.kill('SIGTERM'); } catch {} },
+                sendInput: (txt) => {
+                  if (proc.stdin && proc.stdin.writable) {
+                    if (claudeCodeLogin) claudeScreen = '';
+                    // Text and Enter go separately: TUIs treat one chunk as a paste and would
+                    // swallow a trailing \r instead of submitting it.
+                    proc.stdin.write(JSON.stringify({ type: 'input', data: String(txt) }) + '\n');
+                    setTimeout(() => {
+                      if (proc.stdin.writable) proc.stdin.write(JSON.stringify({ type: 'input', data: '\r' }) + '\n');
+                    }, 250);
+                    return true;
+                  }
+                  return false;
+                },
+              });
+              let buf = '';
+              let finished = false;
+              const finish = (code) => {
+                if (finished) return;
+                finished = true;
+                activeAuthProcs.delete(b);
+                if (shouldFallbackCodex(code)) {
+                  acp.broadcast({ type: 'auth:log', backend: b, text: '\nDevice auth flag not supported by this Codex CLI; retrying with browser login…\n' });
+                  launchAuthProc([config.codexBin, ['login']], false);
+                  return;
+                }
+                bridgeLog('auth', `${b} login finished`);
+                refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
+              };
+              finishClaudeLogin = (code) => {
+                finish(code);
+                proc.stdin.end();
+              };
+              proc.stdout.setEncoding('utf8');
+              proc.stdout.on('data', (chunk) => {
+                buf += chunk;
+                let idx;
+                while ((idx = buf.indexOf('\n')) !== -1) {
+                  const line = buf.slice(0, idx).trim();
+                  buf = buf.slice(idx + 1);
+                  if (!line) continue;
+                  try {
+                    const parsed = JSON.parse(line);
+                    if (parsed.type === 'output' && parsed.data) {
+                      emitCleanText(Buffer.from(parsed.data, 'base64').toString('utf8'));
+                    } else if (parsed.type === 'exit') {
+                      finish(claudeCodeLogin ? 1 : Number(parsed.code ?? 1));
+                    }
+                  } catch {}
+                }
+              });
+              proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
+              proc.on('error', (err) => {
+                acp.broadcast({ type: 'auth:log', backend: b, text: `\nFailed to start auth PTY: ${err.message}\n` });
+                finish(1);
+              });
+              proc.on('close', (code) => finish(claudeCodeLogin ? 1 : code ?? 1));
+            } else {
+              const proc = spawn(cmdSpec[0], cmdSpec[1], {
+                cwd: config.workspaceRoot,
+                stdio: ['pipe', 'pipe', 'pipe'],
+                env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
+                shell: process.platform === 'win32',
+              });
+              activeAuthProcs.set(b, {
+                kill: () => { try { proc.kill('SIGTERM'); } catch {} },
+                sendInput: (txt) => {
+                  if (proc.stdin && proc.stdin.writable) {
+                    proc.stdin.write(`${txt}\n`);
+                    return true;
+                  }
+                  return false;
+                },
+              });
+              proc.stdout.on('data', (c) => emitCleanText(c.toString('utf8')));
+              proc.stderr.on('data', (c) => emitCleanText(c.toString('utf8')));
+              proc.on('error', (err) => {
+                activeAuthProcs.delete(b);
+                emitCleanText(`\nFailed to start auth: ${err.message}\n`);
+                bridgeLog('auth', `${b} login finished`);
+                refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: false, authStatus }));
+              });
+              proc.on('close', (code) => {
+                activeAuthProcs.delete(b);
+                if (shouldFallbackCodex(code)) {
+                  acp.broadcast({ type: 'auth:log', backend: b, text: '\nDevice auth flag not supported by this Codex CLI; retrying with browser login…\n' });
+                  launchAuthProc([config.codexBin, ['login']], false);
+                  return;
+                }
+                bridgeLog('auth', `${b} login finished`);
+                refreshAuthStatus().then((authStatus) => acp.broadcast({ type: 'auth:done', backend: b, ok: code === 0, exitCode: code, authStatus }));
+              });
+            }
+          };
+          launchAuthProc(initialCmdSpec, codexDeviceAuth);
           reply({ type: 'auth:accepted', backend: b });
           break;
         }
@@ -6451,6 +6580,123 @@ function killPty(pty) {
   if (ptySessions.get(pty.key) === pty) ptySessions.delete(pty.key);
 }
 
+// Keep the Bash startup in server.mjs so older Termux bridges can receive it via their
+// existing bridge:update_files allowlist.
+const ORBIT_SHELL_RC = `
+# Bash startup for Orbit's Shell tab. Load the usual login configuration first.
+if [[ -z "\${USER:-}" ]]; then export USER="$(id -un)"; fi
+if [[ -n \${PREFIX:-} && -r $PREFIX/etc/profile ]]; then
+    source "$PREFIX/etc/profile"
+elif [[ -r /etc/profile ]]; then
+    source /etc/profile
+fi
+for _orbit_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
+    if [[ -r $_orbit_profile ]]; then
+        source "$_orbit_profile"
+        break
+    fi
+done
+unset _orbit_profile
+
+_orbit_shell_context() {
+    local line flags branch= oid= changes= ahead= behind= dir=$PWD
+    local -a parts=()
+    while IFS= read -r line; do
+        case $line in
+            '# branch.head '*) branch=\${line#\\# branch.head } ;;
+            '# branch.oid '*) oid=\${line#\\# branch.oid } ;;
+            '# branch.ab '*)
+                read -r _ _ ahead behind <<< "$line"
+                ahead=\${ahead#+}
+                behind=\${behind#-}
+                ;;
+            [12]' '*)
+                flags=\${line:2:2}
+                [[ \${flags:0:1} == . || $changes == *+* ]] || changes+=+
+                [[ \${flags:1:1} == . || $changes == *~* ]] || changes+='~'
+                ;;
+            'u '*) [[ $changes == *!* ]] || changes+='!' ;;
+            '? '*) [[ $changes == *\\?* ]] || changes+='?' ;;
+        esac
+    done < <(GIT_OPTIONAL_LOCKS=0 git status --porcelain=v2 --branch 2>/dev/null)
+    if [[ $branch == '(detached)' ]]; then
+        branch=\${oid:0:7}
+    fi
+    [[ -n $ahead && $ahead != 0 ]] && changes+="↑$ahead"
+    [[ -n $behind && $behind != 0 ]] && changes+="↓$behind"
+    if [[ -n $branch ]]; then
+        parts+=("Git $branch\${changes:+ ($changes)}")
+    fi
+
+    # Look up from a subdirectory to its project's manifest.
+    local git_parts=\${#parts[@]}
+    while [[ -n $dir && $dir != / ]]; do
+        [[ -f $dir/Cargo.toml ]] && parts+=(Rust)
+        [[ -f $dir/go.mod ]] && parts+=(Go)
+        if [[ -f $dir/pyproject.toml || -f $dir/requirements.txt || -f $dir/setup.py ]]; then
+            parts+=(Python)
+        fi
+        if [[ -f $dir/tsconfig.json ]]; then
+            parts+=(TypeScript)
+        elif [[ -f $dir/package.json ]]; then
+            parts+=(JavaScript)
+        fi
+        [[ -e $dir/.git || $dir == "$HOME" || \${#parts[@]} -gt $git_parts ]] && break
+        dir=\${dir%/*}
+    done
+    if (( \${#parts[@]} )); then
+        printf ' · %s' "\${parts[@]}"
+    fi
+}
+
+_orbit_shell_prompt() {
+    local status=$?
+    _orbit_prompt_context=$(_orbit_shell_context)
+    _orbit_prompt_context=\${_orbit_prompt_context//[[:cntrl:]]/}
+    # Readline excludes the SGR bytes from its width. Orbit Native uses them to identify prompt
+    # cells. Expand the context as data after Bash decodes prompt escapes.
+    PS1='\\[\\e[38;2;222;231;248m\\]\\w\\[\\e[38;2;180;198;235m\\]\${_orbit_prompt_context} \\[\\e[38;2;111;214;244m\\]❯\\[\\e[0m\\] '
+    if [[ -z \${BLE_ATTACHED-} ]]; then _orbit_shell_ready; fi
+    return "$status"
+}
+
+_orbit_shell_started() { printf '\\e]133;C\\a'; }
+_orbit_shell_ready() { printf '\\e]133;A\\a'; }
+
+shopt -s promptvars
+PROMPT_DIRTRIM=\${PROMPT_DIRTRIM-3}
+if declare -F blehook >/dev/null; then
+    # ble.sh owns command dispatch and may evaluate PS0 during editor operations.
+    blehook PRECMD+=_orbit_shell_prompt
+    blehook PREEXEC+=_orbit_shell_started
+    blehook POSTEXEC+=_orbit_shell_ready
+    bleopt prompt_ps1_final= prompt_ps1_transient=
+    if [[ $OSTYPE == linux-android && "\${PREFIX:-}" == *com.termux* ]] && declare -F ble/gdict#set >/dev/null; then
+        ble/gdict#set _ble_util_locale_broken_notified C 1
+    fi
+    if [[ -n \${BLE_ATTACHED-} ]]; then
+        # Some profiles attach before returning here. Invalidate their cached prompt.
+        if declare -F ble/prompt/clear ble/textarea#render ble/util/buffer.flush >/dev/null; then
+            ble/prompt/clear
+            ble/textarea#render
+            ble/util/buffer.flush
+        fi
+    else
+        _orbit_shell_prompt
+        ble-attach
+    fi
+else
+    # Append after other prompt hooks, including hooks that set PS1.
+    if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
+        PROMPT_COMMAND+=( _orbit_shell_prompt )
+    else
+        PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND$'\\n'}_orbit_shell_prompt"
+    fi
+    # Bash emits PS0 after reading a complete command, just before executing it.
+    PS0="\${PS0-}"$'\\e]133;C\\a'
+fi
+`;
+
 function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
   const helperPath = path.join(__dirname, 'pty-helper.py');
   const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
@@ -6462,6 +6708,19 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
     const shellBin = process.env.PREFIX
       ? bashBin
       : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : bashBin);
+    if (path.basename(shellBin) === 'bash') {
+      const state = path.join(os.homedir(), '.agy-pocket');
+      const rcfile = path.join(state, 'orbit-shell.rc');
+      const tmp = `${rcfile}.${process.pid}.tmp`;
+      try {
+        fs.mkdirSync(state, { recursive: true });
+        fs.writeFileSync(tmp, ORBIT_SHELL_RC, 'utf8');
+        fs.renameSync(tmp, rcfile);
+        return { args: [helperPath, shellBin, '--rcfile', rcfile, '-i'], label: 'bash' };
+      } catch (err) {
+        bridgeLog('pty', 'Could not write Orbit shell startup', err.message);
+      }
+    }
     return { args: [helperPath, shellBin, '-l'], label: path.basename(shellBin) };
   }
   if (kind === 'editor') {
@@ -6493,7 +6752,7 @@ function spawnPty(key, sig, spec, cols, rows) {
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') {
     delete ptyEnv.ORBIT_NO_GREETING;
-    ptyEnv.ORBIT_APP_SHELL = '1'; // lets ~/.bashrc yield to Orbit's pure egui prompt while keeping Starship in standalone Termux
+    ptyEnv.ORBIT_APP_SHELL = '1'; // lets ~/.bashrc skip Starship initialization in Orbit
   } else {
     ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
     delete ptyEnv.ORBIT_APP_SHELL;
@@ -6614,7 +6873,7 @@ wssTui.on('connection', (ws, req) => {
 
   ptySend(ws, { type: 'tui:meta', key, reattached, ...pty.meta });
   if (reattached && pty.chunks.length > 0) {
-    ptySend(ws, { type: 'tui:output', data: Buffer.concat(pty.chunks).toString('base64') });
+    ptySend(ws, { type: 'tui:output', data: Buffer.concat(pty.chunks).toString('base64'), replay: true });
   }
   // Size to this client; the helper always sends SIGWINCH so full-screen apps redraw.
   try { pty.proc.stdin.write(JSON.stringify({ type: 'resize', cols, rows }) + '\n'); } catch {}

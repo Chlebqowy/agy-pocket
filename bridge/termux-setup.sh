@@ -14,6 +14,7 @@ mkdir -p "$PREFIX/etc/profile.d"
 cat > "$PREFIX/etc/profile.d/orbit-env.sh" <<'ENVEOF'
 # Written by Orbit's termux-setup.sh
 [ -n "$SHELL" ] && [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash"
+[ -n "${USER:-}" ] || export USER="$(id -un)"
 ENVEOF
 
 # 0b. Package mirror (all repos): pick one if none is chosen yet (Termux then tests and uses a working

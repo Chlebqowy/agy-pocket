@@ -29,6 +29,7 @@ drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 | `session:set_mode` / `set_model` / `set_effort` | `sessionId, modeId / modelId / effort, backend?` | `session:mode_updated` ... | `sessions:list` |
 | `session:set_cwd` | `sessionId?, cwd, createNew?, backend?` | `session:cwd_updated {session, cwd}` | `sessions:list` |
 | `fs:list_dirs` | `path?, baseCwd?, includeFiles?` | `fs:dirs {cwd, parent, home?, dirs:[{name,path}], files?, error?}` | - |
+| `file:trash` | `path` (absolute bridge file path) | `file:trashed {path, trashPath}` | Moves to a unique subdirectory of `~/.orbit-trash`. |
 | `versions:refresh` / `usage:refresh` | - | `bridge:versions` / `usage:limits` | same |
 
 Prompt to an unknown session id creates a session. Modes: claude `auto|manual|accept-edits|plan`;

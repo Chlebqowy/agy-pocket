@@ -20,10 +20,11 @@ A mobile-first Android client (native Rust/egui + legacy WebView) and lightweigh
   - **Phone ↔ PC** over LAN or Tailscale using the included PC bridge (`bridge/start-pc.ps1` / `node server.mjs --lan`)
   - **Phone ↔ Phone** (`~/.agy-pocket/start-bridge.sh --lan` or one-tap **Enable LAN hosting** + QR pairing in Settings)
   - **PC ↔ PC** (multiple peer targets with Bearer token auth)
-- **Native Chat · TUI · Editor · Shell tabs**:
+- **Native Chat · Files · Editor · Shell tabs**:
   - **Chat**: Markdown with syntax-highlighted fenced code blocks, collapsible thinking blocks, categorized tool-call cards with nested sub-agents, plan step timelines, tool approvals & `AskUserQuestion` cards, slash commands, model/mode/effort pills, and rolling 5h/7d usage meters.
-  - **TUI & Shell**: Persistent VT100 PTYs (`/ws/tui`) with theme- and agent-synced ANSI palettes, touch keys, and scrollback.
-  - **Editor**: File browser + Visual GUI editor (monospace native editing, Undo/Redo, Find, Wrap, syntax preview) with 1-tap switching to the Terminal Editor (`micro` / `$VISUAL` / `$EDITOR`).
+  - **Files**: Browse bridge files, open them in Editor, add file paths to the chat draft, and move files to the hidden `~/.orbit-trash` directory on the bridge host.
+  - **Shell**: Persistent VT100 PTYs (`/ws/tui`) with theme- and agent-synced ANSI palettes, touch keys, and scrollback.
+  - **Editor**: Visual GUI editor (monospace native editing, Undo/Redo, Find, Wrap, syntax preview) with 1-tap switching to the Terminal Editor (`micro` / `$VISUAL` / `$EDITOR`).
 - **Claude Remote Control (`claude rc`)**: Start/stop `claude remote-control` on a supported PC bridge or join an existing session via `/rc <link>`.
 - **Cloud Conversations & Config Sync**: Multi-location Git conversation sync (`~/.orbit-cloud`) and cross-agent instruction/config sync (`CLAUDE.md` / `GEMINI.md` / `AGENTS.md`).
 - **Optional Termux Rice**: One-tap Starship capsule prompt, `ble.sh`, `fastfetch` greeting, `eza`/`bat`/`fzf` theme, and JetBrains Mono Nerd Font synced to your active Orbit theme and agent (with full backup & restore).

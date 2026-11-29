@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -71,6 +72,8 @@ class EguiActivity : GameActivity() {
         @JvmStatic external fun nativeFieldHeights(key: Int, layoutHeight: Int, lineHeight: Int)
         /** The keyboard's action key (Done) on a single-line field. */
         @JvmStatic external fun nativeFieldSubmit(key: Int)
+        /** 1-based logical cursor line in code mode. */
+        @JvmStatic external fun nativeFieldCursorLine(key: Int, line: Int)
     }
 
     private lateinit var fieldLayer: FrameLayout
@@ -235,19 +238,38 @@ class EguiActivity : GameActivity() {
         return true
     }
 
-    /** Native EditText with a 60fps scroll-locked line-number gutter, focused-line highlight, and live syntax spans for code mode. */
+    /** Native EditText with a 60fps scroll-locked line-number gutter, orbital focused-line prompt aura, and live syntax spans for code mode. */
     private inner class OrbitCodeEditText(ctx: android.content.Context) : EditText(ctx) {
+        var fieldKey: Int = -1
         var codeMode: Boolean = false
         var accentColor: Int = Color.rgb(0x4f, 0xa8, 0xff)
         var isLightTheme: Boolean = false
+        private var lastReportedLine: Int = -1
         private var highlighting = false
         private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val gutterBgPaint = Paint()
-        private val lineBgPaint = Paint()
+        private val lineBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dividerPaint = Paint()
         private val syntaxGradPaint = Paint()
+        private val bandRect = RectF()
+        private val railRect = RectF()
+        private val haloRect = RectF()
+        private val edgeRect = RectF()
 
         private fun dp(v: Float): Float = v * resources.displayMetrics.density
+
+        private fun gutterWidthPx(): Float {
+            gutterPaint.textSize = textSize * 0.90f
+            gutterPaint.typeface = typeface
+            return maxOf(dp(24f), gutterPaint.measureText("999") + dp(8f))
+        }
+
+        fun updateCodePadding() {
+            val leftPad = if (codeMode) (gutterWidthPx() + dp(4f)).toInt() else 0
+            if (paddingLeft != leftPad) {
+                setPadding(leftPad, if (codeMode) dp(4f).toInt() else 0, if (codeMode) dp(4f).toInt() else 0, if (codeMode) dp(8f).toInt() else 0)
+            }
+        }
 
         fun configureCodeMode(enable: Boolean, accent: Int, textColour: Int) {
             val light = (Color.red(textColour) * 299 + Color.green(textColour) * 587 + Color.blue(textColour) * 114) / 1000 < 128
@@ -255,10 +277,7 @@ class EguiActivity : GameActivity() {
             codeMode = enable
             accentColor = accent
             isLightTheme = light
-            val leftPad = if (enable) dp(28f).toInt() else 0
-            if (paddingLeft != leftPad) {
-                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(4f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
-            }
+            updateCodePadding()
             if (changed) {
                 if (enable) applySyntaxHighlight(text) else clearSyntaxHighlight(text)
                 invalidate()
@@ -309,8 +328,34 @@ class EguiActivity : GameActivity() {
 
         override fun onSelectionChanged(selStart: Int, selEnd: Int) {
             super.onSelectionChanged(selStart, selEnd)
-            if (codeMode) invalidate()
+            if (codeMode) {
+                if (fieldKey >= 0 && selStart >= 0) {
+                    val src = text
+                    if (src != null) {
+                        val end = selStart.coerceAtMost(src.length)
+                        var line = 1
+                        for (i in 0 until end) {
+                            if (src[i] == '\n') line++
+                        }
+                        if (line != lastReportedLine) {
+                            lastReportedLine = line
+                            nativeFieldCursorLine(fieldKey, line)
+                        }
+                    }
+                }
+                invalidate()
+            }
         }
+
+        private fun blendColor(c: Int, target: Int, t: Float): Int {
+            val r = (Color.red(c) + (Color.red(target) - Color.red(c)) * t).toInt().coerceIn(0, 255)
+            val g = (Color.green(c) + (Color.green(target) - Color.green(c)) * t).toInt().coerceIn(0, 255)
+            val b = (Color.blue(c) + (Color.blue(target) - Color.blue(c)) * t).toInt().coerceIn(0, 255)
+            return Color.rgb(r, g, b)
+        }
+
+        private fun withAlpha(c: Int, alphaFrac: Float): Int =
+            Color.argb((alphaFrac * 255f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
 
         override fun onDraw(canvas: Canvas) {
             if (!codeMode) {
@@ -318,7 +363,7 @@ class EguiActivity : GameActivity() {
                 return
             }
             val lay = layout
-            val gutterW = dp(24f)
+            val gutterW = gutterWidthPx()
             val sx = scrollX.toFloat()
             val sy = scrollY.toFloat()
             val selMin = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
@@ -326,13 +371,77 @@ class EguiActivity : GameActivity() {
             val selStartLine = if (lay != null && selectionStart >= 0) lay.getLineForOffset(selMin) else -1
             val selEndLine = if (lay != null && selectionEnd >= 0) lay.getLineForOffset(selMax) else selStartLine
 
-            // 1. Highlight all selected/focused lines across the code surface
+            // 1. Orbital prompt aura behind focused/selected line(s) (matches terminal.rs::paint_prompt_effect)
             if (lay != null && selStartLine >= 0 && selStartLine < lay.lineCount) {
                 val endL = selEndLine.coerceIn(selStartLine, lay.lineCount - 1)
-                val top = lay.getLineTop(selStartLine) + totalPaddingTop.toFloat()
-                val bot = lay.getLineBottom(endL) + totalPaddingTop.toFloat()
-                lineBgPaint.color = Color.argb(26, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-                canvas.drawRect(sx + gutterW, top, sx + width.toFloat(), bot, lineBgPaint)
+                val top = lay.getLineTop(selStartLine) + totalPaddingTop.toFloat() - dp(1.5f)
+                val bot = lay.getLineBottom(endL) + totalPaddingTop.toFloat() + dp(1.5f)
+                val left = sx + gutterW + dp(2f)
+                val right = sx + width.toFloat() - dp(2f)
+                if (right > left + dp(4f) && bot > top + dp(2f)) {
+                    val radius = dp(6f)
+                    val a1 = accentColor
+                    val a0 = blendColor(a1, Color.WHITE, if (isLightTheme) 0.08f else 0.20f)
+                    val a2 = blendColor(a1, Color.WHITE, if (isLightTheme) 0.16f else 0.34f)
+                    bandRect.set(left, top, right, bot)
+
+                    // 1a. Base agent-tinted horizontal aura band
+                    lineBgPaint.shader = LinearGradient(
+                        left, top, right, top,
+                        intArrayOf(withAlpha(a0, 0.16f), withAlpha(a1, 0.08f), withAlpha(a2, 0.03f)),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                    canvas.drawRoundRect(bandRect, radius, radius, lineBgPaint)
+
+                    // 1b. Soft cursor-tracking halo centered under the caret
+                    val haloW = dp(56f)
+                    val rawCursorX = lay.getPrimaryHorizontal(selMin) + totalPaddingLeft.toFloat()
+                    val haloCx = rawCursorX.coerceIn(left + dp(8f), right - dp(8f))
+                    val hLeft = (haloCx - haloW * 0.5f).coerceAtLeast(left)
+                    val hRight = (haloCx + haloW * 0.5f).coerceAtMost(right)
+                    if (hRight > hLeft + dp(2f)) {
+                        haloRect.set(hLeft, top, hRight, bot)
+                        lineBgPaint.shader = LinearGradient(
+                            hLeft, top, hRight, top,
+                            intArrayOf(Color.TRANSPARENT, withAlpha(a0, 0.18f), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.5f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                        canvas.drawRoundRect(haloRect, radius, radius, lineBgPaint)
+                    }
+
+                    // 1c. Subtle top & bottom luminous hairlines
+                    val eLeft = left + dp(6f)
+                    val eRight = (right - dp(6f)).coerceAtLeast(eLeft)
+                    val lineH = dp(1f)
+                    if (eRight > eLeft) {
+                        lineBgPaint.shader = LinearGradient(
+                            eLeft, top, eRight, top,
+                            intArrayOf(withAlpha(a0, 0.26f), withAlpha(a1, 0.15f), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                        edgeRect.set(eLeft, top, eRight, top + lineH)
+                        canvas.drawRect(edgeRect, lineBgPaint)
+                        edgeRect.set(eLeft, bot - lineH, eRight, bot)
+                        canvas.drawRect(edgeRect, lineBgPaint)
+                    }
+
+                    // 1d. Left vertical gradient orbital accent rail
+                    val rInsetY = dp(3f)
+                    val rTop = top + rInsetY
+                    val rBot = (bot - rInsetY).coerceAtLeast(rTop + dp(4f))
+                    railRect.set(left + dp(1f), rTop, left + dp(3.5f), rBot)
+                    lineBgPaint.shader = LinearGradient(
+                        railRect.left, rTop, railRect.left, rBot,
+                        intArrayOf(a0, a1),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                    canvas.drawRoundRect(railRect, dp(1.25f), dp(1.25f), lineBgPaint)
+                    lineBgPaint.shader = null
+                }
             }
 
             // 2. Draw native text, selection, and cursor
@@ -391,6 +500,7 @@ class EguiActivity : GameActivity() {
     }
 
     private fun createField(key: Int): EditText = OrbitCodeEditText(this).apply {
+        fieldKey = key
         background = null
         setPadding(0, 0, 0, 0)
         gravity = Gravity.TOP or Gravity.START
@@ -475,7 +585,12 @@ class EguiActivity : GameActivity() {
             }
             if (field.typeface != face) field.typeface = face
             if (field.hint?.toString() != hint) field.hint = hint
-            if (field.textSize != textSizePx) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            if (field.textSize != textSizePx) {
+                field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+                if (field is OrbitCodeEditText && field.codeMode) {
+                    field.updateCodePadding()
+                }
+            }
             if (field.currentTextColor != textColour) field.setTextColor(textColour)
             if (field.currentHintTextColor != hintColour) field.setHintTextColor(hintColour)
             applyAccent(field, accent)

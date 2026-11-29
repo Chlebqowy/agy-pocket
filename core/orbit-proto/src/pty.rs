@@ -36,7 +36,7 @@ impl PtySpec {
         let base = self.target.base_url.trim_end_matches('/');
         let mut params: Vec<(String, String)> = vec![
             ("cols".into(), self.cols.max(20).to_string()),
-            ("rows".into(), self.rows.max(6).to_string()),
+            ("rows".into(), self.rows.max(2).to_string()),
             ("backend".into(), self.backend.as_str().to_owned()),
         ];
         if let Some(cwd) = self.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -72,7 +72,7 @@ impl PtySpec {
 pub enum PtyEvent {
     Connected,
     Meta { editor: String, file: String, reattached: bool },
-    Output(Vec<u8>),
+    Output { bytes: Vec<u8>, replay: bool },
     Exit { code: Option<i32> },
     Closed { error: Option<String> },
 }
@@ -110,7 +110,7 @@ impl PtyClient {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        let _ = self.out.send(OutCmd::Json(json!({"type": "resize", "cols": cols.max(20), "rows": rows.max(6)})));
+        let _ = self.out.send(OutCmd::Json(json!({"type": "resize", "cols": cols.max(20), "rows": rows.max(2)})));
     }
 
     pub fn kill(&self) {
@@ -173,7 +173,10 @@ async fn run_pty(
                         "tui:output" | "output" => v
                             .get("data")
                             .and_then(Value::as_str)
-                            .map(|b64| PtyEvent::Output(decode_base64(b64))),
+                            .map(|b64| PtyEvent::Output {
+                                bytes: decode_base64(b64),
+                                replay: v.get("replay").and_then(Value::as_bool).unwrap_or(false),
+                            }),
                         "tui:exit" | "exit" => Some(PtyEvent::Exit {
                             code: v.get("code").and_then(Value::as_i64).map(|c| c as i32),
                         }),
@@ -186,7 +189,7 @@ async fn run_pty(
                     }
                 }
                 Some(Ok(Message::Binary(bin))) => {
-                    if !emit(PtyEvent::Output(bin.to_vec())) {
+                    if !emit(PtyEvent::Output { bytes: bin.to_vec(), replay: false }) {
                         break;
                     }
                 }

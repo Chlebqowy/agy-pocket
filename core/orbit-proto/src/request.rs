@@ -83,6 +83,10 @@ pub fn file_open(path: &str, cwd: Option<&str>) -> Value {
     obj("file:open", json!({"path": path, "cwd": cwd}))
 }
 
+pub fn file_trash(path: &str) -> Value {
+    obj("file:trash", json!({"path": path}))
+}
+
 pub fn file_read(path: &str, cwd: Option<&str>) -> Value {
     obj("file:read", json!({"path": path, "cwd": cwd}))
 }
