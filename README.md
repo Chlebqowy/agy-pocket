@@ -42,7 +42,7 @@ Running Orbit locally on Android requires:
 
 ## Building:
 
-### ANdroid
+### Android
 1. Install **Termux** from F-Droid or GitHub Releases and open it once.
 2. Build and install both APKs (`app-web-debug.apk` and `app-native-debug.apk`):
    ```powershell
