@@ -1297,7 +1297,12 @@ impl OrbitApp {
         let target_is_phone = self.settings.active().kind == TargetKind::Phone;
         let avail_h = ui.available_height();
         let avail_w = ui.available_width();
-        let size = avail_h.mul_add(0.42, -24.0).clamp(88.0, planet::LARGE);
+        let compact_h = avail_h < 240.0;
+        let size = if compact_h {
+            avail_h.mul_add(0.32, -8.0).clamp(56.0, 80.0)
+        } else {
+            avail_h.mul_add(0.42, -24.0).clamp(88.0, planet::LARGE)
+        };
         let extra_h = if availability == AgentAvailability::NeedsSetup {
             230.0
         } else if avail_w < 360.0 {
@@ -1306,7 +1311,7 @@ impl OrbitApp {
             196.0
         };
         let group_h = size + extra_h;
-        let top_pad = ((avail_h - group_h) * 0.36).max(8.0);
+        let top_pad = if compact_h { 4.0 } else { ((avail_h - group_h) * 0.36).max(8.0) };
 
         let mut suggest_prompt: Option<&'static str> = None;
         let mut open_install = false;
@@ -1316,7 +1321,7 @@ impl OrbitApp {
         egui::ScrollArea::vertical().id_salt("orbit-home-hero").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(top_pad);
             ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
+                ui.spacing_mut().item_spacing.y = if compact_h { 6.0 } else { 12.0 };
 
                 // Animated planet scene (.orbit-scene, 168px)
                 let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());

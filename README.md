@@ -7,9 +7,9 @@ A mobile-first Android client (native Rust/egui + legacy WebView) and lightweigh
 
 ## Screenshots
 
-| Orbit (Dark) · Antigravity | Black Hole (OLED) · Codex | Aurora Light · Claude Code | Slate · Local LLM |
+| Orbit (Dark) · Antigravity (Chat) | Black Hole · Codex (Editor / micro) | Aurora Light · Claude (Home) | Slate · Local (Shell Terminal) |
 | :---: | :---: | :---: | :---: |
-| ![Orbit Dark with Antigravity](docs/screenshots/orbit-agy.png) | ![Black Hole with Codex](docs/screenshots/black-hole-codex.png) | ![Aurora Light with Claude Code](docs/screenshots/aurora-claude.png) | ![Slate with Local LLM](docs/screenshots/slate-local.png) |
+| ![Orbit Dark Chat with Antigravity](docs/screenshots/orbit-agy.png) | ![Black Hole micro Editor with Codex](docs/screenshots/black-hole-codex.png) | ![Aurora Light Home with Claude Code](docs/screenshots/aurora-claude.png) | ![Slate Shell Terminal with Local LLM](docs/screenshots/slate-local.png) |
 
 ## Highlights
 
