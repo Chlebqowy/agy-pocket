@@ -635,8 +635,16 @@ impl OrbitApp {
         self.conn.send(request::auth_start(backend));
     }
 
-    pub(crate) fn send_termux_appearance(&mut self, pal: &Palette, sync_only: bool) {
+    pub(crate) fn send_termux_appearance(&mut self, sync_only: bool) {
         self.settings_live.termux_busy = !sync_only;
+        // Resolve the target palette immediately (no backdrop spring lag, no stale frame palette).
+        let mut target_bg = crate::backdrop::Backdrop::new(
+            crate::agent_of(self.settings.agent),
+            self.settings.active().link(),
+        );
+        target_bg.set_theme(self.settings.theme, &self.settings.custom_palette, true);
+        target_bg.set_follow_agent(self.settings.follow_agent, true);
+        let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| target_bg.token(i));
         let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
         let is_light = self.settings.theme.is_light();
         let bg = if is_light {
@@ -992,6 +1000,7 @@ impl OrbitApp {
                     }
                 },
             );
+            ui.add_space(8.0);
         }
     }
 
@@ -2218,7 +2227,7 @@ impl OrbitApp {
                 }
             });
             match act {
-                Some(true) => self.send_termux_appearance(pal, false),
+                Some(true) => self.send_termux_appearance(false),
                 Some(false) => {
                     self.settings_live.termux_busy = true;
                     self.conn.send(request::termux_appearance_restore());
@@ -2229,9 +2238,6 @@ impl OrbitApp {
 
         if changed {
             self.mark_dirty();
-            if connected && self.settings_live.termux_applied && !self.settings_live.termux_busy {
-                self.send_termux_appearance(pal, true);
-            }
         }
     }
 
@@ -3098,9 +3104,9 @@ fn add_draft_peer(s: &mut SettingsSheet, kind: TargetKind, init: Option<settings
 // Widgets (styles.css values; 1 CSS px = 1 pt)
 // =============================================================================================
 
-/// A text style with the body's `line-height: 1.5`.
+/// A text style with the body's `line-height: 1.5`, scaled for Android text size.
 fn ts(f: Family, w: Weight, size: f32) -> TextStyle {
-    TextStyle::new(f, w, size).line_height(1.5)
+    TextStyle::web(f, w, size).line_height(1.5)
 }
 
 /// A flex column with `gap`.
@@ -3135,11 +3141,11 @@ fn para(ui: &mut Ui, st: TextStyle, text: &str, colour: Color32) {
     ui.painter().galley(r.min, g, colour);
 }
 
-/// `.field-hint`: 11 px, muted, line-height 1.45.
+/// `.field-hint`: consistent 12 px muted body text across all settings tabs.
 fn hint(ui: &mut Ui, pal: &Palette, text: &str) {
     para(
         ui,
-        TextStyle::new(Family::Sans, Weight::W400, 11.0).line_height(1.45),
+        TextStyle::web(Family::Sans, Weight::W400, 12.0).line_height(1.45),
         text,
         pal.text_muted,
     );
@@ -3208,12 +3214,12 @@ fn section_head(
 ) {
     let w = ui.available_width();
     let text_w = w - 36.0 - 12.0;
-    let tg = TextStyle::new(Family::Display, Weight::W700, 14.0)
+    let tg = TextStyle::web(Family::Display, Weight::W700, 14.0)
         .line_height(1.3)
         .galley_wrapped(ui, title, pal.text, text_w);
     let sg = sub.map(|s| {
-        TextStyle::new(Family::Sans, Weight::W400, 12.0)
-            .line_height(1.3)
+        TextStyle::web(Family::Sans, Weight::W400, 12.0)
+            .line_height(1.45)
             .galley_wrapped(ui, s, pal.text_muted, text_w)
     });
     let text_h = tg.size().y + sg.as_ref().map_or(0.0, |g| g.size().y);
@@ -3697,7 +3703,7 @@ fn segmented(
         } else if resp.hovered() {
             pal.text
         } else {
-            pal.text_muted
+            pal.text_secondary
         };
         if sel {
             fx::box_shadows(
@@ -3714,7 +3720,7 @@ fn segmented(
             );
             theme::gradient_rect(ui.painter(), r, 16.0, &pal.fill_grad);
         }
-        let g = TextStyle::new(Family::Sans, Weight::W600, 12.0).galley(ui, label, fg);
+        let g = TextStyle::web(Family::Sans, Weight::W600, 12.0).galley(ui, label, fg);
         ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
         if resp.clicked() && !sel {
             out = Some(i);

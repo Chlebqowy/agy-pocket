@@ -123,7 +123,8 @@ pub struct OrbitApp {
     backdrop: Backdrop,
     sheet: Option<SettingsSheet>,
     settings_live: SettingsLive,
-    last_termux_sync: Option<(settings::ThemeMode, Backend)>,
+    termux_status_queried: bool,
+    last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
@@ -185,6 +186,7 @@ impl OrbitApp {
             backdrop,
             sheet: None,
             settings_live: SettingsLive::default(),
+            termux_status_queried: false,
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
@@ -318,15 +320,26 @@ impl eframe::App for OrbitApp {
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
         fonts::set_mode(&ctx, self.settings.font);
         fx::Fx::install(&ctx, self.effects(), self.demo_clock.map(f64::from));
-        if self.conn.status() == Status::Connected
-            && self.settings_live.termux_applied
-            && !self.settings_live.termux_busy
-        {
-            let cur = (self.settings.theme, self.settings.agent);
-            if self.last_termux_sync != Some(cur) {
-                self.last_termux_sync = Some(cur);
-                self.send_termux_appearance(&pal, true);
+        if self.conn.status() == Status::Connected {
+            if !self.termux_status_queried {
+                self.termux_status_queried = true;
+                self.conn.send(request::termux_appearance_status());
             }
+            if self.settings_live.termux_applied && !self.settings_live.termux_busy {
+                let cur = (
+                    self.settings.theme,
+                    self.settings.agent,
+                    self.settings.follow_agent,
+                    self.settings.custom_palette.clone(),
+                );
+                if self.last_termux_sync.as_ref() != Some(&cur) {
+                    self.last_termux_sync = Some(cur);
+                    self.send_termux_appearance(true);
+                }
+            }
+        } else {
+            self.termux_status_queried = false;
+            self.last_termux_sync = None;
         }
         let safe = safe_area(&ctx, screen);
 

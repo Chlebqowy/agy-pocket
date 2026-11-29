@@ -223,11 +223,13 @@ pub fn definitions(mode: FontMode) -> FontDefinitions {
         for weight in Weight::ALL {
             let w = css_match(&avail, weight.css());
             let mut list: Vec<String> = faces[fi].iter().filter(|(fw, _)| *fw == w).map(|(_, k)| k.clone()).collect();
-            let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
-            list.extend(rest);
             if family == Family::Mono {
+                // Place Nerd Font symbols immediately after the primary mono face so egui's
+                // built-in `emoji-icon-font` (which overlaps PUA codepoints) cannot shadow them.
                 list.push("nerd_symbols".to_owned());
             }
+            let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
+            list.extend(rest);
             list.push("noto_emoji".to_owned());
             defs.families.insert(FontFamily::Name(family_name(family, weight).into()), list);
         }
@@ -371,7 +373,9 @@ mod tests {
         assert_eq!(defs.families[&FontFamily::Proportional][0], "inter-400");
         assert_eq!(defs.families[&FontFamily::Monospace][0], "jetbrains-mono-400");
         assert!(defs.families[&FontFamily::Proportional].contains(&"noto_emoji".to_owned()));
-        assert!(defs.families[&FontFamily::Monospace].contains(&"nerd_symbols".to_owned()));
+        let mono = &defs.families[&FontFamily::Monospace];
+        let nerd_pos = mono.iter().position(|k| k == "nerd_symbols").expect("nerd_symbols in Monospace");
+        assert_eq!(nerd_pos, 1, "nerd_symbols must come right after primary mono face before emoji-icon-font/Hack");
         assert!(!defs.families[&FontFamily::Proportional].contains(&"nerd_symbols".to_owned()));
     }
 

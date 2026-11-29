@@ -4489,6 +4489,17 @@ function orbitBashProfileBlock() {
 function orbitBashBlock() {
   return [
     'export PATH="$HOME/.local/bin:$PATH"',
+    '# Ensure a UTF-8 locale before ble.sh attaches (ble.sh breaks under C/POSIX or unset LANG).',
+    'if [[ ! "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then',
+    '  if locale -a 2>/dev/null | grep -qiE "^en_US\\.utf-?8$"; then',
+    '    export LANG="en_US.UTF-8"',
+    '  elif locale -a 2>/dev/null | grep -qiE "^C\\.utf-?8$"; then',
+    '    export LANG="C.UTF-8"',
+    '  else',
+    '    export LANG="en_US.UTF-8"',
+    '  fi',
+    '  export LC_CTYPE="$LANG"',
+    'fi',
     'if [ -f "$HOME/.agy-pocket/termux-appearance/state.env" ]; then',
     '  source "$HOME/.agy-pocket/termux-appearance/state.env"',
     'fi',
@@ -4503,6 +4514,18 @@ function orbitBashBlock() {
     '  if [ -f "$HOME/.agy-pocket/termux-appearance/theme.sh" ]; then',
     '    source "$HOME/.agy-pocket/termux-appearance/theme.sh"',
     '  fi',
+    '  _ORBIT_THEME_SIG="${ORBIT_THEME:-}:${ORBIT_AGENT:-}:${ORBIT_ACCENT:-}"',
+    '  _orbit_sync_theme() {',
+    '    local _env="$HOME/.agy-pocket/termux-appearance/state.env"',
+    '    local _th="$HOME/.agy-pocket/termux-appearance/theme.sh"',
+    '    [ -f "$_env" ] || return 0',
+    '    source "$_env" 2>/dev/null || true',
+    '    local _sig="${ORBIT_THEME:-}:${ORBIT_AGENT:-}:${ORBIT_ACCENT:-}"',
+    '    if [ "$_sig" != "$_ORBIT_THEME_SIG" ]; then',
+    '      _ORBIT_THEME_SIG="$_sig"',
+    '      [ -f "$_th" ] && source "$_th" 2>/dev/null || true',
+    '    fi',
+    '  }',
     '  if command -v eza >/dev/null 2>&1; then',
     '    alias ls="eza --icons=auto --group-directories-first"',
     '    alias ll="eza -la --icons=auto --group-directories-first --git"',
@@ -4542,7 +4565,10 @@ function orbitBashBlock() {
     '    eval "$(starship init bash)"',
     '  fi',
     '  if [ -n "${BLE_VERSION-}" ]; then',
+    '    blehook PRECMD+=_orbit_sync_theme',
     '    ble-attach',
+    '  else',
+    '    PROMPT_COMMAND="_orbit_sync_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
     '  fi',
     'fi',
   ].join('\n');
@@ -6423,10 +6449,13 @@ function spawnPty(key, sig, spec, cols, rows) {
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') delete ptyEnv.ORBIT_NO_GREETING;
   else ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
+  const hasUtf8 = /utf-?8/i.test(ptyEnv.LC_ALL || ptyEnv.LC_CTYPE || ptyEnv.LANG || '');
+  const fallbackLocale = String(process.env.PREFIX || '').includes('com.termux') ? 'en_US.UTF-8' : 'C.UTF-8';
   const proc = spawn('python3', launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...ptyEnv,
+      ...(hasUtf8 ? {} : { LANG: fallbackLocale, LC_CTYPE: fallbackLocale }),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
