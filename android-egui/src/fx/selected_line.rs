@@ -70,16 +70,3 @@ pub(crate) fn paint_inactive_line(painter: &egui::Painter, rect: Rect, pal: &Pal
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
     painter.rect_filled(rail, 1.0, fade(a0, 0.55));
 }
-
-/// A short, thin slice of the circle centred on the leading accent rail.
-pub(crate) fn paint_leading_arc(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let center = pos2(rect.left() + 2.25, rect.center().y);
-    let radius = (rect.height() * 0.56).clamp(11.0, 16.0);
-    let points = (0..=8)
-        .map(|step| {
-            let angle = (-47.0_f32 + step as f32 * 4.0).to_radians();
-            center + radius * vec2(angle.cos(), angle.sin())
-        })
-        .collect();
-    painter.add(egui::Shape::line(points, Stroke::new(1.2, color)));
-}

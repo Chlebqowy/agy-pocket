@@ -14,6 +14,7 @@
 ## 2.3
 
 Test 2.2 first. These items are part of the 2.3 work in progress.
+  Revisit custom shell prompt separators after the literal characters are verified.
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   Try to set up tts if fine enough TTS can run locally, make it opt-in

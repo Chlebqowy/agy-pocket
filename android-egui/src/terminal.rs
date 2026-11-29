@@ -21,7 +21,7 @@
 mod prompt;
 pub(crate) mod shell_tabs;
 
-use crate::fx::selected_line::{paint_inactive_line, paint_leading_arc, paint_selected_line};
+use crate::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use prompt::*;
 
 use crate::composer::TERMINAL_INPUT_HEIGHT;
@@ -848,7 +848,6 @@ impl TerminalSession {
                     if Some(rows) != active_rows {
                         let rect = prompt_band_rect(host, win, rows, cell_h);
                         paint_inactive_line(&clip, rect, pal);
-                        paint_leading_arc(&clip, rect, fade(pal.agent[0], 0.65));
                         prompt_bands.push(rows);
                     }
                 }
@@ -858,9 +857,6 @@ impl TerminalSession {
                 paint_selected_line(&clip, prompt_rect, pal, fx);
                 fx.animate(ui.ctx());
                 if shell_prompt {
-                    if has_orbit_prompt_tag(screen, rows) {
-                        paint_leading_arc(&clip, prompt_rect, pal.agent[0]);
-                    }
                     prompt_bands.push(rows);
                 }
             }
@@ -1081,17 +1077,6 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         }
         let style = CellStyle { fg, bg, bold: cell_ref.bold(), italic: cell_ref.italic(), underline: cell_ref.underline() };
         let contents = cell_ref.contents();
-        if let Some(glyph) = prompt_vector_glyph(shell_prompt, fg_c, contents) {
-            flush(&mut run, run_start, run_style);
-            run_style = None;
-            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
-            if style.bg != Color32::TRANSPARENT {
-                painter.rect_filled(cell_rect, 0.0, style.bg);
-            }
-            paint_prompt_glyph(painter, cell_rect, glyph, style.fg);
-            run_start = c + if cell_ref.is_wide() { 2 } else { 1 };
-            continue;
-        }
         let ascii = contents.is_empty() || contents.is_ascii();
         if run_style != Some(style) || !ascii {
             flush(&mut run, run_start, run_style);
@@ -1324,13 +1309,20 @@ mod tests {
     }
 
     #[test]
-    fn prompt_vector_glyph_matches_only_tagged_shell_separators() {
-        assert_eq!(prompt_vector_glyph(true, PROMPT_CONTEXT, "·"), Some(PromptGlyph::Separator));
-        assert_eq!(prompt_vector_glyph(true, PROMPT_CHEVRON, "❯"), Some(PromptGlyph::Chevron));
-        assert_eq!(prompt_vector_glyph(false, PROMPT_CONTEXT, "·"), None);
-        assert_eq!(prompt_vector_glyph(false, PROMPT_CHEVRON, "❯"), None);
-        assert_eq!(prompt_vector_glyph(true, vt100::Color::Default, "·"), None);
-        assert_eq!(prompt_vector_glyph(true, vt100::Color::Default, "❯"), None);
+    fn terminal_fonts_cover_shell_prompt_characters() {
+        for mode in [crate::settings::FontMode::Default, crate::settings::FontMode::System] {
+            let ctx = egui::Context::default();
+            fonts::install(&ctx, mode);
+            let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
+                ctx.fonts_mut(|fonts| {
+                    let mono = crate::fonts::mono(Weight::W400, FONT_SIZE);
+                    for character in ['·', '❯', '↑', '↓'] {
+                        assert!(fonts.has_glyph(&mono, character), "{mode:?} is missing {character}");
+                    }
+                });
+            });
+            output.textures_delta.clear();
+        }
     }
 
     #[test]
