@@ -332,13 +332,8 @@ impl eframe::App for OrbitApp {
                 && self.settings.active().kind == TargetKind::Phone
                 && !self.conn.is_demo()
                 && let Some(app_tag) = platform::app_build_tag()
-                && let Some(bridge_tag) = self
-                    .settings_live
-                    .version_info
-                    .as_ref()
-                    .and_then(|v| v.get("bridgeBuildTag"))
-                    .and_then(|v| v.as_str())
-                && bridge_tag != app_tag
+                && let Some(v) = self.settings_live.version_info.as_ref()
+                && v.get("bridgeBuildTag").and_then(|t| t.as_str()).unwrap_or("") != app_tag
                 && let Some(json) = platform::bundled_bridge_json()
                 && let Ok(files) = serde_json::from_str::<serde_json::Value>(&json)
                 && files.as_object().is_some_and(|m| !m.is_empty())

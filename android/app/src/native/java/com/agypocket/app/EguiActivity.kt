@@ -255,9 +255,9 @@ class EguiActivity : GameActivity() {
             codeMode = enable
             accentColor = accent
             isLightTheme = light
-            val leftPad = if (enable) dp(34f).toInt() else 0
+            val leftPad = if (enable) dp(28f).toInt() else 0
             if (paddingLeft != leftPad) {
-                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(6f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
+                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(4f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
             }
             if (changed) {
                 if (enable) applySyntaxHighlight(text) else clearSyntaxHighlight(text)
@@ -318,7 +318,7 @@ class EguiActivity : GameActivity() {
                 return
             }
             val lay = layout
-            val gutterW = dp(30f)
+            val gutterW = dp(24f)
             val sx = scrollX.toFloat()
             val sy = scrollY.toFloat()
             val selMin = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
@@ -339,10 +339,10 @@ class EguiActivity : GameActivity() {
             super.onDraw(canvas)
 
             // 2b. Global diagonal syntax gradient sweeping across the code viewport (.ve-syntax-gradient)
-            val gradAlpha = if (isLightTheme) 22 else 28
+            val gradAlpha = if (isLightTheme) 42 else 54
             val c1 = Color.argb(gradAlpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-            val c2 = if (isLightTheme) Color.argb(14, 0x36, 0xbd, 0xd8) else Color.argb(20, 0x67, 0xe8, 0xf9)
-            val c3 = if (isLightTheme) Color.argb(18, 0xa8, 0x55, 0xf7) else Color.argb(24, 0xc0, 0x84, 0xfc)
+            val c2 = if (isLightTheme) Color.argb(30, 0x36, 0xbd, 0xd8) else Color.argb(38, 0x67, 0xe8, 0xf9)
+            val c3 = if (isLightTheme) Color.argb(36, 0xa8, 0x55, 0xf7) else Color.argb(46, 0xc0, 0x84, 0xfc)
             syntaxGradPaint.shader = LinearGradient(
                 sx + gutterW, sy,
                 sx + width.toFloat(), sy + height.toFloat(),

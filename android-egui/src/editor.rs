@@ -1071,11 +1071,10 @@ impl OrbitApp {
                         accent: pal.agent[1],
                         ..Default::default()
                     };
-                    // On Android, the native EditText scrolls internally; omit the disconnected
-                    // static gutter here (Highlight mode has the 1:1 synced scrollable gutter).
+                    // On Android, OrbitCodeEditText draws its own scroll-locked gutter flush on the left.
                     #[cfg(target_os = "android")]
                     let out = egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .inner_margin(egui::Margin { left: 0, right: 4, top: 2, bottom: 2 })
                         .show(ui, |ui| text_field(ui, "editor-code-body", &mut self.editor.draft, &opts))
                         .inner;
                     #[cfg(not(target_os = "android"))]
