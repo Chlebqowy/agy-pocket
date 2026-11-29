@@ -106,6 +106,8 @@ pub struct OrbitApp {
     conn: Connection,
     active_tab: ViewTab,
     active_session: Option<String>,
+    topbar_renaming: bool,
+    topbar_rename_draft: String,
     chat: chat::Chat,
     composer: ComposerState,
     composer_panel_height: f32,
@@ -166,6 +168,8 @@ impl OrbitApp {
             conn: Connection::default(),
             active_tab: ViewTab::Chat,
             active_session: None,
+            topbar_renaming: false,
+            topbar_rename_draft: String::new(),
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
             composer_panel_height: 144.0,
@@ -329,7 +333,9 @@ impl eframe::App for OrbitApp {
         // Back dismisses the topmost overlay or keyboard first, else leaves the app (PLAN E2).
         let (browser_back, escape) = ctx.input(|i| (i.key_pressed(egui::Key::BrowserBack), i.key_pressed(egui::Key::Escape)));
         if browser_back || escape {
-            if self.composer.has_popup() {
+            if self.topbar_renaming {
+                self.topbar_renaming = false;
+            } else if self.composer.has_popup() {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
@@ -377,9 +383,9 @@ impl eframe::App for OrbitApp {
 
 impl OrbitApp {
     /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Orbit mark,
-    /// title + status/agent chips, and right-aligned `.segmented-compact` view switcher.
+    /// title + pencil inline rename + status/agent chips, and right-aligned `.segmented-compact`.
     fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette) -> Rect {
-        let height = 62.0;
+        let height = (62.0 * platform::font_scale().max(1.0)).min(84.0);
         let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
         let painter = ui.painter().clone();
         let fx_clock = fx::Fx::of(ui.ctx());
@@ -454,9 +460,11 @@ impl OrbitApp {
             self.open_editor_tab("", editor::EditorMode::Visual);
         }
 
-        // Left side: menu button + Orbit mark + title/chips (strictly left of seg_rect)
-        let left_rect = Rect::from_min_max(inner.min, pos2((seg_rect.left() - 6.0).max(inner.left() + 44.0), inner.bottom()));
+        // Left side: menu button + Orbit mark + strictly bounded title/chips column (zero overlap with seg_rect)
+        let left_rect = Rect::from_min_max(inner.min, pos2((seg_rect.left() - 8.0).max(inner.left() + 44.0), inner.bottom()));
+        let mut commit_rename: Option<(String, String)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.set_clip_rect(left_rect);
             ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
             let (r, resp) = ui.allocate_exact_size(vec2(36.0, 40.0), egui::Sense::click());
             if resp.is_pointer_button_down_on() || resp.hovered() {
@@ -471,22 +479,114 @@ impl OrbitApp {
                 let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::hover());
                 style::paint_orbit_mark(ui.painter(), r.center(), 28.0, pal);
             }
-            ui.vertical(|ui| {
+            let col_w = (left_rect.right() - ui.cursor().left()).max(40.0);
+            let active_meta = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id)).cloned();
+            if active_meta.is_none() {
+                self.topbar_renaming = false;
+            }
+            ui.allocate_ui_with_layout(vec2(col_w, left_rect.height()), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(col_w, left_rect.height())));
                 ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
-                let title = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
-                let title = title.map_or("New session", drawer::session_title);
-                ui.add(egui::Label::new(fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_MD).rich(title).color(pal.text)).truncate());
+
+                // Row 1: `.topbar-title-row` or `.topbar-rename-form`
+                if self.topbar_renaming
+                    && let Some(meta) = &active_meta
+                {
+                    let mut save = false;
+                    let mut cancel = false;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let field_w = (col_w - 56.0).max(48.0);
+                        let opts = text_field::TextFieldOptions {
+                            hint: "Session title",
+                            kind: text_field::FieldKind::Text,
+                            font_size: fonts::web_size(theme::TEXT_SM),
+                            text_colour: pal.text,
+                            hint_colour: pal.text_muted,
+                            accent: pal.agent[1],
+                            ..Default::default()
+                        };
+                        let out = ui
+                            .allocate_ui_with_layout(vec2(field_w, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                style::field_box(ui, true, pal, |ui| text_field::text_field(ui, "topbar-rename", &mut self.topbar_rename_draft, &opts))
+                            })
+                            .inner;
+                        if out.submitted {
+                            save = true;
+                        }
+                        let (sr, sresp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                        theme::gradient_rect(ui.painter(), sr, 6.0, &pal.fill_grad);
+                        style::paint_icon(ui.painter(), Icon::Check, sr.center(), 13.0, pal.on_fill);
+                        if sresp.on_hover_text("Save").clicked() {
+                            save = true;
+                        }
+                        let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                        ui.painter().rect(cr, 6.0, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                        style::paint_icon(ui.painter(), Icon::Close, cr.center(), 13.0, pal.text_secondary);
+                        if cresp.on_hover_text("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                    if save {
+                        let next = self.topbar_rename_draft.trim().to_owned();
+                        if !next.is_empty() {
+                            commit_rename = Some((meta.id.clone(), next));
+                        }
+                        self.topbar_renaming = false;
+                    } else if cancel {
+                        self.topbar_renaming = false;
+                    }
+                } else {
+                    let title = active_meta.as_ref().map_or("New session", drawer::session_title);
+                    let has_session = active_meta.is_some();
+                    let title_w = if has_session { (col_w - 28.0).max(32.0) } else { col_w };
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let title_g = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_MD)
+                            .galley(ui, title, pal.text);
+                        let draw_w = title_g.size().x.min(title_w);
+                        let (trect, tresp) = ui.allocate_exact_size(vec2(draw_w, title_g.size().y.max(20.0)), if has_session { egui::Sense::click() } else { egui::Sense::hover() });
+                        ui.painter().with_clip_rect(trect).galley(pos2(trect.left(), trect.center().y - title_g.size().y / 2.0), title_g, pal.text);
+                        let mut start_rename = has_session && tresp.clicked();
+                        if has_session {
+                            let (pr, presp) = ui.allocate_exact_size(vec2(24.0, 22.0), egui::Sense::click());
+                            if presp.hovered() {
+                                ui.painter().rect(pr, 6.0, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                            }
+                            style::paint_icon(ui.painter(), Icon::Pencil, pr.center(), 13.0, if presp.hovered() { pal.text } else { pal.text_muted });
+                            if presp.on_hover_text("Rename session").clicked() {
+                                start_rename = true;
+                            }
+                        }
+                        if start_rename {
+                            self.topbar_rename_draft = title.to_owned();
+                            self.topbar_renaming = true;
+                        }
+                    });
+                }
+
+                // Row 2: `.topbar-chips` strictly sharing `col_w`
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                    self.status_chip(ui, pal, safe.width() < 520.0);
-                    self.agent_chip(ui, pal);
+                    let agent_label = agent_short(self.settings.agent);
+                    let ag_w = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                        .galley(ui, agent_label, pal.ink)
+                        .size()
+                        .x
+                        + 28.0;
+                    let status_max = (col_w - ag_w - 4.0).clamp(48.0, 180.0);
+                    self.status_chip(ui, pal, safe.width() < 520.0, status_max);
+                    self.agent_chip(ui, pal, ag_w.min((col_w - 48.0).max(40.0)));
                 });
             });
         });
+        if let Some((id, title)) = commit_rename {
+            self.conn.change_session(request::rename(&id, &title));
+        }
         bar
     }
 
-    fn status_chip(&mut self, ui: &mut egui::Ui, pal: &Palette, compact: bool) {
+    fn status_chip(&mut self, ui: &mut egui::Ui, pal: &Palette, compact: bool, max_width: f32) {
         let target = self.settings.active();
         let (state, glyph, label, fg) = match self.conn.status() {
             Status::Connected => ("Connected", "✓", target.label.as_str(), pal.success),
@@ -496,14 +596,13 @@ impl OrbitApp {
         };
         let text = if compact { format!("{label} {glyph}") } else { format!("{state} · {label}") };
         let icon = if target.kind == TargetKind::Phone { Icon::Phone } else { Icon::Laptop };
-        let max_width = (ui.available_width() - 62.0).clamp(64.0, 180.0);
         let chip = Chip { icon: Some(icon), dot: None, text: &text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
         if chip.show(ui).on_hover_text(format!("{state} · {label} (tap for Bridges)")).clicked() {
             self.open_settings(SettingsTab::Bridges);
         }
     }
 
-    fn agent_chip(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+    fn agent_chip(&mut self, ui: &mut egui::Ui, pal: &Palette, max_width: f32) {
         let b = self.settings.agent;
         let unavailable = self.agent_unavailable(b);
         let fade = if unavailable { 0.55 } else { 1.0 };
@@ -514,7 +613,7 @@ impl OrbitApp {
             fg: pal.ink.gamma_multiply(fade),
             bg: pal.soft(),
             border: pal.line(),
-            max_width: 190.0,
+            max_width,
         };
         let hint = if unavailable { format!("Agent: {} (unavailable here; tap to switch)", agent_short(b)) } else { format!("Agent: {} (tap to switch)", agent_short(b)) };
         if chip.show(ui).on_hover_text(hint).clicked() {

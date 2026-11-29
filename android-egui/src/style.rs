@@ -163,14 +163,16 @@ pub struct Chip<'a> {
 
 impl Chip<'_> {
     pub fn show(self, ui: &mut Ui) -> Response {
-        let (size, pad, gap) = (12.0, 8.0, 4.0);
+        let (pad, gap) = (8.0, 4.0);
         let lead = if self.icon.is_some() { 11.0 + gap } else if self.dot.is_some() { 8.0 + gap } else { 0.0 };
-        let g = galley(ui, self.text, size, self.fg);
-        let width = (pad * 2.0 + lead + g.size().x).min(self.max_width);
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
+        let g = crate::fonts::TextStyle::web(crate::fonts::Family::Sans, crate::fonts::Weight::W600, crate::theme::TEXT_XS)
+            .galley(ui, self.text, self.fg);
+        let h = (g.size().y + 6.0).max(22.0);
+        let width = (pad * 2.0 + lead + g.size().x).min(self.max_width).max(24.0);
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
         let painter = ui.painter_at(rect.expand(1.0));
         let tint = if resp.is_pointer_button_down_on() { 1.15 } else { 1.0 };
-        painter.rect(rect, 11.0, self.bg.gamma_multiply(tint), Stroke::new(1.0, self.border), egui::StrokeKind::Inside);
+        painter.rect(rect, h / 2.0, self.bg.gamma_multiply(tint), Stroke::new(1.0, self.border), egui::StrokeKind::Inside);
         let mut x = rect.left() + pad;
         if let Some(icon) = self.icon {
             paint_icon(&painter, icon, pos2(x + 5.5, rect.center().y), 11.0, self.fg);
@@ -181,8 +183,8 @@ impl Chip<'_> {
             gradient_rect(&painter, Rect::from_center_size(c, Vec2::splat(8.0)), 4.0, a, b);
             x += lead;
         }
-        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - pad, rect.bottom()));
-        paint_text(&painter.with_clip_rect(clip), pos2(x, rect.center().y - g.size().y / 2.0), g, self.fg, true);
+        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2((rect.right() - pad).max(x), rect.bottom()));
+        painter.with_clip_rect(clip).galley(pos2(x, rect.center().y - g.size().y / 2.0), g, self.fg);
         resp
     }
 }
