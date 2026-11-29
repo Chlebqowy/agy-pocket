@@ -455,6 +455,7 @@ impl OrbitApp {
         app.active_tab = snap.tab;
         if let Some(text) = &snap.terminal {
             app.shell_term.demo_feed(text.as_bytes());
+            app.agent_term.demo_feed(b"");
         }
         if let Some((path, content)) = &snap.editing_file {
             app.editor.demo_open(path, EditorMode::Visual, content);

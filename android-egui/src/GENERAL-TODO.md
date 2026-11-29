@@ -7,7 +7,8 @@
 - [x] Preserve the original Termux backup and let users choose the pre-reapply snapshot.
 - [x] Highlight the open file in Files and share styling across Files, Editor, and Shell.
 - [x] Address the native source TODOs for file actions, terminal input, prompt effects, and editor chrome.
-- [ ] Verify the native APK on the test phone and release 2.2.
+- [x] Let the Shell pill switch to the selected agent TUI.
+- [ ] Verify the native APK on the test phone and prepare it for upload.
 
 ## 2.3
 

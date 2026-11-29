@@ -29,6 +29,8 @@ android {
         create("native") {
             dimension = "ui"
             applicationId = "com.orbit.app"
+            versionCode = 220
+            versionName = "2.2.0"
         }
     }
 

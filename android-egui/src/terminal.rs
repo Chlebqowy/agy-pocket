@@ -373,6 +373,7 @@ struct BindKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalAction {
+    SwitchShellView,
     SwitchToVisual,
     CloseEditor,
     /// The editor badge: "Tap to change preferred terminal editor in Settings".
@@ -534,7 +535,7 @@ impl TerminalSession {
         self.parser.process(bytes);
     }
 
-    fn poll(&mut self, pal: &Palette) {
+    pub(crate) fn poll(&mut self, pal: &Palette) {
         let Some(client) = &self.client else { return };
         let events = client.poll();
         for ev in events {
@@ -646,7 +647,11 @@ impl TerminalSession {
             |ui| {
                 match kind {
                     PtyKind::Shell => {
-                        let _ = TuiKey::new("Shell", KeyLook::Agent).static_label().show(ui, pal).on_hover_text("Login shell on the bridge");
+                        let supports_tui = backend != Backend::Local;
+                        let hint = if supports_tui { "Switch to the selected agent's terminal UI" } else { "Local has no terminal UI" };
+                        if TuiKey::new("Shell", KeyLook::Agent).enabled(supports_tui).show(ui, pal).on_hover_text(hint).clicked() {
+                            action = Some(TerminalAction::SwitchShellView);
+                        }
                     }
                     PtyKind::Editor { file, .. } => {
                         if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).on_hover_text("Close the file").clicked() {
@@ -667,7 +672,12 @@ impl TerminalSession {
                             action = Some(TerminalAction::OpenEditorSettings);
                         }
                     }
-                    PtyKind::Agent => {}
+                    PtyKind::Agent => {
+                        let label = format!("{} TUI", crate::agent_short(backend));
+                        if TuiKey::new(&label, KeyLook::Agent).show(ui, pal).on_hover_text("Switch to Shell").clicked() {
+                            action = Some(TerminalAction::SwitchShellView);
+                        }
+                    }
                 }
                 let (label, look, tip) = if self.direct_kbd {
                     ("Kbd: ON", KeyLook::Agent, "Direct keyboard mode ON (tap to show bottom text input)")

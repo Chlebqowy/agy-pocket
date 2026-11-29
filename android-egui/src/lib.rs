@@ -114,6 +114,8 @@ pub struct OrbitApp {
     composer_panel_height: f32,
     permissions: permissions::PermissionState,
     shell_term: terminal::TerminalSession,
+    agent_term: terminal::TerminalSession,
+    show_agent_tui: bool,
     editor: editor::EditorState,
     pending_prompt: Option<(Backend, String)>,
     pending_prompt_req: Option<u64>,
@@ -178,6 +180,8 @@ impl OrbitApp {
             composer_panel_height: 144.0,
             permissions: permissions::PermissionState::default(),
             shell_term: terminal::TerminalSession::new(),
+            agent_term: terminal::TerminalSession::new(),
+            show_agent_tui: false,
             editor: editor::EditorState::default(),
             pending_prompt: None,
             pending_prompt_req: None,
@@ -319,6 +323,13 @@ impl eframe::App for OrbitApp {
             ctx.request_repaint();
         }
         let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
+        // Drain the hidden PTY as well so output stays bounded by its scrollback.
+        if self.active_tab != ViewTab::Shell || self.show_agent_tui {
+            self.shell_term.poll(&pal);
+        }
+        if self.active_tab != ViewTab::Shell || !self.show_agent_tui || self.settings.agent == Backend::Local {
+            self.agent_term.poll(&pal);
+        }
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
         fonts::set_mode(&ctx, self.settings.font);
         fx::Fx::install(&ctx, self.effects(), self.demo_clock.map(f64::from));
@@ -806,21 +817,28 @@ impl OrbitApp {
                 ViewTab::Shell => {
                     let cwd = self.current_cwd();
                     let target = self.settings.active().ws_target();
-                    self.shell_term.frost = self.backdrop.frost();
-                    let (_act, restart) = self.shell_term.show(
-                        ui,
-                        pal,
-                        &orbit_proto::PtyKind::Shell,
-                        self.settings.agent,
-                        connected,
-                        show_native_fields,
-                        "shell",
+                    let backend = self.settings.agent;
+                    if backend == Backend::Local {
+                        self.show_agent_tui = false;
+                    }
+                    let (terminal, kind, id) = if self.show_agent_tui {
+                        (&mut self.agent_term, orbit_proto::PtyKind::Agent, "agent-tui")
+                    } else {
+                        (&mut self.shell_term, orbit_proto::PtyKind::Shell, "shell")
+                    };
+                    terminal.frost = self.backdrop.frost();
+                    let (action, restart) = terminal.show(
+                        ui, pal, &kind, backend, connected, show_native_fields, id,
                     );
-                    if connected {
+                    if action == Some(terminal::TerminalAction::SwitchShellView) {
+                        self.show_agent_tui = !self.show_agent_tui;
+                        platform::hide_keyboard();
+                        ui.ctx().request_repaint();
+                    } else if connected {
                         if restart {
-                            self.shell_term.restart(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                            terminal.restart(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
                         } else {
-                            self.shell_term.ensure(self.conn.origin, &target, orbit_proto::PtyKind::Shell, self.settings.agent, &cwd, ui.ctx());
+                            terminal.ensure(self.conn.origin, &target, kind, backend, &cwd, ui.ctx());
                         }
                     }
                 }
@@ -965,6 +983,7 @@ impl OrbitApp {
                     self.pending_prompt_req = None;
                     self.pending_prompt = None;
                     self.shell_term.disconnect();
+                    self.agent_term.disconnect();
                     self.editor.reset_for_connection();
                 }
                 _ => {}
@@ -1586,6 +1605,7 @@ impl OrbitApp {
         let inner_w = (avail_w - 24.0).clamp(120.0, 820.0);
         let trigger_rect = Rect::from_center_size(bar_rect.center(), vec2(inner_w, 28.0));
         let resp = ui.interact(trigger_rect, egui::Id::unique("workspace-bar-trigger"), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change workspace"));
         if resp.hovered() {
             p.rect(trigger_rect, theme::RADIUS_SM, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         }
