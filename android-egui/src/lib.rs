@@ -124,6 +124,7 @@ pub struct OrbitApp {
     sheet: Option<SettingsSheet>,
     settings_live: SettingsLive,
     termux_status_queried: bool,
+    bridge_update_pushed: bool,
     last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
@@ -187,6 +188,7 @@ impl OrbitApp {
             sheet: None,
             settings_live: SettingsLive::default(),
             termux_status_queried: false,
+            bridge_update_pushed: false,
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
@@ -324,6 +326,30 @@ impl eframe::App for OrbitApp {
             if !self.termux_status_queried {
                 self.termux_status_queried = true;
                 self.conn.send(request::termux_appearance_status());
+            }
+            // Auto-update the local Termux bridge when the APK bundles a newer bridge build tag.
+            if !self.bridge_update_pushed
+                && self.settings.active().kind == TargetKind::Phone
+                && !self.conn.is_demo()
+                && let Some(app_tag) = platform::app_build_tag()
+                && let Some(bridge_tag) = self
+                    .settings_live
+                    .version_info
+                    .as_ref()
+                    .and_then(|v| v.get("bridgeBuildTag"))
+                    .and_then(|v| v.as_str())
+                && bridge_tag != app_tag
+                && let Some(json) = platform::bundled_bridge_json()
+                && let Ok(files) = serde_json::from_str::<serde_json::Value>(&json)
+                && files.as_object().is_some_and(|m| !m.is_empty())
+            {
+                self.bridge_update_pushed = true;
+                self.conn.send(serde_json::json!({
+                    "type": "bridge:update_files",
+                    "files": files,
+                    "buildTag": app_tag,
+                }));
+                self.toast("Updating Termux bridge…");
             }
             if self.settings_live.termux_applied && !self.settings_live.termux_busy {
                 let cur = (

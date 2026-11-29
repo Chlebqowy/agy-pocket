@@ -3,7 +3,9 @@ package com.agypocket.app
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -12,9 +14,13 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.Spannable
 import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
+import android.text.style.ForegroundColorSpan
+import android.util.Base64
 import android.util.TypedValue
+import org.json.JSONObject
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -103,6 +109,24 @@ class EguiActivity : GameActivity() {
     @Suppress("unused") // called through JNI
     fun hasTermuxPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) == PackageManager.PERMISSION_GRANTED
+
+    /** Rust: bundled bridge build tag (`assets/bridge/bridge-version.txt`). */
+    @Suppress("unused") // called through JNI
+    fun getAppBuildTag(): String = Termux.bundledBuildTag(this)
+
+    /** Rust: JSON map of bundled bridge assets filename -> base64 for `bridge:update_files`. */
+    @Suppress("unused") // called through JNI
+    fun getBundledBridgeJson(): String = try {
+        val obj = JSONObject()
+        val names = assets.list("bridge") ?: emptyArray()
+        for (name in names) {
+            val bytes = assets.open("bridge/$name").use { it.readBytes() }
+            obj.put(name, Base64.encodeToString(bytes, Base64.NO_WRAP))
+        }
+        obj.toString()
+    } catch (_: Exception) {
+        "{}"
+    }
 
     @Suppress("unused") // called through JNI
     fun copyToClipboard(text: String) {
@@ -209,7 +233,143 @@ class EguiActivity : GameActivity() {
         return true
     }
 
-    private fun createField(key: Int): EditText = EditText(this).apply {
+    /** Native EditText with a 60fps scroll-locked line-number gutter, focused-line highlight, and live syntax spans for code mode. */
+    private inner class OrbitCodeEditText(ctx: android.content.Context) : EditText(ctx) {
+        var codeMode: Boolean = false
+        var accentColor: Int = Color.rgb(0x4f, 0xa8, 0xff)
+        var isLightTheme: Boolean = false
+        private var highlighting = false
+        private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val gutterBgPaint = Paint()
+        private val lineBgPaint = Paint()
+        private val dividerPaint = Paint()
+
+        private fun dp(v: Float): Float = v * resources.displayMetrics.density
+
+        fun configureCodeMode(enable: Boolean, accent: Int, textColour: Int) {
+            val light = (Color.red(textColour) * 299 + Color.green(textColour) * 587 + Color.blue(textColour) * 114) / 1000 < 128
+            val changed = (codeMode != enable) || (accentColor != accent) || (isLightTheme != light)
+            codeMode = enable
+            accentColor = accent
+            isLightTheme = light
+            val leftPad = if (enable) dp(48f).toInt() else 0
+            if (paddingLeft != leftPad) {
+                setPadding(leftPad, if (enable) dp(4f).toInt() else 0, if (enable) dp(8f).toInt() else 0, if (enable) dp(8f).toInt() else 0)
+            }
+            if (changed) {
+                if (enable) applySyntaxHighlight(text) else clearSyntaxHighlight(text)
+                invalidate()
+            }
+        }
+
+        fun clearSyntaxHighlight(ed: Editable?) {
+            if (ed == null || highlighting) return
+            highlighting = true
+            try {
+                for (sp in ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)) ed.removeSpan(sp)
+            } finally {
+                highlighting = false
+            }
+        }
+
+        fun applySyntaxHighlight(ed: Editable?) {
+            if (!codeMode || ed == null || highlighting || ed.length > 60_000) return
+            highlighting = true
+            try {
+                for (sp in ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)) ed.removeSpan(sp)
+                val src = ed.toString()
+                val cComment = if (isLightTheme) Color.rgb(0x6e, 0x77, 0x81) else Color.rgb(0x6b, 0x7c, 0x99)
+                val cString = if (isLightTheme) Color.rgb(0x0a, 0x7a, 0x42) else Color.rgb(0x86, 0xef, 0xac)
+                val cKeyword = if (isLightTheme) Color.rgb(0x82, 0x30, 0xc2) else Color.rgb(0xc0, 0x84, 0xfc)
+                val cNumber = if (isLightTheme) Color.rgb(0xb4, 0x53, 0x09) else Color.rgb(0xfb, 0xbf, 0x24)
+                val cType = if (isLightTheme) Color.rgb(0x03, 0x69, 0xa1) else Color.rgb(0x67, 0xe8, 0xf9)
+                val cAttr = if (isLightTheme) Color.rgb(0xc2, 0x41, 0x0c) else Color.rgb(0xfb, 0x92, 0x3c)
+                fun span(s: Int, e: Int, col: Int) {
+                    if (e > s) ed.setSpan(ForegroundColorSpan(col), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val kw = Regex("\\b(fn|let|mut|pub|struct|enum|impl|trait|use|mod|crate|self|Self|super|where|if|else|match|for|while|loop|break|continue|return|async|await|const|static|type|as|in|ref|move|unsafe|extern|import|export|from|default|function|class|extends|interface|var|new|try|catch|finally|throw|def|lambda|pass|with|yield|raise|True|False|None|true|false|null|undefined|Some|Ok|Err)\\b")
+                val num = Regex("\\b(0x[0-9a-fA-F_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?)\\b")
+                val typ = Regex("\\b[A-Z][A-Za-z0-9_]*\\b")
+                val attr = Regex("(#\\[[^\\]]*\\]|@[A-Za-z_][A-Za-z0-9_]*)")
+                val str = Regex("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|`([^`\\\\]|\\\\.)*`")
+                val cmt = Regex("(//[^\\n]*|/\\*[\\s\\S]*?\\*/|(?<=^|[\\s;])#[^\\n]*)", RegexOption.MULTILINE)
+                for (m in typ.findAll(src)) span(m.range.first, m.range.last + 1, cType)
+                for (m in num.findAll(src)) span(m.range.first, m.range.last + 1, cNumber)
+                for (m in kw.findAll(src)) span(m.range.first, m.range.last + 1, cKeyword)
+                for (m in attr.findAll(src)) span(m.range.first, m.range.last + 1, cAttr)
+                for (m in str.findAll(src)) span(m.range.first, m.range.last + 1, cString)
+                for (m in cmt.findAll(src)) span(m.range.first, m.range.last + 1, cComment)
+            } finally {
+                highlighting = false
+            }
+        }
+
+        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+            super.onSelectionChanged(selStart, selEnd)
+            if (codeMode) invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!codeMode) {
+                super.onDraw(canvas)
+                return
+            }
+            val lay = layout
+            val gutterW = dp(42f)
+            val sx = scrollX.toFloat()
+            val sy = scrollY.toFloat()
+            val focusedVisualLine = if (lay != null && selectionStart >= 0) {
+                lay.getLineForOffset(selectionStart.coerceIn(0, text.length))
+            } else -1
+
+            // 1. Focused line subtle background across the code surface
+            if (lay != null && focusedVisualLine in 0 until lay.lineCount) {
+                val top = lay.getLineTop(focusedVisualLine) + totalPaddingTop.toFloat()
+                val bot = lay.getLineBottom(focusedVisualLine) + totalPaddingTop.toFloat()
+                lineBgPaint.color = Color.argb(26, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                canvas.drawRect(sx + gutterW, top, sx + width.toFloat(), bot, lineBgPaint)
+            }
+
+            // 2. Draw native text, selection, and cursor
+            super.onDraw(canvas)
+
+            // 3. Draw scroll-locked gutter + line numbers on top of the left margin
+            gutterBgPaint.color = if (isLightTheme) Color.argb(235, 0xe8, 0xec, 0xf7) else Color.argb(235, 0x0f, 0x13, 0x24)
+            canvas.drawRect(sx, sy, sx + gutterW, sy + height.toFloat(), gutterBgPaint)
+            dividerPaint.color = if (isLightTheme) Color.argb(45, 0x16, 0x1a, 0x33) else Color.argb(38, 0xff, 0xff, 0xff)
+            dividerPaint.strokeWidth = dp(1f)
+            canvas.drawLine(sx + gutterW, sy, sx + gutterW, sy + height.toFloat(), dividerPaint)
+
+            if (lay != null) {
+                val firstVis = lay.getLineForVertical((scrollY - totalPaddingTop).coerceAtLeast(0))
+                val lastVis = lay.getLineForVertical((scrollY + height - totalPaddingTop).coerceAtLeast(0))
+                val src = text
+                // Compute logical 1-based line number at firstVis
+                var logicalLine = 1
+                val firstStart = lay.getLineStart(firstVis)
+                for (i in 0 until firstStart.coerceAtMost(src.length)) {
+                    if (src[i] == '\n') logicalLine++
+                }
+                val mutedCol = if (isLightTheme) Color.argb(140, 0x16, 0x1a, 0x33) else Color.argb(135, 0xd8, 0xe2, 0xff)
+                gutterPaint.textSize = textSize * 0.90f
+                gutterPaint.textAlign = Paint.Align.RIGHT
+                for (vLine in firstVis..lastVis) {
+                    val start = lay.getLineStart(vLine)
+                    val isLogicalStart = (vLine == 0) || (start > 0 && start - 1 < src.length && src[start - 1] == '\n')
+                    if (vLine > firstVis && isLogicalStart) logicalLine++
+                    if (isLogicalStart) {
+                        val isFocused = (vLine == focusedVisualLine)
+                        gutterPaint.typeface = if (isFocused) Typeface.create(typeface, Typeface.BOLD) else typeface
+                        gutterPaint.color = if (isFocused) accentColor else mutedCol
+                        val base = lay.getLineBaseline(vLine) + totalPaddingTop.toFloat()
+                        canvas.drawText(logicalLine.toString(), sx + gutterW - dp(6f), base, gutterPaint)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun createField(key: Int): EditText = OrbitCodeEditText(this).apply {
         background = null
         setPadding(0, 0, 0, 0)
         gravity = Gravity.TOP or Gravity.START
@@ -217,6 +377,7 @@ class EguiActivity : GameActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                if (codeMode) applySyntaxHighlight(s)
                 nativeFieldText(key, s?.toString() ?: "")
                 post { reportHeights(key, this@apply) }
             }
@@ -280,6 +441,9 @@ class EguiActivity : GameActivity() {
                 field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
                 field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
                 field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
+            }
+            if (field is OrbitCodeEditText) {
+                field.configureCodeMode(kind == 3 && multiline, accent, textColour)
             }
             // Settings -> Font: Orbit (Inter / JetBrains Mono) or System (Roboto / monospace)
             val face = when {

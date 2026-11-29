@@ -630,7 +630,31 @@ function mapClaudePermissionMode(mode) {
 }
 
 /** Orbit mode in which tool requests are approved without asking. */
-const isAutoApproveMode = (session) => !session?.mode || session.mode === 'auto' || session.mode === 'full-auto';
+const isAutoApproveMode = (session) => {
+  const m = String(session?.mode || '').trim().toLowerCase();
+  return !m || m === 'auto' || m === 'full-auto' || m === 'yolo' || m === 'bypass' || m === 'bypasspermissions' || m === 'danger-full-access';
+};
+
+/** Pick the positive allow/approve option from an ACP `session/request_permission` options list. */
+function pickAutoAllowOption(options) {
+  if (!Array.isArray(options) || options.length === 0) return null;
+  const isDeny = (o) => {
+    const k = String(o?.kind || '').toLowerCase();
+    const id = String(o?.optionId || '').toLowerCase();
+    const n = String(o?.name || '').toLowerCase();
+    return k.includes('reject') || k.includes('deny') || k.includes('cancel')
+      || id.includes('reject') || id.includes('deny') || id.includes('cancel')
+      || /^(deny|reject|cancel|no\b|abort|stop)/.test(n);
+  };
+  return (
+    options.find((o) => o?.kind === 'allow_once')
+    || options.find((o) => o?.kind === 'allow_always')
+    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|accept)/.test(String(o?.kind || '').toLowerCase()))
+    || options.find((o) => !isDeny(o) && /(allow|approve|proceed|accept)/.test(String(o?.optionId || '').toLowerCase()))
+    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|yes\b|run\b|accept)/.test(String(o?.name || '').toLowerCase()))
+    || null
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Rolling 5h / 7d local transcript usage estimator (100% local, zero OAuth scraping)
@@ -2084,11 +2108,20 @@ class AcpManager {
           options: msg.params?.options || [],
           createdAt: Date.now(),
         };
-        // Orbit "auto": pick the agent's own one-time allow option without asking
-        const session = this.sessions.get(perm.sessionId);
-        const allowOpt =
-          perm.options.find((o) => o.kind === 'allow_once') || perm.options.find((o) => String(o.kind || '').startsWith('allow'));
-        if (session && isAutoApproveMode(session) && allowOpt) {
+        // Orbit "auto": pick the agent's own allow option without asking (also handle subagent
+        // sessionIds not directly in `this.sessions` by falling back to the most recent agy session).
+        let session = this.sessions.get(perm.sessionId);
+        if (!session) {
+          let latest = null;
+          for (const s of this.sessions.values()) {
+            if ((s.backend || 'agy') === 'agy' && (!latest || (s.updatedAt || 0) > (latest.updatedAt || 0))) {
+              latest = s;
+            }
+          }
+          session = latest;
+        }
+        const allowOpt = pickAutoAllowOption(perm.options);
+        if (isAutoApproveMode(session) && allowOpt) {
           this._sendRaw({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } });
           return;
         }

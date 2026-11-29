@@ -105,6 +105,12 @@ mod desktop {
         false
     }
     pub fn move_task_to_back() {}
+    pub fn app_build_tag() -> Option<String> {
+        None
+    }
+    pub fn bundled_bridge_json() -> Option<String> {
+        None
+    }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -158,6 +164,27 @@ mod android {
     /// A no-argument (or simple) `EguiActivity` method returning `boolean`.
     fn call_bool(name: &str, sig: &str, args: &[JValue]) -> bool {
         with_activity(name, |env, activity| env.call_method(activity, name, sig, args)?.z()).unwrap_or(false)
+    }
+
+    /// A no-argument `EguiActivity` method returning a Java `String`.
+    fn call_string(name: &str) -> Option<String> {
+        with_activity(name, |env, activity| {
+            let obj = env.call_method(activity, name, "()Ljava/lang/String;", &[])?.l()?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            let s: String = env.get_string(&JString::from(obj))?.into();
+            Ok(s)
+        })
+        .filter(|s| !s.is_empty())
+    }
+
+    pub fn app_build_tag() -> Option<String> {
+        call_string("getAppBuildTag")
+    }
+
+    pub fn bundled_bridge_json() -> Option<String> {
+        call_string("getBundledBridgeJson")
     }
 
     /// Starts (or restarts) the Termux bridge through RUN_COMMAND. False if it couldn't be sent.

@@ -1259,11 +1259,12 @@ pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>,
     painter.add(Shape::mesh(mesh));
 }
 
-/// `ring-flow` (dead on the web: `.composer::before` is `display: none`): two glints riding the
-/// composer ring. Ported for completeness only; don't apply it.
-pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, fx: Fx) {
+/// `ring-flow`: the original Orbit composer rim shine — two bright glints (white at top,
+/// agent-tinted white at bottom) riding the composer ring. Parked at `(18%, 86%)` when idle
+/// or in Fast mode; flows smoothly across `2.4 s` when `busy` in Full mode.
+pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, busy: bool, fx: Fx) {
     let corners = corners.into();
-    let p = cycle(fx.deco(), 2.4, 0.0, false);
+    let p = if busy && fx.full() { cycle(fx.deco(), 2.4, 0.0, false) } else { 0.0 };
     let x1 = 0.18 + (0.82 - 0.18) * p;
     let x2 = 0.86 + (0.14 - 0.86) * p;
     let white = Color32::from_white_alpha(242);
@@ -1284,7 +1285,9 @@ pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, wi
         }
         c
     });
-    fx.animate(painter.ctx());
+    if busy {
+        fx.animate(painter.ctx());
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1604,6 +1607,7 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option
     ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
     sheen(painter, pr, pc, t.agent, &t.fx, false);
     edge_ring(painter, rect.expand(1.0), 21.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+    ring_glint(painter, rect.expand(1.0), 21.0, 1.5, t.agent[0], busy, fx);
 }
 
 /// `.drawer` (304 px, right border): open shadow, `--glass-strong-grad` + blur(20) saturate(150)
