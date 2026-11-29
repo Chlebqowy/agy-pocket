@@ -1260,13 +1260,11 @@ pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>,
 }
 
 /// `ring-flow`: the Orbit composer rim shine — two opposite bright glints (white and
-/// agent-tinted white) orbiting smoothly 360° around the full composer perimeter with zero
-/// snapping. Orbits gently (7.5 s) at rest and faster (2.4 s) when `busy` in Full mode;
-/// parked cleanly in Fast mode.
+/// agent-tinted white) orbiting smoothly 360° around the full composer perimeter while `busy`
+/// in Full mode (`2.4 s`, zero snapping), and parked cleanly when idle or in Fast mode.
 pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, busy: bool, fx: Fx) {
     let corners = corners.into();
-    let period = if busy { 2.4 } else { 7.5 };
-    let p = if fx.full() { cycle(fx.deco(), period, 0.0, false) } else { 0.0 };
+    let p = if busy && fx.full() { cycle(fx.deco(), 2.4, 0.0, false) } else { 0.0 };
     let theta = p * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
     let c = rect.center();
     let rx = rect.width() * 0.5;
@@ -1297,7 +1295,7 @@ pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, wi
         }
         col
     });
-    if fx.full() {
+    if busy && fx.full() {
         fx.animate(painter.ctx());
     }
 }
