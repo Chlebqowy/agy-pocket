@@ -1,3 +1,5 @@
+Add [x] to each part of the plan when completed.
+
 # Orbit Native TODOs
 
 ## 2.2
@@ -30,17 +32,18 @@
   Don't make term editor a seperate button in agents dir
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
-  Add usage limit info
   Add a file that informs the agents of their capabilities and inform them in the system prompt
 # 2.4
+  Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
-  Add terminal syntax highlighting and completion
   Add replace and micro commands for editor
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
-  Try to set up tts if fine enough TTS can run locally, make it opt-in, same with STT.
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   Add a way to link certain lines of code to the agent from the editor    
 # 3.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
   Add agent pipelines, gate that behind premium if it's legal (might be a bit weird legally as it doesn't move user -> agent)
+  Add terminal composer syntax highlighting and completion
+  Try to set up tts if fine enough TTS can run locally, make it opt-in, same with STT.
+            
