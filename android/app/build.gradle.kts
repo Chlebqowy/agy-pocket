@@ -69,7 +69,7 @@ android {
 
 val copyOrbitFonts by tasks.registering(Copy::class) {
     from("../../android-egui/assets/fonts") {
-        include("Inter-Regular.ttf", "JetBrainsMono-Regular.ttf")
+        include("Inter-Regular.ttf", "Inter-SemiBold.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf")
     }
     into(orbitFontAssets.resolve("fonts"))
 }

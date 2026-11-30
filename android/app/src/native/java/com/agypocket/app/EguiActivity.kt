@@ -81,12 +81,27 @@ class EguiActivity : GameActivity() {
     private val fields = HashMap<Int, EditText>()
 
     /** The web UI's fonts (`--font-sans` Inter, `--font-mono` JetBrains Mono), shipped as APK
-     *  assets by Gradle from `android-egui/assets/fonts`; system fonts if they're missing. */
+     *  assets by Gradle from `android-egui/assets/fonts`; system fonts if they're missing.
+     *  Each is a family with the same faces egui has, so Android's Bold text picks the real
+     *  bolder face (as egui does) instead of fake-bolding the regular one: the text then looks
+     *  the same when egui paints a field in its place during an animation. */
     private val interTypeface: Typeface by lazy {
-        runCatching { Typeface.createFromAsset(assets, "fonts/Inter-Regular.ttf") }.getOrDefault(Typeface.DEFAULT)
+        assetFamily(Typeface.DEFAULT, "sans-serif", "fonts/Inter-Regular.ttf" to 400, "fonts/Inter-SemiBold.ttf" to 600)
     }
     private val monoTypeface: Typeface by lazy {
-        runCatching { Typeface.createFromAsset(assets, "fonts/JetBrainsMono-Regular.ttf") }.getOrDefault(Typeface.MONOSPACE)
+        assetFamily(Typeface.MONOSPACE, "monospace", "fonts/JetBrainsMono-Regular.ttf" to 400, "fonts/JetBrainsMono-Bold.ttf" to 700)
+    }
+
+    /** A typeface from font assets with their weights (Android 10+), else the first face alone. */
+    private fun assetFamily(fallback: Typeface, systemFallback: String, vararg faces: Pair<String, Int>): Typeface {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val fonts = faces.map { (path, weight) -> android.graphics.fonts.Font.Builder(assets, path).setWeight(weight).build() }
+                val family = android.graphics.fonts.FontFamily.Builder(fonts[0]).also { b -> fonts.drop(1).forEach { b.addFont(it) } }.build()
+                return Typeface.CustomFallbackBuilder(family).setSystemFallback(systemFallback).build()
+            }
+        }
+        return runCatching { Typeface.createFromAsset(assets, faces[0].first) }.getOrDefault(fallback)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
