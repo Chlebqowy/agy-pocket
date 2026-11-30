@@ -78,6 +78,31 @@ if [ "${1:-}" = "--harden" ]; then
   exit 0
 fi
 
+# proot needs its loader ($PREFIX/libexec/proot/loader). Some mirrors (seen: termux.net with
+# proot 5.1.107.80) ship a package without it, and then every proot run fails with ENOENT. In that
+# case install the current proot from the main Termux repository, checked against its SHA-256.
+ensure_proot() {
+  command -v proot >/dev/null 2>&1 || apt-get install $APT_OPTS proot || true
+  [ -x "$PREFIX/libexec/proot/loader" ] && return 0
+  echo "This mirror's proot has no loader; installing proot from packages.termux.dev..."
+  local base="https://packages.termux.dev/apt/termux-main" entry file sum deb
+  entry="$(curl -fsSL "$base/dists/stable/main/binary-$(dpkg --print-architecture)/Packages" |
+    awk '/^Package: proot$/ {f=1} f && /^(Filename|SHA256):/ {print $2} f && /^$/ {f=0}')" || return 1
+  file="$(printf '%s\n' "$entry" | sed -n 1p)"
+  sum="$(printf '%s\n' "$entry" | sed -n 2p)"
+  [ -n "$file" ] && [ -n "$sum" ] || return 1
+  deb="$TMP_DIR/orbit-proot.deb"
+  curl -fsSL "$base/$file" -o "$deb" || { rm -f "$deb"; return 1; }
+  if ! printf '%s  %s\n' "$sum" "$deb" | sha256sum -c --status; then
+    echo "proot download failed its checksum."
+    rm -f "$deb"
+    return 1
+  fi
+  dpkg -i "$deb" || apt-get install -f $APT_OPTS || true
+  rm -f "$deb"
+  [ -x "$PREFIX/libexec/proot/loader" ]
+}
+
 ensure_glibc() {
   if [ -n "$GLIBC_LOADER" ] && [ -e "$GLIBC_LOADER" ]; then
     return 0
@@ -117,7 +142,7 @@ install_native() {
     return 1
   fi
   ensure_glibc || { echo "Couldn't install Termux glibc."; return 1; }
-  command -v proot >/dev/null 2>&1 || apt-get install $APT_OPTS proot || return 1
+  ensure_proot || { echo "Couldn't install a working proot."; return 1; }
   # How the unmodified binary is started (see the top of this file).
   local runner="env -u LD_PRELOAD $PREFIX/bin/proot -b $GLIBC_LOADER:$LOADER_PATH "
 
