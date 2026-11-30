@@ -1,7 +1,8 @@
 * New app id io.github.chlebqowy.orbit (installs next to older builds)
-* Installs and runs the latest Claude Code unmodified on Termux
-* Fixes Claude's Grep/Glob "ENOENT" and invalid $SHELL on Termux
+* Latest Claude Code and Google's own Antigravity CLI, both unmodified
+* Fixes Grep/Glob ENOENT, invalid $SHELL and broken proot mirrors
 * Settings: choose where agents run, with a PC bridge guide
-* Composer shrinks again after deleting lines or sending
-* Prompt separators drawn as small orbits; cursor glow follows the cursor
-* Roomier editor find bar
+* No freeze when changing font size or bold text
+* Fields keep their font during animations
+* Composer shrinks after deleting lines or sending
+* Orbit prompt separators; cursor glow follows the cursor
