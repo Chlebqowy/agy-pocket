@@ -112,9 +112,6 @@ mod desktop {
     pub fn open_remote_file(_url: &str, _file_name: &str, _token: &str) -> bool {
         false
     }
-    pub fn open_web_tab(_tab: &str, _backend: &str, _file: &str, _editor_mode: &str) -> bool {
-        false
-    }
     pub fn hide_keyboard() -> bool {
         false
     }
@@ -250,23 +247,6 @@ mod android {
                 "openRemoteFile",
                 "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
                 &[JValue::Object(&url), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&token)],
-            )?
-            .z()
-        })
-        .unwrap_or(false)
-    }
-
-    pub fn open_web_tab(tab: &str, backend: &str, file: &str, editor_mode: &str) -> bool {
-        with_activity("openWebTab", |env, activity| {
-            let tab = env.new_string(tab)?;
-            let backend = env.new_string(backend)?;
-            let file = env.new_string(file)?;
-            let editor_mode = env.new_string(editor_mode)?;
-            env.call_method(
-                activity,
-                "openWebTab",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
-                &[JValue::Object(&tab), JValue::Object(&backend), JValue::Object(&file), JValue::Object(&editor_mode)],
             )?
             .z()
         })

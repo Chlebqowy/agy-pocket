@@ -8,7 +8,7 @@ web/
 android/.gradle/
 android/build/
 android/app/build/
-android/app/src/main/assets/web/
+android/app/src/web/assets/
 android/app/src/main/assets/bridge/
 android/local.properties
 

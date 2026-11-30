@@ -20,8 +20,7 @@ $RootDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $WebDir = Join-Path $RootDir "web"
 $BridgeDir = Join-Path $RootDir "bridge"
 $AndroidDir = Join-Path $RootDir "android"
-$AssetsWeb = Join-Path $AndroidDir "app\src\main\assets\web"
-$AssetsBridge = Join-Path $AndroidDir "app\src\main\assets\bridge"
+$AssetsWeb = Join-Path $AndroidDir "app\src\web\assets\web"
 
 $FnmDefault = Join-Path $env:APPDATA "fnm\aliases\default"
 if (Test-Path $FnmDefault) { $env:Path = "$FnmDefault;$env:Path" }
@@ -43,24 +42,7 @@ if ($Flavor -in @("web", "all")) {
   Write-Host "=== 1. Skipping web UI JS build (Flavor: $Flavor) ===" -ForegroundColor DarkCyan
 }
 
-Write-Host "=== 1b. Bundling bridge assets ===" -ForegroundColor Cyan
-Remove-Item -Recurse -Force $AssetsBridge -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $AssetsBridge | Out-Null
-$bridgeFiles = @("package.json", "server.mjs", "pty-helper.py", "termux-setup.sh", "install-agy.sh", "install-claude.sh", "install-codex.sh")
-foreach ($bf in $bridgeFiles) {
-  $src = Join-Path $BridgeDir $bf
-  if (Test-Path $src) {
-    # Bundle with LF line endings: a CRLF working copy (Windows editors, autocrlf) would break
-    # bash on the phone ("set: pipefail: invalid option name").
-    $text = [System.IO.File]::ReadAllText($src) -replace "`r`n", "`n"
-    [System.IO.File]::WriteAllText((Join-Path $AssetsBridge $bf), $text, (New-Object System.Text.UTF8Encoding($false)))
-  }
-}
-$gitSha = try { (git -C $RootDir rev-parse --short HEAD 2>$null).Trim() } catch { "dev" }
-$bridgeVer = try { (Get-Content (Join-Path $BridgeDir "package.json") -Raw | ConvertFrom-Json).version } catch { "2.1.0" }
-$buildTag = "$bridgeVer-$gitSha-$(Get-Date -Format 'yyyyMMddHHmm')"
-[System.IO.File]::WriteAllText((Join-Path $AssetsBridge "bridge-version.txt"), $buildTag, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "Bundled bridge build tag: $buildTag" -ForegroundColor DarkCyan
+# The bridge files and their build tag are bundled by Gradle (bundleBridge in app/build.gradle.kts).
 
 # 2. Ensure Android SDK (user-scope)
 $SdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
