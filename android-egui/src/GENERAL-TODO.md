@@ -27,6 +27,7 @@
   Don't make term editor a seperate button in agents dir
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
+  Add usage limit info
 # 2.4
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
   Add terminal syntax highlighting and completion
