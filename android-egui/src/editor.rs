@@ -874,13 +874,29 @@ impl OrbitApp {
                 .fill(pal.glass_strong)
                 .stroke(Stroke::new(1.0, pal.border_strong))
                 .corner_radius(CornerRadius::same(RADIUS_SM as u8))
-                .inner_margin(egui::Margin::symmetric(8, 6))
+                .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    let count = if let Some(ln) = goto_line {
+                        format!("Ln {ln}")
+                    } else if self.editor.find_query.trim().is_empty() {
+                        String::new()
+                    } else if matches.is_empty() {
+                        "0/0".into()
+                    } else {
+                        format!("{}/{}", self.editor.match_idx + 1, matches.len())
+                    };
+                    let has_matches = !matches.is_empty();
+                    let prev = TuiKey::new("↑", KeyLook::Tone(Tone::Read)).enabled(has_matches);
+                    let next = TuiKey::new("↓", KeyLook::Tone(Tone::Read)).enabled(has_matches);
+                    let close = TuiKey::new("", KeyLook::Tone(Tone::Other)).icon(Icon::Close, 13.0);
+                    let count_w = if count.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.layout_no_wrap(count.clone(), FontId::monospace(11.0), pal.text_secondary)).size().x + 6.0 };
+                    let controls_w = prev.width(ui) + next.width(ui) + close.width(ui) + 3.0 * 6.0 + count_w;
                     ui.horizontal(|ui| {
-                        let (sr, _) = ui.allocate_exact_size(vec2(16.0, 24.0), Sense::hover());
+                        let (sr, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
                         style::paint_icon(ui.painter(), Icon::Search, sr.center(), 13.0, pal.text_muted);
-                        let avail = (ui.available_width() - 160.0).max(80.0);
+                        let avail = (ui.available_width() - controls_w - 6.0).max(80.0);
                         if show_native_fields {
                             let opts = TextFieldOptions {
                                 hint: "Find or :line",
@@ -900,30 +916,24 @@ impl OrbitApp {
                         } else {
                             let _ = ui.allocate_exact_size(vec2(avail, 30.0), Sense::hover());
                         }
-                        let count = if let Some(ln) = goto_line {
-                            format!("Ln {ln}")
-                        } else if self.editor.find_query.trim().is_empty() {
-                            String::new()
-                        } else if matches.is_empty() {
-                            "0/0".into()
-                        } else {
-                            format!("{}/{}", self.editor.match_idx + 1, matches.len())
-                        };
-                        ui.label(RichText::new(count).size(11.0).monospace().color(pal.text_secondary));
-                        if ui.add_enabled(!matches.is_empty(), egui::Button::new("↑").small()).clicked() {
+                        if !count.is_empty() {
+                            ui.label(RichText::new(count).size(11.0).monospace().color(pal.text_secondary));
+                        }
+                        if prev.show(ui, pal).on_hover_text("Previous match").clicked() {
                             self.editor.match_idx = if self.editor.match_idx == 0 { matches.len() - 1 } else { self.editor.match_idx - 1 };
                         }
-                        if ui.add_enabled(!matches.is_empty(), egui::Button::new("↓").small()).clicked() {
+                        if next.show(ui, pal).on_hover_text("Next match").clicked() {
                             self.editor.match_idx = (self.editor.match_idx + 1) % matches.len();
                         }
-                        if ui.small_button("✕").clicked() {
+                        if close.show(ui, pal).on_hover_text("Close find").clicked() {
                             self.editor.find_open = false;
                         }
                     });
                     if let Some((ln, col, snippet)) = matches.get(self.editor.match_idx) {
-                        ui.label(RichText::new(format!("Ln {ln}, Col {col}: {snippet}")).size(11.0).monospace().color(pal.ink));
+                        ui.add(egui::Label::new(RichText::new(format!("Ln {ln}, Col {col}: {snippet}")).size(11.0).monospace().color(pal.ink)).truncate());
                     }
                 });
+            ui.add_space(terminal::GAP);
         }
 
         // 3. Error banner
