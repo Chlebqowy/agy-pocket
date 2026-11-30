@@ -7,12 +7,15 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Claude Code on Termux.
 # Since 2.1.113 @anthropic-ai/claude-code ships only native binaries (no android build). The
-# Linux glibc builds (arm64 and x64) run on Termux once their ELF interpreter points at
-# Termux's glibc loader (glibc-repo, the same loader Orbit installs for agy): a Bun binary must
-# be started directly, not through ld.so, or it can't find its embedded code via
-# /proc/self/exe. On x86_64, Android's app seccomp filter also blocks legacy syscalls that the
-# glibc loader uses (`access`, -> "Bad system call"), so there it runs under proot, which
-# emulates them; LD_PRELOAD (termux-exec, a bionic library) must not reach the glibc loader.
+# Linux glibc builds (arm64 and x64) need a glibc loader at the standard path their ELF header
+# names (/lib/ld-linux-aarch64.so.1, /lib64/ld-linux-x86-64.so.2), which Android doesn't have.
+# Anthropic's terms say the Claude Code binary must not be modified and must run as published,
+# so Orbit never patches it: proot binds Termux's glibc loader (glibc-repo, the same loader
+# Orbit installs for agy) to that path, and the unmodified binary runs as shipped. (A Bun
+# binary can't be started through ld.so instead: it finds its embedded code via
+# /proc/self/exe.) proot also emulates syscalls Android's app seccomp filter blocks on x86_64
+# (`access` -> "Bad system call"). LD_PRELOAD (termux-exec, a bionic library) must not reach
+# the glibc loader.
 # Checked 2026-11-27 on Android 15: arm64 phone (2.1.326 runs Opus 5.5) and x86_64 emulator
 # (2.1.326 starts, API reachable). 2026-11-30: 2.1.332 (npm `latest`) on the x86_64 emulator,
 # through the bridge: stream-json turns, Bash, and its built-in find/grep (the binary re-run as
@@ -23,15 +26,16 @@ CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-latest}"   # npm dist-tag or exact
 JS_FALLBACK_VERSION="2.1.112"
 NATIVE_DIR="$PREFIX/lib/orbit-claude"
 case "$(uname -m)" in
-  aarch64) NATIVE_PKG="@anthropic-ai/claude-code-linux-arm64"; GLIBC_LOADER="$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ;;
-  x86_64) NATIVE_PKG="@anthropic-ai/claude-code-linux-x64"; GLIBC_LOADER="$PREFIX/glibc/lib/ld-linux-x86-64.so.2" ;;
-  *) NATIVE_PKG=""; GLIBC_LOADER="" ;;
+  aarch64) NATIVE_PKG="@anthropic-ai/claude-code-linux-arm64"; LOADER_PATH="/lib/ld-linux-aarch64.so.1" ;;
+  x86_64) NATIVE_PKG="@anthropic-ai/claude-code-linux-x64"; LOADER_PATH="/lib64/ld-linux-x86-64.so.2" ;;
+  *) NATIVE_PKG=""; LOADER_PATH="" ;;
 esac
+GLIBC_LOADER="${LOADER_PATH:+$PREFIX/glibc/lib/${LOADER_PATH##*/}}"
 APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 TMP_DIR="${PREFIX}/tmp"
 
-# Keep the installed build from replacing itself: Claude Code's auto-updater would fetch an
-# unpatched native build (or replace the JS one), which can't run on Termux. Termux sessions
+# Keep the installed build from replacing itself (with Claude Code's own setting): its updater
+# installs a build that Termux can only start through Orbit's proot wrapper. Termux sessions
 # are login shells that read $PREFIX/etc/profile.d and ~/.profile but not ~/.bashrc, so set the
 # switch in all of them plus Claude's own config. Updates go through this script (Orbit's
 # Update button runs it again).
@@ -103,7 +107,7 @@ remove_js_install() {
   npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
 }
 
-# Native build: download, patch the interpreter, check it starts, install a `claude` wrapper.
+# Native build: download, check that the unmodified binary starts, install a `claude` wrapper.
 install_native() {
   [ -n "$NATIVE_PKG" ] || { echo "No native build for $(uname -m)."; return 1; }
   local free_kb
@@ -113,13 +117,9 @@ install_native() {
     return 1
   fi
   ensure_glibc || { echo "Couldn't install Termux glibc."; return 1; }
-  command -v patchelf >/dev/null 2>&1 || apt-get install $APT_OPTS patchelf || return 1
-  # How the binary is started (see the top of this file).
-  local runner=""
-  if [ "$(uname -m)" = "x86_64" ]; then
-    command -v proot >/dev/null 2>&1 || apt-get install $APT_OPTS proot || return 1
-    runner="env -u LD_PRELOAD $PREFIX/bin/proot "
-  fi
+  command -v proot >/dev/null 2>&1 || apt-get install $APT_OPTS proot || return 1
+  # How the unmodified binary is started (see the top of this file).
+  local runner="env -u LD_PRELOAD $PREFIX/bin/proot -b $GLIBC_LOADER:$LOADER_PATH "
 
   local work
   work="$(mktemp -d "$TMP_DIR/orbit-claude.XXXXXX")"
@@ -135,7 +135,6 @@ install_native() {
   mkdir -p "$dest"
   mv "$work/package/claude" "$dest/claude"
   rm -rf "$work"
-  patchelf --set-interpreter "$GLIBC_LOADER" --set-rpath "$PREFIX/glibc/lib" "$dest/claude"
   chmod 700 "$dest/claude"
   if ! DISABLE_AUTOUPDATER=1 $runner"$dest/claude" --version >/dev/null 2>&1; then
     echo "The native build doesn't start on this device."
@@ -147,7 +146,7 @@ install_native() {
   cat > "$PREFIX/bin/claude" <<EOF
 #!$PREFIX/bin/sh
 # Installed by Orbit (bridge/install-claude.sh): Claude Code $version, native ${NATIVE_PKG#*code-} build
-# running on Termux's glibc. Updated by Orbit; the self-updater stays off.
+# run unmodified on Termux's glibc through proot. Updated by Orbit; the self-updater stays off.
 export DISABLE_AUTOUPDATER=1
 # The bundled ripgrep is a glibc binary Claude can't start here; use Termux's.
 export USE_BUILTIN_RIPGREP=0
@@ -169,18 +168,20 @@ install_js() {
   rm -rf "$NATIVE_DIR"
   remove_js_install
   DISABLE_AUTOUPDATER=1 npm install -g "@anthropic-ai/claude-code@${JS_FALLBACK_VERSION}"
-  local bin cli
-  bin="$(command -v claude || true)"
-  cli="$PREFIX/lib/node_modules/@anthropic-ai/claude-code/cli.js"
-  for f in "$bin" "$cli"; do
-    if [ -n "$f" ] && [ -f "$f" ]; then
-      if command -v termux-fix-shebang >/dev/null 2>&1; then
-        termux-fix-shebang "$f" || true
-      else
-        sed -i "1s|^#!/usr/bin/env |#!$PREFIX/bin/env |" "$f" || true
-      fi
-    fi
-  done
+  # Start cli.js through node from a wrapper instead of fixing its `#!/usr/bin/env` line:
+  # Orbit leaves Anthropic's files as published.
+  local cli="$PREFIX/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+  [ -f "$cli" ] || return 1
+  rm -f "$PREFIX/bin/claude"
+  cat > "$PREFIX/bin/claude" <<EOF
+#!$PREFIX/bin/sh
+# Installed by Orbit (bridge/install-claude.sh): Claude Code ${JS_FALLBACK_VERSION} (pure JS).
+export DISABLE_AUTOUPDATER=1
+export USE_BUILTIN_RIPGREP=0
+case "\${SHELL:-}" in */bash|*/zsh) ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
+exec "$PREFIX/bin/node" "$cli" "\$@"
+EOF
+  chmod 755 "$PREFIX/bin/claude"
   link_js_ripgrep || echo "Warning: couldn't link ripgrep; Claude's Glob/Grep tools won't work"
 }
 
