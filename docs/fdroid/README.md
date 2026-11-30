@@ -21,3 +21,10 @@ It is in canonical form: `fdroid lint` passes and `fdroid rewritemeta` changes n
 2. Fork https://gitlab.com/fdroid/fdroiddata, add this file as `metadata/io.github.chlebqowy.orbit.yml`,
    push to a branch and open a merge request. Its CI runs `fdroid lint` and a full `fdroid build`.
 3. Answer the reviewers on the merge request.
+
+The other route is a Request For Packaging issue at https://gitlab.com/fdroid/rfp/-/issues (the
+"submission queue"): it asks the F-Droid volunteers to write the recipe themselves, which usually
+takes longer. The Quick Start Guide recommends the merge request when the developer already has a
+recipe. Either way the source must stay in a public repository (no login needed) with a FOSS licence
+file and a tag for every release; F-Droid has no list of allowed hosts (GitHub, GitLab, Codeberg and
+self-hosted Git all work).
