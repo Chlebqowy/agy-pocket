@@ -528,7 +528,9 @@ class EguiActivity : GameActivity() {
 
     private fun reportHeights(key: Int, field: EditText) {
         val layout = field.layout ?: return
-        nativeFieldHeights(key, layout.height + field.totalPaddingTop + field.totalPaddingBottom, field.lineHeight)
+        // Compound padding, not totalPadding: the total includes the centre-gravity offset, which
+        // always fills the view's current height, so a grown field could never shrink again.
+        nativeFieldHeights(key, layout.height + field.compoundPaddingTop + field.compoundPaddingBottom, field.lineHeight)
     }
 
     /** Rust: create or move/restyle field [key]. Rect and visible band in surface pixels. */
