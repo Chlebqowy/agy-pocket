@@ -1,6 +1,6 @@
 # Orbit
 
-Website and APK download: **https://chlebqowy.github.io**
+Website and APK download: **https://chlebqowy.github.io/orbit/**
 
 > [!NOTE]
 > This project is **mostly vibe-coded** with AI coding agents, even where individual git commits do not have agents explicitly marked in the commit trailers.
