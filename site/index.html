@@ -95,6 +95,16 @@
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); }
     .cards p { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: 15px; }
     code { font: 14px ui-monospace, "Cascadia Mono", "Roboto Mono", monospace; color: var(--agent-ink); }
+    pre {
+      margin: var(--space-3) 0 0; padding: var(--space-3) var(--space-4); overflow-x: auto;
+      background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--border); border-radius: var(--radius-control);
+    }
+    pre code { font-size: 13px; line-height: 1.6; }
+    ol.steps { margin: 0; padding-left: var(--space-5); color: var(--text-secondary); display: grid; gap: var(--space-2); }
+    ol.steps li::marker { color: var(--text-muted); font-weight: 600; }
+    ol.steps b { color: var(--text); font-weight: 600; }
+    main > .card + .card { margin-top: var(--space-3); }
+    p.note { color: var(--text-muted); font-size: 14px; margin: var(--space-3) 0 0; }
     footer { margin-top: var(--space-7); padding-top: var(--space-4); border-top: 1px solid var(--border); color: var(--text-muted); font-size: 13px; }
     footer p { margin: 0 0 var(--space-2); }
     a { color: var(--agent-ink); }
@@ -111,9 +121,13 @@
       <p class="lede">Run Claude Code, Codex and Antigravity from your Android phone, on the phone itself or on your PC.</p>
       <div class="actions">
         <!-- APK_URL: the release asset this page links to -->
-        <a class="btn btn-primary" href="https://github.com/Chlebqowy/chlebqowy.github.io/releases/latest/download/orbit.apk">
+        <a class="btn btn-primary" href="https://github.com/Chlebqowy/agy-pocket/releases/latest/download/orbit.apk">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
           Download APK
+        </a>
+        <a class="btn" href="https://github.com/Chlebqowy/agy-pocket">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/></svg>
+          Source code
         </a>
       </div>
       <p class="meta">Android 8 or newer · arm64 and x86_64 · free and open source (MIT)</p>
@@ -122,26 +136,79 @@
     <h2>What it does</h2>
     <div class="card">
       <ul class="features">
-        <li><b>Chat with your agents.</b> Streaming replies, tool calls, step lists, and the files each reply touched.</li>
-        <li><b>Stay in control.</b> Approve or deny each action, or let the agent work on its own.</li>
-        <li><b>Shell, editor and files.</b> A full terminal, a code editor with highlighting, and a file browser, in the same app.</li>
+        <li><b>One app for the whole job.</b> Chat, a file manager, a code editor and a terminal, all with the same look.</li>
+        <li><b>Several agents.</b> Switch between Claude Code, Codex and Antigravity, or Ollama on a PC bridge. Each agent has its own colours and home scene.</li>
+        <li><b>Stay in control.</b> Approve or deny each action, answer the agent's questions, or let it work on its own.</li>
         <li><b>Your accounts, your machines.</b> Each agent's official command-line tool runs with your own sign-in. Orbit never sees your credentials.</li>
       </ul>
+    </div>
+
+    <h2>Four tabs</h2>
+    <div class="cards">
+      <div class="card">
+        <b>Chat</b>
+        <p>Streaming Markdown with highlighted code, collapsible thinking, tool calls with nested sub-agents, plan steps, slash commands, and 5-hour and 7-day usage meters.</p>
+      </div>
+      <div class="card">
+        <b>Files</b>
+        <p>Browse the bridge's files, open them in the editor, add their paths to your message, or move them to a trash folder.</p>
+      </div>
+      <div class="card">
+        <b>Editor</b>
+        <p>A native editor with undo, find, wrap and syntax preview, or one tap to <code>micro</code> or your own <code>$EDITOR</code> in a terminal.</p>
+      </div>
+      <div class="card">
+        <b>Shell</b>
+        <p>As many terminals as you like, each with its own scrollback, touch keys, and colours that follow your theme and agent.</p>
+      </div>
     </div>
 
     <h2>Where it runs</h2>
     <div class="cards">
       <div class="card">
         <b>On your phone</b>
-        <p>Orbit sets up <a href="https://f-droid.org/packages/com.termux/">Termux</a> (from F-Droid or its GitHub releases) and installs the agents there. No computer needed.</p>
+        <p>Orbit sets up <a href="https://f-droid.org/packages/com.termux/">Termux</a> and installs the agents there. No computer needed.</p>
       </div>
       <div class="card">
         <b>On your PC</b>
-        <p>Run Orbit's bridge on Windows or Linux and connect over your network. Your phone becomes a remote for the agents on your computer.</p>
+        <p>Run Orbit's bridge on Windows, Linux or macOS and connect over your Wi-Fi or a private network such as Tailscale.</p>
       </div>
+    </div>
+    <p class="note">A phone can host a bridge for another phone too (Settings › Bridges › Enable LAN hosting, with QR pairing), and you can save several PCs and switch between them.</p>
+
+    <h2>Getting started</h2>
+    <div class="card">
+      <ol class="steps">
+        <li>Install <b>Termux from F-Droid</b> or its <a href="https://github.com/termux/termux-app/releases">GitHub releases</a>. The Google Play build of Termux is outdated and won't work.</li>
+        <li>Install Orbit and allow it to <b>run commands in Termux</b> when Android asks.</li>
+        <li>Orbit shows a one-line command. Paste it into Termux, come back and tap <b>Set up Termux</b>. The bridge and the agents install in a few minutes.</li>
+        <li>Sign in to each agent with your own account, and start chatting.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <b>Using a PC instead?</b> Install Node.js 20 or newer, get the <code>bridge</code> folder from the source, and start it:
+      <pre><code># Windows
+powershell -ExecutionPolicy Bypass -File start-pc.ps1
+
+# Linux or macOS
+npm install --omit=dev
+node server.mjs --lan --token &lt;a long random token&gt;</code></pre>
+      <p class="note">Enter the address and token it prints in Orbit's Settings › Bridges. Keep the bridge off the open internet; the token is its only lock.</p>
+    </div>
+
+    <h2>Extras</h2>
+    <div class="card">
+      <ul class="features">
+        <li><b>Claude Remote Control.</b> Start <code>claude remote-control</code> on a PC bridge, or join a session with <code>/rc &lt;link&gt;</code>.</li>
+        <li><b>Conversation sync.</b> Keep conversations in a private git repository of your own, on one or more remotes, and share instructions between <code>CLAUDE.md</code>, <code>GEMINI.md</code> and <code>AGENTS.md</code>.</li>
+        <li><b>Themes.</b> Orbit, Black Hole, Starlight, Aurora Light, Slate, or your own colours.</li>
+        <li><b>Termux styling, if you want it.</b> A Starship prompt, <code>ble.sh</code>, a <code>fastfetch</code> greeting and a Nerd Font, matched to your theme, with a full backup and restore.</li>
+        <li><b>Updates itself.</b> The bridge ships inside the app, and each update installs the matching bridge into Termux.</li>
+      </ul>
     </div>
 
     <footer>
+      <p>Orbit is mostly written with AI coding agents. It's used and tested daily, but not every line has been read by a person. <a href="https://github.com/Chlebqowy/agy-pocket">Source</a> under the MIT License.</p>
       <p>Orbit is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google. You need your own account for each agent.</p>
       <p>Fonts: Inter and Space Grotesk, <a href="fonts/INTER_OFL.txt">SIL Open Font License</a>.</p>
     </footer>

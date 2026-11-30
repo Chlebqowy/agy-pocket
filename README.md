@@ -1,5 +1,7 @@
 # Orbit
 
+Website and APK download: **https://chlebqowy.github.io**
+
 > [!NOTE]
 > This project is **mostly vibe-coded** with AI coding agents, even where individual git commits do not have agents explicitly marked in the commit trailers.
 > Not all of the code has been read by a human but the app is actively used and tested
@@ -16,7 +18,7 @@ A mobile-first Android client (native Rust/egui + legacy WebView) and lightweigh
 
 - **Highly integrated enviroment**: AI chat, file manager, code editor and terminal emulator, all in one app with a consistent visual style.
 - **Multi-agent workspace**: Switch between **Antigravity**, **Claude Code**, **OpenAI Codex**, and (when connected to a PC bridge) **Local LLM** (`Ollama` / `coder`) with live OKLCH palette transitions, per-agent 3D planetary home scenes, and real-time streaming.
-- **Orbit Native (Rust + egui on GPU)**: Native Android app (`com.orbit.app`) drawn by `egui` 0.37 (`eframe` + `GameActivity` + GLES `glow`) at 60 fps with native Android `EditText` overlays for system-native text editing, selection handles, magnifier, and IME support.
+- **Orbit Native (Rust + egui on GPU)**: Native Android app (`io.github.chlebqowy.orbit`) drawn by `egui` 0.37 (`eframe` + `GameActivity` + GLES `glow`) at 60 fps with native Android `EditText` overlays for system-native text editing, selection handles, magnifier, and IME support.
 - **Any-to-any connections**:
   - **Phone ↔ Local Termux** (`127.0.0.1:8787`)
   - **Phone ↔ PC** over LAN or Tailscale using the included PC bridge (`bridge/start-pc.ps1` / `node server.mjs --lan`)
