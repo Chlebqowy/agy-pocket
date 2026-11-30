@@ -1,0 +1,7 @@
+* New app id io.github.chlebqowy.orbit (installs next to older builds)
+* Installs and runs the latest Claude Code unmodified on Termux
+* Fixes Claude's Grep/Glob "ENOENT" and invalid $SHELL on Termux
+* Settings: choose where agents run, with a PC bridge guide
+* Composer shrinks again after deleting lines or sending
+* Prompt separators drawn as small orbits; cursor glow follows the cursor
+* Roomier editor find bar

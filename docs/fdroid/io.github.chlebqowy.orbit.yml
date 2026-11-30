@@ -1,0 +1,49 @@
+# Draft fdroiddata recipe for Orbit Native (metadata/io.github.chlebqowy.orbit.yml).
+# Copy into a fork of https://gitlab.com/fdroid/fdroiddata and open a merge request.
+# Fill in `commit` with the release tag. The store listing comes from fastlane/metadata/android.
+Categories:
+  - Development
+  - System
+License: MIT
+AuthorName: Chlebqowy
+SourceCode: https://github.com/Chlebqowy/agy-pocket
+IssueTracker: https://github.com/Chlebqowy/agy-pocket/issues
+Changelog: https://github.com/Chlebqowy/agy-pocket/releases
+
+AutoName: Orbit
+
+# NonFreeNet: the agents talk to Anthropic, OpenAI and Google services.
+# NonFreeAdd: the app offers to install those vendors' proprietary CLIs into Termux.
+AntiFeatures:
+  NonFreeNet:
+    en-US: The coding agents it drives use Anthropic, OpenAI and Google online services.
+  NonFreeAdd:
+    en-US: Offers to install the proprietary Claude Code, Codex and Antigravity CLIs into Termux.
+
+RepoType: git
+Repo: https://github.com/Chlebqowy/agy-pocket.git
+
+Builds:
+  - versionName: 2.2.1
+    versionCode: 221
+    commit: v2.2.1
+    subdir: android/app
+    gradle:
+      - native
+    # The Rust UI (android-egui) is built into src/native/jniLibs before Gradle runs.
+    ndk: 30.0.16248370
+    srclibs:
+      - rustup@1.28.2
+    build:
+      - bash $$rustup$$/rustup-init.sh -y --profile minimal --default-toolchain 1.100.0
+      - source $HOME/.cargo/env
+      - rustup target add aarch64-linux-android x86_64-linux-android
+      - cargo install cargo-ndk --version 4.1.2 --locked
+      - cd ../../android-egui
+      - ANDROID_NDK_HOME=$$NDK$$ cargo ndk -t arm64-v8a -t x86_64 -P 26 -o ../android/app/src/native/jniLibs
+        build --release --lib --locked
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+CurrentVersion: 2.2.1
+CurrentVersionCode: 221

@@ -1,0 +1,22 @@
+<p>Orbit is a mobile client for AI coding agents. It runs the official command-line tools of Claude Code, OpenAI Codex and Google Antigravity, either on the phone itself inside Termux, or on your own computer through Orbit's small bridge, and gives them a touch-friendly interface.</p>
+
+<p><b>What you get</b></p>
+<ul>
+<li>Chat with streaming replies, tool calls, step lists and the files each reply touched.</li>
+<li>Approve or deny each action, or let the agent work on its own.</li>
+<li>A terminal with independent shell tabs, a code editor with highlighting, and a file browser.</li>
+<li>Several bridges: this phone, your PCs, or another phone on your network.</li>
+<li>Themes that follow the active agent, including light and OLED black.</li>
+</ul>
+
+<p><b>Your accounts, your machines</b></p>
+<p>Each agent's own CLI signs in with your own account and keeps its own credentials. Orbit never reads, stores or forwards them, and it runs the vendors' tools as they are published.</p>
+
+<p><b>Requirements</b></p>
+<ul>
+<li>To run agents on the phone: Termux from F-Droid or its GitHub releases (the Google Play build can't receive Orbit's commands).</li>
+<li>To run them on a PC: Node.js 20 or newer and Orbit's bridge folder (see Settings, Bridges).</li>
+<li>An account with each agent you use.</li>
+</ul>
+
+<p>Orbit is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google.</p>
