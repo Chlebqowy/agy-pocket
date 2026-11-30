@@ -21,6 +21,7 @@
   Make sure the app is completely legal, particularly with ais, even with consumer accounts
   Support latest claude code, patch if impossible
   Fix composer not shrinking with deleted lines or enter
+  Fix $shell being invalid (login instead of bash) and ripgrep giving enoent when installed, (make shell just an override for the agent commands, not global, so it doesn't break anything)
 ## 2.3
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
