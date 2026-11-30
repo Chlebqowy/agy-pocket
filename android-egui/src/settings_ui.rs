@@ -3932,16 +3932,16 @@ fn input_h(
         submitted: false,
     };
     let mut focused = false;
+    let opts = TextFieldOptions {
+        hint: hint_text,
+        kind: field_kind,
+        font_size: fs,
+        text_colour: pal.text,
+        hint_colour: pal.text_muted,
+        accent: pal.agent[1],
+        ..Default::default()
+    };
     if live {
-        let opts = TextFieldOptions {
-            hint: hint_text,
-            kind: field_kind,
-            font_size: fs,
-            text_colour: pal.text,
-            hint_colour: pal.text_muted,
-            accent: pal.agent[1],
-            ..Default::default()
-        };
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(inner)
@@ -3956,26 +3956,7 @@ fn input_h(
             },
         );
     } else {
-        let st = TextStyle::new(
-            if mono { Family::Mono } else { Family::Sans },
-            Weight::W400,
-            fs,
-        );
-        let (text, colour) = if value.is_empty() {
-            (hint_text.to_owned(), pal.text_muted)
-        } else if kind == FieldKind::Secret {
-            ("•".repeat(value.chars().count().min(40)), pal.text)
-        } else {
-            (value.clone(), pal.text)
-        };
-        let g = st.galley(ui, &text, colour);
-        ui.painter()
-            .with_clip_rect(inner.expand2(vec2(0.0, 4.0)))
-            .galley(
-                pos2(inner.left(), inner.center().y - g.size().y / 2.0),
-                g,
-                colour,
-            );
+        crate::text_field::paint_hidden_field(ui, inner, value, &opts, true);
     }
     let mut shapes = Vec::new();
     if focused {

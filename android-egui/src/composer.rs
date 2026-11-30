@@ -872,21 +872,20 @@ impl ComposerState {
         let inner = input_surface(ui, pal, area, self.focused && mounted);
         let field_h_guess = (input_h - 22.0).max(0.0);
         let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
+        let opts = TextFieldOptions {
+            hint: &placeholder,
+            kind: FieldKind::Text,
+            multiline: true,
+            request_focus: mounted && std::mem::take(&mut self.focus_draft),
+            min_rows: 1,
+            max_rows: 6,
+            font_size: crate::fonts::web_size(TEXT_SM),
+            text_colour: pal.text,
+            hint_colour: pal.text_muted,
+            accent: pal.agent[1],
+            ..Default::default()
+        };
         if mounted {
-            let focus = std::mem::take(&mut self.focus_draft);
-            let opts = TextFieldOptions {
-                hint: &placeholder,
-                kind: FieldKind::Text,
-                multiline: true,
-                request_focus: focus,
-                min_rows: 1,
-                max_rows: 6,
-                font_size: crate::fonts::web_size(TEXT_SM),
-                text_colour: pal.text,
-                hint_colour: pal.text_muted,
-                accent: pal.agent[1],
-                ..Default::default()
-            };
             // Desktop: Enter without Shift submits
             let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             // The field is centred in the textarea (11 px padding at its tallest)
@@ -911,12 +910,7 @@ impl ComposerState {
         } else {
             // Overlay open or disabled: no native field, the text is painted in its place
             self.focused = false;
-            let (text, colour) = if self.draft.is_empty() || !field_enabled { (placeholder.as_str(), pal.text_muted) } else { (self.draft.as_str(), pal.text) };
-            let mut job = crate::fonts::obscured_input_style(TEXT_SM).job(text, colour, inner.width());
-            job.wrap.max_rows = 6;
-            let g = ui.fonts_mut(|f| f.layout_job(job));
-            let y = area.center().y - g.size().y.min(field_h_guess) / 2.0;
-            ui.painter().with_clip_rect(area).galley(pos2(field_rect.left(), y), g, colour);
+            crate::text_field::paint_hidden_field(ui, field_rect, &self.draft, &opts, field_enabled);
         }
 
         // .btn-send: round primary (send) or danger (stop)
@@ -1445,26 +1439,24 @@ pub(crate) fn terminal_input(
     let field_rect = input_surface(ui, pal, text_rect, was_focused && mounted);
     let mut submit = false;
     let mut focused = false;
+    let opts = TextFieldOptions {
+        hint: placeholder,
+        request_focus,
+        kind: FieldKind::Url,
+        fixed_height: Some(field_rect.height()),
+        font_size: crate::fonts::web_size(TEXT_SM),
+        text_colour: pal.text,
+        hint_colour: pal.text_muted,
+        accent: pal.agent[1],
+        ..Default::default()
+    };
     if mounted {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let opts = TextFieldOptions {
-            hint: placeholder,
-            request_focus,
-            kind: FieldKind::Url,
-            fixed_height: Some(field_rect.height()),
-            font_size: crate::fonts::web_size(TEXT_SM),
-            text_colour: pal.text,
-            hint_colour: pal.text_muted,
-            accent: pal.agent[1],
-            ..Default::default()
-        };
         let out = text_field(&mut child, (id_prefix, "pty-input"), input, &opts);
         submit = out.submitted;
         focused = out.focused;
     } else {
-        let (text, colour) = if input.is_empty() || !connected { (placeholder, pal.text_muted) } else { (input.as_str(), pal.text) };
-        let g = crate::fonts::obscured_input_style(TEXT_SM).galley_ellipsized(ui, text, colour, field_rect.width());
-        ui.painter().galley(pos2(field_rect.left(), field_rect.center().y - g.size().y / 2.0), g, colour);
+        crate::text_field::paint_hidden_field(ui, field_rect, input, &opts, connected);
     }
     ui.ctx().data_mut(|d| d.insert_temp(focused_id, focused));
     let send = send_button(ui, pal, send_rect, ui.scope_id().with((id_prefix, "pty-send")),

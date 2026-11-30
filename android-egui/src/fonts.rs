@@ -164,11 +164,10 @@ impl TextStyle {
     }
 }
 
-/// Match the native input's accessibility weight when an overlay covers the EditText.
-pub(crate) fn obscured_input_style(size: f32) -> TextStyle {
+/// The weight a native input's regular text renders at: 400 plus Android's Bold text adjustment.
+pub(crate) fn input_weight() -> Weight {
     let desired = 400 + crate::platform::font_weight_adjustment();
-    let weight = Weight::ALL.into_iter().min_by_key(|weight| (i32::from(weight.css()) - desired).abs()).unwrap_or(Weight::W400);
-    TextStyle::web(Family::Sans, weight, size)
+    Weight::ALL.into_iter().min_by_key(|weight| (i32::from(weight.css()) - desired).abs()).unwrap_or(Weight::W400)
 }
 
 pub fn web_size(css_px: f32) -> f32 {

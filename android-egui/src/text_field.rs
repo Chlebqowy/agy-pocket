@@ -146,6 +146,64 @@ struct Field {
 struct Fields {
     by_id: HashMap<egui::Id, Field>,
     next_key: i32,
+    /// Last heights each field reported, kept after the field is removed (hidden behind an
+    /// overlay or during an animation) so it comes back at its real height, not a guess.
+    last_heights: HashMap<egui::Id, (i32, i32)>,
+}
+
+/// The height (points) a field takes: `fixed_height`, else its content between min and max rows.
+fn field_height(opts: &TextFieldOptions, heights: Option<(i32, i32)>, ppp: f32) -> f32 {
+    let line_px = heights.map_or(opts.font_size * 1.35 * ppp, |(_, line)| line.max(1) as f32);
+    let rows_px = |rows: usize| rows.max(1) as f32 * line_px;
+    let content_px = heights.map_or(rows_px(opts.min_rows), |(h, _)| h as f32);
+    let max_rows = if opts.multiline { opts.max_rows.max(opts.min_rows) } else { 1 };
+    opts.fixed_height.unwrap_or_else(|| content_px.clamp(rows_px(opts.min_rows), rows_px(max_rows)) / ppp)
+}
+
+/// Takes the space [`text_field`] would and paints what the field shows, without a native
+/// field: for frames where it must not be on screen (an overlay covers it, or it is moving).
+/// Call it in the same place (same `ui` nesting and `id_salt`) as the live field.
+pub fn hidden_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &str, opts: &TextFieldOptions, enabled: bool) -> egui::Response {
+    let id = ui.make_persistent_id(id_salt);
+    let heights = ui.ctx().data(|d| d.get_temp::<Fields>(fields_id()).and_then(|f| f.last_heights.get(&id).copied()));
+    let height = field_height(opts, heights, ui.ctx().pixels_per_point());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    paint_hidden_field(ui, rect, text, opts, enabled);
+    response
+}
+
+/// Paints a field's text (or hint) in `rect` as its `EditText` shows it: same face, size, weight
+/// (including Android's Bold text) and colours, so nothing changes when the native field
+/// returns. Single-line text is centred and clipped at the edge; multiline wraps to `max_rows`.
+pub fn paint_hidden_field(ui: &egui::Ui, rect: egui::Rect, text: &str, opts: &TextFieldOptions, enabled: bool) {
+    use crate::fonts::Family;
+    let dots;
+    let (shown, colour) = if text.is_empty() || !enabled {
+        (opts.hint, opts.hint_colour)
+    } else if opts.kind == FieldKind::Secret {
+        dots = "•".repeat(text.chars().count().min(40));
+        (dots.as_str(), opts.text_colour)
+    } else {
+        (text, opts.text_colour)
+    };
+    let family = if opts.kind == FieldKind::Code { Family::Mono } else { Family::Sans };
+    let style = crate::fonts::TextStyle::new(family, crate::fonts::input_weight(), opts.font_size);
+    let galley = if opts.multiline {
+        let mut job = style.job(shown, colour, rect.width().max(1.0));
+        job.wrap.max_rows = opts.max_rows.max(1);
+        ui.fonts_mut(|f| f.layout_job(job))
+    } else {
+        // An EditText clips a long line at its edge (no ellipsis).
+        style.galley(ui, shown, colour)
+    };
+    // Same gravity as EguiActivity: code editors top-aligned, everything else centred.
+    let y = if opts.kind == FieldKind::Code && opts.multiline {
+        rect.top()
+    } else {
+        rect.center().y - galley.size().y.min(rect.height()) / 2.0
+    };
+    let clip = ui.clip_rect().intersect(rect.expand2(egui::vec2(0.0, 4.0)));
+    ui.painter().with_clip_rect(clip).galley(egui::pos2(rect.left(), y), galley, colour);
 }
 
 fn fields_id() -> egui::Id {
@@ -202,7 +260,8 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         if !fields.by_id.contains_key(&id) {
             fields.next_key += 1;
             let key = fields.next_key;
-            fields.by_id.insert(id, Field { key, sent: None, known_text: String::new(), focused: false, heights: None, seen_pass: 0 });
+            let heights = fields.last_heights.get(&id).copied();
+            fields.by_id.insert(id, Field { key, sent: None, known_text: String::new(), focused: false, heights, seen_pass: 0 });
         }
         fields.by_id[&id].clone()
     });
@@ -220,8 +279,9 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     if let Some(f) = ev.focused {
         field.focused = f;
     }
-    if ev.heights.is_some() {
-        field.heights = ev.heights;
+    if let Some(h) = ev.heights {
+        field.heights = Some(h);
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<Fields>(fields_id()).last_heights.insert(id, h));
     }
     // 2. What the app did to the text (e.g. cleared it after Send).
     if *text != field.known_text || field.sent.is_none() {
@@ -230,11 +290,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     }
 
     // 3. Space for the field: fixed height if requested, else grows between min and max rows.
-    let line_px = field.heights.map_or(opts.font_size * 1.35 * ppp, |(_, line)| line.max(1) as f32);
-    let rows_px = |rows: usize| rows.max(1) as f32 * line_px;
-    let content_px = field.heights.map_or(rows_px(opts.min_rows), |(h, _)| h as f32);
-    let max_rows = if opts.multiline { opts.max_rows.max(opts.min_rows) } else { 1 };
-    let height = opts.fixed_height.unwrap_or_else(|| content_px.clamp(rows_px(opts.min_rows), rows_px(max_rows)) / ppp);
+    let height = field_height(opts, field.heights, ppp);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
 
     // 4. Tell the native side where it is and how it looks (only when that changes).
@@ -398,5 +454,20 @@ mod tests {
         frame(&ctx, &host, &mut text, true);
         frame(&ctx, &host, &mut text, false);
         assert_eq!(host.removed.borrow().as_slice(), &[1]);
+    }
+
+    #[test]
+    fn a_field_shown_again_starts_at_its_last_height() {
+        let (ctx, host) = (egui::Context::default(), FakeHost::default());
+        let mut text = String::from("one
+two
+three");
+        frame(&ctx, &host, &mut text, true);
+        host.pending.borrow_mut().insert(1, FieldEvents { heights: Some((60, 20)), ..Default::default() });
+        frame(&ctx, &host, &mut text, true);
+        frame(&ctx, &host, &mut text, false); // hidden behind an overlay: removed
+        frame(&ctx, &host, &mut text, true); // a new native field (key 2), no heights reported yet
+        let (key, spec) = host.updates.borrow().last().unwrap().clone();
+        assert_eq!((key, spec.rect[3]), (2, 60), "not the one-line guess");
     }
 }

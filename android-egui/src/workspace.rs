@@ -4,7 +4,7 @@
 use crate::connection::Status;
 use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, pill};
-use crate::text_field::{FieldKind, TextFieldOptions, text_field};
+use crate::text_field::{FieldKind, TextFieldOptions, hidden_text_field, text_field};
 use crate::OrbitApp;
 use egui::{Id, Rect, RichText, pos2, vec2};
 use orbit_proto::{ClientEvent, ServerEvent, request};
@@ -244,22 +244,32 @@ impl OrbitApp {
                     // Path input + Go
                     ui.horizontal(|ui| {
                         let avail = (ui.available_width() - 62.0).max(80.0);
-                        if !pres.animating {
-                            let opts = TextFieldOptions { hint: "~/projects", kind: FieldKind::Url, accent: pal.agent[1], font_size: 13.5, ..Default::default() };
-                            let out = ui
-                                .allocate_ui_with_layout(vec2(avail, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    field_box(ui, false, pal, |ui| text_field(ui, "workspace-path", &mut self.workspace.input, &opts))
+                        let opts = TextFieldOptions {
+                            hint: "~/projects",
+                            kind: FieldKind::Url,
+                            accent: pal.agent[1],
+                            font_size: 13.5,
+                            text_colour: pal.text,
+                            hint_colour: pal.text_muted,
+                            ..Default::default()
+                        };
+                        // The box is the same whether the field is live or (while the sheet moves) painted.
+                        let live = !pres.animating;
+                        let input = &mut self.workspace.input;
+                        let submitted = ui
+                            .allocate_ui_with_layout(vec2(avail, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                field_box(ui, false, pal, |ui| {
+                                    if live {
+                                        text_field(ui, "workspace-path", input, &opts).submitted
+                                    } else {
+                                        hidden_text_field(ui, "workspace-path", input, &opts, true);
+                                        false
+                                    }
                                 })
-                                .inner;
-                            if out.submitted && !self.workspace.input.trim().is_empty() {
-                                pick = Some(self.workspace.input.trim().to_owned());
-                            }
-                        } else {
-                            let (rect, _) = ui.allocate_exact_size(vec2(avail, 36.0), egui::Sense::hover());
-                            let text = if self.workspace.input.is_empty() { "~/projects" } else { &self.workspace.input };
-                            let g = crate::fonts::TextStyle::web(crate::fonts::Family::Sans, crate::fonts::Weight::W400, 13.5)
-                                .galley_ellipsized(ui, text, pal.text_secondary, (rect.width() - 16.0).max(1.0));
-                            ui.painter().galley(pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text_secondary);
+                            })
+                            .inner;
+                        if submitted && !self.workspace.input.trim().is_empty() {
+                            pick = Some(self.workspace.input.trim().to_owned());
                         }
                         if button(ui, ButtonKind::Secondary, None, "Go", pal, connected && !self.workspace.loading).clicked() {
                             go_to = Some(self.workspace.input.trim().to_owned());
