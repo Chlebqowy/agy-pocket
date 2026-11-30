@@ -1,7 +1,7 @@
 //! Smoke test against a real bridge: connect, create a Claude session (manual mode), send a
 //! prompt, approve the first permission request, print the folded chat when the turn ends.
 //!
-//! cargo run -p orbit-proto --example smoke -- ws://127.0.0.1:8790 [token]
+//! cargo run -p orbit-proto --example smoke -- ws://127.0.0.1:8790 [token|-] [claude|agy|codex]
 //! With tools/fake-claude behind the bridge this uses no tokens (see tools/README.md).
 
 use orbit_proto::client::ClientEvent;
@@ -12,7 +12,13 @@ use std::time::{Duration, Instant};
 fn main() {
     let mut args = std::env::args().skip(1);
     let url = args.next().unwrap_or_else(|| "ws://127.0.0.1:8787".into());
-    let target = Target { base_url: url, token: args.next() };
+    let token = args.next().filter(|t| t != "-");
+    let backend = match args.next().as_deref() {
+        Some("agy") => Backend::Agy,
+        Some("codex") => Backend::Codex,
+        _ => Backend::Claude,
+    };
+    let target = Target { base_url: url, token };
     let client = BridgeClient::connect(target, || {});
     let mut chat: Option<ChatModel> = None;
     let (mut asked_new, mut finished) = (false, false);
@@ -26,14 +32,14 @@ fn main() {
                     match &event {
                         ServerEvent::Hello(h) if !asked_new => {
                             println!("hello: bridge {} on {} ({} sessions)", h.version, h.platform, h.sessions.len());
-                            client.send(request::new_session(&NewSession { backend: Backend::Claude, mode: Some("manual".into()), ..Default::default() }));
+                            client.send(request::new_session(&NewSession { backend, mode: Some("manual".into()), ..Default::default() }));
                             asked_new = true;
                         }
                         ServerEvent::SessionCreated(s) if chat.is_none() => {
                             println!("created {}", s.id);
                             let mut c = ChatModel::new(&s.id);
                             c.send("hello from orbit-proto");
-                            client.send(request::prompt(&s.id, "hello from orbit-proto", Backend::Claude));
+                            client.send(request::prompt(&s.id, "hello from orbit-proto", backend));
                             chat = Some(c);
                         }
                         ServerEvent::Error { message } => println!("bridge error: {message}"),
