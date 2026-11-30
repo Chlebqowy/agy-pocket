@@ -9,7 +9,7 @@
         tools:replace="android:icon,android:label">
         <activity
             android:name=".EguiActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|uiMode|fontScale|fontWeightAdjustment"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
