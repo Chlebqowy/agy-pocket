@@ -2,7 +2,7 @@
 .SYNOPSIS
   Builds web/dist, copies it into Android assets, ensures Android SDK + Gradle exist (user-scope),
   and compiles both apps: app-web-debug.apk (Orbit, com.agypocket.app) and app-native-debug.apk
-  (Orbit Native, com.orbit.app). Pass -Install to push both via adb (-Serial <adb serial> to pick
+  (Orbit Native, io.github.chlebqowy.orbit). Pass -Install to push both via adb (-Serial <adb serial> to pick
   a device).
 #>
 param(

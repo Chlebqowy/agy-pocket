@@ -94,7 +94,7 @@ class EguiActivity : GameActivity() {
         reportTypography(resources.configuration)
         fieldLayer = FrameLayout(this)
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // Orbit Native is its own app (com.orbit.app): it needs its own RUN_COMMAND grant.
+        // Orbit Native is its own app (io.github.chlebqowy.orbit): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
         }

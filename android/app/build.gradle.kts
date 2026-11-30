@@ -19,7 +19,7 @@ android {
 
     // Two apps from one project (PLAN-egui-android.md): "web" = Orbit, the WebView app
     // (com.agypocket.app, id kept so updates install in place); "native" = Orbit Native, the
-    // Rust-drawn UI (com.orbit.app), installed next to it. Shared code/assets live in src/main.
+    // Rust-drawn UI (io.github.chlebqowy.orbit), installed next to it. Shared code/assets live in src/main.
     flavorDimensions += "ui"
     productFlavors {
         create("web") {
@@ -28,7 +28,7 @@ android {
         }
         create("native") {
             dimension = "ui"
-            applicationId = "com.orbit.app"
+            applicationId = "io.github.chlebqowy.orbit"
             versionCode = 220
             versionName = "2.2.0"
         }

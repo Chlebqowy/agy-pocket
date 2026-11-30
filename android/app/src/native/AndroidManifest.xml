@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Flavor "native": Orbit Native, the Rust-drawn UI (com.orbit.app), a separate app next to
+<!-- Flavor "native": Orbit Native, the Rust-drawn UI (io.github.chlebqowy.orbit), a separate app next to
      the WebView one. MainActivity (from main) stays in it, not as a launcher, for the tabs that
      aren't ported yet (PLAN-egui-android.md A9). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
