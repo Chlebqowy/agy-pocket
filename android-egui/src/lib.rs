@@ -13,6 +13,7 @@ pub mod connection;
 mod demo;
 mod drawer;
 mod editor;
+mod guide;
 pub mod fonts;
 pub mod fx;
 pub mod icons;
@@ -1658,6 +1659,7 @@ impl OrbitApp {
         let mut retry = false;
         let mut setup = false;
         let mut start = false;
+        let mut bridge_settings = false;
         let mut copy = false;
         let avail_w = ui.available_width();
         let card_w = (avail_w - 24.0).clamp(180.0, 820.0);
@@ -1727,12 +1729,6 @@ impl OrbitApp {
                                 let edit_tone = pal.tone(theme::Tone::Edit);
                                 let req_bg = theme::mix(edit_tone, 0.08, pal.surface);
                                 let req_border = theme::mix(edit_tone, 0.35, pal.border);
-                                let body_fmt = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_XS)
-                                    .line_height(1.5)
-                                    .format(pal.text_secondary);
-                                let strong_fmt = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
-                                    .line_height(1.5)
-                                    .format(pal.text);
                                 let code_fmt = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0)
                                     .line_height(1.45)
                                     .format(pal.text);
@@ -1752,41 +1748,11 @@ impl OrbitApp {
                                                 .color(pal.text),
                                         );
 
-                                        let step_text_w = (req_inner_w - 22.0).max(80.0);
-                                        let step_rich = |ui: &mut egui::Ui, n: u32, spans: &[(&str, &egui::TextFormat)]| {
-                                            ui.horizontal_top(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                ui.label(
-                                                    fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
-                                                        .line_height(1.5)
-                                                        .rich(format!("{n}."))
-                                                        .color(pal.text_muted),
-                                                );
-                                                let mut job = egui::text::LayoutJob::default();
-                                                job.wrap.max_width = step_text_w;
-                                                for (seg, fmt) in spans {
-                                                    job.append(seg, 0.0, (*fmt).clone());
-                                                }
-                                                let g = ui.fonts_mut(|f| f.layout_job(job));
-                                                let (r, _) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
-                                                ui.painter().galley(r.min, g, pal.text_secondary);
-                                            });
-                                        };
-
-                                        step_rich(
-                                            ui,
-                                            1,
-                                            &[
-                                                ("Install ", &body_fmt),
-                                                ("Termux from F-Droid", &strong_fmt),
-                                                (" or its GitHub releases (not Google Play) and open it once.", &body_fmt),
-                                            ],
-                                        );
-                                        step_rich(
-                                            ui,
-                                            2,
-                                            &[("In Termux, paste this to let Orbit run its setup there:", &body_fmt)],
-                                        );
+                                        use guide::Span::*;
+                                        guide::step_list(ui, pal, req_inner_w, 1, &[
+                                            &[Text("Install "), Strong("Termux from F-Droid"), Text(" or its GitHub releases (not Google Play) and open it once.")],
+                                            &[Text("In Termux, paste this to let Orbit run its setup there:")],
+                                        ]);
                                         // Indented code block + compact Copy button
                                         let code_box_w = (req_inner_w - 16.0).max(80.0);
                                         let code_text_w = (code_box_w - 16.0).max(60.0);
@@ -1817,36 +1783,32 @@ impl OrbitApp {
                                                 }
                                             });
                                         });
-                                        if this_phone {
-                                            step_rich(
-                                                ui,
-                                                3,
-                                                &[
-                                                    ("Tap ", &body_fmt),
-                                                    ("Set up Termux", &strong_fmt),
-                                                    (". Termux opens and installs the bridge (a few minutes), then come back and tap ", &body_fmt),
-                                                    ("Retry", &strong_fmt),
-                                                    (". Later Orbit updates sync it automatically.", &body_fmt),
-                                                ],
-                                            );
+                                        let step3: &[guide::Span] = if this_phone {
+                                            &[Text("Tap "), Strong("Set up Termux"), Text(". Termux opens and installs the bridge (a few minutes), then come back and tap "), Strong("Retry"), Text(". Later Orbit updates sync it automatically.")]
                                         } else {
-                                            step_rich(
-                                                ui,
-                                                3,
-                                                &[
-                                                    ("Copy Orbit's ", &body_fmt),
-                                                    ("bridge/", &code_fmt),
-                                                    (" folder to the phone and run ", &body_fmt),
-                                                    ("bash termux-setup.sh", &code_fmt),
-                                                    (" from it in Termux.", &body_fmt),
-                                                ],
-                                            );
-                                        }
-                                        step_rich(
-                                            ui,
-                                            4,
-                                            &[("The setup also asks once for access to your files, so agents can reach them (you can deny).", &body_fmt)],
+                                            &[Text("Copy Orbit's "), Code("bridge/"), Text(" folder to the phone and run "), Code("bash termux-setup.sh"), Text(" from it in Termux.")]
+                                        };
+                                        guide::step_list(ui, pal, req_inner_w, 3, &[
+                                            step3,
+                                            &[Text("The setup also asks once for access to your files, so agents can reach them (you can deny).")],
+                                        ]);
+                                    });
+                            } else {
+                                egui::Frame::new()
+                                    .fill(theme::mix(pal.tone(theme::Tone::Read), 0.08, pal.surface))
+                                    .stroke(egui::Stroke::new(1.0, theme::mix(pal.tone(theme::Tone::Read), 0.35, pal.border)))
+                                    .corner_radius(theme::RADIUS_SM as u8)
+                                    .inner_margin(egui::Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.set_width(req_inner_w);
+                                        ui.set_max_width(req_inner_w);
+                                        ui.spacing_mut().item_spacing.y = 6.0;
+                                        ui.label(
+                                            fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                                                .rich("Is the bridge running on that PC?")
+                                                .color(pal.text),
                                         );
+                                        guide::pc_bridge_steps(ui, pal, req_inner_w, false);
                                     });
                             }
 
@@ -1859,6 +1821,8 @@ impl OrbitApp {
                                 }
                                 if target.kind == TargetKind::Phone {
                                     start = button(ui, ButtonKind::Ghost, None, "Start Termux bridge", pal, true).clicked();
+                                } else {
+                                    bridge_settings = button(ui, ButtonKind::Ghost, Some(Icon::Settings), "Bridge settings", pal, true).clicked();
                                 }
                             });
                         });
@@ -1867,6 +1831,9 @@ impl OrbitApp {
         let ctx = ui.ctx().clone();
         if retry {
             self.conn.connect(&target, &ctx);
+        }
+        if bridge_settings {
+            self.open_settings(settings_ui::SettingsTab::Bridges);
         }
         if copy {
             platform::copy_to_clipboard(&ctx, TERMUX_ALLOW_CMD);

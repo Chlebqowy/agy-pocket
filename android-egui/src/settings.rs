@@ -258,6 +258,9 @@ pub struct Settings {
     pub sync: orbit_proto::sync::SyncConfig,
     /// Preferred terminal editor (web `agy-pocket.editor.v1`): `auto` or a command name.
     pub editor_pref: String,
+    /// Agents run on this phone in Termux (true) or on a PC bridge (false: the PC is the default
+    /// target and the connection card shows the PC bridge guide instead of the Termux setup).
+    pub run_on_phone: bool,
 }
 
 impl Default for Settings {
@@ -277,6 +280,7 @@ impl Default for Settings {
             session_split: 0.5,
             sync: Default::default(),
             editor_pref: "auto".into(),
+            run_on_phone: true,
         }
     }
 }
@@ -317,11 +321,16 @@ impl Settings {
             }
         }
         if !self.targets.iter().any(|t| t.id == self.active_target) {
-            self.active_target = PHONE_ID.into();
+            self.active_target = self.home_target().into();
         }
         if self.effects != "fast" {
             self.effects = "full".into();
         }
+    }
+
+    /// The target to fall back to: Phone, or PC when agents run on a PC bridge.
+    pub fn home_target(&self) -> &'static str {
+        if self.run_on_phone { PHONE_ID } else { PC_ID }
     }
 
     pub fn effects(&self) -> Effects {
@@ -374,7 +383,7 @@ impl Settings {
         if self.target(id).is_some_and(|t| !t.is_builtin()) {
             self.targets.retain(|t| t.id != id);
             if self.active_target == id {
-                self.active_target = PHONE_ID.into();
+                self.active_target = self.home_target().into();
             }
         }
     }
@@ -701,6 +710,18 @@ mod tests {
         assert_eq!(ids, ["phone", "pc", "peer-pc-2"]);
         assert_eq!(s.active_target, "phone");
         assert_eq!(s.effects(), Effects::Full);
+        assert!(s.run_on_phone, "older settings files keep agents on the phone");
+    }
+
+    #[test]
+    fn pc_bridge_mode_falls_back_to_the_pc() {
+        let mut s: Settings = serde_json::from_str(r#"{"activeTarget":"gone","runOnPhone":false}"#).unwrap();
+        s.repair();
+        assert_eq!(s.active_target, PC_ID);
+        let id = s.add_peer(TargetKind::Pc, None);
+        s.active_target = id.clone();
+        s.remove(&id);
+        assert_eq!(s.active_target, PC_ID);
     }
 
     #[test]

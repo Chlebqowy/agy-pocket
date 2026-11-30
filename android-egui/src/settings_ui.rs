@@ -98,6 +98,8 @@ pub struct SettingsSheet {
     /// Which target the Bridges fields edit (`editingId`); Save makes it the active one.
     pub editing: String,
     pub targets: Vec<BridgeTarget>,
+    /// Draft of `Settings::run_on_phone`.
+    pub run_on_phone: bool,
     pub sync: SyncConfig,
     pub cloud: CloudConfig,
     pub palette: CustomPalette,
@@ -568,6 +570,7 @@ impl OrbitApp {
             closing: false,
             editing: s.active_target.clone(),
             targets: s.targets.clone(),
+            run_on_phone: s.run_on_phone,
             sync: settings::ensure_sync_targets(&s.sync),
             cloud: settings::ensure_cloud_locations(&s.cloud),
             palette: s.custom_palette.clone(),
@@ -1047,6 +1050,7 @@ impl OrbitApp {
         let mut next = Settings {
             targets: s.targets.clone(),
             active_target: s.editing.clone(),
+            run_on_phone: s.run_on_phone,
             ..Settings::default()
         };
         next.repair();
@@ -1055,6 +1059,7 @@ impl OrbitApp {
         }
         self.settings.targets = next.targets;
         self.settings.active_target = next.active_target;
+        self.settings.run_on_phone = s.run_on_phone;
         self.settings.sync = settings::clean_sync(&s.sync);
         self.settings.cloud = settings::clean_cloud(&s.cloud);
         self.conn.send(self.settings.sync.configure_request());
@@ -1362,6 +1367,34 @@ impl OrbitApp {
             section_head(
                 ui,
                 pal,
+                Tone::Exec,
+                Icon::Laptop,
+                "Where agents run",
+                Some("On this phone in Termux, or on a computer running Orbit's bridge"),
+            );
+            let cur = if s.run_on_phone { 0 } else { 1 };
+            if let Some(i) = segmented(ui, pal, "run-where", &["This phone (Termux)", "A PC bridge"], cur) {
+                s.run_on_phone = i == 0;
+                let home = if s.run_on_phone { settings::PHONE_ID } else { settings::PC_ID };
+                if s.editing == settings::PHONE_ID || s.editing == settings::PC_ID {
+                    s.editing = home.into();
+                }
+            }
+            let editing_pc = s.targets.iter().any(|t| t.id == s.editing && t.kind == TargetKind::Pc);
+            if s.run_on_phone && !editing_pc {
+                hint(ui, pal, "Orbit installs the agents in Termux on this phone (Termux from F-Droid or GitHub). A PC bridge needs no Termux.");
+            } else {
+                tinted_box(ui, pal, Tone::Read, |ui| {
+                    line(ui, ts(Family::Sans, Weight::W600, 12.0), "Run the bridge on your PC", pal.text);
+                    let w = ui.available_width();
+                    crate::guide::pc_bridge_steps(ui, pal, w, true);
+                });
+            }
+        });
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
                 Tone::Read,
                 Icon::Orbit,
                 "Bridge peers & pairing auth",
@@ -1427,7 +1460,7 @@ impl OrbitApp {
                         hint(
                             ui,
                             pal,
-                            "PC linking requires the Sol app or Orbit Dock. Both are unreleased.",
+                            "Paste a link from another phone's Pair another device, or enter a PC's URL and token below.",
                         );
                         let mut apply = false;
                         inline_form(ui, |ui, w| {
@@ -3399,11 +3432,7 @@ fn pre(ui: &mut Ui, pal: &Palette, id: &str, text: &str, max_h: f32, size: f32) 
 
 /// `.termux-req-box`.
 fn termux_req_box(ui: &mut Ui, pal: &Palette) {
-    let edit = pal.tone(Tone::Edit);
-    let slot = ui.painter().add(Shape::Noop);
-    ui.add_space(8.0 - ui.spacing().item_spacing.y.min(8.0)); // margin-top 8 (inside a 12 gap: collapses into it)
-    let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    tinted_box(ui, pal, Tone::Edit, |ui| {
         let st = TextStyle::new(Family::Sans, Weight::W400, 12.0).line_height(1.5);
         let strong = TextStyle::new(Family::Sans, Weight::W600, 12.0).line_height(1.5);
         let code = TextStyle::new(Family::Mono, Weight::W400, 11.0).line_height(1.5);
@@ -3423,19 +3452,26 @@ fn termux_req_box(ui: &mut Ui, pal: &Palette) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
         ui.painter().galley(r.min, g, pal.text_secondary);
     });
+}
+
+/// A box tinted with `tone` (`.termux-req-box`): 8 corners, tone wash and border.
+fn tinted_box<R>(ui: &mut Ui, pal: &Palette, tone: Tone, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let tone = pal.tone(tone);
+    let slot = ui.painter().add(Shape::Noop);
+    ui.add_space(8.0 - ui.spacing().item_spacing.y.min(8.0)); // margin-top 8 (inside a 12 gap: collapses into it)
+    let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
     let r = inner.response.rect;
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(r, 8.0, mix(edit, 0.08, pal.surface)),
-            Shape::rect_stroke(
-                r,
-                8.0,
-                Stroke::new(1.0, mix(edit, 0.35, pal.border)),
-                egui::StrokeKind::Inside,
-            ),
+            Shape::rect_filled(r, 8.0, mix(tone, 0.08, pal.surface)),
+            Shape::rect_stroke(r, 8.0, Stroke::new(1.0, mix(tone, 0.35, pal.border)), egui::StrokeKind::Inside),
         ]),
     );
+    inner.inner
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
