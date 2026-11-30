@@ -19,6 +19,8 @@
   Add spacing for find dialog
   Add bridge guide in settings and make it easier to prioretise bridge so that google play approval is realistic if I decide to pay.
   Make sure the app is completely legal, particularly with ais, even with consumer accounts
+  Support latest claude code, patch if impossible
+  Fix composer not shrinking with deleted lines or enter
 ## 2.3
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
@@ -28,6 +30,7 @@
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add usage limit info
+  Add a file that informs the agents of their capabilities and inform them in the system prompt
 # 2.4
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
   Add terminal syntax highlighting and completion

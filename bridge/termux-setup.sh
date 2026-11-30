@@ -8,12 +8,13 @@ export DEBIAN_FRONTEND=noninteractive
 
 # 0a. Shell: Claude Code refuses to start without $SHELL, and Termux sessions started by
 #     another app (RUN_COMMAND) often don't have it. Set it for every login shell.
-export SHELL="${SHELL:-$PREFIX/bin/bash}"
-[ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash"
+#     It must also be bash or zsh: Claude Code rejects anything else (e.g. Termux's `login`)
+#     with "No suitable shell found".
+case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 mkdir -p "$PREFIX/etc/profile.d"
 cat > "$PREFIX/etc/profile.d/orbit-env.sh" <<'ENVEOF'
 # Written by Orbit's termux-setup.sh
-[ -n "$SHELL" ] && [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash"
+case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 [ -n "${USER:-}" ] || export USER="$(id -un)"
 ENVEOF
 
@@ -98,8 +99,8 @@ cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
-# Agents (Claude Code) need $SHELL; RUN_COMMAND starts us without a login shell
-[ -n "$SHELL" ] && [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash"
+# Agents (Claude Code) need $SHELL to be bash/zsh; RUN_COMMAND may leave it as `login`
+case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
 TOKENFILE="$HOME/.agy-pocket/lan.token"
