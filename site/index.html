@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Orbit: coding agents in your pocket</title>
+  <meta name="description" content="Orbit is an Android app for running Claude Code, Codex and Antigravity CLIs on your phone or your PC, with chat, approvals, a shell, an editor and files.">
+  <meta name="theme-color" content="#0b0d1c">
+  <link rel="icon" href="orbit-icon.svg" type="image/svg+xml">
+  <style>
+    /* Orbit's deep-space tokens (web/src/theme.css, Antigravity palette). */
+    @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/inter-latin-400-normal.woff2) format("woff2"); }
+    @font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(fonts/inter-latin-600-normal.woff2) format("woff2"); }
+    @font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
+    :root {
+      --bg: #0b0d1c; --bg-1: #0c1a3e; --bg-2: #07303f; --bg-3: #221358;
+      --agent-1: #36bdd8; --agent-2: #2887ed; --agent-3: #6b5cff; --agent-ink: #7fd6ee;
+      --fill-grad: linear-gradient(135deg, #17739f, #1f5fcc 55%, #5240d6);
+      --glass: color-mix(in srgb, var(--bg-1) 62%, transparent);
+      --border: rgba(150, 165, 255, 0.14);
+      --border-strong: rgba(150, 165, 255, 0.28);
+      --text: #e6ebff; --text-secondary: #bcc4e4; --text-muted: #9099c0;
+      --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+      --radius-control: 10px; --radius-card: 14px; --radius-pill: 999px;
+      --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-display: "Space Grotesk", var(--font-sans);
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text); font: 400 16px/1.6 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    /* The nebula is the old web UI's backdrop, rendered by orbit-core (tools/site-nebula.mjs).
+       The gradients underneath are the web UI's own fallback. */
+    .backdrop {
+      position: fixed; inset: 0; z-index: -2; pointer-events: none;
+      background:
+        url(nebula-wide.png) center / cover no-repeat,
+        radial-gradient(80% 50% at 100% 0%, color-mix(in srgb, var(--agent-3) 44%, transparent), transparent 72%),
+        radial-gradient(75% 50% at 0% 100%, color-mix(in srgb, var(--agent-1) 34%, transparent), transparent 72%),
+        linear-gradient(160deg, var(--bg-1), var(--bg-2) 52%, var(--bg-3));
+    }
+    @media (max-aspect-ratio: 3/4) { .backdrop { background-image: url(nebula-tall.png), none, none, linear-gradient(160deg, var(--bg-1), var(--bg-2) 52%, var(--bg-3)); } }
+    /* Sparse stars and the faint orbit arc, as in the app. */
+    .sky { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+    .sky::before {
+      content: ""; position: absolute; inset: 0; opacity: 0.55;
+      background:
+        radial-gradient(1.2px 1.2px at 12% 18%, #e2e9ff, transparent),
+        radial-gradient(1px 1px at 78% 12%, #e2e9ff, transparent),
+        radial-gradient(1.4px 1.4px at 64% 38%, #e2e9ff, transparent),
+        radial-gradient(1px 1px at 30% 64%, #e2e9ff, transparent),
+        radial-gradient(1.2px 1.2px at 88% 72%, #e2e9ff, transparent),
+        radial-gradient(1px 1px at 8% 86%, #e2e9ff, transparent),
+        radial-gradient(1px 1px at 46% 90%, #e2e9ff, transparent),
+        radial-gradient(1.3px 1.3px at 92% 40%, #e2e9ff, transparent);
+    }
+    .sky::after {
+      content: ""; position: absolute; left: -30vw; top: 46vh; width: 160vw; height: 90vh;
+      border: 1px solid color-mix(in srgb, var(--agent-1) 26%, transparent); border-radius: 50%;
+      transform: rotate(-12deg);
+    }
+    main { max-width: 720px; margin: 0 auto; padding: var(--space-7) var(--space-5) var(--space-6); }
+    header { text-align: center; }
+    .icon { width: 88px; height: 88px; border-radius: 22px; box-shadow: 0 10px 40px color-mix(in srgb, var(--agent-2) 35%, transparent); }
+    h1 { font: 700 clamp(40px, 9vw, 56px)/1.05 var(--font-display); margin: var(--space-5) 0 var(--space-3); letter-spacing: -0.01em; }
+    h1 span { background: linear-gradient(120deg, var(--agent-ink), var(--agent-2) 60%, var(--agent-3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lede { font-size: 18px; color: var(--text-secondary); margin: 0 auto; max-width: 34em; }
+    .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: center; margin: var(--space-6) 0 var(--space-3); }
+    .btn {
+      display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: 0 var(--space-5);
+      border-radius: var(--radius-pill); font: 600 16px var(--font-sans); text-decoration: none; color: var(--text);
+      border: 1px solid var(--border-strong); background: var(--glass); transition: filter 160ms ease, transform 160ms ease;
+    }
+    .btn-primary { background: var(--fill-grad); border-color: transparent; color: #fff; box-shadow: 0 6px 24px color-mix(in srgb, var(--agent-2) 40%, transparent); }
+    .btn:hover { filter: brightness(1.12); }
+    .btn:active { transform: scale(0.97); }
+    .btn:focus-visible { outline: 2px solid var(--agent-1); outline-offset: 3px; }
+    .btn svg { width: 20px; height: 20px; }
+    .meta { text-align: center; color: var(--text-muted); font-size: 14px; margin: 0; }
+    h2 { font: 700 22px/1.2 var(--font-display); margin: var(--space-7) 0 var(--space-4); }
+    .card {
+      background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius-card);
+      padding: var(--space-4) var(--space-5); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    }
+    ul.features { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+    ul.features li { padding-left: var(--space-5); position: relative; color: var(--text-secondary); }
+    ul.features li::before {
+      content: ""; position: absolute; left: 2px; top: 0.62em; width: 8px; height: 8px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--agent-1), var(--agent-3));
+    }
+    ul.features b, .cards b { color: var(--text); font-weight: 600; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); }
+    .cards p { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: 15px; }
+    code { font: 14px ui-monospace, "Cascadia Mono", "Roboto Mono", monospace; color: var(--agent-ink); }
+    footer { margin-top: var(--space-7); padding-top: var(--space-4); border-top: 1px solid var(--border); color: var(--text-muted); font-size: 13px; }
+    footer p { margin: 0 0 var(--space-2); }
+    a { color: var(--agent-ink); }
+    @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+  </style>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="sky" aria-hidden="true"></div>
+  <main>
+    <header>
+      <img class="icon" src="orbit-icon.svg" alt="" width="88" height="88">
+      <h1><span>Orbit</span></h1>
+      <p class="lede">Run Claude Code, Codex and Antigravity from your Android phone, on the phone itself or on your PC.</p>
+      <div class="actions">
+        <!-- APK_URL: the release asset this page links to -->
+        <a class="btn btn-primary" href="https://github.com/Chlebqowy/chlebqowy.github.io/releases/latest/download/orbit.apk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          Download APK
+        </a>
+      </div>
+      <p class="meta">Android 8 or newer · arm64 and x86_64 · free and open source (MIT)</p>
+    </header>
+
+    <h2>What it does</h2>
+    <div class="card">
+      <ul class="features">
+        <li><b>Chat with your agents.</b> Streaming replies, tool calls, step lists, and the files each reply touched.</li>
+        <li><b>Stay in control.</b> Approve or deny each action, or let the agent work on its own.</li>
+        <li><b>Shell, editor and files.</b> A full terminal, a code editor with highlighting, and a file browser, in the same app.</li>
+        <li><b>Your accounts, your machines.</b> Each agent's official command-line tool runs with your own sign-in. Orbit never sees your credentials.</li>
+      </ul>
+    </div>
+
+    <h2>Where it runs</h2>
+    <div class="cards">
+      <div class="card">
+        <b>On your phone</b>
+        <p>Orbit sets up <a href="https://f-droid.org/packages/com.termux/">Termux</a> (from F-Droid or its GitHub releases) and installs the agents there. No computer needed.</p>
+      </div>
+      <div class="card">
+        <b>On your PC</b>
+        <p>Run Orbit's bridge on Windows or Linux and connect over your network. Your phone becomes a remote for the agents on your computer.</p>
+      </div>
+    </div>
+
+    <footer>
+      <p>Orbit is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google. You need your own account for each agent.</p>
+      <p>Fonts: Inter and Space Grotesk, <a href="fonts/INTER_OFL.txt">SIL Open Font License</a>.</p>
+    </footer>
+  </main>
+</body>
+</html>
