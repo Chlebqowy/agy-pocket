@@ -1948,4 +1948,13 @@ mod tests {
         assert_eq!(next_agent(Backend::Codex, TargetKind::Pc), Backend::Local);
         assert_eq!(next_agent(Backend::Local, TargetKind::Phone), Backend::Agy);
     }
+
+    /// Settings > About shows CARGO_PKG_VERSION; Android shows the Gradle versionName. Bump both.
+    #[test]
+    fn crate_version_matches_the_native_apk() {
+        let gradle = include_str!("../../android/app/build.gradle.kts");
+        let native = &gradle[gradle.find("create(\"native\")").expect("native flavor")..];
+        let line = native.lines().find(|l| l.trim_start().starts_with("versionName")).expect("versionName");
+        assert!(line.contains(&format!("\"{}\"", env!("CARGO_PKG_VERSION"))), "{line} vs {}", env!("CARGO_PKG_VERSION"));
+    }
 }
