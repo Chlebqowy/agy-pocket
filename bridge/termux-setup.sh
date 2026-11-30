@@ -182,8 +182,8 @@ fi
 if ! command -v agy >/dev/null 2>&1; then
   echo ""
   echo "NOTE: 'agy' was not found on PATH yet."
-  echo "To install the VA39-patched Antigravity CLI for Termux, run:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/wallentx/antigravity-cli-termux/dev/install.sh | bash"
+  echo "To install Google's Antigravity CLI, run:"
+  echo "  bash ~/.agy-pocket/bridge/install-agy.sh"
   echo "Then authenticate with: agy acp --login"
 else
   echo "Found agy at: $(command -v agy)"

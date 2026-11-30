@@ -11,7 +11,7 @@ vendors' own pages as read on 2026-11-30; re-check them before a release, since 
 | Claude Code on Termux: the binary was patched (`patchelf`) | **Not allowed**; now fixed | Fixed in 2.2.1: unmodified binary under proot |
 | Claude Code JS fallback: `cli.js` shebang was edited | Risk; now fixed | Fixed in 2.2.1: wrapper runs `node cli.js` |
 | Claude Code JS fallback: ripgrep symlink added inside the npm package's `vendor/` | Low risk | No shipped file changes; only used when the native build can't run |
-| Antigravity (`agy`) on Termux: installs a third-party, binary-patched fork | **Risk** | Open: switch to Google's official binary under proot (needs an arm64 test) |
+| Antigravity (`agy`) on Termux: installed a third-party, binary-patched fork | **Risk**; now fixed | Fixed in 2.2.1: Google's own installer and its official Android build, unmodified |
 | Codex on Termux | OK | Apache-2.0; Orbit fetches OpenAI's own platform binary from npm |
 | A paid "premium" Orbit | Risk unless the paid part is unrelated to AI usage | Design constraint for 3.0 |
 | Names and icons | OK with conditions | Use names only to say what Orbit works with |
@@ -67,10 +67,13 @@ treat as compliant, but there is no official statement. Orbit never touches agy'
 - **Claude Code JS fallback (2.1.112)**: the shebang edit is gone; a wrapper runs `node cli.js`. A symlink
   to Termux's `rg` is added under the package's `vendor/ripgrep/` (no shipped file changes).
 - **Codex**: Apache-2.0, so adapting it is allowed. Orbit downloads OpenAI's own platform package from npm.
-- **agy**: `install-agy.sh` installs `wallentx/antigravity-cli-termux`, a community fork that patches and
-  redistributes Google's proprietary CLI. Orbit pointing users to that build is the weakest point left.
-  Required change: download Google's official Linux arm64 build from Google and run it unmodified under
-  proot like Claude Code (that fork's own README says proot can run the official binary directly).
+- **agy**: before 2.2.1 `install-agy.sh` installed `wallentx/antigravity-cli-termux`, a community fork that
+  patches and redistributes Google's proprietary CLI. Google now publishes an official Android (Bionic)
+  arm64 build, chosen by its own installer (`https://antigravity.google/cli/install.sh`) when `uname -o` is
+  Android. Since 2.2.1 Orbit runs that installer unchanged (SHA-512 checked by Google's script), so agy
+  needs no glibc, proot or patch. Verified on an arm64 phone with a 39-bit address space (agy 1.5.20:
+  `--version`, `models` with the existing sign-in). There is no x86_64 Android build. Details:
+  `docs/research/agy-official-termux.md`.
 
 ## 3. Names, logos and icons
 
@@ -109,6 +112,6 @@ and no Google dependency metadata blob in the APK.
 
 ## Open questions
 
-- arm64 test of the proot launch for Claude Code (speed and correctness) on the Nothing phone.
-- Google's official Antigravity CLI download URL, licence text and whether it runs under proot on Termux.
+- arm64 test of the proot launch for Claude Code (speed and correctness). On a OnePlus test phone the
+  `termux.net` mirror's proot 5.1.107.80 had no loader; `install-claude.sh` now fetches the main repo's proot.
 - Whether to show sign-in only in the real terminal, as the most conservative reading of "intermediate".
