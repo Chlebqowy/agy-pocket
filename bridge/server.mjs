@@ -54,7 +54,7 @@ function checkCliStatus(bin, args = ['--help']) {
       timeout: 5000,
       stdio: 'pipe',
       encoding: 'utf8',
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+      env: agentEnv(),
     });
     const stderr = String(res.stderr || '').trim();
     const stdout = String(res.stdout || '').trim();
@@ -192,7 +192,7 @@ function probeAgentCli(bin, args = ['--version'], { timeoutMs = 25000, maxAgeMs 
     try {
       proc = spawn(bin, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        env: agentEnv(),
         shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved),
         windowsHide: true,
       });
@@ -350,7 +350,7 @@ function refreshClaudeModels(force = false) {
       proc = spawn(config.claudeBin, ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json'], {
         cwd: config.workspaceRoot,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        env: agentEnv(),
         shell: process.platform === 'win32',
         windowsHide: true,
       });
@@ -434,12 +434,26 @@ const LOCAL_DEFAULT_MODELS = [
 
 const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
 
-/** Extra env for agent CLIs on Termux: Claude Code needs $SHELL (often missing when Termux was
- * started by another app) and the system ripgrep for its Glob/Grep tools. */
+/** Extra env for agent CLIs on Termux. Claude Code needs $SHELL to be bash or zsh, but Termux
+ * sessions started by another app have none or `$PREFIX/bin/login`; the override applies only to
+ * agent commands, never to the user's own shells. USE_BUILTIN_RIPGREP=0 makes the native Claude
+ * build use Termux's `rg` (install-claude.sh links it into the JS build's vendor folder). */
 function termuxAgentEnv() {
   const prefix = process.env.PREFIX || '/data/data/com.termux/files/usr';
-  const shellOk = process.env.SHELL && fs.existsSync(process.env.SHELL);
-  return { USE_BUILTIN_RIPGREP: '0', ...(shellOk ? {} : { SHELL: `${prefix}/bin/bash` }) };
+  const shell = process.env.SHELL || '';
+  const shellOk = /\/(bash|zsh)$/.test(shell) && fs.existsSync(shell);
+  const binDir = `${prefix}/bin`;
+  const pathParts = String(process.env.PATH || '').split(':').filter(Boolean);
+  return {
+    USE_BUILTIN_RIPGREP: '0',
+    PATH: pathParts.includes(binDir) ? pathParts.join(':') : [binDir, ...pathParts].join(':'),
+    ...(shellOk ? {} : { SHELL: `${binDir}/bash` }),
+  };
+}
+
+/** Environment for every agent CLI the bridge starts (workers, probes, logins, TUIs). */
+function agentEnv(extra = {}) {
+  return { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? termuxAgentEnv() : {}), ...extra };
 }
 const termuxAgyArchitectureHint = 'The bundled Termux Antigravity installer requires ARM64.';
 
@@ -536,7 +550,7 @@ function fetchAgyModels(force = false) {
     }
     const proc = spawn(config.agyBin, ['models'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: agentEnv(),
     });
     let out = '';
     let done = false;
@@ -1080,7 +1094,7 @@ function runCapturedCommand({ kind = 'shell', command = '', args = [], cwd = con
     const proc = spawn(bin, spawnArgs, {
       cwd: resolvedCwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+      env: kind === 'agy' ? agentEnv() : { ...process.env, DISABLE_AUTOUPDATER: '1' },
     });
 
     let stdout = '';
@@ -1997,7 +2011,7 @@ class AcpManager {
     this.stderrTail = [];
     const proc = spawn(this.agyBin, ['acp', '--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: agentEnv(),
     });
     this.proc = proc;
 
@@ -2357,7 +2371,7 @@ class AcpManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       // Claude Code's Glob/Grep run its bundled ripgrep, which has no Android build: on
       // Termux they use the system `rg` (termux-setup.sh installs ripgrep).
-      env: { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? termuxAgentEnv() : {}) },
+      env: agentEnv(),
     });
 
     const client = {
@@ -2818,7 +2832,7 @@ ${msg}`);
       const proc = spawn(config.codexBin, args, {
         cwd: session.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env },
+        env: agentEnv(),
         shell: process.platform === 'win32',
       });
       this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
@@ -4019,7 +4033,7 @@ function probeClaudeAuthStatus() {
     try {
       proc = spawn(config.claudeBin, ['auth', 'status'], {
         stdio: ['ignore', 'pipe', 'ignore'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        env: agentEnv(),
         shell: process.platform === 'win32',
         windowsHide: true,
       });
@@ -4058,7 +4072,7 @@ function probeCodexAuthStatus() {
     try {
       proc = spawn(config.codexBin, ['login', 'status'], {
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        env: agentEnv(),
         shell: process.platform === 'win32',
         windowsHide: true,
       });
@@ -5293,7 +5307,7 @@ function probeCliVersionAsync(bin, args = ['--version'], timeoutMs = 2500) {
     try {
       proc = spawn(bin, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+        env: agentEnv(),
         shell: process.platform === 'win32' && /\.cmd$/i.test(bin),
         windowsHide: true,
       });
@@ -5782,7 +5796,7 @@ wssAcp.on('connection', (ws) => {
           acp.broadcast({ type: 'setup:started', target, update: true });
           const proc = spawn(cmd[0], cmd[1], {
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, ...(target === 'claude' && isTermuxEnv ? { DISABLE_AUTOUPDATER: '1' } : {}) },
+            env: agentEnv(),
             shell: process.platform === 'win32',
           });
           const emitChunk = (chunk) => {
@@ -5813,7 +5827,7 @@ wssAcp.on('connection', (ws) => {
               : ['npm', ['install', '-g', '@openai/codex']];
           const proc = spawn(cmd[0], cmd[1], {
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env },
+            env: agentEnv(),
             shell: process.platform === 'win32',
           });
           const emitChunk = (chunk) => {
@@ -5862,7 +5876,7 @@ wssAcp.on('connection', (ws) => {
             : ['bash', [script]];
           const proc = spawn(cmd[0], cmd[1], {
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env },
+            env: agentEnv(),
             shell: process.platform === 'win32',
           });
           const emitChunk = (chunk) => {
@@ -6315,15 +6329,13 @@ wssAcp.on('connection', (ws) => {
               const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
                 cwd: config.workspaceRoot,
                 stdio: ['pipe', 'pipe', 'pipe'],
-                env: {
-                  ...process.env,
-                  DISABLE_AUTOUPDATER: '1',
+                env: agentEnv({
                   BROWSER: 'echo',
                   AGY_POCKET_CWD: config.workspaceRoot,
                   // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
                   AGY_POCKET_COLS: '4000',
                   AGY_POCKET_ROWS: '28',
-                },
+                }),
               });
               activeAuthProcs.set(b, {
                 kill: () => { try { proc.kill('SIGTERM'); } catch {} },
@@ -6387,7 +6399,7 @@ wssAcp.on('connection', (ws) => {
               const proc = spawn(cmdSpec[0], cmdSpec[1], {
                 cwd: config.workspaceRoot,
                 stdio: ['pipe', 'pipe', 'pipe'],
-                env: { ...process.env, DISABLE_AUTOUPDATER: '1', BROWSER: 'echo' },
+                env: agentEnv({ BROWSER: 'echo' }),
                 shell: process.platform === 'win32',
               });
               activeAuthProcs.set(b, {
@@ -6488,7 +6500,7 @@ wssAcp.on('connection', (ws) => {
           const proc = spawn(config.claudeBin, ['remote-control'], {
             cwd,
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+            env: agentEnv(),
             shell: process.platform === 'win32',
           });
           activeClaudeRc.proc = proc;
@@ -6805,7 +6817,8 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
 
 function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
-  const ptyEnv = { ...process.env };
+  // Agent TUIs get the agent environment ($SHELL, ripgrep); shells and editors keep the user's.
+  const ptyEnv = spec.kind === 'agent' ? agentEnv() : { ...process.env };
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') {
     delete ptyEnv.ORBIT_NO_GREETING;

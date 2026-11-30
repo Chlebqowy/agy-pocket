@@ -6,15 +6,14 @@ echo "=== agy-pocket Termux Setup ==="
 APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 export DEBIAN_FRONTEND=noninteractive
 
-# 0a. Shell: Claude Code refuses to start without $SHELL, and Termux sessions started by
-#     another app (RUN_COMMAND) often don't have it. Set it for every login shell.
-#     It must also be bash or zsh: Claude Code rejects anything else (e.g. Termux's `login`)
-#     with "No suitable shell found".
+# 0a. Shell: Claude Code refuses to start unless $SHELL is bash or zsh, and Termux sessions
+#     started by another app (RUN_COMMAND) have none or Termux's `login`. Only this setup run
+#     (it starts the installers) and the agent commands the bridge spawns (agentEnv in
+#     server.mjs) get the override; the user's own shells keep their $SHELL.
 case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 mkdir -p "$PREFIX/etc/profile.d"
 cat > "$PREFIX/etc/profile.d/orbit-env.sh" <<'ENVEOF'
 # Written by Orbit's termux-setup.sh
-case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 [ -n "${USER:-}" ] || export USER="$(id -un)"
 ENVEOF
 
@@ -99,8 +98,7 @@ cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
-# Agents (Claude Code) need $SHELL to be bash/zsh; RUN_COMMAND may leave it as `login`
-case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
+# $SHELL is left alone here: the bridge sets bash for the agent commands it starts.
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
 TOKENFILE="$HOME/.agy-pocket/lan.token"

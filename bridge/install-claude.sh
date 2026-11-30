@@ -54,8 +54,21 @@ harden_claude() {
   ' || true
 }
 
+# The pure-JS build looks for system ripgrep only on Windows; elsewhere it always runs
+# vendor/ripgrep/<arch>-<platform>/rg, which has no android build (Glob/Grep then fail with
+# "spawn .../x64-android/rg ENOENT"). Point that path at Termux's rg.
+link_js_ripgrep() {
+  local pkg="$PREFIX/lib/node_modules/@anthropic-ai/claude-code"
+  [ -f "$pkg/cli.js" ] || return 0
+  command -v rg >/dev/null 2>&1 || apt-get install $APT_OPTS ripgrep || return 0
+  local dir="$pkg/vendor/ripgrep/$(node -p process.arch)-android"
+  chmod u+w "$pkg" "$pkg/vendor" "$pkg/vendor/ripgrep" 2>/dev/null || true
+  mkdir -p "$dir" && ln -sf "$(command -v rg)" "$dir/rg"
+}
+
 if [ "${1:-}" = "--harden" ]; then
   harden_claude
+  link_js_ripgrep || true
   exit 0
 fi
 
@@ -136,6 +149,8 @@ install_native() {
 export DISABLE_AUTOUPDATER=1
 # The bundled ripgrep is a glibc binary Claude can't start here; use Termux's.
 export USE_BUILTIN_RIPGREP=0
+# Claude needs \$SHELL to be bash or zsh; Termux sessions opened by other apps report \`login\`.
+case "\${SHELL:-}" in */bash|*/zsh) ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 exec ${runner}"$dest/claude" "\$@"
 EOF
   chmod 755 "$PREFIX/bin/claude"
@@ -164,6 +179,7 @@ install_js() {
       fi
     fi
   done
+  link_js_ripgrep || echo "Warning: couldn't link ripgrep; Claude's Glob/Grep tools won't work"
 }
 
 echo "[1/3] Installing Claude Code (${CLAUDE_CHANNEL}, native build)..."
