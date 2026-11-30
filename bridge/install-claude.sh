@@ -14,10 +14,12 @@ export DEBIAN_FRONTEND=noninteractive
 # glibc loader uses (`access`, -> "Bad system call"), so there it runs under proot, which
 # emulates them; LD_PRELOAD (termux-exec, a bionic library) must not reach the glibc loader.
 # Checked 2026-11-27 on Android 15: arm64 phone (2.1.326 runs Opus 5.5) and x86_64 emulator
-# (2.1.326 starts, API reachable). If that fails (other arch, too little space, it doesn't
-# start), install the last pure-JS build (2.1.112), which can't use models that need >= 2.1.280
+# (2.1.326 starts, API reachable). 2026-11-30: 2.1.332 (npm `latest`) on the x86_64 emulator,
+# through the bridge: stream-json turns, Bash, and its built-in find/grep (the binary re-run as
+# bfs/ugrep). If the native build fails (other arch, too little space, it doesn't start),
+# install the last pure-JS build (2.1.112), which can't use models that need >= 2.1.280
 # (e.g. Opus 5.5).
-CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-stable}"   # npm dist-tag or exact version
+CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-latest}"   # npm dist-tag or exact version
 JS_FALLBACK_VERSION="2.1.112"
 NATIVE_DIR="$PREFIX/lib/orbit-claude"
 case "$(uname -m)" in
