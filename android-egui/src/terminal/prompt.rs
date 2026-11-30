@@ -1,6 +1,6 @@
 //! Bash prompt detection in the VT100 grid.
 
-use egui::{Rect, pos2};
+use egui::{Color32, Rect, Stroke, pos2};
 
 // SGR foreground tags from the bridge's Bash startup. The terminal grid retains them with the
 // text through redraws, wrapping and scrollback, and the bridge's raw replay restores both.
@@ -9,6 +9,28 @@ pub(super) const PROMPT_CONTEXT: vt100::Color = vt100::Color::Rgb(180, 198, 235)
 pub(super) const PROMPT_CHEVRON: vt100::Color = vt100::Color::Rgb(111, 214, 244);
 /// Extra left inset for shell prompt rows so text clears the left orbital accent rail.
 pub(super) const PROMPT_PAD_X: f32 = 6.0;
+
+/// A segment separator (`·`) of the bridge's tagged Bash prompt. Every one of them is drawn as
+/// [`paint_prompt_separator`] instead of the font's dot.
+pub(super) fn is_prompt_separator(shell_prompt: bool, fg: vt100::Color, contents: &str) -> bool {
+    shell_prompt && fg == PROMPT_CONTEXT && contents == "·"
+}
+
+/// A tiny orbit in the separator's cell: a tilted ring (`ring`) with a moon (`moon`) on it.
+/// It stays inside the cell, so the grid's column positions don't change.
+pub(super) fn paint_prompt_separator(painter: &egui::Painter, cell: Rect, ring: Color32, moon: Color32) {
+    let c = pos2(cell.center().x, cell.top() + cell.height() * 0.54);
+    let (rx, ry) = ((cell.width() * 0.5).max(3.0), (cell.height() * 0.09).max(1.2));
+    let (sin, cos) = (-0.4f32).sin_cos();
+    let at = |t: f32| {
+        let (x, y) = (rx * t.cos(), ry * t.sin());
+        pos2(c.x + x * cos - y * sin, c.y + x * sin + y * cos)
+    };
+    let points = (0..=24).map(|i| at(i as f32 / 24.0 * std::f32::consts::TAU)).collect();
+    painter.add(egui::Shape::closed_line(points, Stroke::new(0.9, ring.gamma_multiply(0.75))));
+    painter.circle_filled(c, (cell.height() * 0.06).clamp(1.0, 1.8), ring);
+    painter.circle_filled(at(-0.9), (cell.height() * 0.075).clamp(1.2, 2.2), moon);
+}
 
 fn has_orbit_prompt_tag(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
     (first..=last).any(|row| {

@@ -1079,6 +1079,17 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         }
         let style = CellStyle { fg, bg, bold: cell_ref.bold(), italic: cell_ref.italic(), underline: cell_ref.underline() };
         let contents = cell_ref.contents();
+        if is_prompt_separator(shell_prompt, fg_c, contents) {
+            flush(&mut run, run_start, run_style);
+            run_style = None;
+            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
+            if style.bg != Color32::TRANSPARENT {
+                painter.rect_filled(cell_rect, 0.0, style.bg);
+            }
+            paint_prompt_separator(painter, cell_rect, style.fg, theme::lerp(pal.agent[0], default_fg, 0.15));
+            run_start = c + 1;
+            continue;
+        }
         let ascii = contents.is_empty() || contents.is_ascii();
         if run_style != Some(style) || !ascii {
             flush(&mut run, run_start, run_style);
@@ -1308,6 +1319,14 @@ mod tests {
         assert_eq!(screen.contents(), "sixth\nseventh\nprompt");
         screen.set_scrollback(5);
         assert_eq!(screen.contents(), "first\nsecond\nthird");
+    }
+
+    #[test]
+    fn only_tagged_shell_separators_get_the_orbit_glyph() {
+        assert!(is_prompt_separator(true, PROMPT_CONTEXT, "·"));
+        assert!(!is_prompt_separator(false, PROMPT_CONTEXT, "·"));
+        assert!(!is_prompt_separator(true, vt100::Color::Default, "·"));
+        assert!(!is_prompt_separator(true, PROMPT_CONTEXT, "Git"));
     }
 
     #[test]
