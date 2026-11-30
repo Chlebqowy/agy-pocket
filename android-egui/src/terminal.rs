@@ -854,7 +854,9 @@ impl TerminalSession {
             }
             if let Some(rows) = active_rows {
                 let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
-                paint_selected_line(&clip, prompt_rect, pal, fx);
+                let pad = if shell_prompt { PROMPT_PAD_X } else { 0.0 };
+                let cursor_x = host.left() + pad + (f32::from(cur_c) + 0.5) * cell_w;
+                paint_selected_line(&clip, prompt_rect, pal, fx, Some(cursor_x));
                 fx.animate(ui.ctx());
                 if shell_prompt {
                     prompt_bands.push(rows);

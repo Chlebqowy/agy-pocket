@@ -406,12 +406,14 @@ class EguiActivity : GameActivity() {
                     )
                     canvas.drawRoundRect(bandRect, radius, radius, lineBgPaint)
 
-                    // 1b. Soft halo centred in the visible row.
+                    // 1b. Soft halo on the cursor: clipped at the band edge rather than
+                    // shrunk, so its peak stays on the cursor instead of being pushed inwards.
                     val haloW = dp(56f)
-                    val haloCx = (left + right) * 0.5f
-                    val hLeft = (haloCx - haloW * 0.5f).coerceAtLeast(left)
-                    val hRight = (haloCx + haloW * 0.5f).coerceAtMost(right)
-                    if (hRight > hLeft + dp(2f)) {
+                    val cursorOffset = selectionEnd.coerceIn(0, text.length)
+                    val haloCx = (lay.getPrimaryHorizontal(cursorOffset) + totalPaddingLeft).coerceIn(left, right)
+                    val hLeft = haloCx - haloW * 0.5f
+                    val hRight = haloCx + haloW * 0.5f
+                    if (minOf(hRight, right) > maxOf(hLeft, left) + dp(2f)) {
                         haloRect.set(hLeft, top, hRight, bot)
                         lineBgPaint.shader = LinearGradient(
                             hLeft, top, hRight, top,
@@ -419,7 +421,10 @@ class EguiActivity : GameActivity() {
                             floatArrayOf(0f, 0.5f, 1f),
                             Shader.TileMode.CLAMP,
                         )
+                        canvas.save()
+                        canvas.clipRect(bandRect)
                         canvas.drawRoundRect(haloRect, radius, radius, lineBgPaint)
+                        canvas.restore()
                     }
 
                     // 1c. Subtle top & bottom luminous hairlines

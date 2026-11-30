@@ -1150,7 +1150,7 @@ fn paint_focused_line_effect(ui: &egui::Ui, pal: &Palette, active_line: usize, f
     if visible.height() > 2.0 && visible.width() > 4.0 {
         let fx = Fx::of(ui.ctx());
         let painter = ui.painter().with_clip_rect(clip_rect);
-        fx::selected_line::paint_selected_line(&painter, band, pal, fx);
+        fx::selected_line::paint_selected_line(&painter, band, pal, fx, None);
         fx.animate(ui.ctx());
     }
 }

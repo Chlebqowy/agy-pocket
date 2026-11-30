@@ -4,9 +4,10 @@ use crate::{fx::Fx, style::Palette, theme::{self, Gradient, fade}};
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 
 /// Paints the active row, with a shimmer and focus halo in Full effects mode.
-/// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + cursor halo,
-/// Fast mode draws a crisp static tinted band with left accent rail.
-pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, pal: &Palette, fx: Fx) {
+/// Uses active theme + agent colours; Full mode animates a subtle orbital shimmer + a halo on the
+/// cursor (`cursor_x`, or the row centre for rows without a cursor), Fast mode draws a crisp
+/// static tinted band with left accent rail.
+pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, pal: &Palette, fx: Fx, cursor_x: Option<f32>) {
     let radius = 6.0;
     let a0 = pal.agent[0];
     let a1 = pal.agent[1];
@@ -30,15 +31,18 @@ pub(crate) fn paint_selected_line(painter: &egui::Painter, rect: Rect, pal: &Pal
             theme::gradient_rect(&painter.with_clip_rect(rect), sweep, radius, &shimmer);
         }
 
-        // 3. Soft halo centred in the selected row.
+        // 3. Soft halo on the cursor. It is clipped at the row edge rather than shrunk, so its
+        // peak stays on the cursor instead of being pushed inwards.
         let halo_w = 56.0;
-        let halo = Rect::from_center_size(rect.center(), vec2(halo_w, rect.height())).intersect(rect);
-        if halo.width() > 2.0 {
+        let cx = cursor_x.unwrap_or(rect.center().x).clamp(rect.left(), rect.right());
+        let halo = Rect::from_center_size(pos2(cx, rect.center().y), vec2(halo_w, rect.height()));
+        if halo.intersect(rect).width() > 2.0 {
             let halo_grad = Gradient::new(
                 90.0,
                 &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
             );
-            theme::gradient_rect(painter, halo, radius, &halo_grad);
+            let clip = painter.clip_rect().intersect(rect);
+            theme::gradient_rect(&painter.with_clip_rect(clip), halo, radius, &halo_grad);
         }
 
         // 4. Subtle top & bottom luminous hairline
