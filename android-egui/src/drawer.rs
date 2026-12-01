@@ -1086,7 +1086,7 @@ impl OrbitApp {
         }
     }
 
-    /// `.agent-grid .agent-pick.tile-<agent>`: the agent's own ramp, setup state, alpha tag.
+    /// `.agent-grid .agent-pick.tile-<agent>`: the agent's own ramp and setup state.
     fn agent_tile(
         &self,
         ui: &mut Ui,
@@ -1146,19 +1146,17 @@ impl OrbitApp {
         let top_c = rect.center().y - (2.0 + caption_h) / 2.0;
         let fg = (if selected { pal.on_fill } else { tp.ink }).gamma_multiply(o);
         let mut name_right = inner.right();
-        let alpha = agent == Backend::Codex;
-        if needs_setup || alpha {
-            let label = if alpha { "Alpha" } else { "Setup" };
+        if needs_setup {
             let st = TextStyle::web(Family::Sans, Weight::W600, 9.5).line_height(1.4);
             let (bg, ink, border) = if selected {
                 (Color32::from_black_alpha(66), pal.on_fill, Color32::from_white_alpha(71))
             } else {
                 (pal.warning_tint, pal.warning, fade(pal.warning, 0.32))
             };
-            let g = st.galley(ui, label, ink.gamma_multiply(o));
+            let g = st.galley(ui, "Setup", ink.gamma_multiply(o));
             let name_width = name_style.galley(ui, agent_short(agent), fg).size().x;
             let minimum_width = 18.0 + name_width + 4.0 + 12.0 + g.size().x;
-            let icon = (!alpha && minimum_width + 12.0 <= inner.width()).then_some(Icon::Alert);
+            let icon = (minimum_width + 12.0 <= inner.width()).then_some(Icon::Alert);
             let icon_width = icon.map_or(0.0, |_| 12.0);
             let width = 12.0 + icon_width + g.size().x;
             let height = g.size().y.max(10.0) + 4.0;
