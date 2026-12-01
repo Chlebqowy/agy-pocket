@@ -7,6 +7,7 @@
 //! runs), and the chip says "Starting · Termux" until it answers. The client reconnects by
 //! itself every few seconds.
 
+use crate::keep_running::DropNotice;
 use crate::platform;
 use crate::revive::Revive;
 use crate::settings::{BridgeTarget, TargetKind};
@@ -65,6 +66,7 @@ pub struct Connection {
     /// The target is the bridge in this phone's Termux, which Orbit can start.
     local_termux: bool,
     revive: Revive,
+    pub(crate) drop_notice: DropNotice,
     /// Why the last attempt failed; cleared on connect. Kept while the client retries.
     last_error: Option<String>,
     session_request: Option<(u64, Instant)>,
@@ -116,6 +118,7 @@ impl Connection {
         if target_changed {
             self.origin += 1;
             self.revive = Revive::default();
+            self.drop_notice = DropNotice::default();
             self.sessions.clear();
             self.limits.clear();
         }
@@ -151,8 +154,12 @@ impl Connection {
                             self.last_error = None;
                             self.termux_sent = None;
                             self.revive.connected();
+                            self.drop_notice.connected();
                         }
                         ConnState::Disconnected { error } => {
+                            if self.local_termux && matches!(self.state, Some(ConnState::Connected)) {
+                                self.drop_notice.dropped();
+                            }
                             self.last_error = Some(error.clone());
                             self.hello = None;
                             self.interrupt_session_request();
@@ -170,6 +177,9 @@ impl Connection {
                 }
                 ClientEvent::Event { event, req_id } => {
                     match event {
+                        ServerEvent::Restarting | ServerEvent::BridgeUpdateStarted { .. } => {
+                            self.drop_notice.restart_planned();
+                        }
                         ServerEvent::Hello(h) => {
                             self.sessions = h.sessions.clone();
                             self.limits = h.limits.clone();

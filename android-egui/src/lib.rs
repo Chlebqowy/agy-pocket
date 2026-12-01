@@ -14,6 +14,7 @@ mod demo;
 mod drawer;
 mod editor;
 mod guide;
+mod keep_running;
 pub mod fonts;
 pub mod fx;
 pub mod icons;
@@ -819,6 +820,7 @@ impl OrbitApp {
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            self.keep_running_notice(ui, pal);
             match self.active_tab {
                 ViewTab::Chat => match self.conn.status() {
                     Status::Connected => {
