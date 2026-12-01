@@ -12,6 +12,9 @@ pub(crate) enum Span<'a> {
     Code(&'a str),
 }
 
+/// Optional Android settings for phones that still close Termux (it already holds a wake lock).
+pub(crate) const KEEP_RUNNING_TIP: &str = "Optional, if the bridge stops while the phone is locked: set Termux's battery usage to Unrestricted, allow its background activity, and on Android 14+ turn on \"Disable child process restrictions\" in Developer options. Uses more battery.";
+
 /// A numbered step list `width` wide, first number `first`.
 pub(crate) fn step_list(ui: &mut egui::Ui, pal: &Palette, width: f32, first: u32, steps: &[&[Span]]) {
     let body = TextStyle::web(Family::Sans, Weight::W400, theme::TEXT_XS).line_height(1.5);

@@ -200,6 +200,11 @@ for _ in {1..10}; do
   if curl -fs --max-time 1 http://127.0.0.1:8787/health; then
     echo ""
     echo "Setup complete!"
+    echo ""
+    echo "Optional, if the bridge stops while the phone is locked:"
+    echo "  - set Termux's battery usage to Unrestricted and allow its background activity"
+    echo "  - Android 14+: turn on 'Disable child process restrictions' in Developer options"
+    echo "  (this uses more battery)"
     exit 0
   fi
   sleep 1

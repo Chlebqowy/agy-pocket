@@ -1998,6 +1998,7 @@ impl OrbitApp {
                 pal,
                 "The Phone bridge runs in Termux. Orbit starts it when it connects.",
             );
+            hint(ui, pal, crate::guide::KEEP_RUNNING_TIP);
             actions(ui, |ui| {
                 if btn(
                     ui,

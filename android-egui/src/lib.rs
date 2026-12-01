@@ -1812,6 +1812,7 @@ impl OrbitApp {
                                         guide::step_list(ui, pal, req_inner_w, 3, &[
                                             step3,
                                             &[Text("The setup also asks once for access to your files, so agents can reach them (you can deny).")],
+                                            &[Text(guide::KEEP_RUNNING_TIP)],
                                         ]);
                                     });
                             } else {
