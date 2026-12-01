@@ -10,7 +10,7 @@
 //! [`fx::composer`], `.composer-textarea` + round `.btn-send`) while direct keyboard mode is off.
 //!
 //! Native-only, kept: theme/agent-synced ANSI colours (blue/magenta/cyan slots follow the agent),
-//! scrollback by drag/wheel with the "↑ N lines" badge, the exit/error notice with Restart, the
+//! scrollback by drag/wheel with the "↑ N lines" badge (tap: back to the prompt), the exit/error notice with Restart, the
 //! extra touch keys (←/→, Enter, Ctrl+L; editor Ctrl+F/Ctrl+Y/Ctrl+C/Ctrl+K), desktop keyboard
 //! forwarding. `Kbd` = the web's direct keyboard mode: it hides the input bar and types straight
 //! into the PTY (soft keyboard via egui's IME request on Android).
@@ -901,6 +901,13 @@ impl TerminalSession {
             let br = Rect::from_min_size(pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0), vec2(g.size().x + 20.0, 22.0));
             theme::gradient_rect(&clip, br, 11.0, &pal.fill_grad);
             clip.galley(br.center() - g.size() / 2.0, g, pal.on_fill);
+            // Tapping the badge returns to the current prompt (a finger-sized target)
+            let tap = ui.interact(br.expand2(vec2(8.0, 11.0)), ui.scope_id().with((id_prefix, "tui-to-prompt")), Sense::click());
+            tap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to current prompt"));
+            if tap.clicked() {
+                self.scroll_pixels = 0.0;
+                self.parser.screen_mut().set_scrollback(0);
+            }
         }
 
         if !self.has_output {
