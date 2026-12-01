@@ -120,7 +120,14 @@ pub struct SettingsSheet {
     reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
     fields_live: bool,
+    /// Which agent's custom colour scheme Look shows (index into [`SCHEME_AGENTS`]).
+    scheme_agent: usize,
 }
+
+/// The agents with their own colour scheme in the Custom theme.
+const SCHEME_AGENTS: [Backend; 4] = [Backend::Agy, Backend::Claude, Backend::Codex, Backend::Local];
+/// Field labels of a scheme, in `settings::AgentScheme` order.
+const SCHEME_LABELS: [&str; 10] = ["Accent 1", "Accent 2", "Accent 3", "Ink", "Fill 1", "Fill 2", "Fill 3", "Sky 1", "Sky 2", "Sky 3"];
 
 /// Bridge-backed settings state that persists across sheet open/close.
 #[derive(Default)]
@@ -588,6 +595,7 @@ impl OrbitApp {
             scroll_to_tab: true,
             reset_scroll: true,
             fields_live: false,
+            scheme_agent: SCHEME_AGENTS.iter().position(|b| *b == s.agent).unwrap_or(0),
         });
     }
 
@@ -2161,32 +2169,39 @@ impl OrbitApp {
             if self.settings.theme == ThemeMode::Custom {
                 // .custom-color-grid of .color-field (hex fields: Android has no colour input)
                 let live = s.fields_live;
-                let cw = (ui.available_width() - 8.0) / 2.0;
-                let mut any = false;
-                {
-                    let p = &mut s.palette;
-                    let mut cells: [(&str, &mut String); 4] = [
-                        ("Background", &mut p.bg),
-                        ("Surface", &mut p.surface),
-                        ("Accent", &mut p.accent),
-                        ("Text", &mut p.text),
-                    ];
-                    let (top, bottom) = cells.split_at_mut(2);
-                    for pair in [top, bottom] {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                            for (label, value) in pair.iter_mut() {
-                                ui.allocate_ui_with_layout(
-                                    vec2(cw, 42.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        any |= color_field(ui, pal, live, label, value);
-                                    },
-                                );
-                            }
-                        });
+                let p = &mut s.palette;
+                let mut cells = [
+                    ("Background", &mut p.bg, "#32303c".to_owned()),
+                    ("Surface", &mut p.surface, "#423f50".to_owned()),
+                    ("Accent", &mut p.accent, "#a855f7".to_owned()),
+                    ("Text", &mut p.text, "#f3effa".to_owned()),
+                ];
+                let mut any = color_grid(ui, pal, live, "theme", &mut cells);
+                field(ui, pal, &[("Agent colour schemes", false)], |ui| {
+                    let names = SCHEME_AGENTS.map(crate::agent_short);
+                    if let Some(i) = segmented(ui, pal, "scheme-agent", &names, s.scheme_agent) {
+                        s.scheme_agent = i;
                     }
-                }
+                    let agent = crate::agent_of(SCHEME_AGENTS[s.scheme_agent]);
+                    // each empty field shows the colour used without it
+                    let mut unset = s.palette.clone();
+                    *unset.scheme_mut(agent) = Default::default();
+                    let defaults = theme::base_tokens(ThemeMode::Custom, agent, &unset);
+                    let mut cells: Vec<_> = s
+                        .palette
+                        .scheme_mut(agent)
+                        .iter_mut()
+                        .zip(SCHEME_LABELS)
+                        .zip(defaults)
+                        .map(|((value, label), c)| (label, value, format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())))
+                        .collect();
+                    any |= color_grid(ui, pal, live, names[s.scheme_agent], &mut cells);
+                    hint(
+                        ui,
+                        pal,
+                        "Accent: highlights and gradients. Ink: coloured text and links. Fill: buttons. Sky: backdrop. Empty fields keep the default.",
+                    );
+                });
                 if any && apply_palette(&mut self.settings.custom_palette, &s.palette) {
                     changed = true;
                 }
@@ -3076,6 +3091,16 @@ fn apply_palette(out: &mut CustomPalette, draft: &CustomPalette) -> bool {
         if valid_hex(d).is_some() && o != d {
             *o = d.trim().to_owned();
             changed = true;
+        }
+    }
+    // scheme colours can also be cleared
+    for agent in SCHEME_AGENTS.map(crate::agent_of) {
+        for (o, d) in out.scheme_mut(agent).iter_mut().zip(draft.scheme(agent)) {
+            let d = d.trim();
+            if (d.is_empty() || valid_hex(d).is_some()) && o != d {
+                *o = d.to_owned();
+                changed = true;
+            }
         }
     }
     changed
@@ -3977,8 +4002,31 @@ fn select<T: Copy + PartialEq>(
     out
 }
 
-/// `.color-field`: label, hex field, swatch (the web's `<input type=color>` is 28x24).
-fn color_field(ui: &mut Ui, pal: &Palette, live: bool, label: &str, value: &mut String) -> bool {
+/// `.custom-color-grid`: [`color_field`]s (label, value, default) two to a row; `group` keeps
+/// equal labels of different grids apart. Returns whether any changed.
+fn color_grid(ui: &mut Ui, pal: &Palette, live: bool, group: &str, cells: &mut [(&str, &mut String, String)]) -> bool {
+    let cw = (ui.available_width() - 8.0) / 2.0;
+    let mut any = false;
+    for pair in cells.chunks_mut(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            for (label, value, default) in pair {
+                ui.allocate_ui_with_layout(
+                    vec2(cw, 42.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        any |= color_field(ui, pal, live, (group, label), value, default);
+                    },
+                );
+            }
+        });
+    }
+    any
+}
+
+/// `.color-field`: label, hex field, swatch (the web's `<input type=color>` is 28x24). While the
+/// field is empty, `default` is its hint and swatch.
+fn color_field(ui: &mut Ui, pal: &Palette, live: bool, (group, label): (&str, &str), value: &mut String, default: &str) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
     let p = ui.painter();
     p.rect(
@@ -3999,7 +4047,8 @@ fn color_field(ui: &mut Ui, pal: &Palette, live: bool, label: &str, value: &mut 
         pos2(rect.right() - 12.0 - 28.0, rect.center().y - 12.0),
         vec2(28.0, 24.0),
     );
-    let swatch = valid_hex(value).unwrap_or(Color32::TRANSPARENT);
+    let shown = if value.trim().is_empty() { default } else { value.as_str() };
+    let swatch = valid_hex(shown).unwrap_or(Color32::TRANSPARENT);
     p.rect(
         sw.shrink(2.0),
         3.0,
@@ -4022,7 +4071,7 @@ fn color_field(ui: &mut Ui, pal: &Palette, live: bool, label: &str, value: &mut 
             if live {
                 ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
                     let opts = TextFieldOptions {
-                        hint: "#32303c",
+                        hint: default,
                         kind: FieldKind::Code,
                         font_size: 12.0,
                         text_colour: pal.text,
@@ -4030,15 +4079,19 @@ fn color_field(ui: &mut Ui, pal: &Palette, live: bool, label: &str, value: &mut 
                         accent: pal.agent[1],
                         ..Default::default()
                     };
-                    changed = text_field(ui, ("custom-colour", label), value, &opts).changed;
+                    changed = text_field(ui, ("custom-colour", group, label), value, &opts).changed;
                 });
             } else {
-                let g =
-                    TextStyle::new(Family::Mono, Weight::W400, 12.0).galley(ui, value, pal.text);
+                let (text, colour) = if value.is_empty() {
+                    (default, pal.text_muted)
+                } else {
+                    (value.as_str(), pal.text)
+                };
+                let g = TextStyle::new(Family::Mono, Weight::W400, 12.0).galley(ui, text, colour);
                 ui.painter().galley(
                     pos2(inner.left(), inner.center().y - g.size().y / 2.0),
                     g,
-                    pal.text,
+                    colour,
                 );
             }
         });

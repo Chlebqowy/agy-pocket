@@ -5,7 +5,7 @@
 //! the defaults, and the built-in Phone and PC targets always exist.
 
 use crate::Effects;
-use crate::backdrop::Link;
+use crate::backdrop::{Agent, Link};
 use orbit_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -193,10 +193,10 @@ impl ThemeMode {
     }
 
     /// Base agent palette used when "Agent colours" is off (user: "for aurora the default is local").
-    pub fn base_agent(self) -> crate::backdrop::Agent {
+    pub fn base_agent(self) -> Agent {
         match self {
-            ThemeMode::LightColor => crate::backdrop::Agent::Local,
-            _ => crate::backdrop::Agent::Agy,
+            ThemeMode::LightColor => Agent::Local,
+            _ => Agent::Agy,
         }
     }
 
@@ -214,6 +214,10 @@ pub enum FontMode {
     System,
 }
 
+/// One agent's own colours in the Custom theme, `#rrggbb` in `fx::TOKENS` order (agent-1..3,
+/// agent-ink, fill-1..3, bg-1..3). An empty entry keeps the theme's default.
+pub type AgentScheme = [String; 10];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CustomPalette {
@@ -221,6 +225,30 @@ pub struct CustomPalette {
     pub surface: String,
     pub accent: String,
     pub text: String,
+    pub agy: AgentScheme,
+    pub claude: AgentScheme,
+    pub codex: AgentScheme,
+    pub local: AgentScheme,
+}
+
+impl CustomPalette {
+    pub fn scheme(&self, agent: Agent) -> &AgentScheme {
+        match agent {
+            Agent::Agy => &self.agy,
+            Agent::Claude => &self.claude,
+            Agent::Codex => &self.codex,
+            Agent::Local => &self.local,
+        }
+    }
+
+    pub fn scheme_mut(&mut self, agent: Agent) -> &mut AgentScheme {
+        match agent {
+            Agent::Agy => &mut self.agy,
+            Agent::Claude => &mut self.claude,
+            Agent::Codex => &mut self.codex,
+            Agent::Local => &mut self.local,
+        }
+    }
 }
 
 impl Default for CustomPalette {
@@ -230,6 +258,10 @@ impl Default for CustomPalette {
             surface: "#423f50".into(),
             accent: "#a855f7".into(),
             text: "#f3effa".into(),
+            agy: Default::default(),
+            claude: Default::default(),
+            codex: Default::default(),
+            local: Default::default(),
         }
     }
 }

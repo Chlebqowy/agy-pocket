@@ -89,7 +89,7 @@ Add the printed URL as a PC peer in the Orbit Android app (or scan the QR code f
 
 ## Themes & Customisation
 
-- **Built-in**: `Orbit (Dark)`, `Black Hole`, `Starlight (Light)`, `Aurora Light`, `Slate`, and `Custom` (live hex color pickers in Settings → Look, including an optional color for each agent).
+- **Built-in**: `Orbit (Dark)`, `Black Hole`, `Starlight (Light)`, `Aurora Light`, `Slate`, and `Custom` (live hex color pickers in Settings → Look, including a full color scheme for each agent).
 - **Optional Chezmoi integration**: Disabled by default for clean out-of-the-box installs. To enable it on a machine with `~/.config/agy-pocket/theme.css`, create `~/.config/agy-pocket/config.json`:
   ```json
   { "enableChezmoiTheme": true }

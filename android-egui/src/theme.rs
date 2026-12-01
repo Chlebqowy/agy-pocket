@@ -610,6 +610,10 @@ pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Co
                 t[5] = mix(a, 0.60, hex(0x312e81));
                 t[6] = mix(a, 0.52, hex(0x4c1d95));
             }
+            // the agent's own scheme wins, colour by colour
+            for (o, own) in t.iter_mut().zip(custom.scheme(agent)) {
+                *o = parse(own, *o);
+            }
         }
         _ => {}
     }
@@ -1007,6 +1011,25 @@ mod tests {
         assert_eq!(tile.agent[0], hex(0xf0a35e));
         assert_eq!(tile.bg, page.bg);
         assert_eq!(tile.glass, page.glass);
+    }
+
+    #[test]
+    fn custom_scheme_replaces_only_its_agents_set_colours() {
+        let agents = [Agent::Agy, Agent::Claude, Agent::Codex, Agent::Local];
+        let plain = CustomPalette::default();
+        for agent in agents {
+            let mut p = CustomPalette::default();
+            p.scheme_mut(agent)[4] = "#00ff00".into();
+            for other in agents {
+                let mut expected = base_tokens(ThemeMode::Custom, other, &plain);
+                if other == agent {
+                    expected[4] = hex(0x00ff00);
+                }
+                assert_eq!(base_tokens(ThemeMode::Custom, other, &p), expected);
+            }
+            // only in the Custom theme
+            assert_eq!(base_tokens(ThemeMode::Dark, agent, &p), base_tokens(ThemeMode::Dark, agent, &plain));
+        }
     }
 
     #[test]
