@@ -19,9 +19,9 @@ RepoType: git
 Repo: https://github.com/Chlebqowy/agy-pocket.git
 
 Builds:
-  - versionName: 2.2.2
-    versionCode: 222
-    commit: v2.2.2
+  - versionName: 2.3.0
+    versionCode: 230
+    commit: v2.3.0
     subdir: android/app
     gradle:
       - native
@@ -39,5 +39,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-CurrentVersion: 2.2.2
-CurrentVersionCode: 222
+CurrentVersion: 2.3.0
+CurrentVersionCode: 230

@@ -25,6 +25,14 @@ Add [x] to each part of the plan when completed.
   Fix composer not shrinking with deleted lines or enter
   Fix $shell being invalid (login instead of bash) and ripgrep giving enoent when installed, (make shell just an override for the agent commands, not global, so it doesn't break anything)
 ## 2.3
+- [x] Open files from the Files tab in the device's default app.
+- [x] Queue messages during a turn and list files changed by shell commands.
+- [x] Add a terminal scrollback badge that returns to the prompt, and fix the clipped composer edge.
+- [x] Keep the phone bridge alive: wake lock, automatic restart, Android settings hints.
+- [x] Pick the Termux backup in a separate Restore backup menu.
+- [x] Let the Custom theme edit each agent's full colour scheme.
+
+## 2.4
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
@@ -33,11 +41,10 @@ Add [x] to each part of the plan when completed.
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add a file that informs the agents of their capabilities and inform them in the system prompt
-# 2.4
+# 2.5
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
   Add replace and micro commands for editor
-  Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   Add a way to link certain lines of code to the agent from the editor    

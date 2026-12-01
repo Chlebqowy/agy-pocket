@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-egui"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "android_logger",
  "eframe",

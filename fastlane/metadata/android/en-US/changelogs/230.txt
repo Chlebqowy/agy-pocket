@@ -1,6 +1,8 @@
+* Custom theme: edit each agent's full colour scheme
 * Files: open a file in the device's default app
 * Send messages while the agent works; they are queued
 * Files changed by shell commands are listed under the reply
 * Tap the terminal's "lines" badge to jump to the prompt
 * Fixes the clipped bottom edge of the composer
-* Keeps the Termux bridge running with the phone locked
+* Keeps the phone bridge running when locked and restarts it if killed
+* Suggests Android settings when the bridge drops

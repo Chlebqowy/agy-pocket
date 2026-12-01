@@ -16,7 +16,7 @@ It is in canonical form: `fdroid lint` passes and `fdroid rewritemeta` changes n
 
 ## Submitting
 
-1. Tag the release: `git tag v2.2.2 && git push origin v2.2.2` (the tag must contain this recipe's
+1. Tag the release: `git tag v2.3.0 && git push origin v2.3.0` (the tag must contain this recipe's
    versionCode).
 2. Fork https://gitlab.com/fdroid/fdroiddata, add this file as `metadata/io.github.chlebqowy.orbit.yml`,
    push to a branch and open a merge request. Its CI runs `fdroid lint` and a full `fdroid build`.

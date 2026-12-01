@@ -33,8 +33,8 @@ android {
         create("native") {
             dimension = "ui"
             applicationId = "io.github.chlebqowy.orbit"
-            versionCode = 222
-            versionName = "2.2.2"
+            versionCode = 230
+            versionName = "2.3.0"
         }
     }
 
