@@ -119,6 +119,9 @@ while [ "$#" -gt 0 ]; do
   shift || true
 done
 
+# Without a wake lock Android suspends the bridge and its agents once the screen is off.
+termux-wake-lock >/dev/null 2>&1 || true
+
 # Keep Termux's command service active while its detached bridge is running.
 # Follow its PID file across bridge restarts and allow a short gap during setup.
 keep_termux_service() {
@@ -134,6 +137,7 @@ keep_termux_service() {
     fi
     sleep 5
   done
+  termux-wake-unlock >/dev/null 2>&1 || true # the bridge is gone: let the phone sleep
 }
 
 if [ "$RESTART" -eq 1 ]; then

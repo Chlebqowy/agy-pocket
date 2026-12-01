@@ -53,6 +53,8 @@ Running Orbit locally on Android requires:
    ```
 3. Open Orbit, grant the Termux command permission, and select the phone connection. Copy the setup command from Orbit's chat screen, run it in Termux, then return to Orbit and tap **Set up Termux**. When setup finishes, return to Orbit and tap **Retry**.
 
+The bridge holds Termux's wake lock while it runs, so agents keep working with the screen off (this uses more battery). If your phone still closes it, set Termux's battery usage to **Unrestricted**; some makers (OnePlus, Xiaomi, Samsung) also need background activity allowed, and Android 14+ has **Disable child process restrictions** in Developer options.
+
 To let another phone or PC connect to this phone, run `~/.agy-pocket/start-bridge.sh --lan` in Termux.
 
 ### Desktop
