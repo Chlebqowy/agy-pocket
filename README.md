@@ -68,6 +68,19 @@ cargo run
 cargo run --example screenshot -- --hash "state=populated&agent=agy&theme=dark" --size 412x915 --scale 2 --out shots/preview.png
 ```
 
+## Version numbers
+
+Orbit doesn't use SemVer. A version is `A.B.C+D`, and the number that changes tells you how big the release is:
+
+| Part | Release contains |
+|---|---|
+| `A` | Major features, or a symbolic milestone once many features have piled up since the last one |
+| `B` | Sizable features, not enough for `A` |
+| `C` | A few small features |
+| `+D` | Only small sets of fixes |
+
+The biggest change in a release decides which part goes up, and the parts after it reset to zero. `A.B` is always written; a zero `C` or `D` is left out: `3.0`, `2.4`, `2.4+1`, `2.4.1`, `2.4.1+3`. Releases up to 2.2.1 were numbered before this scheme.
+
 ## Bridge
 The app can connect to a PC. You can either connect with the unreleased Sol app, with claude rc or like this
 

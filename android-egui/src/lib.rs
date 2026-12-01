@@ -29,6 +29,7 @@ pub mod style;
 mod terminal;
 pub mod theme;
 pub mod text_field;
+mod version;
 mod workspace;
 
 pub use demo::DemoOptions;
@@ -1976,12 +1977,18 @@ mod tests {
         assert_eq!(next_agent(Backend::Local, TargetKind::Phone), Backend::Agy);
     }
 
-    /// Settings > About shows CARGO_PKG_VERSION; Android shows the Gradle versionName. Bump both.
+    /// Settings > About shows CARGO_PKG_VERSION; Android shows the Gradle versionName. Bump both,
+    /// and the versionCode with them.
     #[test]
     fn crate_version_matches_the_native_apk() {
         let gradle = include_str!("../../android/app/build.gradle.kts");
         let native = &gradle[gradle.find("create(\"native\")").expect("native flavor")..];
-        let line = native.lines().find(|l| l.trim_start().starts_with("versionName")).expect("versionName");
-        assert!(line.contains(&format!("\"{}\"", env!("CARGO_PKG_VERSION"))), "{line} vs {}", env!("CARGO_PKG_VERSION"));
+        let value = |key: &str| {
+            let line = native.lines().find_map(|l| l.trim().strip_prefix(key)).expect(key);
+            line.trim_start_matches([' ', '=']).trim_matches('"')
+        };
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(value("versionName"), version::display(version));
+        assert_eq!(value("versionCode"), version::code(version).to_string());
     }
 }

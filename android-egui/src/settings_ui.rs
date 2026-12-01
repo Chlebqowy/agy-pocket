@@ -2960,7 +2960,7 @@ impl OrbitApp {
             let termux_host =
                 st("termuxVersion").is_some() || st("hostKind").as_deref() == Some("termux");
             let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
-            let app_v = env!("CARGO_PKG_VERSION");
+            let app_v = crate::version::display(env!("CARGO_PKG_VERSION"));
             let app_tag = crate::platform::app_build_tag()
                 .map(|t| match t.split_once('-') {
                     Some((_, suffix)) => format!("{app_v}-{suffix}"),
@@ -2978,7 +2978,7 @@ impl OrbitApp {
             let bridge_tag = st("bridgeBuildTag").filter(|t| Some(t) != bridge_v.as_ref());
             rows.push((
                 "Bridge".into(),
-                bridge_v.map_or("Offline".into(), |b| format!("v{b}")),
+                bridge_v.map_or("Offline".into(), |b| format!("v{}", crate::version::display(&b))),
                 bridge_tag,
             ));
             let host = if termux_host {
