@@ -399,6 +399,8 @@ impl eframe::App for OrbitApp {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
+            } else if self.close_restore_menu() {
+                // The menu over Settings closes before the sheet.
             } else if self.sheet.is_some() {
                 self.close_sheet(&ctx);
             } else if !docked && self.drawer_open {

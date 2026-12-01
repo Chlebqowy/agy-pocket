@@ -15,6 +15,8 @@
 //! Look -> Agent colours (next to the themes) and the Termux appearance section; About -> renderer
 //! fps row in the versions grid.
 
+mod termux_appearance;
+
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Motion};
@@ -112,6 +114,8 @@ pub struct SettingsSheet {
     pub url_error: String,
     pub auth_reply: String,
     pub log_view: Option<LogView>,
+    /// The Termux "Restore backup" menu is open over the sheet.
+    restore_menu: bool,
     scroll_to_tab: bool,
     reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
@@ -142,7 +146,6 @@ pub struct SettingsLive {
     pub termux_applied: bool,
     pub termux_has_backup: bool,
     pub termux_has_previous: bool,
-    pub termux_restore_previous: bool,
     pub termux_sync_paused: bool,
     pub termux_theme: Option<String>,
     pub termux_busy: bool,
@@ -479,7 +482,6 @@ impl SettingsLive {
                             .unwrap_or(self.termux_has_backup);
                         self.termux_has_previous = value.get("backups").and_then(Value::as_array)
                             .is_some_and(|backups| backups.iter().any(|backup| backup["id"] == "previous"));
-                        self.termux_restore_previous &= self.termux_has_previous;
                         self.termux_sync_paused = value["syncPaused"].as_bool().unwrap_or(false);
                         self.termux_theme = value
                             .get("theme")
@@ -582,6 +584,7 @@ impl OrbitApp {
             url_error: String::new(),
             auth_reply: String::new(),
             log_view: None,
+            restore_menu: false,
             scroll_to_tab: true,
             reset_scroll: true,
             fields_live: false,
@@ -756,7 +759,7 @@ impl OrbitApp {
         if !p.mounted {
             return; // exit finished: unmounted
         }
-        s.fields_live = open && !p.animating;
+        s.fields_live = open && !p.animating && !s.restore_menu;
         let fxc = fx::Fx::of(ctx);
 
         // .modal-backdrop (scrim-in 220 ms; fades on exit)
@@ -889,6 +892,9 @@ impl OrbitApp {
                     }
                 });
             });
+        if open {
+            self.restore_menu(ctx, screen, &mut s, &env, pal);
+        }
         if close {
             s.closing = true;
             self.save_if_due(ctx, true);
@@ -2224,103 +2230,7 @@ impl OrbitApp {
             });
         });
 
-        // native: optional Termux appearance (Starship, ble.sh, rice packages + Orbit palette)
-        let connected = self.connected();
-        if self.settings_live.termux_supported || self.settings.active().kind == TargetKind::Phone {
-            let mut act = None;
-            let mut previous = self.settings_live.termux_restore_previous;
-            section(ui, pal, |ui| {
-                section_head(
-                    ui,
-                    pal,
-                    Tone::Exec,
-                    Icon::Shell,
-                    "Termux appearance (optional)",
-                    Some("Prompt, shell tools and colours that follow your theme"),
-                );
-                hint(
-                    ui,
-                    pal,
-                    "Installs Starship, ble.sh, and shell rice packages (eza, bat, fzf, fastfetch), sets up ~/.bashrc and ~/.bash_profile, and syncs Termux + prompt colors to your theme and active agent. Backs up existing configs before changing them.",
-                );
-                let l = &self.settings_live;
-                let status = if l.termux_sync_paused {
-                    "Previous configuration restored · theme sync paused".into()
-                } else if l.termux_applied {
-                    format!(
-                        "Applied ({}) · original backup preserved",
-                        l.termux_theme.as_deref().unwrap_or("orbit")
-                    )
-                } else if l.termux_has_backup {
-                    "Backup available".into()
-                } else {
-                    "Not applied".into()
-                };
-                line(
-                    ui,
-                    ts(Family::Sans, Weight::W600, 12.0),
-                    &status,
-                    if l.termux_applied {
-                        pal.success
-                    } else {
-                        pal.text_secondary
-                    },
-                );
-                if l.termux_has_previous {
-                    actions(ui, |ui| {
-                        ui.selectable_value(&mut previous, false, "Original configuration");
-                        ui.selectable_value(&mut previous, true, "Before last reapply");
-                    });
-                }
-                actions(ui, |ui| {
-                    let apply = if l.termux_busy {
-                        "Installing & applying…"
-                    } else if l.termux_applied {
-                        "Reinstall / reapply rice"
-                    } else {
-                        "Install & apply rice"
-                    };
-                    if btn(
-                        ui,
-                        pal,
-                        Kind::Primary,
-                        Size::Sm,
-                        None,
-                        apply,
-                        connected && !l.termux_busy,
-                    )
-                    .clicked()
-                    {
-                        act = Some(true);
-                    }
-                    if btn(
-                        ui,
-                        pal,
-                        Kind::Secondary,
-                        Size::Sm,
-                        None,
-                        "Restore backup",
-                        connected && l.termux_has_backup && !l.termux_busy,
-                    )
-                    .clicked()
-                    {
-                        act = Some(false);
-                    }
-                });
-                if !l.termux_log.is_empty() {
-                    pre(ui, pal, "termux-log", &l.termux_log.clone(), 140.0, 12.0);
-                }
-            });
-            self.settings_live.termux_restore_previous = previous;
-            match act {
-                Some(true) => self.send_termux_appearance(false),
-                Some(false) => {
-                    let backup = if previous { "previous" } else { "original" };
-                    self.settings_live.termux_busy = self.conn.send(request::termux_appearance_restore(backup)).is_some();
-                }
-                None => {}
-            }
-        }
+        self.termux_appearance_section(ui, s, pal);
 
         if changed {
             self.mark_dirty();
