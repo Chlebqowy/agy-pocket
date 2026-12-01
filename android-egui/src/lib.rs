@@ -792,6 +792,7 @@ impl OrbitApp {
                         disabled: !connected || unavailable,
                         disabled_reason,
                         is_streaming: self.chat.is_streaming(),
+                        can_queue: self.can_queue(),
                         backend: agent,
                         agent_unavailable: unavailable,
                         session_mode: active.and_then(|s| s.mode.as_deref()),
@@ -1020,6 +1021,17 @@ impl OrbitApp {
     }
 
     pub(crate) fn send_prompt_to_session(&mut self, session_id: &str, backend: Backend, text: &str) {
+        if self.chat.is_streaming_session(session_id) {
+            // The bridge queues it and reports the queue back (`acp:queue`)
+            if !self.can_queue() {
+                self.toast("Update the bridge to send messages during a turn");
+                self.composer.set_draft(text);
+            } else if self.conn.send(request::prompt(session_id, text, backend)).is_none() {
+                self.toast("Could not reach the bridge");
+                self.composer.set_draft(text);
+            }
+            return;
+        }
         self.chat.send_optimistic(self.conn.origin, session_id, backend, text);
         self.pending_prompt_req = self.conn.send(request::prompt(session_id, text, backend));
     }
@@ -1049,7 +1061,16 @@ impl OrbitApp {
         }
     }
 
+    fn can_queue(&self) -> bool {
+        self.conn.hello.as_ref().is_some_and(|hello| hello.prompt_queue)
+    }
+
     fn stop_turn(&mut self) {
+        // Stop drops the queue: hand its messages back instead of losing them
+        let queued = self.chat.queued_texts();
+        if !queued.is_empty() && self.composer.draft.trim().is_empty() {
+            self.composer.set_draft(&queued.join("\n"));
+        }
         if let Some(sid) = &self.active_session {
             self.conn.send(request::cancel(sid));
         }

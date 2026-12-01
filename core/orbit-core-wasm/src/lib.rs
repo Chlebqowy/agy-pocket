@@ -23,7 +23,7 @@ pub fn extract_files(titles: Vec<String>, inputs: Vec<String>, outputs: Vec<Stri
         .zip(&outputs)
         .map(|((t, i), o)| files::ToolCall { title: t, input: i, output: o })
         .collect();
-    files::extract(&calls, text)
+    files::extract(&calls, text, &[])
         .into_iter()
         .map(|f| FileTouch { path: f.path, name: f.name, action: f.action.to_string(), added: f.added, removed: f.removed })
         .collect()

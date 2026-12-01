@@ -1,5 +1,6 @@
 //! The files one chat message touched: paths from tool-call inputs (Claude, agy and Codex
-//! shapes), +/- line counts from edits, and `[name](file://...)` links in the text.
+//! shapes), +/- line counts from edits, `[name](file://...)` links in the text, and the files
+//! the bridge saw shell commands change.
 
 use crate::diff::{count_lines, diff_counts};
 use serde_json::Value;
@@ -16,13 +17,14 @@ pub struct ToolCall<'a> {
 pub struct FileTouch {
     pub path: String,
     pub name: String,
-    /// "Written" | "Edited" | "Read" | "File"
+    /// "Written" | "Edited" | "Changed" | "Read" | "File"
     pub action: &'static str,
     pub added: u32,
     pub removed: u32,
 }
 
-pub fn extract(tool_calls: &[ToolCall], text: &str) -> Vec<FileTouch> {
+/// `changed`: absolute paths that shell commands modified.
+pub fn extract(tool_calls: &[ToolCall], text: &str, changed: &[String]) -> Vec<FileTouch> {
     let mut out: Vec<FileTouch> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     let mut add = |raw: &str, action: &'static str, added: u32, removed: u32| {
@@ -110,6 +112,18 @@ pub fn extract(tool_calls: &[ToolCall], text: &str) -> Vec<FileTouch> {
 
     for link in file_links(text) {
         add(link, "File", 0, 0);
+    }
+    for path in changed {
+        // A tool may have named the same file relative to the working directory
+        let known = out.iter_mut().find(|f| *path == f.path || path.ends_with(&format!("/{}", f.path)));
+        match known {
+            Some(f) if matches!(f.action, "Read" | "File") => f.action = "Changed",
+            Some(_) => {}
+            None => {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+                out.push(FileTouch { path: path.clone(), name, action: "Changed", added: 0, removed: 0 });
+            }
+        }
     }
     out
 }
@@ -235,10 +249,18 @@ mod tests {
             tc("Write", r#"{"file_path":"/p/b.md","content":"1\n2\n3"}"#, ""),
             tc("Read", r#"{"file_path":"/P/SRC/A.ts"}"#, ""),
         ];
-        let f = extract(&calls, "");
+        let f = extract(&calls, "", &[]);
         assert_eq!(f.len(), 2);
         assert_eq!((f[0].name.as_str(), f[0].action, f[0].added, f[0].removed), ("a.ts", "Edited", 2, 1));
         assert_eq!((f[1].action, f[1].added), ("Written", 3));
+    }
+
+    #[test]
+    fn command_changes_merge_with_tool_files() {
+        let calls = [tc("Read", r#"{"file_path":"src/a.ts"}"#, ""), tc("Write", r#"{"file_path":"/p/b.md","content":"1"}"#, "")];
+        let f = extract(&calls, "", &["/p/src/a.ts".into(), "/p/b.md".into(), "/p/c.log".into()]);
+        let got: Vec<_> = f.iter().map(|f| (f.name.as_str(), f.action)).collect();
+        assert_eq!(got, [("a.ts", "Changed"), ("b.md", "Written"), ("c.log", "Changed")]);
     }
 
     #[test]
@@ -247,7 +269,7 @@ mod tests {
             tc("Replace file content", r#"{"TargetFile":"C:\\w\\m.rs","edits":[{"Target":"a","Replacement":"b"}]}"#, ""),
             tc("Run edit", "path = /tmp/q.txt", "done (+4 / -2 lines)"),
         ];
-        let f = extract(&calls, "see [notes](file:///home/u/n.md#L3) and [x](file://rel/y.txt)");
+        let f = extract(&calls, "see [notes](file:///home/u/n.md#L3) and [x](file://rel/y.txt)", &[]);
         assert_eq!(f[0].name, "m.rs");
         assert_eq!((f[0].added, f[0].removed), (1, 1));
         assert_eq!((f[1].path.as_str(), f[1].added, f[1].removed), ("/tmp/q.txt", 4, 2));

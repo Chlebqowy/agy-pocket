@@ -48,6 +48,11 @@ cmd:exec, sync:*, cloud:*, auth:*, claude:rc_*, pairing) live at S:4628-5470.
 - Turn: `acp:prompt_started {sessionId, text}` (also to the sender: dedupe the optimistic
   message), `acp:phase {sessionId, phase: launching|thinking}` (local backend only),
   `acp:update {sessionId, update}`, `acp:prompt_finished {sessionId, stopReason}`.
+- Queue (`bridge:hello.promptQueue`): a `session:prompt` during a turn is queued, and
+  `acp:queue {sessionId, queued:[text]}` carries the whole queue on every change (also sent after
+  `session:history`). Claude takes the message in after its current tool step, inside the same
+  turn; other agents start it when the turn ends. Either way `acp:prompt_started` marks the moment
+  it joins the transcript. `session:cancel` drops the queue.
 - `acp:update.update.sessionUpdate`:
   - `user_message {content.text}`: history replay only.
   - `agent_message_chunk` / `agent_thought_chunk {content.text}`: append-only text.
@@ -56,6 +61,8 @@ cmd:exec, sync:*, cloud:*, auth:*, claude:rc_*, pairing) live at S:4628-5470.
     upsert by id.
   - `subagent_message {parentToolCallId, content.text}`.
   - `plan {entries:[{content, status}]}`.
+  - `files_changed {files:[absolute path]}`: files the turn's shell commands changed, just before
+    `acp:prompt_finished`.
   - Other kinds (e.g. `available_commands_update`): ignore.
 - `acp:permission_request {permission}`: `{rpcId, sessionId, backend?, kind?: tool|question,
   toolCall:{toolCallId, title, kind?, rawInput?}, options:[{optionId, name, kind}],

@@ -156,6 +156,16 @@ impl Chat {
         self.model.as_ref().is_some_and(|m| m.streaming)
     }
 
+    /// Whether `session_id` is the chat shown here and its turn is running.
+    pub(crate) fn is_streaming_session(&self, session_id: &str) -> bool {
+        self.model.as_ref().is_some_and(|m| m.streaming && m.session_id == session_id)
+    }
+
+    /// Texts still waiting in the queue, oldest first (Stop hands them back to the composer).
+    pub(crate) fn queued_texts(&self) -> Vec<String> {
+        self.model.as_ref().map(|m| m.queued.iter().map(|q| q.text.clone()).collect()).unwrap_or_default()
+    }
+
     pub(crate) fn usage(&self) -> Option<&Usage> {
         self.model.as_ref().and_then(|m| m.usage.as_ref())
     }
@@ -327,6 +337,15 @@ impl Chat {
                                     if let Some(req) = message_view(ui, pal, message, model, connected, fx_clock, &mut self.markdown[index]) {
                                         open_file = Some(req);
                                     }
+                                });
+                            }
+                            for message in &model.queued {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    show_user_message(ui, pal, message);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                        ui.label(egui::RichText::new("Queued").size(11.0).color(pal.text_muted));
+                                    });
                                 });
                             }
                         });
@@ -604,7 +623,7 @@ fn message_view(
                             output: tc.output.as_deref().unwrap_or(""),
                         })
                         .collect();
-                    let touched = orbit_core::files::extract(&calls, &message.text);
+                    let touched = orbit_core::files::extract(&calls, &message.text, &message.changed_files);
                     if !touched.is_empty() {
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
@@ -985,7 +1004,7 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         // .file-badge
         let (badge_bg, badge_fg) = match f.action {
             "Written" => (pal.success_tint, pal.success),
-            "Edited" => (pal.warning_tint, pal.warning),
+            "Edited" | "Changed" => (pal.warning_tint, pal.warning),
             _ => (pal.info_tint, pal.info),
         };
         let bg = TextStyle::web(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);

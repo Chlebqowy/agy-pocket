@@ -51,6 +51,8 @@ pub struct ChatMessage {
     pub text: String,
     pub thinking: String,
     pub tool_calls: Vec<ToolCallItem>,
+    /// Files that shell commands changed during this reply.
+    pub changed_files: Vec<String>,
     pub streaming: bool,
     /// `launching` / `thinking` while an assistant message has no output yet.
     pub phase: Option<String>,
@@ -59,7 +61,7 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     fn new(role: Role, text: &str) -> Self {
-        Self { role, text: text.to_owned(), thinking: String::new(), tool_calls: Vec::new(), streaming: false, phase: None, error: None }
+        Self { role, text: text.to_owned(), thinking: String::new(), tool_calls: Vec::new(), changed_files: Vec::new(), streaming: false, phase: None, error: None }
     }
     fn assistant_streaming(phase: Option<&str>) -> Self {
         Self { streaming: true, phase: phase.map(str::to_owned), ..Self::new(Role::Assistant, "") }
@@ -75,6 +77,8 @@ pub struct ChatModel {
     /// The plan / step checklist (replaced by each `plan` update).
     pub steps: Vec<PlanEntry>,
     pub streaming: bool,
+    /// Messages sent during the turn that the agent hasn't taken in yet.
+    pub queued: Vec<ChatMessage>,
     /// Open permission requests for this session, oldest first.
     pub permissions: Vec<Permission>,
     pub usage: Option<Usage>,
@@ -121,6 +125,7 @@ impl ChatModel {
     pub fn clear(&mut self) {
         self.messages.clear();
         self.steps.clear();
+        self.queued.clear();
         self.pending_echo = None;
         self.streaming = false;
     }
@@ -150,6 +155,7 @@ impl ChatModel {
     pub fn load_history(&mut self, updates: &[AcpUpdate]) {
         self.messages.clear();
         self.steps.clear();
+        self.queued.clear();
         self.pending_echo = None;
         for u in updates {
             self.apply_update(u);
@@ -185,6 +191,10 @@ impl ChatModel {
                     self.messages.push(ChatMessage::new(Role::User, text));
                     self.messages.push(ChatMessage::assistant_streaming(Some(self.launch_phase())));
                 }
+                true
+            }
+            ServerEvent::Queue { session_id, queued } if *session_id == self.session_id => {
+                self.queued = queued.iter().map(|text| ChatMessage::new(Role::User, text)).collect();
                 true
             }
             ServerEvent::Phase { session_id, phase } if *session_id == self.session_id => {
@@ -256,6 +266,11 @@ impl ChatModel {
 
     fn apply_update(&mut self, u: &AcpUpdate) {
         match u {
+            AcpUpdate::FilesChanged { files } => {
+                if let Some(m) = self.messages.last_mut().filter(|m| m.role == Role::Assistant) {
+                    m.changed_files.extend(files.iter().cloned());
+                }
+            }
             AcpUpdate::UserMessage { text } => {
                 self.close_last();
                 self.messages.push(ChatMessage::new(Role::User, text));
@@ -338,6 +353,22 @@ mod tests {
     }
     fn upd(session: &str, u: serde_json::Value) -> ServerEvent {
         ev(json!({"type": "acp:update", "sessionId": session, "update": u}))
+    }
+
+    #[test]
+    fn queued_messages_wait_then_join_the_transcript() {
+        let id = || "claude-1".to_owned();
+        let mut c = ChatModel::new("claude-1");
+        c.send("first");
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["next".into()] });
+        assert_eq!((c.queued.len(), c.messages.len()), (1, 2));
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec![] });
+        c.apply(&ServerEvent::PromptStarted { session_id: id(), text: "next".into() });
+        assert!(c.queued.is_empty() && c.streaming);
+        assert_eq!(c.messages[2].text, "next");
+        assert!(!c.messages[1].streaming && c.messages[3].streaming);
+        c.apply(&ServerEvent::Update { session_id: id(), update: AcpUpdate::FilesChanged { files: vec!["/p/a".into()] } });
+        assert_eq!(c.messages[3].changed_files, ["/p/a"]);
     }
 
     #[test]

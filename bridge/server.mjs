@@ -29,6 +29,69 @@ const BRIDGE_VERSION = (() => {
 const ORBIT_RUNTIME_NOTE =
   '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
 
+// ---- files changed by agent commands ----
+// File tools name the file they touch; shell commands don't. After a turn that ran commands,
+// look at what actually changed on disk: the git work tree (or a bounded walk outside git),
+// plus any path named in a command.
+const MAX_CHANGED_FILES = 30;
+const WALK_SKIP_DIRS = new Set(['node_modules', 'target', 'build', 'dist', '__pycache__']);
+
+function gitPaths(cwd, args) {
+  const res = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 3000, maxBuffer: 4 << 20 });
+  return res.status === 0 ? res.stdout.split(/[\0\n]/).filter(Boolean) : null;
+}
+
+function walkFiles(root, limit = 4000, depth = 4) {
+  const out = [];
+  const queue = [[root, 0]];
+  for (let i = 0; i < queue.length && out.length < limit; i++) {
+    const [dir, level] = queue[i];
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+    for (const e of entries) {
+      if (out.length >= limit) break;
+      if (e.name.startsWith('.') || WALK_SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isFile()) out.push(full);
+      else if (e.isDirectory() && level < depth) queue.push([full, level + 1]);
+    }
+  }
+  return out;
+}
+
+function changedFilesSince(cwd, since, commands) {
+  const candidates = new Set();
+  for (const command of commands) {
+    for (const word of command.split(/[\s'"`;|&<>()=]+/)) {
+      if (!/[/.]/.test(word) || word.startsWith('-')) continue;
+      const p = word === '~' || word.startsWith('~/') ? path.join(os.homedir(), word.slice(2)) : word;
+      candidates.add(path.resolve(cwd, p));
+    }
+  }
+  const top = gitPaths(cwd, ['rev-parse', '--show-toplevel'])?.[0];
+  if (top) {
+    for (const args of [
+      ['ls-files', '-z', '--modified', '--others', '--exclude-standard'],
+      ['diff', '-z', '--name-only', '--cached'],
+      ['log', `--since=@${Math.floor(since / 1000)}`, '--name-only', '--pretty=format:'], // committed during the turn
+    ]) {
+      for (const p of gitPaths(top, args) || []) candidates.add(path.join(top, p));
+    }
+  } else {
+    for (const p of walkFiles(cwd)) candidates.add(p);
+  }
+  const changed = [];
+  for (const p of candidates) {
+    if (changed.length >= MAX_CHANGED_FILES) break;
+    try {
+      const st = fs.statSync(p);
+      // ctime also catches `mv`, `cp -p` and unpacked archives, which keep an old mtime
+      if (st.isFile() && st.ctimeMs >= since) changed.push(p);
+    } catch {}
+  }
+  return changed;
+}
+
 // CLI / env configuration
 function parseArgs(argv) {
   const args = {
@@ -594,6 +657,7 @@ function fetchAgyModels(force = false) {
 
 let cachedClaudePermFlag = null;
 let cachedClaudeSupportsAppendPrompt = null;
+let cachedClaudeSupportsReplay = false; // only once --help has confirmed it
 function detectClaudeHelpFlags() {
   if (cachedClaudePermFlag !== null && cachedClaudeSupportsAppendPrompt !== null) return;
   // Defaults that every supported Claude Code (incl. the Termux 2.1.112 pin) understands. The
@@ -608,6 +672,7 @@ ${res.stderr || ''}`;
     if (out.includes('--permission-prompts')) cachedClaudePermFlag = ['--permission-prompts', 'host'];
     else if (!out.includes('--permission-prompt-tool')) cachedClaudePermFlag = [];
     cachedClaudeSupportsAppendPrompt = out.includes('--append-system-prompt');
+    cachedClaudeSupportsReplay = out.includes('--replay-user-messages');
   });
 }
 
@@ -619,6 +684,12 @@ function detectClaudePermArgs() {
 function detectClaudeAppendPromptArgs() {
   detectClaudeHelpFlags();
   return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', ORBIT_RUNTIME_NOTE] : [];
+}
+
+/** Claude echoes each stdin message when it takes it in: how a mid-turn message is tracked. */
+function detectClaudeReplayArgs() {
+  detectClaudeHelpFlags();
+  return cachedClaudeSupportsReplay ? ['--replay-user-messages'] : [];
 }
 
 /** Card title for a Claude tool_use block: tool name + its key argument. */
@@ -1892,6 +1963,8 @@ class AcpManager {
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
     this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
+    this.turnStarts = new Map(); // sessionId -> when the running turn started (ms)
+    this.queues = new Map(); // session -> prompts sent while its turn was running
     this._loadSessions();
   }
 
@@ -1997,8 +2070,30 @@ class AcpManager {
     };
   }
 
+  /** Tells clients which files the finishing turn's shell commands changed. */
+  _reportChangedFiles(sessionId) {
+    const since = this.turnStarts.get(sessionId);
+    this.turnStarts.delete(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (!since || !session) return;
+    const commands = session.events
+      .filter((e) => e.ts >= since)
+      .map(({ update: u }) => u.rawInput?.command || u.rawInput?.CommandLine || (u.kind === 'execute' ? u.title : ''))
+      .filter(Boolean)
+      .map(String);
+    if (!commands.length) return;
+    const files = changedFilesSince(session.cwd, since, commands);
+    if (!files.length) return;
+    const update = { sessionUpdate: 'files_changed', files };
+    session.events.push({ ts: Date.now(), update });
+    this._scheduleSaveSessions();
+    this.broadcast({ type: 'acp:update', sessionId, update });
+  }
+
   broadcast(payload) {
+    if (payload?.type === 'acp:prompt_started' && !this.turnStarts.has(payload.sessionId)) this.turnStarts.set(payload.sessionId, Date.now());
     if (payload?.type === 'acp:prompt_finished' && payload.sessionId) {
+      try { this._reportChangedFiles(payload.sessionId); } catch {}
       try { autoSaveSessionToCloud(payload.sessionId); } catch {}
     }
     const raw = JSON.stringify(payload);
@@ -2350,6 +2445,7 @@ class AcpManager {
       return existing;
     }
 
+    const replayArgs = detectClaudeReplayArgs();
     const args = [
       '-p',
       '--verbose',
@@ -2358,6 +2454,7 @@ class AcpManager {
       '--include-partial-messages',
       ...detectClaudePermArgs(),
       ...detectClaudeAppendPromptArgs(),
+      ...replayArgs,
     ];
     if (session.claudeSessionId) {
       args.push('--resume', session.claudeSessionId);
@@ -2385,6 +2482,7 @@ class AcpManager {
       sessionId: session.id,
       permMode,
       proc,
+      replays: replayArgs.length > 0,
       buf: '',
       stderrTail: [],
       sawStreamDeltas: false,
@@ -2503,6 +2601,11 @@ class AcpManager {
           continue;
         }
 
+        if (ev.type === 'user' && ev.isReplay) {
+          this._deliverQueued(session, ev.uuid);
+          continue;
+        }
+
         if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
           for (const block of ev.message.content) {
             if (block.type === 'tool_result' && block.tool_use_id) {
@@ -2585,6 +2688,12 @@ class AcpManager {
           broadcastUsageLimits();
 
           const isErr = Boolean(ev.is_error);
+          // A message Claude hasn't taken in yet runs right after this result: same turn for Orbit
+          if (this.queues.get(session)?.some((q) => q.steered)) {
+            if (!isErr) continue;
+            this._clearQueue(session);
+            client.restartAfterTurn = true;
+          }
           this.broadcast({
             type: 'acp:prompt_finished',
             sessionId: session.id,
@@ -2640,6 +2749,8 @@ class AcpManager {
       if (this.claudeClients.get(session.id) === client) {
         this.claudeClients.delete(session.id);
       }
+      // Messages the dead worker never took in are sent again as normal prompts
+      for (const q of this.queues.get(session) || []) q.steered = false;
       const stderrText = client.stderrTail.join('\n').trim();
       if (code) bridgeLog('claude', `session worker exited ${code}`, stderrText.slice(-600));
       if (client.pendingTurn) {
@@ -2699,8 +2810,76 @@ class AcpManager {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
-      sessionId = session.id;
     }
+    return this.activeTurns.has(session) ? this._enqueue(session, text) : this._runPrompt(session, text);
+  }
+
+  /**
+   * A prompt sent while a turn runs. Claude takes it in after its current step without stopping;
+   * the other agents can't, so theirs starts when the turn ends.
+   */
+  _enqueue(session, text) {
+    const queue = this.queues.get(session) || [];
+    this.queues.set(session, queue);
+    const client = this.claudeClients.get(session.id);
+    return new Promise((resolve, reject) => {
+      const item = { id: crypto.randomUUID(), text, resolve, reject, steered: false };
+      const canSteer = session.backend === 'claude' && client?.alive && client.pendingTurn
+        && !client.restartAfterTurn && client.replays && queue.every((q) => q.steered);
+      if (canSteer) {
+        this._sendClaudeJson(client, { type: 'user', uuid: item.id, message: { role: 'user', content: text } });
+        item.steered = true;
+      }
+      queue.push(item);
+      this._broadcastQueue(session);
+    });
+  }
+
+  queuedTexts(session) {
+    return (this.queues.get(session) || []).map((q) => q.text);
+  }
+
+  _broadcastQueue(session) {
+    this.broadcast({ type: 'acp:queue', sessionId: session.id, queued: this.queuedTexts(session) });
+  }
+
+  /** Claude took in a queued message: it joins the transcript here. */
+  _deliverQueued(session, id) {
+    const queue = this.queues.get(session) || [];
+    const index = queue.findIndex((q) => q.id === id);
+    if (index < 0) return;
+    const [item] = queue.splice(index, 1);
+    this._recordUserMessage(session, item.text);
+    this._broadcastQueue(session);
+    this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text: item.text });
+    item.resolve({ stopReason: 'queued' });
+  }
+
+  _drainQueue(session) {
+    const item = this.queues.get(session)?.shift();
+    if (!item) return;
+    this._broadcastQueue(session);
+    this._runPrompt(session, item.text).then(item.resolve, item.reject);
+  }
+
+  /** Drops what is still queued (Stop). Returns whether Claude already holds any of it. */
+  _clearQueue(session) {
+    const queue = this.queues.get(session);
+    if (!queue?.length) return false;
+    this.queues.delete(session);
+    this._broadcastQueue(session);
+    for (const q of queue) q.resolve({ stopReason: 'cancelled' });
+    return queue.some((q) => q.steered);
+  }
+
+  _recordUserMessage(session, text) {
+    session.updatedAt = Date.now();
+    session.events.push({ ts: Date.now(), update: { sessionUpdate: 'user_message', content: { text } } });
+    if (session.events.length > 1500) session.events.shift();
+    this._saveSessionsNow();
+  }
+
+  async _runPrompt(session, text) {
     if (
       !session.customTitle &&
       (session.title === path.basename(session.cwd) ||
@@ -2711,10 +2890,7 @@ class AcpManager {
     ) {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
-    session.updatedAt = Date.now();
-    session.events.push({ ts: Date.now(), update: { sessionUpdate: 'user_message', content: { text } } });
-    if (session.events.length > 1500) session.events.shift();
-    this._saveSessionsNow();
+    this._recordUserMessage(session, text);
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
 
     const backendId = session.backend || 'agy';
@@ -2735,7 +2911,11 @@ ${msg}`);
     } finally {
       const remaining = this.activeTurns.get(session) - 1;
       if (remaining) this.activeTurns.set(session, remaining);
-      else this.activeTurns.delete(session);
+      else {
+        this.activeTurns.delete(session);
+        this.turnStarts.delete(session.id);
+        this._drainQueue(session);
+      }
       if (backendId === 'codex') broadcastUsageLimits();
     }
   }
@@ -3119,6 +3299,12 @@ ${msg}`);
   }
 
   async cancelPrompt(sessionId) {
+    const session = this.sessions.get(sessionId);
+    // Claude would still run a message it holds after the interrupt: restart its worker then
+    if (session && this._clearQueue(session)) {
+      const worker = this.claudeClients.get(sessionId);
+      if (worker) worker.restartAfterTurn = true;
+    }
     const aux = this.auxProcs.get(sessionId);
     if (aux) {
       try { aux.kill(); } catch {}
@@ -5503,6 +5689,7 @@ wssAcp.on('connection', (ws) => {
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     multipleShells: process.platform !== 'win32',
+    promptQueue: true,
     version: BRIDGE_VERSION,
     bridgeBuildTag: runningBuildTag(),
     versionInfo: cachedVersionInfo || getBaselineVersionInfo({
@@ -5706,6 +5893,7 @@ wssAcp.on('connection', (ws) => {
         case 'session:history': {
           const s = acp.sessions.get(msg.sessionId);
           reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [], streaming: Boolean(s && acp.activeTurns.has(s)) });
+          if (s && acp.queuedTexts(s).length) ws.send(JSON.stringify({ type: 'acp:queue', sessionId: s.id, queued: acp.queuedTexts(s) }));
           break;
         }
         case 'usage:refresh': {
@@ -6985,6 +7173,7 @@ wssTui.on('connection', (ws, req) => {
 
 server.listen(config.port, config.host, () => {
   runningBuildTag();
+  detectClaudeHelpFlags();
   console.log(`[agy-pocket] bridge listening on http://${config.host}:${config.port}`);
   console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
   console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);

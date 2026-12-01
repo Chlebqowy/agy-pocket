@@ -551,6 +551,8 @@ pub struct ComposerProps<'a> {
     pub disabled: bool,
     pub disabled_reason: Option<&'a str>,
     pub is_streaming: bool,
+    /// The bridge accepts messages while a turn runs.
+    pub can_queue: bool,
     pub backend: Backend,
     pub agent_unavailable: bool,
     pub session_mode: Option<&'a str>,
@@ -859,7 +861,10 @@ impl ComposerState {
         // .composer-input-row: textarea + round send / stop
         let row_top = content.top() + meta_h + S2;
         let send = Rect::from_min_size(pos2(content.right() - CONTROL_H, row_top + input_h - CONTROL_H), Vec2::splat(CONTROL_H));
-        let area = Rect::from_min_max(pos2(content.left(), row_top), pos2(send.left() - S2, row_top + input_h));
+        // While a turn runs a draft can be queued: Stop moves left to make room for Send
+        let queueing = props.is_streaming && props.can_queue && !self.draft.trim().is_empty();
+        let stop = if queueing { send.translate(vec2(-(CONTROL_H + S2), 0.0)) } else { send };
+        let area = Rect::from_min_max(pos2(content.left(), row_top), pos2(stop.left() - S2, row_top + input_h));
         let placeholder = if props.disabled {
             props.disabled_reason.unwrap_or("Connect to send a prompt…").to_owned()
         } else {
@@ -915,8 +920,11 @@ impl ComposerState {
 
         // .btn-send: round primary (send) or danger (stop)
         if props.is_streaming {
-            if send_button(ui, pal, send, Id::unique("composer-stop"), "Stop generation", true, true).on_hover_text("Cancel current turn").clicked() {
+            if send_button(ui, pal, stop, Id::unique("composer-stop"), "Stop generation", true, true).on_hover_text("Cancel current turn").clicked() {
                 actions.push(ComposerAction::Stop);
+            }
+            if queueing && send_button(ui, pal, send, Id::unique("composer-send"), "Queue message", false, !props.disabled).on_hover_text("Send when the agent can take it").clicked() {
+                submit_now = true;
             }
         } else {
             let can_send = !props.disabled && !self.draft.trim().is_empty();
@@ -926,7 +934,7 @@ impl ComposerState {
             }
         }
 
-        if submit_now && !props.disabled {
+        if submit_now && !props.disabled && (!props.is_streaming || props.can_queue) {
             let trimmed = self.draft.trim().to_owned();
             if !trimmed.is_empty() {
                 self.draft.clear();

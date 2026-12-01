@@ -25,6 +25,8 @@ pub enum AcpUpdate {
     },
     SubagentMessage { parent_id: String, text: String },
     Plan { entries: Vec<PlanEntry> },
+    /// Files the turn's shell commands changed (absolute paths).
+    FilesChanged { files: Vec<String> },
     /// Kinds a chat doesn't use (`available_commands_update`, ...).
     Other { kind: String },
 }
@@ -49,6 +51,7 @@ impl AcpUpdate {
                 parent_id: s("parentToolCallId"),
             },
             "subagent_message" => AcpUpdate::SubagentMessage { parent_id: s("parentToolCallId").unwrap_or_default(), text: content_text() },
+            "files_changed" => AcpUpdate::FilesChanged { files: u.get("files").and_then(|f| serde_json::from_value(f.clone()).ok()).unwrap_or_default() },
             "plan" => AcpUpdate::Plan { entries: u.get("entries").and_then(|e| serde_json::from_value(e.clone()).ok()).unwrap_or_default() },
             _ => AcpUpdate::Other { kind },
         }
@@ -71,6 +74,8 @@ pub struct Hello {
     pub version: String,
     pub platform: String,
     pub multiple_shells: bool,
+    /// Prompts sent during a turn are queued (older bridges would run them over it).
+    pub prompt_queue: bool,
     pub host: String,
     pub sessions: Vec<SessionMeta>,
     pub pending_permissions: Vec<Permission>,
@@ -97,6 +102,8 @@ pub enum ServerEvent {
     SessionRenamed(SessionMeta),
     SessionsDeleted(Vec<String>),
     PromptStarted { session_id: String, text: String },
+    /// The session's prompts still waiting for the agent, oldest first.
+    Queue { session_id: String, queued: Vec<String> },
     Phase { session_id: String, phase: String },
     Update { session_id: String, update: AcpUpdate },
     PromptFinished { session_id: String, stop_reason: String },
@@ -194,6 +201,7 @@ impl ServerEvent {
                     version: s("version"),
                     platform: s("platform"),
                     multiple_shells: v["multipleShells"].as_bool().unwrap_or_default(),
+                    prompt_queue: v["promptQueue"].as_bool().unwrap_or_default(),
                     host: s("host"),
                     sessions: serde_json::from_value(de("sessions")).unwrap_or_default(),
                     pending_permissions: serde_json::from_value(de("pendingPermissions")).unwrap_or_default(),
@@ -211,6 +219,7 @@ impl ServerEvent {
             "session:renamed" => ServerEvent::SessionRenamed(serde_json::from_value(de("session")).ok()?),
             "session:deleted" => ServerEvent::SessionsDeleted(serde_json::from_value(de("sessionIds")).ok()?),
             "acp:prompt_started" => ServerEvent::PromptStarted { session_id: s("sessionId"), text: s("text") },
+            "acp:queue" => ServerEvent::Queue { session_id: s("sessionId"), queued: serde_json::from_value(de("queued")).unwrap_or_default() },
             "acp:phase" => ServerEvent::Phase { session_id: s("sessionId"), phase: s("phase") },
             "acp:update" => ServerEvent::Update { session_id: s("sessionId"), update: AcpUpdate::parse(v.get("update")?) },
             "acp:prompt_finished" => ServerEvent::PromptFinished { session_id: s("sessionId"), stop_reason: s("stopReason") },

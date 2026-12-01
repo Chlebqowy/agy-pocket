@@ -423,6 +423,7 @@ impl OrbitApp {
             platform: if snap.target == TargetKind::Pc { "win32" } else { "android" }.into(),
             host: String::new(),
             multiple_shells: true,
+            prompt_queue: true,
             sessions: sessions.clone(),
             pending_permissions: Vec::new(),
             limits,
