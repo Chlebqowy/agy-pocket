@@ -19,6 +19,7 @@ pub mod fx;
 pub mod icons;
 mod markdown;
 mod permissions;
+mod revive;
 pub mod planet;
 pub mod platform;
 pub mod settings;

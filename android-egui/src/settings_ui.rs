@@ -2036,6 +2036,18 @@ impl OrbitApp {
                     act = Some(2);
                 }
             });
+            hint(
+                ui,
+                pal,
+                "Developer options are hidden until you tap Build number seven times in About phone.",
+            );
+            actions(ui, |ui| {
+                for (i, label) in [(3, "Termux battery settings"), (4, "Developer options")] {
+                    if btn(ui, pal, Kind::Secondary, Size::Sm, None, label, true).clicked() {
+                        act = Some(i);
+                    }
+                }
+            });
         });
         match act {
             Some(0) => {
@@ -2059,6 +2071,12 @@ impl OrbitApp {
             }
             Some(2) => {
                 platform::open_termux();
+            }
+            Some(3) if !platform::open_termux_settings() => {
+                self.toast("Could not open Termux's settings");
+            }
+            Some(4) if !platform::open_developer_options() => {
+                self.toast("Could not open Developer options");
             }
             _ => {}
         }

@@ -138,6 +138,24 @@ class EguiActivity : GameActivity() {
     @Suppress("unused") // called through JNI
     fun openTermux(): Boolean = Termux.open(this)
 
+    /** Rust: Android's app page for Termux, where its battery use is set. */
+    @Suppress("unused") // called through JNI
+    fun openTermuxSettings(): Boolean = openSettings(
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.termux")),
+    )
+
+    /** Rust: Developer options, where "Disable child process restrictions" lives. */
+    @Suppress("unused") // called through JNI
+    fun openDeveloperOptions(): Boolean =
+        openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+
+    private fun openSettings(intent: Intent): Boolean = try {
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     /** Rust: whether this app may send Termux RUN_COMMAND intents. */
     @Suppress("unused") // called through JNI
     fun hasTermuxPermission(): Boolean =

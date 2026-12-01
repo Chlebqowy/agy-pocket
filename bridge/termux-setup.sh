@@ -102,6 +102,7 @@ export DISABLE_AUTOUPDATER=1
 PIDFILE="$HOME/.agy-pocket/bridge.pid"
 LOGFILE="$HOME/.agy-pocket/bridge.log"
 TOKENFILE="$HOME/.agy-pocket/lan.token"
+ARGSFILE="$HOME/.agy-pocket/bridge.args"
 
 RESTART=0
 LAN=0
@@ -122,36 +123,69 @@ done
 # Without a wake lock Android suspends the bridge and its agents once the screen is off.
 termux-wake-lock >/dev/null 2>&1 || true
 
-# Keep Termux's command service active while its detached bridge is running.
-# Follow its PID file across bridge restarts and allow a short gap during setup.
+bridge_alive() {
+  [ -s "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+# Starts node with the saved arguments. Call with the start lock (fd 8) held; node must not inherit
+# either lock.
+start_node() {
+  local args
+  mapfile -t args < "$ARGSFILE"
+  cd "$HOME/.agy-pocket/bridge" || return 1
+  nohup node server.mjs "${args[@]}" >> "$LOGFILE" 2>&1 8>&- 9>&- &
+  echo $! > "$PIDFILE"
+}
+
+# Keep Termux's command service active while its detached bridge is running, and start the bridge
+# again if Android kills it. A gap of one check is left for restarts, and setup is never raced.
+# Gives up after 5 starts that didn't last 5 minutes.
 keep_termux_service() {
   [ "$KEEP_ALIVE" -eq 1 ] || return 0
   exec 9>"$HOME/.agy-pocket/bridge-service.lock"
   flock -n 9 || return 0
-  local misses=0
-  while [ "$misses" -lt 4 ]; do
-    if [ -s "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+  local misses=0 healthy=0 revived=0
+  while true; do
+    if bridge_alive; then
       misses=0
-    else
+      healthy=$((healthy + 1))
+      if [ "$healthy" -ge 60 ]; then revived=0; fi
+    elif ! pgrep -f 'termux-setup\.sh' >/dev/null 2>&1; then
+      healthy=0
       misses=$((misses + 1))
+      if [ "$misses" -ge 2 ]; then
+        [ "$revived" -lt 5 ] || break
+        flock -w 10 8
+        if ! bridge_alive; then
+          revived=$((revived + 1))
+          echo "[orbit] $(date '+%F %T') the bridge stopped; starting it again" >> "$LOGFILE"
+          start_node
+        fi
+        flock -u 8
+        misses=0
+      fi
     fi
-    sleep 5
+    sleep 5 8>&- 9>&-
   done
-  termux-wake-unlock >/dev/null 2>&1 || true # the bridge is gone: let the phone sleep
+  termux-wake-unlock >/dev/null 2>&1 || true # the bridge won't stay up: let the phone sleep
 }
+
+# One start at a time: the app and the loop above may both notice a dead bridge.
+exec 8>"$HOME/.agy-pocket/bridge-start.lock"
+flock -w 10 8
 
 if [ "$RESTART" -eq 1 ]; then
   if [ -f "$PIDFILE" ]; then
     kill "$(cat "$PIDFILE")" 2>/dev/null || true
   fi
   pkill -f "node server.mjs" 2>/dev/null || true
-  sleep 1
-elif [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+  sleep 1 8>&-
+elif bridge_alive; then
+  flock -u 8
   keep_termux_service
   exit 0
 fi
 
-cd "$HOME/.agy-pocket/bridge"
 if [ "$LAN" -eq 1 ]; then
   if [ -z "$TOKEN" ]; then
     if [ -f "$TOKENFILE" ]; then
@@ -164,11 +198,15 @@ if [ "$LAN" -eq 1 ]; then
   fi
   echo "Starting Orbit Termux bridge on LAN (0.0.0.0:$PORT)"
   echo "Token: $TOKEN"
-  nohup node server.mjs --lan --port "$PORT" --token "$TOKEN" > "$LOGFILE" 2>&1 &
+  ARGS=(--lan --port "$PORT" --token "$TOKEN")
 else
-  nohup node server.mjs --host 127.0.0.1 --port "$PORT" > "$LOGFILE" 2>&1 &
+  ARGS=(--host 127.0.0.1 --port "$PORT")
 fi
-echo $! > "$PIDFILE"
+(umask 077; printf '%s\n' "${ARGS[@]}" > "$ARGSFILE")
+# The previous run's log is what shows why it stopped.
+if [ -f "$LOGFILE" ]; then mv -f "$LOGFILE" "$LOGFILE.old"; fi
+start_node
+flock -u 8
 keep_termux_service
 EOF
 chmod +x "$LAUNCHER"

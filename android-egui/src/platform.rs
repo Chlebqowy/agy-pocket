@@ -96,6 +96,12 @@ mod desktop {
     pub fn open_termux() -> bool {
         false
     }
+    pub fn open_termux_settings() -> bool {
+        false
+    }
+    pub fn open_developer_options() -> bool {
+        false
+    }
     pub fn has_termux_permission() -> bool {
         false
     }
@@ -210,6 +216,15 @@ mod android {
 
     pub fn open_termux() -> bool {
         call_bool("openTermux", "()Z", &[])
+    }
+
+    /// Android's app page for Termux (battery usage, background activity).
+    pub fn open_termux_settings() -> bool {
+        call_bool("openTermuxSettings", "()Z", &[])
+    }
+
+    pub fn open_developer_options() -> bool {
+        call_bool("openDeveloperOptions", "()Z", &[])
     }
 
     pub fn has_termux_permission() -> bool {

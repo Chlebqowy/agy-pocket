@@ -8,6 +8,7 @@
 //! itself every few seconds.
 
 use crate::platform;
+use crate::revive::Revive;
 use crate::settings::{BridgeTarget, TargetKind};
 use orbit_proto::event::Hello;
 use orbit_proto::types::{Limits, ModelInfo};
@@ -61,6 +62,9 @@ pub struct Connection {
     pub sessions: Vec<SessionMeta>,
     pub limits: HashMap<Backend, Limits>,
     termux_sent: Option<Instant>,
+    /// The target is the bridge in this phone's Termux, which Orbit can start.
+    local_termux: bool,
+    revive: Revive,
     /// Why the last attempt failed; cleared on connect. Kept while the client retries.
     last_error: Option<String>,
     session_request: Option<(u64, Instant)>,
@@ -111,6 +115,7 @@ impl Connection {
         self.hello = None;
         if target_changed {
             self.origin += 1;
+            self.revive = Revive::default();
             self.sessions.clear();
             self.limits.clear();
         }
@@ -122,6 +127,7 @@ impl Connection {
         self.key = Some(key);
         self.url = target.url.clone();
         self.kind = Some(target.kind);
+        self.local_termux = target.is_this_phone() && platform::can_start_termux();
     }
 
     /// Starts (or restarts) the Termux bridge and reconnects shortly after.
@@ -144,11 +150,19 @@ impl Connection {
                         ConnState::Connected => {
                             self.last_error = None;
                             self.termux_sent = None;
+                            self.revive.connected();
                         }
                         ConnState::Disconnected { error } => {
                             self.last_error = Some(error.clone());
                             self.hello = None;
                             self.interrupt_session_request();
+                            // Android may have killed the bridge; the client keeps retrying the socket.
+                            if self.local_termux
+                                && self.revive.due(Instant::now())
+                                && platform::start_termux_bridge(false)
+                            {
+                                self.termux_sent = Some(Instant::now());
+                            }
                         }
                         ConnState::Connecting => {}
                     }
