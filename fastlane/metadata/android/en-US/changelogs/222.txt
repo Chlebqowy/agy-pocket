@@ -1,0 +1,5 @@
+* Files: open a file in the device's default app
+* Send messages while the agent works; they are queued
+* Files changed by shell commands are listed under the reply
+* Tap the terminal's "lines" badge to jump to the prompt
+* Fixes the clipped bottom edge of the composer
