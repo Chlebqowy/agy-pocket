@@ -799,7 +799,8 @@ impl ComposerState {
         let comp_h = 2.0 + 2.0 * S2 + meta_h + S2 + input_h;
         let top = ui.cursor().top();
         let comp = Rect::from_min_size(pos2(comp_left, top), vec2(comp_w, comp_h));
-        ui.allocate_rect(Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), comp.bottom())), Sense::hover());
+        // The edge ring is drawn just outside `comp`: the panel must not end at its edge (it clips)
+        ui.allocate_rect(Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), comp.bottom() + S1)), Sense::hover());
         let painter = ui.painter();
         let focus_line = (self.focused || self.show_models || self.show_slash).then_some(pal.agent_line);
         fx::composer(painter, comp, &env, focus_line);
