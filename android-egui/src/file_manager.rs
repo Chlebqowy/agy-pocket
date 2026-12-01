@@ -1,6 +1,7 @@
-//! Files tab for browsing bridge directories and linking files in chat.
+//! Files tab for browsing bridge directories, opening files and linking them in chat.
 
 use super::{CreateKind, EditorMode, leaf_name};
+use crate::chat::{FileOpenMode, FileOpenRequest};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
@@ -50,6 +51,7 @@ impl OrbitApp {
 
         let mut go_dir: Option<String> = None;
         let mut open_file: Option<String> = None;
+        let mut external_file: Option<String> = None;
         let mut link_file: Option<String> = None;
         let mut trash_file: Option<String> = None;
         let mut create_req: Option<(CreateKind, String)> = None;
@@ -294,6 +296,7 @@ impl OrbitApp {
                                     let confirming =
                                         self.editor.confirm_trash.as_deref() == Some(&f.path);
                                     let pending = self.editor.trash_req.is_some();
+                                    let open = TuiKey::new("Open", KeyLook::Tone(Tone::Read));
                                     let link = TuiKey::new("Link", KeyLook::Tone(Tone::Read));
                                     let trash = TuiKey::new(
                                         if confirming { "Confirm" } else { "Trash" },
@@ -305,9 +308,10 @@ impl OrbitApp {
                                     )
                                     .enabled(!pending);
                                     let entry_width = ui.available_width()
+                                        - open.width(ui)
                                         - link.width(ui)
                                         - trash.width(ui)
-                                        - 2.0 * ui.spacing().item_spacing.x;
+                                        - 3.0 * ui.spacing().item_spacing.x;
                                     ui.allocate_ui(vec2(entry_width, 44.0), |ui| {
                                         ui.set_width(entry_width);
                                         if entry_row(ui, pal, &f.path, &f.name, false, selected)
@@ -316,6 +320,13 @@ impl OrbitApp {
                                             open_file = Some(f.path.clone());
                                         }
                                     });
+                                    if open
+                                        .show(ui, pal)
+                                        .on_hover_text(format!("Open {} in default app", f.name))
+                                        .clicked()
+                                    {
+                                        external_file = Some(f.path.clone());
+                                    }
                                     if link
                                         .show(ui, pal)
                                         .on_hover_text(format!("Link {} to chat", f.name))
@@ -353,6 +364,10 @@ impl OrbitApp {
             if self.editor.trash_req.is_none() {
                 self.toast("Could not reach the bridge");
             }
+        } else if let Some(path) = external_file {
+            self.editor.confirm_trash = None;
+            let mode = FileOpenMode::Default;
+            self.handle_open_file(FileOpenRequest { path, mode }, ui.ctx());
         } else if let Some(path) = link_file {
             self.editor.confirm_trash = None;
             let reference = format!("File: {}", serde_json::Value::String(path));
