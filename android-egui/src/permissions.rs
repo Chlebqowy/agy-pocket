@@ -265,42 +265,60 @@ impl PermissionState {
                     });
                 } else {
                     let body_top = ui.cursor().top();
+                    let formatted_input = active
+                        .tool_call
+                        .raw_input
+                        .as_ref()
+                        .map(display_value)
+                        .filter(|s| !s.is_empty());
+                    let title = if active.tool_call.title.trim().is_empty() {
+                        "Run tool action"
+                    } else {
+                        active.tool_call.title.as_str()
+                    };
+                    let title_max_h = if formatted_input.is_some() {
+                        (scroll_max_h * 0.35).clamp(44.0, 96.0)
+                    } else {
+                        scroll_max_h
+                    };
+                    let title_top = ui.cursor().top();
                     egui::ScrollArea::vertical()
-                        .id_salt(("perm-body", &active.rpc_id))
-                        .max_height(scroll_max_h)
+                        .id_salt(("perm-title", &active.rpc_id))
+                        .max_height(title_max_h)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 8.0;
-                            let title = if active.tool_call.title.trim().is_empty() {
-                                "Run tool action"
-                            } else {
-                                active.tool_call.title.as_str()
-                            };
                             let tg = TextStyle::web(Family::Sans, Weight::W600, TEXT_MD)
                                 .galley_wrapped(ui, title, pal.text, ui.available_width());
                             let (trect, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
                             ui.painter().galley(trect.min, tg, pal.text);
-
-                            if let Some(raw) = &active.tool_call.raw_input {
-                                let formatted = display_value(raw);
-                                if !formatted.is_empty() {
-                                    egui::Frame::new()
-                                        .fill(pal.code_bg)
-                                        .stroke(Stroke::new(1.0, pal.border))
-                                        .corner_radius(CornerRadius::same(RADIUS_SM as u8))
-                                        .inner_margin(egui::Margin::symmetric(12, 8))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            let pre_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
-                                                .line_height(1.5)
-                                                .galley_wrapped(ui, &formatted, pal.text_secondary, ui.available_width());
-                                            let (pr, _) = ui.allocate_exact_size(pre_g.size(), Sense::hover());
-                                            ui.painter().galley(pr.min, pre_g, pal.text_secondary);
-                                        });
-                                }
-                            }
                         });
+                    let title_h = (ui.cursor().top() - title_top).max(0.0);
+
+                    if let Some(formatted) = formatted_input {
+                        // Reserve frame vertical margin (16pt) + spacing so the card stays within `max_height`.
+                        let input_max_h = (scroll_max_h - title_h - 16.0).max(48.0);
+                        egui::Frame::new()
+                            .fill(pal.code_bg)
+                            .stroke(Stroke::new(1.0, pal.border))
+                            .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                let inner_w = ui.available_width();
+                                ui.set_width(inner_w);
+                                egui::ScrollArea::both()
+                                    .id_salt(("perm-input", &active.rpc_id))
+                                    .max_height(input_max_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        let pre_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
+                                            .line_height(1.5)
+                                            .galley_wrapped(ui, &formatted, pal.text_secondary, inner_w);
+                                        let (pr, _) = ui.allocate_exact_size(pre_g.size(), Sense::hover());
+                                        ui.painter().galley(pr.min, pre_g, pal.text_secondary);
+                                    });
+                            });
+                    }
                     body_height = (ui.cursor().top() - body_top - gap_y).max(0.0);
 
                     ui.horizontal_wrapped(|ui| {
