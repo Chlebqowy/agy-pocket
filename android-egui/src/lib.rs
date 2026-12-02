@@ -116,6 +116,7 @@ pub struct OrbitApp {
     chat: chat::Chat,
     composer: ComposerState,
     composer_panel_height: f32,
+    composer_only_height: f32,
     permissions: permissions::PermissionState,
     shells: terminal::shell_tabs::ShellTabs,
     agent_term: terminal::TerminalSession,
@@ -157,6 +158,16 @@ fn safe_area(ctx: &egui::Context, screen: Rect) -> Rect {
     Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
+/// Maximum height for the approval/question card so the composer always fits below it
+/// and the chat transcript keeps room above it whenever the viewport allows.
+fn permission_max_height(body_h: f32, composer_h: f32) -> f32 {
+    let overhead = 10.0; // 4pt top space + 6pt gap below the card
+    let avail = (body_h - composer_h - overhead).max(0.0);
+    let min_chat = (body_h * 0.25).clamp(72.0, 160.0);
+    let with_chat = (avail - min_chat).max(0.0);
+    with_chat.max(140.0_f32.min(avail))
+}
+
 impl OrbitApp {
     /// The app with the user's saved settings.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -187,6 +198,7 @@ impl OrbitApp {
             chat: chat::Chat::default(),
             composer: ComposerState::default(),
             composer_panel_height: 144.0,
+            composer_only_height: 144.0,
             permissions: permissions::PermissionState::default(),
             shells: terminal::shell_tabs::ShellTabs::new(),
             agent_term: terminal::TerminalSession::new(),
@@ -759,9 +771,11 @@ impl OrbitApp {
         let mut open_file = None;
 
         if self.active_tab == ViewTab::Chat {
+            let body_h = ui.available_height();
+            let perm_max_h = permission_max_height(body_h, self.composer_only_height);
             egui::Panel::bottom("composer-panel")
                 .frame(egui::Frame::NONE)
-                .exact_size(self.composer_panel_height)
+                .exact_size(self.composer_panel_height.min(body_h))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -775,7 +789,7 @@ impl OrbitApp {
                         .inner_margin(egui::Margin { left: (perm_pad + 12.0).round() as i8, right: (perm_pad + 12.0).round() as i8, top: 0, bottom: 0 })
                         .show(ui, |ui| {
                             ui.set_width((perm_w - 24.0).max(120.0));
-                            perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref());
+                            perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref(), perm_max_h);
                         });
                     if ui.cursor().top() > perm_before + 1.0 {
                         ui.add_space(6.0);
@@ -809,8 +823,13 @@ impl OrbitApp {
                         show_native_fields,
                         frost: self.backdrop.frost(),
                     };
+                    let composer_top = ui.cursor().top();
                     composer_actions = self.composer.show(ui, pal, &props);
-                    let height = ui.cursor().top() - top;
+                    let comp_h = (ui.cursor().top() - composer_top).max(0.0);
+                    if (comp_h - self.composer_only_height).abs() > 0.5 {
+                        self.composer_only_height = comp_h;
+                    }
+                    let height = (ui.cursor().top() - top).min(body_h);
                     if (height - self.composer_panel_height).abs() > 0.5 {
                         self.composer_panel_height = height;
                         ui.ctx().request_discard("Chat composer height changed");
@@ -820,6 +839,9 @@ impl OrbitApp {
         }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            if ui.available_height() <= 1.0 {
+                return;
+            }
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             self.keep_running_notice(ui, pal);
             match self.active_tab {
@@ -1451,7 +1473,7 @@ impl OrbitApp {
                     p.rect(chip, pill_h / 2.0, pal.soft(), egui::Stroke::new(1.0, pal.line()), egui::StrokeKind::Inside);
                     style::paint_icon(p, Icon::Bolt, pos2(chip.left() + 12.0 + 5.5, chip.center().y), 11.0, pal.ink);
                     let clip = egui::Rect::from_min_max(pos2(chip.left() + 28.0, chip.top()), pos2(chip.right() - 10.0, chip.bottom()));
-                    p.with_clip_rect(clip).galley(pos2(chip.left() + 28.0, chip.center().y - model_g.size().y / 2.0), model_g, pal.text);
+                    p.with_clip_rect(p.clip_rect().intersect(clip)).galley(pos2(chip.left() + 28.0, chip.center().y - model_g.size().y / 2.0), model_g, pal.text);
                 });
 
                 if availability == AgentAvailability::NotLinked {
@@ -1665,7 +1687,7 @@ impl OrbitApp {
         let path_w = (pill_rect.left() - 8.0 - x).max(12.0);
         let path_clip = Rect::from_min_max(pos2(x, trigger_rect.top()), pos2(x + path_w, trigger_rect.bottom()));
         let path_g = fonts::TextStyle::web(fonts::Family::Mono, fonts::Weight::W400, 11.0).galley_ellipsized(ui, display, pal.text, path_w);
-        p.with_clip_rect(path_clip).galley(pos2(x, cy - path_g.size().y / 2.0), path_g, pal.text);
+        p.with_clip_rect(p.clip_rect().intersect(path_clip)).galley(pos2(x, cy - path_g.size().y / 2.0), path_g, pal.text);
 
         if resp.clicked() {
             if self.workspace.open {

@@ -892,7 +892,7 @@ fn show_tool(ui: &mut Ui, pal: &Palette, calls: &[ToolCallItem], tree: &[Vec<usi
         let title_right = (chip_rect.left() - 8.0).max(title_left + 12.0);
         let title_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS).galley(ui, display_title, pal.text);
         let clip = Rect::from_min_max(pos2(title_left, hrect.top()), pos2(title_right, hrect.bottom()));
-        p.with_clip_rect(clip).galley(pos2(title_left, cy - title_g.size().y / 2.0), title_g, pal.text);
+        p.with_clip_rect(p.clip_rect().intersect(clip)).galley(pos2(title_left, cy - title_g.size().y / 2.0), title_g, pal.text);
 
         // .subagent-body (always visible when sub-agent has children or text)
         if sub_agent && (!children.is_empty() || tool.agent_text.as_deref().is_some_and(|s| !s.is_empty())) {
@@ -1023,7 +1023,7 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         let path_g = TextStyle::web(Family::Mono, Weight::W400, 11.0).galley(ui, &f.path, pal.text_muted);
         let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
 
-        let cp = p.with_clip_rect(meta_clip);
+        let cp = p.with_clip_rect(p.clip_rect().intersect(meta_clip));
         cp.galley(pos2(meta_left, top_y), name_g.clone(), pal.text);
         let mut dx = meta_left + name_g.size().x + 6.0;
         if f.added > 0 {

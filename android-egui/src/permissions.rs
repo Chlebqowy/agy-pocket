@@ -22,6 +22,8 @@ pub struct PermissionState {
     picked: HashMap<String, Vec<String>>,
     /// Measured card height from previous pass so `fx::floating` paints behind content.
     last_height: f32,
+    /// Measured non-scrolling chrome height (margins + header + gaps + action buttons).
+    last_chrome_height: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +38,8 @@ impl PermissionState {
         if self.rpc_id.as_ref() != Some(rpc_id) {
             self.rpc_id = Some(rpc_id.clone());
             self.picked.clear();
+            self.last_height = 0.0;
+            self.last_chrome_height = 0.0;
         }
     }
 
@@ -64,6 +68,7 @@ impl PermissionState {
         theme: ThemeMode,
         frost: Option<fx::Frost>,
         perm: Option<&Permission>,
+        max_height: f32,
     ) -> Option<PermissionAction> {
         if let Some(p) = perm {
             self.sync_rpc(&p.rpc_id);
@@ -74,6 +79,8 @@ impl PermissionState {
         if !pres.mounted {
             if !open {
                 self.last = None;
+                self.last_height = 0.0;
+                self.last_chrome_height = 0.0;
             }
             return None;
         }
@@ -85,13 +92,21 @@ impl PermissionState {
         let fx_tokens = fx::Tokens::resolve(theme, pal, None);
         let env = fx::Env { t: &fx_tokens, frost, busy: false, launching: false, fx: fx_clock };
 
+        let max_height = max_height.max(96.0);
+        let compact = max_height < 200.0;
+        let pad_v: i8 = if compact { 10 } else { 16 };
+        let gap_y = if compact { 8.0 } else { 12.0 };
+        let default_chrome = if compact { 104.0 } else { 128.0 };
+        let chrome_est = if self.last_chrome_height > 1.0 { self.last_chrome_height } else { default_chrome };
+        let scroll_max_h = (max_height - chrome_est).max(36.0);
+
         let slot = ui.painter().add(Shape::Noop);
         let opacity = pres.opacity;
         let start = ui.cursor().min;
         let width = ui.available_width();
         let pre_painted = self.last_height > 0.5;
         if pre_painted {
-            let bg_rect = egui::Rect::from_min_size(start, vec2(width, self.last_height));
+            let bg_rect = egui::Rect::from_min_size(start, vec2(width, self.last_height.min(max_height)));
             let mut bg_painter = ui.painter().clone();
             if opacity < 0.999 {
                 bg_painter.set_opacity(opacity);
@@ -99,13 +114,14 @@ impl PermissionState {
             fx::floating(&bg_painter, bg_rect, Floating::PermissionCard, &env);
         }
 
+        let mut body_height = 0.0;
         let inner = ui.scope(|ui| {
             if opacity < 0.999 {
                 ui.multiply_opacity(opacity);
             }
-            egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, pad_v)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
+                ui.spacing_mut().item_spacing = vec2(8.0, gap_y);
 
                 // .permission-head: 32x32 warning-tinted icon box (glow-warn) + Display 12px 700 uppercase
                 ui.horizontal(|ui| {
@@ -129,9 +145,10 @@ impl PermissionState {
                 });
 
                 if is_question {
+                    let body_top = ui.cursor().top();
                     egui::ScrollArea::vertical()
                         .id_salt(("perm-questions", &active.rpc_id))
-                        .max_height(240.0)
+                        .max_height(scroll_max_h.min(320.0))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
@@ -226,6 +243,7 @@ impl PermissionState {
                                 });
                             }
                         });
+                    body_height = (ui.cursor().top() - body_top - gap_y).max(0.0);
 
                     let ready = self.all_answered(&active);
                     ui.horizontal_wrapped(|ui| {
@@ -246,40 +264,44 @@ impl PermissionState {
                         }
                     });
                 } else {
-                    let title = if active.tool_call.title.trim().is_empty() {
-                        "Run tool action"
-                    } else {
-                        active.tool_call.title.as_str()
-                    };
-                    let tg = TextStyle::web(Family::Sans, Weight::W600, TEXT_MD)
-                        .galley_wrapped(ui, title, pal.text, ui.available_width());
-                    let (trect, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
-                    ui.painter().galley(trect.min, tg, pal.text);
+                    let body_top = ui.cursor().top();
+                    egui::ScrollArea::vertical()
+                        .id_salt(("perm-body", &active.rpc_id))
+                        .max_height(scroll_max_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            let title = if active.tool_call.title.trim().is_empty() {
+                                "Run tool action"
+                            } else {
+                                active.tool_call.title.as_str()
+                            };
+                            let tg = TextStyle::web(Family::Sans, Weight::W600, TEXT_MD)
+                                .galley_wrapped(ui, title, pal.text, ui.available_width());
+                            let (trect, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
+                            ui.painter().galley(trect.min, tg, pal.text);
 
-                    if let Some(raw) = &active.tool_call.raw_input {
-                        let formatted = display_value(raw);
-                        if !formatted.is_empty() {
-                            egui::Frame::new()
-                                .fill(pal.code_bg)
-                                .stroke(Stroke::new(1.0, pal.border))
-                                .corner_radius(CornerRadius::same(RADIUS_SM as u8))
-                                .inner_margin(egui::Margin::symmetric(12, 8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    egui::ScrollArea::vertical()
-                                        .id_salt(("perm-input", &active.rpc_id))
-                                        .max_height(120.0)
-                                        .auto_shrink([false, true])
+                            if let Some(raw) = &active.tool_call.raw_input {
+                                let formatted = display_value(raw);
+                                if !formatted.is_empty() {
+                                    egui::Frame::new()
+                                        .fill(pal.code_bg)
+                                        .stroke(Stroke::new(1.0, pal.border))
+                                        .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
                                         .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
                                             let pre_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
                                                 .line_height(1.5)
                                                 .galley_wrapped(ui, &formatted, pal.text_secondary, ui.available_width());
                                             let (pr, _) = ui.allocate_exact_size(pre_g.size(), Sense::hover());
                                             ui.painter().galley(pr.min, pre_g, pal.text_secondary);
                                         });
-                                });
-                        }
-                    }
+                                }
+                            }
+                        });
+                    body_height = (ui.cursor().top() - body_top - gap_y).max(0.0);
 
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -325,8 +347,13 @@ impl PermissionState {
             .rect
         });
 
-        // Sync measured height for `fx::floating` behind content.
+        // Sync measured height for `fx::floating` behind content and chrome height for scroll cap.
         let rect = inner.inner;
+        let chrome_measured = (rect.height() - body_height).max(0.0);
+        if (chrome_measured - self.last_chrome_height).abs() > 0.5 {
+            self.last_chrome_height = chrome_measured;
+            ui.ctx().request_repaint();
+        }
         if (rect.height() - self.last_height).abs() > 0.5 {
             self.last_height = rect.height();
             ui.ctx().request_repaint();
