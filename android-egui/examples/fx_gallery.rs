@@ -98,7 +98,7 @@ fn gallery(ui: &mut egui::Ui, backdrop: &mut Backdrop, o: &Opts, t: f64) {
     fx::sheet_header(&p, r(16.0, 790.0, 400.0, 56.0), &env);
     label(&p, sh.left_top() + vec2(16.0, 36.0), "modal-sheet + sheet-top prism", light);
     let un = r(440.0, 770.0, 360.0, 56.0);
-    fx::floating(&p, un, Floating::UsageNotice { limit: false }, &env);
+    fx::floating(&p, un, Floating::UsageNotice { tone: Color32::from_rgb(0xf0, 0xb5, 0x4a) }, &env);
     label(&p, un.left_top() + vec2(14.0, 30.0), "usage-notice", light);
     let uc = r(440.0, 838.0, 360.0, 90.0);
     fx::floating(&p, uc, Floating::UnavailableCallout, &env);

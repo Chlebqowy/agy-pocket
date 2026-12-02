@@ -18,7 +18,7 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Ease, Floating, Fx, Motion};
 use crate::style::{Icon, Palette, alpha, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, mix};
+use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, hex, mix};
 use egui::emath::TSTransform;
 use egui::{Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use orbit_proto::types::{Limits, ModelInfo, Usage};
@@ -310,7 +310,6 @@ pub fn pick_variant<'a>(group: &'a EffortGroup, effort: &str) -> &'a str {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageLevel {
-    Ok,
     Warn,
     Limit,
 }
@@ -327,8 +326,30 @@ pub struct UsageNotice {
 pub struct UsageView {
     pub pill: Option<String>,
     pub tooltip: String,
-    pub level: UsageLevel,
     pub notice: Option<UsageNotice>,
+    /// The fullest quota window, 0..=1 (1 at the limit); `None` without quota information.
+    pub fraction: Option<f64>,
+}
+
+/// Colour stops of the usage ramp: (fraction used, dark theme, light theme). Uneven on purpose:
+/// green stays calm for the first half, then the warm colours follow quickly.
+const USAGE_RAMP: [(f32, Color32, Color32); 5] = [
+    (0.0, hex(0x5ad08a), hex(0x1c7a45)),
+    (0.5, hex(0xa6d85a), hex(0x5f8a12)),
+    (0.7, hex(0xefd84a), hex(0x9a7d00)),
+    (0.85, hex(0xf09a3e), hex(0xb35a00)),
+    (1.0, hex(0xef6b5b), hex(0xbd382b)),
+];
+
+/// The colour for `fraction` of a quota used: green, lime, yellow, orange, red, with every
+/// segment eased so the change is smooth and has no visible kinks at the stops.
+pub fn usage_colour(pal: &Palette, fraction: f32) -> Color32 {
+    let f = fraction.clamp(0.0, 1.0);
+    let pick = |s: &(f32, Color32, Color32)| if pal.light { s.2 } else { s.1 };
+    let i = USAGE_RAMP.iter().rposition(|s| s.0 <= f).unwrap_or(0).min(USAGE_RAMP.len() - 2);
+    let (a, b) = (&USAGE_RAMP[i], &USAGE_RAMP[i + 1]);
+    let t = ((f - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    crate::theme::lerp(pick(a), pick(b), t * t * (3.0 - 2.0 * t))
 }
 
 pub fn format_tokens(n: u64) -> String {
@@ -370,8 +391,8 @@ pub fn format_reset(at_ms: f64, now_ms: f64) -> String {
 pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&Usage>, now_ms: f64) -> UsageView {
     let mut parts = Vec::new();
     let mut tips = Vec::new();
-    let mut level = UsageLevel::Ok;
     let mut notice = None;
+    let mut fraction = None;
 
     if let Some(lim) = limits
         && !lim.no_limits
@@ -391,8 +412,8 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
                 format_tokens(lim.tokens7d.unwrap_or(0)),
             ));
         }
+        fraction = Some(if lim.limit_hit { 1.0 } else { lim.pct5h.unwrap_or(0.0).max(lim.pct7d.unwrap_or(0.0)).clamp(0.0, 1.0) });
         if lim.limit_hit {
-            level = UsageLevel::Limit;
             let reset_at = lim.limit_resets_at.filter(|v| *v != 0.0);
             let key = format!("limit-{}", reset_at.map_or_else(|| "unknown".to_owned(), |v| (v as u64).to_string()));
             let body = if let Some(at) = reset_at {
@@ -410,7 +431,6 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
                 if p7f >= p5f { ("7d", p7f, lim.resets7d_at, "7-day") } else { ("5h", p5f, lim.resets5h_at, "5-hour") };
             let reset_at = reset_at.filter(|v| *v != 0.0);
             if worst_pct >= USAGE_WARN_AT {
-                level = UsageLevel::Warn;
                 let key = format!("warn-{worst}-{}", reset_at.map(|v| v as u64).unwrap_or((worst_pct * 20.0).floor() as u64));
                 let body = if let Some(at) = reset_at {
                     format!("The window resets at {}.", format_reset(at, now_ms))
@@ -467,7 +487,7 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
     }
 
     tips.push("Tap to refresh.".into());
-    UsageView { pill: (!parts.is_empty()).then(|| parts.join(" · ")), tooltip: tips.join("\n"), level, notice }
+    UsageView { pill: (!parts.is_empty()).then(|| parts.join(" · ")), tooltip: tips.join("\n"), notice, fraction }
 }
 
 // --- Composer state & UI ---
@@ -684,6 +704,13 @@ impl ComposerState {
         let full = ui.available_rect_before_wrap();
         ui.add_space(S2);
 
+        // the usage colour follows the quota smoothly (notice and pill share it)
+        let usage_tone = usage_view.fraction.map(|f| {
+            let f = fx::tween(&ctx, Id::unique("composer-usage-fraction"), f as f32, 0.6, Ease::STANDARD);
+            usage_colour(pal, f)
+        });
+        let comp_w = (full.width() - 24.0).clamp(120.0, 820.0);
+
         // 1. .usage-notice (in the wrap's flow, above the composer)
         let notice_shown = usage_view
             .notice
@@ -695,7 +722,7 @@ impl ComposerState {
         let np = fx::presence(&ctx, Id::unique("composer-usage-notice"), notice_shown.is_some(), Motion::Float);
         if np.mounted {
             if let Some(notice) = self.last_notice.clone()
-                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, np)
+                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, usage_tone.unwrap_or(pal.warning), comp_w, np)
             {
                 self.dismissed_notice = key;
             }
@@ -704,7 +731,6 @@ impl ComposerState {
         }
 
         // 2. .composer (.composer-wrap has 12px horizontal padding)
-        let comp_w = (full.width() - 24.0).clamp(120.0, 820.0);
         let comp_left = full.center().x - comp_w / 2.0;
         let inner_w = comp_w - 2.0 - 2.0 * S2;
         let disabled_model = props.agent_unavailable;
@@ -765,7 +791,7 @@ impl ComposerState {
                 id: "usage",
                 label: format!("Usage: {text}"),
                 tooltip: usage_view.tooltip.clone(),
-                kind: PillKind::Usage(usage_view.level),
+                kind: PillKind::Usage(usage_tone),
                 content: PillContent::Text { lead: Lead::None, text: text.clone() },
                 enabled: true,
             });
@@ -996,11 +1022,10 @@ impl ComposerState {
 
     /// `.usage-notice` (+ `.is-limit`): alert icon, bold tone title, body, dismiss (warn only).
     /// Returns the notice key when dismissed.
-    fn usage_notice(&mut self, ui: &mut Ui, pal: &Palette, env: &fx::Env<'_>, n: &UsageNotice, p: fx::Presence) -> Option<String> {
+    #[allow(clippy::too_many_arguments)]
+    fn usage_notice(&mut self, ui: &mut Ui, pal: &Palette, env: &fx::Env<'_>, n: &UsageNotice, tone: Color32, w: f32, p: fx::Presence) -> Option<String> {
         let limit = n.level == UsageLevel::Limit;
-        let tone = if limit { pal.danger } else { pal.warning };
         let full = ui.available_rect_before_wrap();
-        let w = full.width().min(720.0);
         let left = full.center().x - w / 2.0;
         let close_w = if limit { 0.0 } else { 26.0 + S2 };
         let body_w = w - 2.0 - 2.0 * S3 - 15.0 - S2 - close_w;
@@ -1017,7 +1042,7 @@ impl ComposerState {
         child.multiply_opacity(p.opacity);
         child.with_visual_transform(t, |ui| {
             let painter = ui.painter().clone();
-            fx::floating(&painter, rect, Floating::UsageNotice { limit }, env);
+            fx::floating(&painter, rect, Floating::UsageNotice { tone }, env);
             let inner = rect.shrink2(vec2(1.0 + S3, 1.0 + S2));
             paint_icon(&painter, Icon::Alert, pos2(inner.left() + 7.5, inner.top() + 1.0 + 7.5 + (lh - 15.0).max(0.0) / 2.0 - 1.0), 15.0, tone);
             let tx = inner.left() + 15.0 + S2;
@@ -1297,8 +1322,8 @@ enum PillKind {
     Neutral,
     /// `.pill-model`
     Model,
-    /// `.usage-meta` (+ `.is-warn` / `.is-limit`)
-    Usage(UsageLevel),
+    /// `.usage-meta`, in the usage colour when a quota is known.
+    Usage(Option<Color32>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1353,15 +1378,9 @@ fn paint_pill(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, pill: &Pill, galle
         }
         PillKind::Model => ((alpha(pal.agent[0], 0.24), alpha(pal.agent[2], 0.24)), pal.agent_line, pal.ink),
         PillKind::Neutral => (neutral_sweep(pal, h), pal.border, lerp(pal.text_secondary, pal.text, h)),
-        PillKind::Usage(level) => {
-            let border = match level {
-                UsageLevel::Limit => alpha(pal.danger, 0.5),
-                UsageLevel::Warn => alpha(pal.warning, 0.45),
-                UsageLevel::Ok => pal.border,
-            };
-            // the inner `.tabular-meta` keeps `--text-muted`
-            (neutral_sweep(pal, h), border, pal.text_muted)
-        }
+        PillKind::Usage(Some(c)) => ((lerp(alpha(c, 0.14), alpha(c, 0.22), h), lerp(alpha(c, 0.08), alpha(c, 0.14), h)), alpha(c, 0.55), c),
+        // no quota known: the inner `.tabular-meta` keeps `--text-muted`
+        PillKind::Usage(None) => (neutral_sweep(pal, h), pal.border, pal.text_muted),
     };
     let _ = open;
     let scale = if pressed { 0.95 } else { 1.0 };
@@ -1648,6 +1667,7 @@ fn build_raw_models(backend: Backend, unavailable: bool, available: &[ModelInfo]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ThemeMode;
 
     #[test]
     fn switching_menus_finishes_the_exit_before_entering() {
@@ -1710,7 +1730,25 @@ mod tests {
         assert!(pill.contains("5h 92% · 7d 41%"));
         assert!(pill.contains("1.5k tok"));
         assert!(pill.contains("ctx 50%"));
-        assert_eq!(view.level, UsageLevel::Warn);
+        assert_eq!(view.notice.as_ref().unwrap().level, UsageLevel::Warn);
         assert!(view.notice.as_ref().unwrap().title.contains("92%"));
+        assert_eq!(view.fraction, Some(0.92));
+    }
+
+    #[test]
+    fn usage_colour_runs_from_green_to_red_without_jumps() {
+        let pal = Palette::of(ThemeMode::Dark, crate::backdrop::Agent::Agy, &Default::default());
+        assert_eq!(usage_colour(&pal, 0.0), USAGE_RAMP[0].1);
+        assert_eq!(usage_colour(&pal, 0.5), USAGE_RAMP[1].1);
+        assert_eq!(usage_colour(&pal, 0.7), USAGE_RAMP[2].1);
+        assert_eq!(usage_colour(&pal, 1.0), USAGE_RAMP[4].1);
+        assert_eq!(usage_colour(&pal, 3.0), USAGE_RAMP[4].1, "clamped");
+        let step = |a: Color32, b: Color32| (a.r() as i32 - b.r() as i32).abs().max((a.g() as i32 - b.g() as i32).abs()).max((a.b() as i32 - b.b() as i32).abs());
+        for i in 0..1000 {
+            let (a, b) = (usage_colour(&pal, i as f32 / 1000.0), usage_colour(&pal, (i + 1) as f32 / 1000.0));
+            assert!(step(a, b) <= 3, "jump at {i}: {a:?} -> {b:?}");
+        }
+        let light = Palette::of(ThemeMode::Light, crate::backdrop::Agent::Agy, &Default::default());
+        assert_eq!(usage_colour(&light, 0.0), USAGE_RAMP[0].2);
     }
 }
