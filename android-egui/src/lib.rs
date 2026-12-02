@@ -928,6 +928,13 @@ impl OrbitApp {
     }
 
     fn handle_permission_action(&mut self, action: permissions::PermissionAction) {
+        let answered = match &action {
+            permissions::PermissionAction::Option { rpc_id, .. }
+            | permissions::PermissionAction::Answers { rpc_id, .. }
+            | permissions::PermissionAction::Skip { rpc_id } => rpc_id.clone(),
+        };
+        // Drop it from the hello snapshot too, so re-opening the chat can't bring it back.
+        self.conn.forget_permission(&answered);
         match action {
             permissions::PermissionAction::Option { rpc_id, option_id, cancelled } => {
                 self.chat.resolve_permission(&rpc_id);

@@ -142,6 +142,12 @@ impl Connection {
         sent
     }
 
+    pub(crate) fn forget_permission(&mut self, rpc_id: &serde_json::Value) {
+        if let Some(hello) = &mut self.hello {
+            hello.pending_permissions.retain(|q| &q.rpc_id != rpc_id);
+        }
+    }
+
     /// Takes what arrived: updates the state, hello and sessions; returns the server events
     /// for the rest of the app.
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<ClientEvent> {
@@ -194,6 +200,20 @@ impl Connection {
                         ServerEvent::Other { kind, value } if kind == "local:status" => {
                             if let (Some(hello), Some(available)) = (self.hello.as_mut(), value.get("available").and_then(serde_json::Value::as_bool)) {
                                 hello.available.insert(Backend::Local, available);
+                            }
+                        }
+                        // Keep the snapshot current: a chat model rebuilt from it (switching
+                        // conversations) must not resurrect answered cards or lose new ones.
+                        ServerEvent::PermissionRequest(p) => {
+                            if let Some(hello) = &mut self.hello
+                                && !hello.pending_permissions.iter().any(|q| q.rpc_id == p.rpc_id)
+                            {
+                                hello.pending_permissions.push((**p).clone());
+                            }
+                        }
+                        ServerEvent::PermissionResolved { rpc_id } => {
+                            if let Some(hello) = &mut self.hello {
+                                hello.pending_permissions.retain(|q| q.rpc_id != *rpc_id);
                             }
                         }
                         ServerEvent::UsageLimits(map) => {
