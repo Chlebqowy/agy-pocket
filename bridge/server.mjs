@@ -2570,6 +2570,13 @@ class AcpManager {
           continue;
         }
 
+        if (ev.type === 'assistant' && ev.message?.usage && !parentToolId) {
+          // The prompt of the latest API call is what the context window holds now. The turn's
+          // `result` usage adds up every call of the turn, so it counts the context many times.
+          const mu = ev.message.usage;
+          client.lastCallContext = (mu.input_tokens || 0) + (mu.cache_read_input_tokens || 0) + (mu.cache_creation_input_tokens || 0);
+        }
+
         if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
           const streamed = client.sawStreamDeltas;
           client.sawStreamDeltas = false;
@@ -2680,8 +2687,10 @@ class AcpManager {
             cacheReadTokens: u.cache_read_input_tokens || 0,
             costUsd: typeof ev.total_cost_usd === 'number' ? ev.total_cost_usd : null,
             contextWindow: firstModel.contextWindow || null,
+            contextTokens: client.lastCallContext || null,
             durationMs: ev.duration_ms || null,
           };
+          client.lastCallContext = 0;
           session.usage = addTurnUsage(session, usage);
           this._saveSessionsNow();
           this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });

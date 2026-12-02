@@ -97,6 +97,8 @@ pub struct Usage {
     pub cache_read_tokens: Option<u64>,
     pub cost_usd: Option<f64>,
     pub context_window: Option<u64>,
+    /// Tokens in the context window after the last turn (the last API call's prompt).
+    pub context_tokens: Option<u64>,
     pub duration_ms: Option<f64>,
     pub tokens_per_sec: Option<f64>,
     pub total_input_tokens: u64,

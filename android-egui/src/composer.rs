@@ -341,6 +341,14 @@ const USAGE_RAMP: [(f32, Color32, Color32); 5] = [
     (1.0, hex(0xef6b5b), hex(0xbd382b)),
 ];
 
+/// One figure for the two quota windows: the fuller one leads and the other pulls it down by up
+/// to 30 %, less the closer the fuller one is to its limit (at 100 % it is exactly 1).
+fn blend_windows(a: f64, b: f64) -> f64 {
+    let (hi, lo) = (a.max(b).clamp(0.0, 1.0), a.min(b).clamp(0.0, 1.0));
+    let pull = 0.3 * (1.0 - hi.powi(3));
+    hi + (lo - hi) * pull
+}
+
 /// The colour for `fraction` of a quota used: green, lime, yellow, orange, red, with every
 /// segment eased so the change is smooth and has no visible kinks at the stops.
 pub fn usage_colour(pal: &Palette, fraction: f32) -> Color32 {
@@ -412,7 +420,7 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
                 format_tokens(lim.tokens7d.unwrap_or(0)),
             ));
         }
-        fraction = Some(if lim.limit_hit { 1.0 } else { lim.pct5h.unwrap_or(0.0).max(lim.pct7d.unwrap_or(0.0)).clamp(0.0, 1.0) });
+        fraction = Some(if lim.limit_hit { 1.0 } else { blend_windows(lim.pct5h.unwrap_or(0.0), lim.pct7d.unwrap_or(0.0)) });
         if lim.limit_hit {
             let reset_at = lim.limit_resets_at.filter(|v| *v != 0.0);
             let key = format!("limit-{}", reset_at.map_or_else(|| "unknown".to_owned(), |v| (v as u64).to_string()));
@@ -464,13 +472,15 @@ pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&
         } else if u.input_tokens > 0 || u.output_tokens > 0 {
             parts.push(format!("{} in / {} out", format_tokens(u.input_tokens), format_tokens(u.output_tokens)));
         }
+        // `input_tokens` adds up every API call of a turn, so only the bridge's last-call count
+        // says how full the window is.
         if let Some(ctx) = u.context_window
             && ctx > 0
-            && u.input_tokens > 0
+            && let Some(used) = u.context_tokens.filter(|n| *n > 0)
         {
-            let pct_ctx = ((u.input_tokens as f64 / ctx as f64) * 100.0).round().clamp(0.0, 100.0) as u32;
+            let pct_ctx = ((used as f64 / ctx as f64) * 100.0).round().clamp(0.0, 100.0) as u32;
             parts.push(format!("ctx {pct_ctx}%"));
-            tips.push(format!("Context window: {pct_ctx}% of {}", format_tokens(ctx)));
+            tips.push(format!("Context window: {pct_ctx}% ({} of {})", format_tokens(used), format_tokens(ctx)));
         }
         if let Some(tps) = u.tokens_per_sec
             && tps.is_finite()
@@ -722,7 +732,7 @@ impl ComposerState {
         let np = fx::presence(&ctx, Id::unique("composer-usage-notice"), notice_shown.is_some(), Motion::Float);
         if np.mounted {
             if let Some(notice) = self.last_notice.clone()
-                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, usage_tone.unwrap_or(pal.warning), comp_w, np)
+                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, usage_tone.unwrap_or(pal.warning), comp_w + 2.0, np)
             {
                 self.dismissed_notice = key;
             }
@@ -1732,7 +1742,11 @@ mod tests {
         assert!(pill.contains("ctx 50%"));
         assert_eq!(view.notice.as_ref().unwrap().level, UsageLevel::Warn);
         assert!(view.notice.as_ref().unwrap().title.contains("92%"));
-        assert_eq!(view.fraction, Some(0.92));
+        let f = view.fraction.unwrap();
+        assert!(f < 0.92 && f > 0.85, "{f}: leans on the fuller window");
+        assert_eq!(blend_windows(1.0, 0.0), 1.0);
+        assert_eq!(blend_windows(0.4, 0.4), 0.4);
+        assert!(blend_windows(0.5, 0.1) > blend_windows(0.3, 0.3) && blend_windows(0.5, 0.1) < 0.5);
     }
 
     #[test]
