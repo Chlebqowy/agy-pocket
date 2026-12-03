@@ -19,7 +19,7 @@ pub mod fonts;
 pub mod fx;
 pub mod icons;
 mod markdown;
-mod permissions;
+pub mod permissions;
 mod revive;
 pub mod planet;
 pub mod platform;
@@ -160,12 +160,12 @@ fn safe_area(ctx: &egui::Context, screen: Rect) -> Rect {
 
 /// Maximum height for the approval/question card so the composer always fits below it
 /// and the chat transcript keeps room above it whenever the viewport allows.
-fn permission_max_height(body_h: f32, composer_h: f32) -> f32 {
+pub fn permission_max_height(body_h: f32, composer_h: f32) -> f32 {
     let overhead = 10.0; // 4pt top space + 6pt gap below the card
     let avail = (body_h - composer_h - overhead).max(0.0);
     let min_chat = (body_h * 0.25).clamp(72.0, 160.0);
     let with_chat = (avail - min_chat).max(0.0);
-    with_chat.max(140.0_f32.min(avail))
+    with_chat.max(160.0_f32.min(avail))
 }
 
 impl OrbitApp {
@@ -782,15 +782,18 @@ impl OrbitApp {
                     let top = ui.cursor().top();
                     ui.add_space(4.0);
                     let pending_perm = if connected { self.chat.active_permission().cloned() } else { None };
-                    let perm_w = ui.available_width().min(820.0);
-                    let perm_pad = ((ui.available_width() - perm_w) * 0.5).max(0.0);
+                    let avail_w = ui.available_width();
+                    let perm_outer = avail_w.min(820.0);
+                    let perm_w = (perm_outer - 24.0).max(120.0).min(avail_w);
+                    let perm_pad = ((avail_w - perm_w) * 0.5).max(0.0);
                     let perm_before = ui.cursor().top();
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin { left: (perm_pad + 12.0).round() as i8, right: (perm_pad + 12.0).round() as i8, top: 0, bottom: 0 })
-                        .show(ui, |ui| {
-                            ui.set_width((perm_w - 24.0).max(120.0));
-                            perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref(), perm_max_h);
-                        });
+                    let perm_rect = Rect::from_min_size(
+                        pos2(ui.cursor().left() + perm_pad, perm_before),
+                        vec2(perm_w, perm_max_h),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(perm_rect), |ui| {
+                        perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref(), perm_max_h);
+                    });
                     if ui.cursor().top() > perm_before + 1.0 {
                         ui.add_space(6.0);
                     }
@@ -828,6 +831,8 @@ impl OrbitApp {
                     let comp_h = (ui.cursor().top() - composer_top).max(0.0);
                     if (comp_h - self.composer_only_height).abs() > 0.5 {
                         self.composer_only_height = comp_h;
+                        ui.ctx().request_discard("Chat composer height changed");
+                        ui.ctx().request_repaint();
                     }
                     let height = (ui.cursor().top() - top).min(body_h);
                     if (height - self.composer_panel_height).abs() > 0.5 {
