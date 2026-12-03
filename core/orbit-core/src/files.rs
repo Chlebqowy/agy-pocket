@@ -23,6 +23,14 @@ pub struct FileTouch {
     pub removed: u32,
 }
 
+impl FileTouch {
+    /// Whether this file was modified (`Written`, `Edited`, or `Changed`) rather than only read
+    /// or referenced.
+    pub fn is_changed(&self) -> bool {
+        matches!(self.action, "Written" | "Edited" | "Changed")
+    }
+}
+
 /// `changed`: absolute paths that shell commands modified.
 pub fn extract(tool_calls: &[ToolCall], text: &str, changed: &[String]) -> Vec<FileTouch> {
     let mut out: Vec<FileTouch> = Vec::new();
@@ -275,5 +283,15 @@ mod tests {
         assert_eq!((f[1].path.as_str(), f[1].added, f[1].removed), ("/tmp/q.txt", 4, 2));
         assert_eq!(f[2].path, "/home/u/n.md");
         assert_eq!(f[3].path, "rel/y.txt");
+    }
+
+    #[test]
+    fn is_changed_distinguishes_writes_edits_and_reads() {
+        let touch = |action: &'static str| FileTouch { path: "/a".into(), name: "a".into(), action, added: 0, removed: 0 };
+        assert!(touch("Written").is_changed());
+        assert!(touch("Edited").is_changed());
+        assert!(touch("Changed").is_changed());
+        assert!(!touch("Read").is_changed());
+        assert!(!touch("File").is_changed());
     }
 }

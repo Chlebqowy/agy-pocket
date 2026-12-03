@@ -6,6 +6,7 @@
 
 use crate::Effects;
 use crate::backdrop::{Agent, Link};
+pub use crate::chat_fold::FilesFoldMode;
 use orbit_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -295,8 +296,9 @@ pub struct Settings {
     pub run_on_phone: bool,
     /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
     pub expand_tools_by_default: bool,
-    /// Whether modified/touched file lists in chat messages start expanded (`true`) or collapsed (`false`).
-    pub expand_files_by_default: bool,
+    /// Default collapse mode for file lists in chat messages (`collapsed`, `changed-only`, or `expanded`).
+    #[serde(alias = "expandFilesByDefault")]
+    pub files_fold_default: FilesFoldMode,
 }
 
 impl Default for Settings {
@@ -318,7 +320,7 @@ impl Default for Settings {
             editor_pref: "auto".into(),
             run_on_phone: true,
             expand_tools_by_default: false,
-            expand_files_by_default: false,
+            files_fold_default: FilesFoldMode::Collapsed,
         }
     }
 }
@@ -870,16 +872,23 @@ mod tests {
     fn chat_fold_defaults_and_json_round_trip() {
         let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(!legacy.expand_tools_by_default);
-        assert!(!legacy.expand_files_by_default);
+        assert_eq!(legacy.files_fold_default, FilesFoldMode::Collapsed);
 
-        let mut custom = Settings::default();
-        custom.expand_tools_by_default = true;
-        custom.expand_files_by_default = true;
+        let legacy_bool_true: Settings = serde_json::from_str(r#"{"expandFilesByDefault":true}"#).unwrap();
+        assert_eq!(legacy_bool_true.files_fold_default, FilesFoldMode::Expanded);
+        let legacy_bool_false: Settings = serde_json::from_str(r#"{"expandFilesByDefault":false}"#).unwrap();
+        assert_eq!(legacy_bool_false.files_fold_default, FilesFoldMode::Collapsed);
+
+        let custom = Settings {
+            expand_tools_by_default: true,
+            files_fold_default: FilesFoldMode::ChangedOnly,
+            ..Default::default()
+        };
         let json = serde_json::to_string(&custom).unwrap();
         assert!(json.contains("\"expandToolsByDefault\":true"));
-        assert!(json.contains("\"expandFilesByDefault\":true"));
+        assert!(json.contains("\"filesFoldDefault\":\"changed-only\""));
         let decoded: Settings = serde_json::from_str(&json).unwrap();
         assert!(decoded.expand_tools_by_default);
-        assert!(decoded.expand_files_by_default);
+        assert_eq!(decoded.files_fold_default, FilesFoldMode::ChangedOnly);
     }
 }

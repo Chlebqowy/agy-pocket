@@ -1,7 +1,7 @@
 //! Selected session history, live updates and transcript rendering (Z4 U3).
 //! Styled 1:1 against `web/src/components/ChatView.tsx` and `web/src/styles.css`.
 
-use crate::chat_fold::{self, FoldBadge, FoldDefaults, FoldPill};
+use crate::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
@@ -663,10 +663,10 @@ fn message_view(
                         })
                         .collect();
                     let touched = orbit_core::files::extract(&calls, &message.text, &message.changed_files);
-                    if !touched.is_empty() {
-                        if let Some(req) = files_block(ui, pal, &touched, fold.files_expanded) {
-                            open_file = Some(req);
-                        }
+                    if !touched.is_empty()
+                        && let Some(req) = files_block(ui, pal, &touched, fold.files_mode)
+                    {
+                        open_file = Some(req);
                     }
                 }
 
@@ -832,40 +832,17 @@ fn files_block(
     ui: &mut Ui,
     pal: &Palette,
     touched: &[orbit_core::files::FileTouch],
-    default_open: bool,
+    default_mode: FilesFoldMode,
 ) -> Option<FileOpenRequest> {
     let summary = chat_fold::summarize_files(touched);
-    let added_tag = (summary.added > 0).then(|| format!("+{}", summary.added));
-    let removed_tag = (summary.removed > 0).then(|| format!("-{}", summary.removed));
-    let mut badges = Vec::with_capacity(2);
-    if let Some(tag) = &added_tag {
-        badges.push(FoldBadge { text: tag, color: pal.success });
-    }
-    if let Some(tag) = &removed_tag {
-        badges.push(FoldBadge { text: tag, color: pal.danger });
-    }
-    let (icon, tone) = if summary.has_modifications() {
-        (Icon::Pencil, pal.tone(Tone::Edit))
-    } else {
-        (Icon::File, pal.tone(Tone::Read))
-    };
-    let open = FoldPill {
-        id_salt: "files-open",
-        default_open,
-        icon,
-        tone,
-        label: &summary.label,
-        badges: &badges,
-        pulse: None,
-    }
-    .show(ui);
+    let mode = chat_fold::show_files_fold_header(ui, pal, &summary, default_mode);
 
     let mut open_file = None;
-    if open {
+    if mode.shows_any(&summary) {
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
-            for f in touched {
+            for f in touched.iter().filter(|f| mode.shows_file(f)) {
                 if let Some(req) = file_row(ui, pal, f) {
                     open_file = Some(req);
                 }

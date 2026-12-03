@@ -21,7 +21,7 @@ use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Motion};
 use crate::settings::{
-    self, BridgeTarget, CustomPalette, FontMode, Settings, TargetKind, ThemeMode,
+    self, BridgeTarget, CustomPalette, FilesFoldMode, FontMode, Settings, TargetKind, ThemeMode,
 };
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
@@ -2270,24 +2270,49 @@ impl OrbitApp {
                 Tone::Other,
                 Icon::Chat,
                 "Chat messages",
-                Some("Choose whether collapsible message sections start collapsed or expanded"),
+                Some("Choose how collapsible message sections start by default"),
             );
-            for (label, id, expanded) in [
-                ("Skills & tools used", "expand-tools", &mut self.settings.expand_tools_by_default),
-                ("Files modified", "expand-files", &mut self.settings.expand_files_by_default),
-            ] {
-                field(ui, pal, &[(label, false)], |ui| {
-                    let cur = usize::from(*expanded);
-                    if let Some(i) = segmented(ui, pal, id, &["Collapsed", "Expanded"], cur) {
-                        *expanded = i == 1;
-                        changed = true;
-                    }
-                });
-            }
+            field(ui, pal, &[("Skills & tools used", false)], |ui| {
+                let cur = usize::from(self.settings.expand_tools_by_default);
+                if let Some(i) = segmented(ui, pal, "expand-tools", &["Collapsed", "Expanded"], cur) {
+                    self.settings.expand_tools_by_default = i == 1;
+                    changed = true;
+                }
+            });
+            field(ui, pal, &[("File list", false)], |ui| {
+                let cur = match self.settings.files_fold_default {
+                    FilesFoldMode::Collapsed => 0,
+                    FilesFoldMode::ChangedOnly => 1,
+                    FilesFoldMode::Expanded => 2,
+                };
+                if let Some(i) =
+                    segmented(ui, pal, "files-fold", &["Collapsed", "Changed", "Expanded"], cur)
+                {
+                    self.settings.files_fold_default = match i {
+                        0 => FilesFoldMode::Collapsed,
+                        1 => FilesFoldMode::ChangedOnly,
+                        _ => FilesFoldMode::Expanded,
+                    };
+                    changed = true;
+                }
+                hint(
+                    ui,
+                    pal,
+                    match self.settings.files_fold_default {
+                        FilesFoldMode::Collapsed => "Hide all files until you tap the pill.",
+                        FilesFoldMode::ChangedOnly => {
+                            "Partially collapse to show only written, edited, or changed files."
+                        }
+                        FilesFoldMode::Expanded => {
+                            "Show every touched file, including read-only references."
+                        }
+                    },
+                );
+            });
             hint(
                 ui,
                 pal,
-                "You can still tap any section pill in chat to expand or collapse it individually.",
+                "You can still tap any section pill in chat to expand, filter, or collapse it individually.",
             );
         });
 

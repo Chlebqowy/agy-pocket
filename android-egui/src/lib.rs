@@ -881,7 +881,7 @@ impl OrbitApp {
                 ViewTab::Chat => {
                     let fold = chat_fold::FoldDefaults {
                         tools_expanded: self.settings.expand_tools_by_default,
-                        files_expanded: self.settings.expand_files_by_default,
+                        files_mode: self.settings.files_fold_default,
                     };
                     match self.conn.status() {
                         Status::Connected => {
