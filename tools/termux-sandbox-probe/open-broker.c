@@ -1,4 +1,7 @@
 #define _GNU_SOURCE
+#include "network.h"
+#include "workspace.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/filter.h>
@@ -15,12 +18,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* Capability prototype for four controlled open requests. It is not a
- * general command launcher: this experiment only mediates openat. */
+/* Drives the broker with fixed requests. No external program can enter this probe. */
 static int listener_fd(void) {
     struct sock_filter filter[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mkdirat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_renameat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_unlinkat, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
@@ -60,30 +68,31 @@ static int transfer_fd(int socket_fd, int send_fd) {
     return fd;
 }
 
-static int open_without_symlinks(int root, char *path, int flags) {
-    int directory = dup(root);
-    if (directory < 0) return -1;
-    char *component = path;
-    for (;;) {
-        char *slash = strchr(component, '/');
-        if (slash) *slash = '\0';
-        if (!*component || !strcmp(component, ".") || !strcmp(component, "..")) {
-            close(directory);
-            errno = EPERM;
-            return -1;
+static bool read_path(pid_t child, const void *address, char *path, size_t capacity) {
+    struct iovec local = {path, capacity};
+    struct iovec remote = {(void *)address, capacity};
+    ssize_t copied = process_vm_readv(child, &local, 1, &remote, 1, 0);
+    return copied > 0 && memchr(path, '\0', (size_t)copied);
+}
+
+static int handle_mutation(int root, const struct seccomp_notif *request, const char *path) {
+    switch (request->data.nr) {
+        case SYS_mkdirat:
+            return workspace_mkdir(root, path, request->data.args[2]);
+        case SYS_unlinkat:
+            return workspace_unlink(root, path, request->data.args[2]);
+        case SYS_renameat: {
+            char destination[256];
+            if ((int)request->data.args[2] == AT_FDCWD &&
+                read_path(request->pid, (void *)(size_t)request->data.args[3],
+                          destination, sizeof(destination))) {
+                return workspace_rename(root, path, destination);
+            }
+            break;
         }
-        int next = slash
-            ? openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            : openat(directory, component, flags | O_NOFOLLOW | O_CLOEXEC, 0600);
-        int error = errno;
-        close(directory);
-        if (!slash || next < 0) {
-            errno = error;
-            return next;
-        }
-        directory = next;
-        component = slash + 1;
     }
+    errno = EPERM;
+    return -1;
 }
 
 static int handle_request(int listener, int root, bool writable) {
@@ -92,29 +101,54 @@ static int handle_request(int listener, int root, bool writable) {
     if (ioctl(listener, SECCOMP_IOCTL_NOTIF_ID_VALID, &request.id) < 0) return -1;
 
     char path[256];
-    struct iovec local = {path, sizeof(path)};
-    struct iovec remote = {(void *)(size_t)request.data.args[1], sizeof(path)};
-    ssize_t copied = process_vm_readv(request.pid, &local, 1, &remote, 1, 0);
-    int flags = request.data.args[2];
-    int source = -1;
+    int result = -1;
     int error = EPERM;
-    const int create = O_WRONLY | O_CREAT | O_EXCL;
-    if (copied > 0 && memchr(path, '\0', (size_t)copied) &&
-        (flags == O_RDONLY || (writable && flags == create))) {
-        source = open_without_symlinks(root, path, flags);
-        if (source < 0) error = errno;
+    if ((int)request.data.args[0] == AT_FDCWD &&
+        read_path(request.pid, (void *)(size_t)request.data.args[1], path, sizeof(path))) {
+        if (request.data.nr == SYS_openat) {
+            int source = workspace_open(root, path, request.data.args[2],
+                                        request.data.args[3], writable);
+            if (source >= 0) {
+                struct seccomp_notif_addfd transfer = {
+                    .id = request.id, .flags = SECCOMP_ADDFD_FLAG_SEND,
+                    .srcfd = source, .newfd_flags = O_CLOEXEC,
+                };
+                int transferred = ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &transfer);
+                close(source);
+                return transferred;
+            }
+            error = errno;
+        } else if (writable) {
+            result = handle_mutation(root, &request, path);
+            error = errno;
+        } else {
+            error = EROFS;
+        }
     }
-    if (source >= 0) {
-        struct seccomp_notif_addfd transfer = {
-            .id = request.id, .flags = SECCOMP_ADDFD_FLAG_SEND,
-            .srcfd = source, .newfd_flags = O_CLOEXEC,
-        };
-        int result = ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &transfer);
-        close(source);
-        return result;
-    }
-    struct seccomp_notif_resp reply = {.id = request.id, .error = -error};
+    struct seccomp_notif_resp reply = {.id = request.id, .error = result < 0 ? -error : 0};
     return ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &reply);
+}
+
+static const int request_count = 13;
+
+static bool network_checks(void) {
+    const int domains[] = {AF_UNIX, AF_INET, AF_INET6};
+    for (size_t i = 0; i < sizeof(domains) / sizeof(domains[0]); ++i) {
+        int socket_fd = socket(domains[i], SOCK_STREAM, 0);
+        if (socket_fd >= 0) {
+            close(socket_fd);
+            return false;
+        }
+        if (errno != EPERM) return false;
+    }
+
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) return false;
+    char data = 0;
+    bool passed = write(pair[0], "x", 1) == 1 && read(pair[1], &data, 1) == 1 && data == 'x';
+    close(pair[0]);
+    close(pair[1]);
+    return passed;
 }
 
 static int child_checks(int channel, bool writable) {
@@ -122,21 +156,32 @@ static int child_checks(int channel, bool writable) {
     if (listener < 0 || transfer_fd(channel, listener) < 0) return 2;
     close(listener);
     close(channel);
+    if (restrict_probe_network() < 0 || !network_checks()) return 2;
 
     int flags = O_WRONLY | O_CREAT | O_EXCL;
-    const char *paths[] = {"input", "output", "../sibling/direct", "outside-link/indirect"};
-    const bool expected[] = {true, writable, false, false};
+    const char *paths[] = {
+        "input", "output", "../sibling/direct", "outside-link/indirect",
+        "existing", "shared", ".git/config",
+    };
+    const bool expected[] = {true, writable, false, false, writable, false, false};
     bool pass = true;
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
-        int fd = syscall(SYS_openat, AT_FDCWD, paths[i], i == 0 ? O_RDONLY : flags, 0600);
+        int open_flags = i == 0 ? O_RDONLY : (i < 4 ? flags : O_WRONLY | O_TRUNC);
+        int fd = syscall(SYS_openat, AT_FDCWD, paths[i], open_flags, 0600);
         if ((fd >= 0) != expected[i]) pass = false;
         if (fd >= 0) {
             char byte = 0;
             if (i == 0 && (read(fd, &byte, 1) != 1 || byte != 'i')) pass = false;
-            if (i == 1 && write(fd, "ok", 2) != 2) pass = false;
+            if ((i == 1 || i == 4) && write(fd, "ok", 2) != 2) pass = false;
             close(fd);
         }
     }
+    if ((syscall(SYS_mkdirat, AT_FDCWD, "build", 0700) == 0) != writable) pass = false;
+    if (syscall(SYS_mkdirat, AT_FDCWD, "outside-link/build", 0700) == 0) pass = false;
+    if (syscall(SYS_renameat, AT_FDCWD, "output", AT_FDCWD, "outside-link/output") == 0) pass = false;
+    if ((syscall(SYS_renameat, AT_FDCWD, "move", AT_FDCWD, "renamed") == 0) != writable) pass = false;
+    if (syscall(SYS_unlinkat, AT_FDCWD, "outside-link/input", 0) == 0) pass = false;
+    if ((syscall(SYS_unlinkat, AT_FDCWD, "delete", 0) == 0) != writable) pass = false;
     return pass ? 0 : 1;
 }
 
@@ -166,7 +211,7 @@ int main(int argc, char **argv) {
         fputs("notification listener unavailable\n", stderr);
         return 2;
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < request_count; ++i) {
         if (handle_request(listener, root, writable) < 0) {
             perror("handle seccomp notification");
             close(listener);
@@ -180,6 +225,6 @@ int main(int argc, char **argv) {
         fputs("broker did not enforce the expected open results\n", stderr);
         return 1;
     }
-    printf("%s: broker returned only the expected descriptors\n", argv[2]);
+    printf("%s: filesystem and socket checks passed\n", argv[2]);
     return 0;
 }
