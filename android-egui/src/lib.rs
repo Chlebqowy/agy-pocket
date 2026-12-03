@@ -8,6 +8,7 @@
 
 pub mod backdrop;
 mod chat;
+pub mod chat_select;
 mod composer;
 pub mod connection;
 mod demo;
@@ -769,6 +770,11 @@ impl OrbitApp {
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
+        let mut chat_copied = false;
+
+        if self.active_tab != ViewTab::Chat {
+            self.chat.clear_selection();
+        }
 
         if self.active_tab == ViewTab::Chat {
             let body_h = ui.available_height();
@@ -854,8 +860,11 @@ impl OrbitApp {
                     Status::Connected => {
                         self.workspace_bar(ui, pal);
                         if self.chat.has_messages() || self.chat.needs_feedback() {
-                            open_file = self.chat.show(ui, pal, true);
+                            let chat_out = self.chat.show(ui, pal, true, show_native_fields);
+                            open_file = chat_out.open_file;
+                            chat_copied |= chat_out.copied;
                         } else {
+                            self.chat.clear_selection();
                             self.empty_chat(ui, pal);
                         }
                     }
@@ -879,7 +888,9 @@ impl OrbitApp {
                     Status::Offline => {
                         self.offline_banner(ui, pal);
                         if self.chat.has_messages() {
-                            open_file = self.chat.show(ui, pal, false);
+                            let chat_out = self.chat.show(ui, pal, false, show_native_fields);
+                            open_file = chat_out.open_file;
+                            chat_copied |= chat_out.copied;
                         }
                     }
                 },
@@ -896,6 +907,9 @@ impl OrbitApp {
         });
 
         let ctx = ui.ctx().clone();
+        if chat_copied {
+            self.toast("Copied");
+        }
         if let Some(req) = open_file {
             self.handle_open_file(req, &ctx);
         }

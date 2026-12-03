@@ -2,6 +2,7 @@
 //! and `.md-*` rules in `web/src/styles.css`. Raw HTML, images and local file links are displayed
 //! as text; only an explicit tap on an HTTP(S) link opens a browser.
 
+use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::style::Palette;
 use crate::theme::{self, RADIUS_MD, TEXT_MD, TEXT_SM, TEXT_XS, Tone};
@@ -247,7 +248,7 @@ fn code_job(language: &str, raw: &str, highlight: bool, pal: &Palette) -> Layout
     job
 }
 
-pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block]) {
+pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block], msg: MessageKey, sel: &mut ChatSelection) {
     ui.spacing_mut().item_spacing.y = 8.0;
     for (index, block) in blocks.iter().enumerate() {
         ui.push_id(index, |ui| match block {
@@ -255,28 +256,51 @@ pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block]) {
                 if *top_gap > 0.0 && index > 0 {
                     ui.add_space(*top_gap);
                 }
-                let draw_text = |ui: &mut Ui| {
+                let mut draw_text = |ui: &mut Ui| {
                     if links.is_empty() {
-                        ui.add(egui::Label::new(job.clone()).wrap());
-                    } else {
-                        let (pos, galley, response) = egui::Label::new(job.clone()).wrap().sense(Sense::click()).layout_in_ui(ui);
+                        let (_, _, response) = sel.show_job(
+                            ui,
+                            pal,
+                            msg,
+                            ("md-text", index),
+                            job.clone(),
+                            pal.text,
+                            SelectableOptions::default(),
+                        );
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &job.text));
-                        let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
+                    } else {
+                        let mut wrapped = job.clone();
+                        wrapped.wrap.max_width = ui.available_width().max(24.0);
+                        let galley = ui.fonts_mut(|f| f.layout_job(wrapped));
+                        let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                        let pos = rect.min;
+                        let pointer = ui.ctx().pointer_interact_pos().or_else(|| ui.ctx().pointer_hover_pos());
                         let link = match pointer {
-                            Some(pointer) if galley.rect.contains((pointer - pos).to_pos2()) => {
+                            Some(pointer) if rect.contains(pointer) => {
                                 let idx = galley.cursor_from_pos(pointer - pos).index.0;
                                 links.iter().find(|link| link.chars.contains(&idx))
                             }
-                            None if links.len() == 1 && response.has_focus() => links.first(),
                             _ => None,
                         };
+                        let response = sel.show_galley_at(
+                            ui,
+                            pal,
+                            msg,
+                            ui.make_persistent_id(("md-text", index)),
+                            rect,
+                            pos,
+                            galley,
+                            pal.text,
+                            SelectableOptions { on_accent_bg: false, suppress_tap_select: link.is_some() },
+                        );
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &job.text));
+                        let link = link.or_else(|| (links.len() == 1 && response.has_focus()).then(|| &links[0]));
                         if let Some(link) = link {
-                            if response.clicked() {
+                            if response.clicked() && !sel.has_selection() {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
                             }
                             response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&link.url);
                         }
-                        ui.painter().galley(pos, galley, pal.text);
                     }
                 };
                 if *quote {
@@ -293,7 +317,7 @@ pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block]) {
                 }
             }
             Block::Code { language, raw, job } => {
-                show_code_block(ui, pal, language, raw, job);
+                show_code_block(ui, pal, language, raw, job, msg, index, sel);
             }
             Block::Rule => {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
@@ -306,7 +330,17 @@ pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block]) {
 
 /// `.md-code-block`: `--code-bg`, 1px `--border`, radius 14, `--shadow-card`, header with 3 window
 /// dots + lowercase `--tone-edit` language + right-aligned Copy button, 12px mono body.
-fn show_code_block(ui: &mut Ui, pal: &Palette, language: &str, raw: &str, job: &LayoutJob) {
+#[allow(clippy::too_many_arguments)]
+fn show_code_block(
+    ui: &mut Ui,
+    pal: &Palette,
+    language: &str,
+    raw: &str,
+    job: &LayoutJob,
+    msg: MessageKey,
+    index: usize,
+    sel: &mut ChatSelection,
+) {
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -354,7 +388,7 @@ fn show_code_block(ui: &mut Ui, pal: &Palette, language: &str, raw: &str, job: &
         // .md-pre: padding 12px, mono 12px line-height 1.6
         egui::Frame::new().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(job.clone()).wrap());
+            sel.show_job(ui, pal, msg, ("md-code", index), job.clone(), pal.text, SelectableOptions::default());
         });
     });
 

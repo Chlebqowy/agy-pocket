@@ -1,6 +1,7 @@
 //! Selected session history, live updates and transcript rendering (Z4 U3).
 //! Styled 1:1 against `web/src/components/ChatView.tsx` and `web/src/styles.css`.
 
+use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
 use crate::icons::{Icon, paint_icon};
@@ -41,12 +42,19 @@ pub struct FileOpenRequest {
     pub mode: FileOpenMode,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct ChatOutput {
+    pub open_file: Option<FileOpenRequest>,
+    pub copied: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     origin: u64,
     model: Option<ChatModel>,
     history: HistoryState,
     markdown: Vec<Option<RenderedMessage>>,
+    selection: ChatSelection,
 }
 
 struct RenderedMessage {
@@ -73,6 +81,7 @@ impl Chat {
             });
             self.history = HistoryState::Needed;
             self.markdown.clear();
+            self.selection.clear();
         }
 
         let Some(model) = self.model.as_mut() else { return };
@@ -142,6 +151,7 @@ impl Chat {
         self.model = Some(model);
         self.history = HistoryState::Ready;
         self.markdown.clear();
+        self.selection.clear();
     }
 
     pub(crate) fn has_messages(&self) -> bool {
@@ -187,6 +197,11 @@ impl Chat {
         self.model = Some(model);
         self.history = HistoryState::Ready;
         self.markdown.clear();
+        self.selection.clear();
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selection.clear();
     }
 
     pub(crate) fn send_optimistic(&mut self, origin: u64, session_id: &str, backend: Backend, text: &str) {
@@ -215,6 +230,7 @@ impl Chat {
             model.clear();
         }
         self.markdown.clear();
+        self.selection.clear();
     }
 
     pub(crate) fn push_local_command(&mut self, origin: u64, backend: Backend, label: &str) -> usize {
@@ -237,10 +253,15 @@ impl Chat {
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, pal: &Palette, connected: bool) -> Option<FileOpenRequest> {
-        let Some(model) = &self.model else { return None };
+    pub(crate) fn show(&mut self, ui: &mut Ui, pal: &Palette, connected: bool, allow_selection_overlay: bool) -> ChatOutput {
+        let Some(model) = &self.model else {
+            self.selection.clear();
+            return ChatOutput::default();
+        };
         let mut open_file = None;
         let fx_clock = Fx::of(ui.ctx());
+        let viewport_rect = ui.available_rect_before_wrap();
+        self.selection.begin_frame(viewport_rect);
 
         // Center column up to 820px like `.chat-shell` on wide/landscape viewports
         let avail_w = ui.available_width();
@@ -334,17 +355,29 @@ impl Chat {
                             self.markdown.resize_with(model.messages.len(), || None);
                             for (index, message) in model.messages.iter().enumerate() {
                                 ui.push_id(index, |ui| {
-                                    if let Some(req) = message_view(ui, pal, message, model, connected, fx_clock, &mut self.markdown[index]) {
+                                    if let Some(req) = message_view(
+                                        ui,
+                                        pal,
+                                        message,
+                                        model,
+                                        connected,
+                                        fx_clock,
+                                        MessageKey::Sent(index),
+                                        &mut self.markdown[index],
+                                        &mut self.selection,
+                                    ) {
                                         open_file = Some(req);
                                     }
                                 });
                             }
-                            for message in &model.queued {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    show_user_message(ui, pal, message);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                        ui.label(egui::RichText::new("Queued").size(11.0).color(pal.text_muted));
+                            for (q_idx, message) in model.queued.iter().enumerate() {
+                                ui.push_id(("queued", q_idx), |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        show_user_message(ui, pal, message, MessageKey::Queued(q_idx), &mut self.selection);
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                            ui.label(egui::RichText::new("Queued").size(11.0).color(pal.text_muted));
+                                        });
                                     });
                                 });
                             }
@@ -362,7 +395,8 @@ impl Chat {
         }
         let near_end = output.content_size.y - output.state.clamped_offset().y - output.inner_rect.height() <= 24.0;
         ui.ctx().data_mut(|data| data.insert_temp(scroll_position, near_end));
-        open_file
+        let sel_out = self.selection.finish_frame(ui.ctx(), pal, allow_selection_overlay);
+        ChatOutput { open_file, copied: sel_out.copied }
     }
 }
 
@@ -524,6 +558,7 @@ fn step_checklist(ui: &mut Ui, pal: &Palette, steps: &[orbit_proto::types::PlanE
     ui.painter().set(slot, Shape::Vec(shapes));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn message_view(
     ui: &mut Ui,
     pal: &Palette,
@@ -531,10 +566,12 @@ fn message_view(
     model: &ChatModel,
     connected: bool,
     fx_clock: Fx,
+    msg_key: MessageKey,
     cache: &mut Option<RenderedMessage>,
+    sel: &mut ChatSelection,
 ) -> Option<FileOpenRequest> {
     if message.role == Role::User {
-        show_user_message(ui, pal, message);
+        show_user_message(ui, pal, message, msg_key, sel);
         return None;
     }
 
@@ -574,7 +611,7 @@ fn message_view(
                 ui.spacing_mut().item_spacing.y = 8.0;
 
                 if !message.thinking.is_empty() {
-                    thinking_block(ui, pal, &message.thinking, connected && message.streaming && message.text.is_empty());
+                    thinking_block(ui, pal, &message.thinking, connected && message.streaming && message.text.is_empty(), msg_key, sel);
                 }
 
                 if !message.tool_calls.is_empty() {
@@ -583,7 +620,7 @@ fn message_view(
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 8.0;
                         for &index in &tree[message.tool_calls.len()] {
-                            show_tool(ui, pal, &message.tool_calls, &tree, index, fx_clock);
+                            show_tool(ui, pal, &message.tool_calls, &tree, index, fx_clock, msg_key, sel);
                         }
                     });
                 }
@@ -601,14 +638,13 @@ fn message_view(
                             });
                         }
                         if let Some(cache) = cache {
-                            markdown::show(ui, pal, &cache.blocks);
+                            markdown::show(ui, pal, &cache.blocks, msg_key, sel);
                         }
                     } else {
-                        let sg = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM)
+                        let job = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM)
                             .line_height(1.5)
-                            .galley_wrapped(ui, &message.text, pal.text_secondary, ui.available_width());
-                        let (sr, _) = ui.allocate_exact_size(sg.size(), Sense::hover());
-                        ui.painter().galley(sr.min, sg, pal.text_secondary);
+                            .job(&message.text, pal.text_secondary, ui.available_width());
+                        sel.show_job(ui, pal, msg_key, "sys-text", job, pal.text_secondary, SelectableOptions::default());
                     }
                 }
 
@@ -666,11 +702,10 @@ fn message_view(
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let (ir, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
                         paint_icon(ui.painter(), Icon::Alert, ir.center(), 14.0, pal.danger);
-                        let eg = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
+                        let job = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
                             .line_height(1.45)
-                            .galley_wrapped(ui, error, pal.danger, ui.available_width());
-                        let (er, _) = ui.allocate_exact_size(eg.size(), Sense::hover());
-                        ui.painter().galley(er.min, eg, pal.danger);
+                            .job(error, pal.danger, ui.available_width());
+                        sel.show_job(ui, pal, msg_key, "msg-error", job, pal.danger, SelectableOptions::default());
                     });
                 }
             });
@@ -689,7 +724,7 @@ fn message_view(
 
 /// `.msg.msg-user` + `.bubble`: right-aligned, max 88% width, radius `18 18 6 18`, `--user-grad`,
 /// drop shadow + top inset highlight, white text.
-fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage) {
+fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key: MessageKey, sel: &mut ChatSelection) {
     let avail_w = ui.available_width();
     let max_bubble_w = (avail_w * 0.88).max(120.0);
     let text_style = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).line_height(1.5);
@@ -705,11 +740,24 @@ fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage) {
     let stops: Vec<(f32, Color32)> = pal.user_grad.stops().iter().map(|s| (s.pos, s.color)).collect();
     fx::fill_rrect(p, bubble, corners, Fill::Linear(pal.user_grad.angle, &stops));
     fx::inset_highlight(p, bubble, corners, 1.0, Color32::from_white_alpha(46));
-    p.galley(pos2(bubble.left() + 16.0, bubble.top() + 12.0), galley, Color32::WHITE);
+
+    let text_pos = pos2(bubble.left() + 16.0, bubble.top() + 12.0);
+    let sel_id = ui.make_persistent_id(("user-bubble-text", msg_key));
+    sel.show_galley_at(
+        ui,
+        pal,
+        msg_key,
+        sel_id,
+        bubble,
+        text_pos,
+        galley,
+        Color32::WHITE,
+        SelectableOptions { on_accent_bg: true, suppress_tap_select: false },
+    );
 }
 
 /// `.thinking-block` / `.thinking-toggle` / `.thinking-body`.
-fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool) {
+fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key: MessageKey, sel: &mut ChatSelection) {
     let id = ui.make_persistent_id("thinking-open");
     let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let tone = pal.tone(Tone::Search);
@@ -741,11 +789,8 @@ fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool) {
                 ui.set_width(ui.available_width());
                 let mut fmt = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS).line_height(1.5).format(pal.text_secondary);
                 fmt.italics = true;
-                let mut job = egui::text::LayoutJob::single_section(text.to_owned(), fmt);
-                job.wrap.max_width = ui.available_width();
-                let bg = ui.fonts_mut(|f| f.layout_job(job));
-                let (br, _) = ui.allocate_exact_size(bg.size(), Sense::hover());
-                ui.painter().galley(br.min, bg, pal.text_secondary);
+                let job = egui::text::LayoutJob::single_section(text.to_owned(), fmt);
+                sel.show_job(ui, pal, msg_key, "thinking-body", job, pal.text_secondary, SelectableOptions::default());
             });
     }
 }
@@ -819,7 +864,17 @@ fn tool_tree(calls: &[ToolCallItem]) -> Vec<Vec<usize>> {
 /// `.tool-item.tone-*`: glass + left gradient wash + 3px left tone strip, header with 28x28 tone
 /// icon + mono title + status chip, optional `.subagent-body` (trimmed to 600 chars), expandable
 /// `.tool-body` with Input/Output `.tool-pre`.
-fn show_tool(ui: &mut Ui, pal: &Palette, calls: &[ToolCallItem], tree: &[Vec<usize>], index: usize, fx_clock: Fx) {
+#[allow(clippy::too_many_arguments)]
+fn show_tool(
+    ui: &mut Ui,
+    pal: &Palette,
+    calls: &[ToolCallItem],
+    tree: &[Vec<usize>],
+    index: usize,
+    fx_clock: Fx,
+    msg_key: MessageKey,
+    sel: &mut ChatSelection,
+) {
     let tool = &calls[index];
     let children = &tree[index];
     let sub_agent = is_sub_agent(tool);
@@ -903,15 +958,14 @@ fn show_tool(ui: &mut Ui, pal: &Palette, calls: &[ToolCallItem], tree: &[Vec<usi
                     ui.set_width((ui.available_width()).max(40.0));
                     ui.spacing_mut().item_spacing.y = 6.0;
                     for &child in children {
-                        show_tool(ui, pal, calls, tree, child, fx_clock);
+                        show_tool(ui, pal, calls, tree, child, fx_clock, msg_key, sel);
                     }
                     if let Some(text) = tool.agent_text.as_deref().filter(|s| !s.is_empty()) {
                         let trimmed = trim_tail_chars(text, 600);
-                        let tg = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
+                        let job = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
                             .line_height(1.5)
-                            .galley_wrapped(ui, &trimmed, pal.text_muted, ui.available_width());
-                        let (tr, _) = ui.allocate_exact_size(tg.size(), Sense::hover());
-                        ui.painter().galley(tr.min, tg, pal.text_muted);
+                            .job(&trimmed, pal.text_muted, ui.available_width());
+                        sel.show_job(ui, pal, msg_key, ("subagent-text", index), job, pal.text_muted, SelectableOptions::default());
                     }
                 });
             let sr = sub_inner.response.rect;
@@ -941,11 +995,10 @@ fn show_tool(ui: &mut Ui, pal: &Palette, calls: &[ToolCallItem], tree: &[Vec<usi
                                 .inner_margin(egui::Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    let pg = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
+                                    let job = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
                                         .line_height(1.5)
-                                        .galley_wrapped(ui, val, pal.text_secondary, ui.available_width());
-                                    let (pr, _) = ui.allocate_exact_size(pg.size(), Sense::hover());
-                                    ui.painter().galley(pr.min, pg, pal.text_secondary);
+                                        .job(val, pal.text_secondary, ui.available_width());
+                                    sel.show_job(ui, pal, msg_key, ("tool-io", index, name), job, pal.text_secondary, SelectableOptions::default());
                                 });
                         });
                     }
