@@ -752,18 +752,40 @@ function claudeToolTitle(block) {
   return name;
 }
 
-// Orbit modes -> Claude permission modes:
-// - auto: yes to everything (bypassPermissions: every tool incl. WebSearch/WebFetch/MCP runs
-//   without asking; the bridge also approves anything still asked). Claude refuses bypass as
-//   root, so there it runs as default + bridge approvals. Questions still go to the user.
-// - manual: Claude's default; every permission request becomes an Allow / Deny box.
-// - accept-edits / plan: Claude's own modes; remaining requests are asked too.
+// Orbit modes -> Claude / agy permission modes:
+// - auto: yes to everything. Claude launches with bypassPermissions (as root, default + bridge
+//   approvals). agy runs in `default` (always available, no OS terminal sandbox required) and
+//   the bridge approves every non-question permission request immediately.
+// - manual: Claude and agy both run in `default`; every permission request becomes an approval card.
+// - accept-edits / plan: each agent's own mode; remaining requests are asked in Orbit too.
+const STANDARD_ORBIT_MODES = [
+  { id: 'auto', name: 'Auto' },
+  { id: 'manual', name: 'Manual' },
+  { id: 'accept-edits', name: 'Accept edits' },
+  { id: 'plan', name: 'Plan' },
+];
+
+function normalizeOrbitMode(mode) {
+  if (mode === 'accept-edits' || mode === 'acceptEdits') return 'accept-edits';
+  if (mode === 'plan') return 'plan';
+  if (mode === 'manual') return 'manual';
+  return 'auto';
+}
+
 const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 function mapClaudePermissionMode(mode) {
-  if (mode === 'plan') return 'plan';
-  if (mode === 'accept-edits' || mode === 'acceptEdits') return 'acceptEdits';
-  if (mode === 'manual') return 'default';
+  const m = normalizeOrbitMode(mode);
+  if (m === 'plan') return 'plan';
+  if (m === 'accept-edits') return 'acceptEdits';
+  if (m === 'manual') return 'default';
   return runningAsRoot ? 'default' : 'bypassPermissions';
+}
+
+function mapAgyAcpMode(mode) {
+  const m = normalizeOrbitMode(mode);
+  if (m === 'plan') return 'plan';
+  if (m === 'accept-edits') return 'accept-edits';
+  return 'default';
 }
 
 /** Orbit mode in which tool requests are approved without asking. */
@@ -771,6 +793,13 @@ const isAutoApproveMode = (session) => {
   const m = String(session?.mode || '').trim().toLowerCase();
   return !m || m === 'auto' || m === 'full-auto' || m === 'yolo' || m === 'bypass' || m === 'bypasspermissions' || m === 'danger-full-access';
 };
+
+/** True when an ACP permission request is actually an interactive user question. */
+function isAcpQuestionPermission(perm) {
+  const tc = perm?.toolCall || {};
+  const name = String(tc.name || tc.title || '').trim().toLowerCase();
+  return Array.isArray(tc.rawInput?.questions) || name === 'ask_question' || name === 'askuserquestion';
+}
 
 /** Pick the positive allow/approve option from an ACP `session/request_permission` options list. */
 function pickAutoAllowOption(options) {
@@ -786,9 +815,9 @@ function pickAutoAllowOption(options) {
   return (
     options.find((o) => o?.kind === 'allow_once')
     || options.find((o) => o?.kind === 'allow_always')
-    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|accept)/.test(String(o?.kind || '').toLowerCase()))
-    || options.find((o) => !isDeny(o) && /(allow|approve|proceed|accept)/.test(String(o?.optionId || '').toLowerCase()))
-    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|yes\b|run\b|accept)/.test(String(o?.name || '').toLowerCase()))
+    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|accept|trust)/.test(String(o?.kind || '').toLowerCase()))
+    || options.find((o) => !isDeny(o) && /(allow|approve|proceed|accept|trust)/.test(String(o?.optionId || '').toLowerCase()))
+    || options.find((o) => !isDeny(o) && /^(allow|approve|proceed|yes\b|run\b|accept|trust|continue)/.test(String(o?.name || '').toLowerCase()))
     || null
   );
 }
@@ -2032,21 +2061,23 @@ class AcpManager {
       const list = Array.isArray(parsed?.sessions) ? parsed.sessions : Array.isArray(parsed) ? parsed : [];
       for (const s of list) {
         if (!s || !s.id) continue;
+        const backend = ['claude', 'codex', 'local'].includes(s.backend) ? s.backend : 'agy';
+        const usesStandardModes = backend === 'agy' || backend === 'claude';
         this.sessions.set(s.id, {
           id: String(s.id),
-          backend: ['claude', 'codex', 'local'].includes(s.backend) ? s.backend : 'agy',
+          backend,
           claudeSessionId: s.claudeSessionId || null,
           codexThreadId: s.codexThreadId || null,
           localHistory: Array.isArray(s.localHistory) ? s.localHistory.slice(-60) : [],
           title: s.title || 'Session',
           customTitle: Boolean(s.customTitle),
           cwd: s.cwd || config.workspaceRoot,
-          // Older saves stored Claude's own mode names; map them onto Orbit's modes
-          mode: s.backend === 'claude'
-            ? ({ acceptEdits: 'accept-edits', 'accept-edits': 'accept-edits', plan: 'plan' }[s.mode] || 'auto')
-            : s.mode || 'auto',
+          // Older saves stored agent-native mode names (`default`, `acceptEdits`); map onto Orbit's modes
+          mode: usesStandardModes ? normalizeOrbitMode(s.mode) : s.mode || 'auto',
           effort: s.effort || 'medium',
-          availableModes: Array.isArray(s.availableModes) ? s.availableModes : [],
+          availableModes: usesStandardModes
+            ? STANDARD_ORBIT_MODES
+            : Array.isArray(s.availableModes) ? s.availableModes : [],
           model: s.model || '',
           availableModels: Array.isArray(s.availableModels) ? s.availableModels : [],
           usage: s.usage || null,
@@ -2054,7 +2085,7 @@ class AcpManager {
           createdAt: Number(s.createdAt) || Date.now(),
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
-          _needsAgyLoad: !['claude', 'codex', 'local'].includes(s.backend),
+          _needsAgyLoad: backend === 'agy',
         });
       }
       if (this.sessions.size > 0) {
@@ -2207,6 +2238,9 @@ class AcpManager {
         signal,
       });
       this._rejectAll(new Error(`agy acp exited (${code ?? signal})`));
+      for (const s of this.sessions.values()) {
+        if ((s.backend || 'agy') === 'agy') s._needsAgyLoad = true;
+      }
       this.proc = null;
       this.initialized = false;
     });
@@ -2270,18 +2304,23 @@ class AcpManager {
           createdAt: Date.now(),
         };
         // Orbit "auto": pick the agent's own allow option without asking (also handle subagent
-        // sessionIds not directly in `this.sessions` by falling back to the most recent agy session).
+        // sessionIds not directly in `this.sessions` by preferring an active agy turn, else most recent).
         let session = this.sessions.get(perm.sessionId);
         if (!session) {
+          let active = null;
           let latest = null;
           for (const s of this.sessions.values()) {
-            if ((s.backend || 'agy') === 'agy' && (!latest || (s.updatedAt || 0) > (latest.updatedAt || 0))) {
+            if ((s.backend || 'agy') !== 'agy') continue;
+            if (this.activeTurns.has(s) && (!active || (s.updatedAt || 0) > (active.updatedAt || 0))) {
+              active = s;
+            }
+            if (!latest || (s.updatedAt || 0) > (latest.updatedAt || 0)) {
               latest = s;
             }
           }
-          session = latest;
+          session = active || latest;
         }
-        const allowOpt = pickAutoAllowOption(perm.options);
+        const allowOpt = !isAcpQuestionPermission(perm) ? pickAutoAllowOption(perm.options) : null;
         if (isAutoApproveMode(session) && allowOpt) {
           this._sendRaw({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } });
           return;
@@ -2368,14 +2407,9 @@ class AcpManager {
         title: title || path.basename(resolvedCwd) || 'Claude session',
         customTitle: Boolean(title),
         cwd: resolvedCwd,
-        mode: mode || 'auto',
+        mode: normalizeOrbitMode(mode),
         effort: effort || 'medium',
-        availableModes: [
-          { id: 'auto', name: 'Auto' },
-          { id: 'manual', name: 'Manual' },
-          { id: 'accept-edits', name: 'Accept edits' },
-          { id: 'plan', name: 'Plan' },
-        ],
+        availableModes: STANDARD_ORBIT_MODES,
         model: model || CLAUDE_DEFAULT_MODEL,
         availableModels: claudeModelList(),
         usage: null,
@@ -2455,15 +2489,22 @@ class AcpManager {
       mcpServers: [],
     }, 30000);
     const sessionId = res?.sessionId || crypto.randomUUID();
+    const orbitMode = normalizeOrbitMode(mode);
+    const acpMode = mapAgyAcpMode(orbitMode);
+    if (acpMode !== (res?.modes?.currentModeId || 'default')) {
+      try {
+        await this.request('session/set_mode', { sessionId, modeId: acpMode }, 15000);
+      } catch {}
+    }
     const session = {
       id: sessionId,
       backend: 'agy',
       title: title || path.basename(resolvedCwd) || 'New session',
       customTitle: Boolean(title),
       cwd: resolvedCwd,
-      mode: res?.modes?.currentModeId || mode || 'auto',
+      mode: orbitMode,
       effort: effort || 'medium',
-      availableModes: res?.modes?.availableModes || [],
+      availableModes: STANDARD_ORBIT_MODES,
       model: model || res?.models?.currentModelId || '',
       availableModels: res?.models?.availableModels || [],
       usage: null,
@@ -2988,11 +3029,14 @@ ${msg}`);
 
     await this.ensureStarted();
     if (session._needsAgyLoad) {
+      let currentAcpMode = null;
       try {
-        await this.request('session/load', { sessionId, cwd: session.cwd, mcpServers: [] }, 30000);
+        const loaded = await this.request('session/load', { sessionId, cwd: session.cwd, mcpServers: [] }, 30000);
+        currentAcpMode = loaded?.modes?.currentModeId || null;
       } catch {
         // Fallback: start a fresh ACP session under the existing metadata if agy doesn't recognize the old ID
         const fresh = await this.request('session/new', { cwd: session.cwd, mcpServers: [] }, 30000);
+        currentAcpMode = fresh?.modes?.currentModeId || 'default';
         if (fresh?.sessionId && fresh.sessionId !== sessionId) {
           this.sessions.delete(sessionId);
           session.id = fresh.sessionId;
@@ -3003,6 +3047,12 @@ ${msg}`);
         }
       }
       session._needsAgyLoad = false;
+      const acpMode = mapAgyAcpMode(session.mode);
+      if (currentAcpMode !== acpMode) {
+        try {
+          await this.request('session/set_mode', { sessionId, modeId: acpMode }, 15000);
+        } catch {}
+      }
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     const acpPromptText = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
@@ -3390,14 +3440,29 @@ ${msg}`);
     this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
   }
 
+  _autoApprovePendingPermissions(session) {
+    if (!session || !isAutoApproveMode(session)) return;
+    for (const [key, perm] of Array.from(this.pendingPermissions.entries())) {
+      if (perm.sessionId !== session.id) continue;
+      if (perm.kind === 'question' || isAcpQuestionPermission(perm)) continue;
+      if (perm.backend === 'claude') {
+        this.respondPermission(key, 'allow_once', false);
+      } else {
+        const allowOpt = pickAutoAllowOption(perm.options);
+        if (allowOpt) this.respondPermission(key, allowOpt.optionId, false);
+      }
+    }
+  }
+
   async setMode(sessionId, modeId, backend = 'agy') {
     const s = this.sessions.get(sessionId);
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude' || effectiveBackend === 'codex' || effectiveBackend === 'local') {
-      if (s) s.mode = modeId;
+      const nextMode = effectiveBackend === 'claude' ? normalizeOrbitMode(modeId) : modeId;
+      if (s) s.mode = nextMode;
       if (effectiveBackend === 'claude') {
         const client = this.claudeClients.get(sessionId);
-        const nextPerm = mapClaudePermissionMode(modeId);
+        const nextPerm = mapClaudePermissionMode(nextMode);
         if (client && client.alive && !client.pendingTurn && (client.permMode === 'bypassPermissions') !== (nextPerm === 'bypassPermissions')) {
           // Claude only allows bypass mode from launch: restart the worker (it resumes the
           // same conversation on the next prompt) instead of switching it live.
@@ -3412,20 +3477,26 @@ ${msg}`);
             this._sendClaudeJson(client, {
               type: 'control_request',
               request_id: `req_${id}`,
-              request: { subtype: 'set_permission_mode', mode: mapClaudePermissionMode(modeId) },
+              request: { subtype: 'set_permission_mode', mode: nextPerm },
             });
           } catch {}
         }
+        if (s) this._autoApprovePendingPermissions(s);
       }
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
-    await this.ensureStarted();
-    // Orbit's "manual" is agy's own auto mode with every permission request shown as an
-    // Allow / Deny box instead of approved by the bridge (isAutoApproveMode).
-    const res = await this.request('session/set_mode', { sessionId, modeId: modeId === 'manual' ? 'auto' : modeId }, 15000);
-    if (s) s.mode = modeId;
+    const nextMode = normalizeOrbitMode(modeId);
+    let res = { ok: true };
+    if (!s?._needsAgyLoad) {
+      await this.ensureStarted();
+      res = await this.request('session/set_mode', { sessionId, modeId: mapAgyAcpMode(nextMode) }, 15000);
+    }
+    if (s) {
+      s.mode = nextMode;
+      this._autoApprovePendingPermissions(s);
+    }
     this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
     return res;
@@ -3588,7 +3659,7 @@ ${msg}`);
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { session: this._sessionMeta(existing), cwd: resolvedDir };
     }
-    const created = await this.createSession({ cwd: resolvedDir, backend });
+    const created = await this.createSession({ cwd: resolvedDir, backend, mode: existing?.mode });
     return { session: this._sessionMeta(created), cwd: resolvedDir };
   }
 
