@@ -1,0 +1,290 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Orbit Multi-Agent Constellation Logo">
+  <defs>
+    <!-- Squircle Icon Clip -->
+    <clipPath id="squircle-clip">
+      <rect x="0" y="0" width="512" height="512" rx="112" ry="112"/>
+    </clipPath>
+
+    <!-- Deep-Space Background Gradients -->
+    <linearGradient id="bg-space" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070814"/>
+      <stop offset="52%" stop-color="#0E1126"/>
+      <stop offset="100%" stop-color="#161A2E"/>
+    </linearGradient>
+
+    <radialGradient id="bg-nebula-core" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#353E8C" stop-opacity="0.34"/>
+      <stop offset="46%" stop-color="#1E245C" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0E1126" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="bg-nebula-cool" cx="28%" cy="32%" r="36%">
+      <stop offset="0%" stop-color="#27A7E8" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#27A7E8" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="bg-nebula-violet" cx="74%" cy="68%" r="36%">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="squircle-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E6EBFF" stop-opacity="0.18"/>
+      <stop offset="45%" stop-color="#8A9AF0" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#E6EBFF" stop-opacity="0.10"/>
+    </linearGradient>
+
+    <!-- Soft Bounded Glow Filters -->
+    <filter id="hub-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+
+    <filter id="track-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="3.5"/>
+    </filter>
+
+    <filter id="node-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+
+    <!-- Central Portal Hub Gradients -->
+    <radialGradient id="portal-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#DCE4FF" stop-opacity="0.34"/>
+      <stop offset="38%" stop-color="#7B8FF5" stop-opacity="0.18"/>
+      <stop offset="72%" stop-color="#3E4AB8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#1E245C" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="portal-glass" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#DCE6FF" stop-opacity="0.26"/>
+      <stop offset="42%" stop-color="#2A3578" stop-opacity="0.62"/>
+      <stop offset="82%" stop-color="#111636" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#080A1C" stop-opacity="0.96"/>
+    </radialGradient>
+
+    <linearGradient id="portal-ring-grad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="36%" stop-color="#E6EBFF"/>
+      <stop offset="72%" stop-color="#B5C6FF"/>
+      <stop offset="100%" stop-color="#E6EBFF"/>
+    </linearGradient>
+
+    <radialGradient id="portal-inner-bloom" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E6EBFF" stop-opacity="0.24"/>
+      <stop offset="60%" stop-color="#8FA6FF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#8FA6FF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Continuous Depth-Shaded Orbital Track Gradient (Local Ellipse Coords: y=196 back -> y=316 front) -->
+    <linearGradient id="orbit-track-grad" gradientUnits="userSpaceOnUse" x1="256" y1="196" x2="256" y2="316">
+      <stop offset="0%" stop-color="#5D6AB0" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#A8B7F2" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#E6EBFF" stop-opacity="0.94"/>
+    </linearGradient>
+
+    <linearGradient id="orbit-front-glow-grad" gradientUnits="userSpaceOnUse" x1="256" y1="256" x2="256" y2="316">
+      <stop offset="0%" stop-color="#9EB0FA" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#E6EBFF" stop-opacity="0.52"/>
+    </linearGradient>
+
+    <!-- Subtle Orbital Wake Trails in Local Ellipse Coordinates -->
+    <linearGradient id="wake-agy" gradientUnits="userSpaceOnUse" x1="151.82" y1="217.43" x2="122.07" y2="245.58">
+      <stop offset="0%" stop-color="#27A7E8" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#8CF0FF" stop-opacity="0.80"/>
+    </linearGradient>
+
+    <linearGradient id="wake-claude" gradientUnits="userSpaceOnUse" x1="306.95" y1="200.37" x2="363.17" y2="219.06">
+      <stop offset="0%" stop-color="#F09552" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FFE09A" stop-opacity="0.80"/>
+    </linearGradient>
+
+    <linearGradient id="wake-codex" gradientUnits="userSpaceOnUse" x1="360.18" y1="294.57" x2="389.93" y2="266.42">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#F5D0FE" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <linearGradient id="wake-local" gradientUnits="userSpaceOnUse" x1="205.05" y1="311.63" x2="148.83" y2="292.94">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#A7F3D0" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- 4 Agent Planet 3D Spherical Gradients (Exact Orbit Palettes from planet.rs) -->
+    <!-- 1. Antigravity: Cyan-to-Cobalt -->
+    <radialGradient id="planet-agy" cx="32%" cy="28%" r="72%" fx="30%" fy="26%">
+      <stop offset="0%" stop-color="#8CF0FF"/>
+      <stop offset="42%" stop-color="#27A7E8"/>
+      <stop offset="74%" stop-color="#2B4FD6"/>
+      <stop offset="100%" stop-color="#1A1B5C"/>
+    </radialGradient>
+    <radialGradient id="halo-agy" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5CE1FF" stop-opacity="0.56"/>
+      <stop offset="52%" stop-color="#27A7E8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#2B4FD6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 2. Claude: Solar Amber-to-Coral -->
+    <radialGradient id="planet-claude" cx="34%" cy="26%" r="72%" fx="32%" fy="24%">
+      <stop offset="0%" stop-color="#FFE09A"/>
+      <stop offset="34%" stop-color="#F09552"/>
+      <stop offset="68%" stop-color="#D9525C"/>
+      <stop offset="100%" stop-color="#5E1D52"/>
+    </radialGradient>
+    <radialGradient id="halo-claude" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFCA7A" stop-opacity="0.56"/>
+      <stop offset="52%" stop-color="#F09552" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#D9525C" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 3. Codex: Violet-to-Magenta -->
+    <radialGradient id="planet-codex" cx="30%" cy="26%" r="72%" fx="28%" fy="24%">
+      <stop offset="0%" stop-color="#F5D0FE"/>
+      <stop offset="30%" stop-color="#C084FC"/>
+      <stop offset="64%" stop-color="#C026D3"/>
+      <stop offset="100%" stop-color="#3B0764"/>
+    </radialGradient>
+    <radialGradient id="halo-codex" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E879F9" stop-opacity="0.56"/>
+      <stop offset="52%" stop-color="#C084FC" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#C026D3" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 4. Local LLM: Mint-to-Teal -->
+    <radialGradient id="planet-local" cx="30%" cy="26%" r="72%" fx="28%" fy="24%">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="38%" stop-color="#14B8A6"/>
+      <stop offset="70%" stop-color="#047857"/>
+      <stop offset="100%" stop-color="#062834"/>
+    </radialGradient>
+    <radialGradient id="halo-local" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.54"/>
+      <stop offset="52%" stop-color="#14B8A6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#047857" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Shared Top-Left Planetary Specular Sheen -->
+    <radialGradient id="planet-sheen" cx="30%" cy="26%" r="48%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Main Icon Clipped to Squircle -->
+  <g clip-path="url(#squircle-clip)">
+    <!-- 1. Deep-Space Background & Subtle Nebula Washes -->
+    <rect x="0" y="0" width="512" height="512" fill="url(#bg-space)"/>
+    <circle cx="256" cy="256" r="248" fill="url(#bg-nebula-core)"/>
+    <circle cx="144" cy="164" r="184" fill="url(#bg-nebula-cool)"/>
+    <circle cx="378" cy="348" r="184" fill="url(#bg-nebula-violet)"/>
+
+    <!-- 2. Sparse Distant Starlight Pinpoints -->
+    <g fill="#E6EBFF">
+      <circle cx="88" cy="96" r="1.8" opacity="0.64"/>
+      <circle cx="132" cy="72" r="1.1" opacity="0.34"/>
+      <circle cx="234" cy="64" r="1.4" opacity="0.44"/>
+      <circle cx="392" cy="84" r="2.0" opacity="0.72"/>
+      <circle cx="436" cy="128" r="1.2" opacity="0.38"/>
+      <circle cx="446" cy="248" r="1.4" opacity="0.42"/>
+      <circle cx="426" cy="408" r="1.8" opacity="0.62"/>
+      <circle cx="364" cy="444" r="1.2" opacity="0.34"/>
+      <circle cx="256" cy="452" r="1.5" opacity="0.48"/>
+      <circle cx="122" cy="432" r="1.9" opacity="0.60"/>
+      <circle cx="76" cy="376" r="1.1" opacity="0.32"/>
+      <circle cx="68" cy="222" r="1.5" opacity="0.46"/>
+      <circle cx="204" cy="116" r="1.0" opacity="0.32"/>
+      <circle cx="316" cy="402" r="1.1" opacity="0.35"/>
+      <!-- Subtle 4-point accent stars in deep corners -->
+      <path d="M 412 104 L 413.4 109.2 L 418.6 110.6 L 413.4 112 L 412 117.2 L 410.6 112 L 405.4 110.6 L 410.6 109.2 Z" opacity="0.58"/>
+      <path d="M 96 396 L 97.1 400.1 L 101.2 401.2 L 97.1 402.3 L 96 406.4 L 94.9 402.3 L 90.8 401.2 L 94.9 400.1 Z" opacity="0.48"/>
+    </g>
+
+    <!-- 3. Central Portal Outer Ambient Aura -->
+    <circle cx="256" cy="256" r="112" fill="url(#portal-aura)"/>
+
+    <!-- 4. Back Halves of Dual Intersecting Orbital Tracks (Behind Hub Plane) -->
+    <g fill="none" stroke-linecap="round">
+      <!-- Track A (-32deg) Back Arc & Claude Wake -->
+      <g transform="rotate(-32 256 256)">
+        <path d="M 120 256 A 136 60 0 0 1 392 256" stroke="url(#orbit-track-grad)" stroke-width="4.2"/>
+        <path d="M 306.95 200.37 A 136 60 0 0 1 363.17 219.06" stroke="url(#wake-claude)" stroke-width="5.0"/>
+      </g>
+      <!-- Track B (+32deg) Back Arc & Antigravity Wake -->
+      <g transform="rotate(32 256 256)">
+        <path d="M 120 256 A 136 60 0 0 1 392 256" stroke="url(#orbit-track-grad)" stroke-width="4.2"/>
+        <path d="M 151.82 217.43 A 136 60 0 0 0 122.07 245.58" stroke="url(#wake-agy)" stroke-width="5.0"/>
+      </g>
+    </g>
+
+    <!-- 5. Back-Arc Agent Planetary Nodes (Antigravity & Claude) -->
+    <!-- Antigravity (Upper-Left, Track B t=190deg) -->
+    <g>
+      <circle cx="147.94" cy="176.19" r="46" fill="url(#halo-agy)"/>
+      <circle cx="147.94" cy="176.19" r="21.5" fill="#27A7E8" opacity="0.34" filter="url(#node-glow)"/>
+      <circle cx="147.94" cy="176.19" r="21.5" fill="url(#planet-agy)"/>
+      <circle cx="147.94" cy="176.19" r="21.5" fill="url(#planet-sheen)"/>
+      <circle cx="147.94" cy="176.19" r="21.0" fill="none" stroke="#B6F6FF" stroke-opacity="0.36" stroke-width="1"/>
+    </g>
+
+    <!-- Claude (Upper-Right, Track A t=-38deg) -->
+    <g>
+      <circle cx="327.31" cy="167.88" r="46" fill="url(#halo-claude)"/>
+      <circle cx="327.31" cy="167.88" r="21.5" fill="#F09552" opacity="0.34" filter="url(#node-glow)"/>
+      <circle cx="327.31" cy="167.88" r="21.5" fill="url(#planet-claude)"/>
+      <circle cx="327.31" cy="167.88" r="21.5" fill="url(#planet-sheen)"/>
+      <circle cx="327.31" cy="167.88" r="21.0" fill="none" stroke="#FFE9B8" stroke-opacity="0.36" stroke-width="1"/>
+    </g>
+
+    <!-- 6. Central Hub / "O" Portal Core -->
+    <g>
+      <!-- Inner translucent glass disc -->
+      <circle cx="256" cy="256" r="43" fill="url(#portal-glass)"/>
+      <!-- Subtle inner depth aperture ring & soft starlight bloom -->
+      <circle cx="256" cy="256" r="34.5" fill="none" stroke="#E6EBFF" stroke-opacity="0.20" stroke-width="1.2"/>
+      <circle cx="256" cy="256" r="20" fill="url(#portal-inner-bloom)"/>
+      <!-- Soft outer glow behind the luminous "O" ring -->
+      <circle cx="256" cy="256" r="46" fill="none" stroke="#B8CAFF" stroke-width="12" opacity="0.46" filter="url(#hub-glow)"/>
+      <!-- Primary crisp luminous starlight "O" ring -->
+      <circle cx="256" cy="256" r="46" fill="none" stroke="url(#portal-ring-grad)" stroke-width="11.5"/>
+      <!-- Crisp upper-left specular crescent along the portal ring -->
+      <path d="M 218.32 229.62 A 46 46 0 0 1 282.38 218.32" fill="none" stroke="#FFFFFF" stroke-opacity="0.62" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <!-- 7. Front Halves of Dual Intersecting Orbital Tracks (Foreground Sweep) -->
+    <g fill="none" stroke-linecap="round">
+      <!-- Track A (-32deg) Front Arc Glow, Track & Local LLM Wake -->
+      <g transform="rotate(-32 256 256)">
+        <path d="M 392 256 A 136 60 0 0 1 120 256" stroke="url(#orbit-front-glow-grad)" stroke-width="8" filter="url(#track-glow)"/>
+        <path d="M 392 256 A 136 60 0 0 1 120 256" stroke="url(#orbit-track-grad)" stroke-width="4.4"/>
+        <path d="M 205.05 311.63 A 136 60 0 0 1 148.83 292.94" stroke="url(#wake-local)" stroke-width="5.2"/>
+      </g>
+      <!-- Track B (+32deg) Front Arc Glow, Track & Codex Wake -->
+      <g transform="rotate(32 256 256)">
+        <path d="M 392 256 A 136 60 0 0 1 120 256" stroke="url(#orbit-front-glow-grad)" stroke-width="8" filter="url(#track-glow)"/>
+        <path d="M 392 256 A 136 60 0 0 1 120 256" stroke="url(#orbit-track-grad)" stroke-width="4.4"/>
+        <path d="M 360.18 294.57 A 136 60 0 0 0 389.93 266.42" stroke="url(#wake-codex)" stroke-width="5.2"/>
+      </g>
+    </g>
+
+    <!-- 8. Front-Arc Agent Planetary Nodes (Local LLM & Codex) -->
+    <!-- Local LLM (Lower-Left, Track A t=142deg) -->
+    <g>
+      <circle cx="184.69" cy="344.12" r="48" fill="url(#halo-local)"/>
+      <circle cx="184.69" cy="344.12" r="22.5" fill="#14B8A6" opacity="0.36" filter="url(#node-glow)"/>
+      <circle cx="184.69" cy="344.12" r="22.5" fill="url(#planet-local)"/>
+      <circle cx="184.69" cy="344.12" r="22.5" fill="url(#planet-sheen)"/>
+      <circle cx="184.69" cy="344.12" r="22.0" fill="none" stroke="#C6FBE2" stroke-opacity="0.38" stroke-width="1"/>
+    </g>
+
+    <!-- Codex (Lower-Right, Track B t=10deg) -->
+    <g>
+      <circle cx="364.06" cy="335.81" r="48" fill="url(#halo-codex)"/>
+      <circle cx="364.06" cy="335.81" r="22.5" fill="#C084FC" opacity="0.36" filter="url(#node-glow)"/>
+      <circle cx="364.06" cy="335.81" r="22.5" fill="url(#planet-codex)"/>
+      <circle cx="364.06" cy="335.81" r="22.5" fill="url(#planet-sheen)"/>
+      <circle cx="364.06" cy="335.81" r="22.0" fill="none" stroke="#F8DDFD" stroke-opacity="0.38" stroke-width="1"/>
+    </g>
+
+    <!-- 9. Subtle Squircle Edge Rim Highlight -->
+    <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" ry="110.5" fill="none" stroke="url(#squircle-rim)" stroke-width="2"/>
+  </g>
+</svg>

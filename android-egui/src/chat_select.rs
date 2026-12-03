@@ -1,5 +1,9 @@
 //! Inline text selection for chat bubbles and transcript messages.
 //!
+//! On Android 9+ a long-press or double-tap puts a **native `TextView` over the text block**
+//! (`native_text_overlay.rs`; its font must match egui's exactly). The egui selection below is
+//! for the desktop and older Android.
+//!
 //! Works on both Android touchscreens and desktop mouse/keyboard:
 //! - Touch (Android): long-press (380 ms, 16 pt slop) or double-tap selects a word without
 //!   interfering with `ScrollArea` touch scrolling, then shows draggable teardrop selection
@@ -12,7 +16,7 @@ use crate::fx::{self, Corners};
 use crate::icons::{Icon, paint_icon};
 use crate::style::Palette;
 use crate::theme::{self, TEXT_XS};
-use crate::platform;
+use crate::{native_text_overlay, native_text_overlay::OverlaySpec, platform, text_field};
 use egui::epaint::PathShape;
 use egui::text::{CCursor, LayoutJob};
 use egui::{Color32, CornerRadius, CursorIcon, Event, Galley, Id, Key, Order, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
@@ -77,6 +81,15 @@ struct OutsidePress {
     moved: bool,
 }
 
+/// The text block currently covered by the native `TextView`.
+struct NativeOverlay {
+    region: Id,
+    press: Pos2,
+    sent: Option<OverlaySpec>,
+    /// Painted this frame.
+    seen: bool,
+}
+
 struct RegionSnapshot {
     id: Id,
     message: MessageKey,
@@ -128,6 +141,8 @@ pub struct ChatSelection {
     last_handle_rects: [Option<Rect>; 2],
     /// Keeps the current frame's scroll viewport rect.
     viewport_rect: Rect,
+    /// Android only: the block shown by the native overlay.
+    native: Option<NativeOverlay>,
 }
 
 impl Default for ChatSelection {
@@ -146,12 +161,16 @@ impl Default for ChatSelection {
             last_toolbar_rect: None,
             last_handle_rects: [None, None],
             viewport_rect: Rect::NOTHING,
+            native: None,
         }
     }
 }
 
 impl ChatSelection {
     pub fn clear(&mut self) {
+        if self.native.take().is_some() {
+            platform::remove_text_overlay();
+        }
         self.anchor = None;
         self.head = None;
         self.press = None;
@@ -163,7 +182,7 @@ impl ChatSelection {
     }
 
     pub fn has_selection(&self) -> bool {
-        self.anchor.is_some() && self.head.is_some()
+        self.native.is_some() || (self.anchor.is_some() && self.head.is_some())
     }
 
     /// Call once per frame before rendering transcript messages.
@@ -171,6 +190,9 @@ impl ChatSelection {
         self.regions.clear();
         self.press_claimed = false;
         self.viewport_rect = viewport_rect;
+        if let Some(native) = &mut self.native {
+            native.seen = false;
+        }
     }
 
     /// Lays out `job` wrapped to `ui.available_width()`, allocates it, paints selection highlights
@@ -351,6 +373,20 @@ impl ChatSelection {
             on_accent_bg: opts.on_accent_bg,
         });
 
+        // Under the native overlay egui must not paint the text as well.
+        if let Some(native) = &mut self.native
+            && native.region == id
+        {
+            native.seen = true;
+            let ppp = ui.ctx().pixels_per_point();
+            let spec = native_text_overlay::spec(&galley, galley_pos, self.viewport_rect, native.press, fallback_color, pal.agent[0], ppp, text_field::system_font());
+            if native.sent.as_ref() != Some(&spec) {
+                platform::update_text_overlay(&spec);
+                native.sent = Some(spec);
+            }
+            return;
+        }
+
         // Paint selection highlight behind the galley if this region intersects the active selection.
         if let Some((start_idx, end_idx)) = self.selected_range_for(id, this_order, char_len) {
             paint_selection_highlight(ui.painter(), pal, galley_pos, &galley, start_idx, end_idx, opts.on_accent_bg);
@@ -360,6 +396,11 @@ impl ChatSelection {
     }
 
     fn select_word_in(&mut self, id: Id, galley: &Galley, galley_pos: Pos2, pointer_pos: Pos2) {
+        if platform::has_text_overlay() {
+            self.clear();
+            self.native = Some(NativeOverlay { region: id, press: pointer_pos, sent: None, seen: false });
+            return;
+        }
         let text = galley.text();
         let char_len = text.chars().count();
         if char_len == 0 {
@@ -428,6 +469,28 @@ impl ChatSelection {
         }
         if self.has_selection() && prev_len != self.region_order.len() {
             ctx.request_repaint();
+        }
+
+        // Native overlay: Android handles the selection; we only decide when it goes away.
+        if let Some(native) = &self.native {
+            // `sent` is empty on the frame that created it, before the block was repainted.
+            let gone = !allow_overlay || (native.sent.is_some() && !native.seen);
+            let (pressed, released, pos) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.interact_pos()));
+            // Touches on the TextView never reach egui, so any tap seen here is outside it.
+            if pressed && !self.press_claimed && let Some(pos) = pos {
+                self.outside_press = Some(OutsidePress { origin: pos, moved: false });
+            }
+            if let (Some(press), Some(pos)) = (&mut self.outside_press, pos) {
+                press.moved |= pos.distance(press.origin) > TOUCH_SLOP;
+            }
+            let tapped = released && self.outside_press.take().is_some_and(|p| !p.moved);
+            if gone || tapped {
+                self.clear();
+                ctx.request_repaint();
+            } else if native.sent.is_none() {
+                ctx.request_repaint();
+            }
+            return out;
         }
 
         // Desktop mouse drag-to-select continuation.

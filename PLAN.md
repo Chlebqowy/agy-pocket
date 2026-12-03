@@ -41,6 +41,7 @@ Add [x] to each part of the plan when completed.
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add a file that informs the agents of their capabilities and inform them in the system prompt
+  Make file pills scrollable horizontally
 # 2.5
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer

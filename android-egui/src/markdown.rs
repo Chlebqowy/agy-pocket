@@ -248,6 +248,8 @@ fn code_job(language: &str, raw: &str, highlight: bool, pal: &Palette) -> Layout
     job
 }
 
+// FONT PARITY: this text is redrawn by the native overlay on selection. A new text style or
+// `TextFormat` field used here must also be carried by `native_text_overlay.rs`.
 pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block], msg: MessageKey, sel: &mut ChatSelection) {
     ui.spacing_mut().item_spacing.y = 8.0;
     for (index, block) in blocks.iter().enumerate() {

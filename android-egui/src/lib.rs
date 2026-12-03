@@ -10,6 +10,7 @@ pub mod backdrop;
 mod chat;
 pub mod chat_fold;
 pub mod chat_select;
+pub mod chat_subagents;
 mod composer;
 pub mod connection;
 mod demo;
@@ -24,6 +25,7 @@ mod markdown;
 pub mod permissions;
 mod revive;
 pub mod planet;
+pub mod native_text_overlay;
 pub mod platform;
 pub mod settings;
 mod settings_ui;
@@ -794,7 +796,8 @@ impl OrbitApp {
         let mut open_file = None;
         let mut chat_copied = false;
 
-        if self.active_tab != ViewTab::Chat {
+        // Also removes the native text overlay when the transcript is not drawn.
+        if self.active_tab != ViewTab::Chat || !connected {
             self.chat.clear_selection();
         }
 
@@ -881,6 +884,7 @@ impl OrbitApp {
                 ViewTab::Chat => {
                     let fold = chat_fold::FoldDefaults {
                         tools_expanded: self.settings.expand_tools_by_default,
+                        subagents_expanded: self.settings.expand_subagents_by_default,
                         files_mode: self.settings.files_fold_default,
                     };
                     match self.conn.status() {

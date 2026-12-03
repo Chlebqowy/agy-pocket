@@ -1,0 +1,295 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="orbit-title orbit-desc">
+  <title id="orbit-title">Orbit — Celestial Core</title>
+  <desc id="orbit-desc">Deep-space rounded app icon featuring a frosted-glass planet housing a luminous terminal prompt, encircled by a 3D tilted cyan-to-violet orbital ring and an orbiting satellite.</desc>
+
+  <defs>
+    <!-- Canvas & Planet Clip Masks -->
+    <clipPath id="badge-clip">
+      <rect x="0" y="0" width="512" height="512" rx="112" ry="112"/>
+    </clipPath>
+    <clipPath id="planet-clip">
+      <circle cx="256" cy="256" r="104"/>
+    </clipPath>
+
+    <!-- Deep-Space Background & Nebula Gradients -->
+    <linearGradient id="bg-space" x1="12%" y1="8%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#161A2E"/>
+      <stop offset="48%" stop-color="#0B0D1C"/>
+      <stop offset="100%" stop-color="#070814"/>
+    </linearGradient>
+
+    <radialGradient id="nebula-indigo" cx="30%" cy="80%" r="62%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.26"/>
+      <stop offset="46%" stop-color="#4338CA" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#070814" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="nebula-cyan" cx="78%" cy="26%" r="52%">
+      <stop offset="0%" stop-color="#27A7E8" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#8CF0FF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#070814" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="planet-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#27A7E8" stop-opacity="0.26"/>
+      <stop offset="58%" stop-color="#6366F1" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#070814" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="bg-arc-grad" x1="8%" y1="78%" x2="92%" y2="20%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#8CF0FF" stop-opacity="0.14"/>
+      <stop offset="72%" stop-color="#C084FC" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Frosted-Glass Planet Gradients -->
+    <radialGradient id="planet-glass" cx="36%" cy="29%" r="74%">
+      <stop offset="0%" stop-color="#262D52"/>
+      <stop offset="38%" stop-color="#1A1E36"/>
+      <stop offset="76%" stop-color="#101326"/>
+      <stop offset="100%" stop-color="#0A0D1B"/>
+    </radialGradient>
+
+    <linearGradient id="planet-sheen" x1="18%" y1="12%" x2="66%" y2="68%">
+      <stop offset="0%" stop-color="#E6EBFF" stop-opacity="0.18"/>
+      <stop offset="48%" stop-color="#8CF0FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#8CF0FF" stop-opacity="0"/>
+    </linearGradient>
+
+    <radialGradient id="planet-bounce" cx="76%" cy="76%" r="54%">
+      <stop offset="0%" stop-color="#27A7E8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0D1020" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="planet-crescent" x1="160" y1="228" x2="274" y2="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8CF0FF" stop-opacity="0.04"/>
+      <stop offset="34%" stop-color="#E6EBFF" stop-opacity="0.62"/>
+      <stop offset="66%" stop-color="#8CF0FF" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#8CF0FF" stop-opacity="0.04"/>
+    </linearGradient>
+
+    <linearGradient id="planet-rim" x1="152" y1="152" x2="360" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8CF0FF" stop-opacity="0.78"/>
+      <stop offset="36%" stop-color="#4A5D8F" stop-opacity="0.88"/>
+      <stop offset="72%" stop-color="#3A4870" stop-opacity="0.74"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.56"/>
+    </linearGradient>
+
+    <!-- Orbital Ring Gradients (userSpaceOnUse in rotated ring space) -->
+    <linearGradient id="orbit-back-grad" x1="420" y1="256" x2="92" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8CF0FF" stop-opacity="0.88"/>
+      <stop offset="32%" stop-color="#27A7E8" stop-opacity="0.62"/>
+      <stop offset="68%" stop-color="#6366F1" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.84"/>
+    </linearGradient>
+
+    <linearGradient id="orbit-front-grad" x1="420" y1="256" x2="92" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8CF0FF"/>
+      <stop offset="34%" stop-color="#27A7E8"/>
+      <stop offset="70%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+
+    <linearGradient id="orbit-front-highlight" x1="420" y1="256" x2="92" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="38%" stop-color="#A8F5FF" stop-opacity="0.58"/>
+      <stop offset="74%" stop-color="#C7D2FE" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#F3E8FF" stop-opacity="0.32"/>
+    </linearGradient>
+
+    <!-- Terminal Prompt Core Gradients -->
+    <linearGradient id="chevron-grad" x1="206" y1="210" x2="246" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F8FF"/>
+      <stop offset="55%" stop-color="#E6EBFF"/>
+      <stop offset="100%" stop-color="#CCD7FA"/>
+    </linearGradient>
+
+    <linearGradient id="cursor-grad" x1="264" y1="268" x2="304" y2="268" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8F7FF"/>
+      <stop offset="55%" stop-color="#8CF0FF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+
+    <!-- Satellite Orb Gradients -->
+    <radialGradient id="sat-halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8CF0FF" stop-opacity="0.62"/>
+      <stop offset="44%" stop-color="#27A7E8" stop-opacity="0.24"/>
+      <stop offset="76%" stop-color="#6366F1" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="sat-orb" cx="35%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="38%" stop-color="#DCF9FF"/>
+      <stop offset="76%" stop-color="#8CF0FF"/>
+      <stop offset="100%" stop-color="#27A7E8"/>
+    </radialGradient>
+
+    <!-- Subtle Badge Hairline Border -->
+    <linearGradient id="badge-border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8CF0FF" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#3A4870" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.20"/>
+    </linearGradient>
+
+    <!-- Glow & Shadow Filters (explicit userSpaceOnUse bounds prevent clipping) -->
+    <filter id="glow-orbit" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+
+    <filter id="glow-soft" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+
+    <filter id="glow-cursor" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="6.5"/>
+    </filter>
+
+    <filter id="shadow-ring" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+  </defs>
+
+  <!-- Layer 1: Deep-Space Badge Backdrop, Soft Nebula & Sparse Starlight -->
+  <g clip-path="url(#badge-clip)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#bg-space)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#nebula-indigo)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#nebula-cyan)"/>
+
+    <!-- Faint deep-space background orbit arc -->
+    <circle cx="256" cy="256" r="206" fill="none" stroke="url(#bg-arc-grad)" stroke-width="1.5"/>
+
+    <!-- Sparse crisp starlight specks -->
+    <g fill="#E6EBFF">
+      <circle cx="114" cy="118" r="2.2" opacity="0.72"/>
+      <circle cx="158" cy="84" r="1.4" opacity="0.40"/>
+      <circle cx="312" cy="88" r="1.8" opacity="0.52"/>
+      <circle cx="418" cy="124" r="1.5" opacity="0.45"/>
+      <circle cx="88" cy="242" r="1.6" opacity="0.34"/>
+      <circle cx="430" cy="292" r="2.0" opacity="0.58"/>
+      <circle cx="136" cy="402" r="1.7" opacity="0.44"/>
+      <circle cx="378" cy="396" r="2.1" opacity="0.64"/>
+      <circle cx="268" cy="432" r="1.3" opacity="0.30"/>
+      <!-- Delicate 4-point star glint -->
+      <path d="M 114 110 L 115.4 116.6 L 122 118 L 115.4 119.4 L 114 126 L 112.6 119.4 L 106 118 L 112.6 116.6 Z" opacity="0.55"/>
+    </g>
+
+    <!-- Soft ambient halo behind planet -->
+    <circle cx="256" cy="256" r="146" fill="url(#planet-aura)"/>
+  </g>
+
+  <!-- Layer 2: Back Half of Tilted Orbital Ring (occluded behind planet) -->
+  <g transform="rotate(-26 256 256)">
+    <path d="M 92 256 A 164 61 0 0 1 420 256"
+          fill="none"
+          stroke="url(#orbit-back-grad)"
+          stroke-width="19"
+          stroke-linecap="round"
+          opacity="0.36"
+          filter="url(#glow-orbit)"/>
+    <path d="M 92 256 A 164 61 0 0 1 420 256"
+          fill="none"
+          stroke="url(#orbit-back-grad)"
+          stroke-width="12.5"
+          stroke-linecap="round"/>
+  </g>
+
+  <!-- Layer 3: Central Frosted-Glass Planet -->
+  <g>
+    <circle cx="256" cy="256" r="104" fill="url(#planet-glass)"/>
+
+    <!-- Clipped glass reflections, internal refraction & cast ring shadow -->
+    <g clip-path="url(#planet-clip)">
+      <ellipse cx="222" cy="200" rx="84" ry="52" transform="rotate(-24 222 200)" fill="url(#planet-sheen)"/>
+      <circle cx="256" cy="256" r="104" fill="url(#planet-bounce)"/>
+
+      <!-- Delicate top-left tapered specular crescent -->
+      <path d="M 160.84 228.71 A 99 99 0 0 1 273.19 158.50 A 116 116 0 0 0 160.84 228.71 Z"
+            fill="url(#planet-crescent)"/>
+
+      <!-- Soft 3D cast shadow from front orbital ring across lower planet glass -->
+      <g transform="rotate(-26 256 256)">
+        <path d="M 92 263 A 164 61 0 0 0 420 263"
+              fill="none"
+              stroke="#040610"
+              stroke-width="16"
+              stroke-linecap="round"
+              opacity="0.58"
+              filter="url(#shadow-ring)"/>
+      </g>
+    </g>
+
+    <!-- Crisp frosted-glass rim stroke -->
+    <circle cx="256" cy="256" r="103" fill="none" stroke="url(#planet-rim)" stroke-width="2.2"/>
+  </g>
+
+  <!-- Layer 4: Terminal Prompt Core (>_) -->
+  <g>
+    <!-- Soft backlit chevron aura -->
+    <path d="M 206 212 L 246 240 L 206 268"
+          fill="none"
+          stroke="#8CF0FF"
+          stroke-width="19"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          opacity="0.24"
+          filter="url(#glow-soft)"/>
+    <!-- Crisp starlight chevron > -->
+    <path d="M 206 212 L 246 240 L 206 268"
+          fill="none"
+          stroke="url(#chevron-grad)"
+          stroke-width="17"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+
+    <!-- Glowing cyan cursor aura -->
+    <path d="M 264 268 L 304 268"
+          fill="none"
+          stroke="#8CF0FF"
+          stroke-width="20"
+          stroke-linecap="round"
+          opacity="0.48"
+          filter="url(#glow-cursor)"/>
+    <!-- Luminous underscore cursor _ -->
+    <path d="M 264 268 L 304 268"
+          fill="none"
+          stroke="url(#cursor-grad)"
+          stroke-width="17"
+          stroke-linecap="round"/>
+  </g>
+
+  <!-- Layer 5: Front Half of Tilted Orbital Ring (overlapping in front of planet) -->
+  <g transform="rotate(-26 256 256)">
+    <path d="M 92 256 A 164 61 0 0 0 420 256"
+          fill="none"
+          stroke="url(#orbit-front-grad)"
+          stroke-width="22"
+          stroke-linecap="round"
+          opacity="0.48"
+          filter="url(#glow-orbit)"/>
+    <path d="M 92 256 A 164 61 0 0 0 420 256"
+          fill="none"
+          stroke="url(#orbit-front-grad)"
+          stroke-width="13.5"
+          stroke-linecap="round"/>
+    <path d="M 92 256 A 164 61 0 0 0 420 256"
+          fill="none"
+          stroke="url(#orbit-front-highlight)"
+          stroke-width="3.4"
+          stroke-linecap="round"
+          opacity="0.72"/>
+  </g>
+
+  <!-- Layer 6: Luminous Orbiting Satellite along upper-right arc -->
+  <g>
+    <circle cx="370.28" cy="166.33" r="34" fill="url(#sat-halo)"/>
+    <circle cx="370.28" cy="166.33" r="14.5" fill="#8CF0FF" opacity="0.28" filter="url(#glow-soft)"/>
+    <circle cx="370.28" cy="166.33" r="11.5" fill="url(#sat-orb)"/>
+    <circle cx="366.8" cy="162.8" r="3.4" fill="#FFFFFF" opacity="0.92"/>
+  </g>
+
+  <!-- Layer 7: Subtle Badge Hairline Rim -->
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" ry="110.5" fill="none" stroke="url(#badge-border)" stroke-width="2"/>
+</svg>

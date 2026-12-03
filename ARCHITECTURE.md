@@ -118,3 +118,25 @@ Profile first (CDP on the WebView; Perfetto / Android Studio Profiler for native
 - **Google Play Termux** (`googleplay.*`) strips `RunCommandService` and uses dead/old mirrors without `glibc-repo`. Use **F-Droid or GitHub Releases Termux** for both `RUN_COMMAND` auto-start and `pkg install glibc-repo` (Termux's glibc, which the native Claude Code build runs on). agy needs neither: `install-agy.sh` runs Google's installer, which picks the official Android arm64 build. Some mirrors (`termux.net`) ship a proot without `libexec/proot/loader`; `install-claude.sh` (`ensure_proot`) then installs proot from packages.termux.dev, SHA-256 checked.
 - **Do not use `pacman` on apt-based Termux** — it fails with `database is incorrect version`. Use `pkg install glibc-repo && pkg update && pkg install glibc glibc-runner`.
 - `npm install` / `vite build` / `adb` / `git` on Windows need `BypassSandbox: true` when accessing network, USB/ADB daemon, or directories created outside the sandbox.
+
+## Conversation text overlay (a native TextView on top of egui)
+
+**Selected conversation text on Android is not drawn by egui.** On Android 9+, long-press or double-tap puts a native `TextView` over that text block, and egui stops painting it. Selection handles, toolbar and magnifier are therefore Android's. Code: `android-egui/src/native_text_overlay.rs` (what to draw), `OrbitTextOverlay.kt` (draws it), `chat_select.rs` (when). The desktop and Android 8 and older use the egui selection.
+
+**Font rule: everything about the font must be equal in egui and the TextView.** Any mismatch shows as text jumping or re-wrapping. Anyone changing fonts or conversation styling (`fonts.rs`, `markdown.rs`, `chat.rs`) must update both overlay files and compare on a real phone.
+
+| Property | How it is matched |
+|---|---|
+| Face and weight | Same bundled Inter / JetBrains Mono files (system faces in System font mode), weight per run |
+| Android Bold text | Face is set on the paint by a span, so no extra weight is added |
+| Size and font scale | Physical pixels taken from egui's layout |
+| Line height | Row height from egui, glyphs centred |
+| Wrapping | Same width, greedy breaking, no hyphenation |
+| Letter spacing | Per run (note: Android drops ligatures when it is not zero, egui does not) |
+| Kerning and ligatures | On in both (egui shapes with harfrust). egui shapes each section on its own, so check kerning where styles change |
+| Hinting and positioning | Subpixel and linear text flags |
+| Italic, underline, strikethrough, colours | Per run |
+
+Known or unverified differences: emoji and symbol fallback differs (egui bundles Noto Emoji and Nerd symbols, the TextView uses Android's), so widths can differ; rasterisation and italic slant may differ slightly.
+
+Limits: selection covers one text block, not a whole message; dragging on the overlay does not scroll the transcript; links inside it are not tappable while it is shown.

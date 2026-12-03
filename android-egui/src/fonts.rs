@@ -24,6 +24,11 @@ use egui::epaint::text::{FontData, FontDefinitions, LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Ui};
 use std::sync::Arc;
 
+// FONT PARITY: on Android, selected conversation text is redrawn by a native `TextView`
+// (`native_text_overlay.rs`, `OrbitTextOverlay.kt`). Any change to faces, weights, size scaling,
+// line height, spacing or shaping here must be made there too (ARCHITECTURE.md,
+// "Conversation text overlay").
+
 /// CSS `font-family` token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Family {

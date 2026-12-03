@@ -29,6 +29,11 @@ impl ToolStatus {
             _ => ToolStatus::InProgress,
         }
     }
+
+    /// Whether the tool call or sub-agent is still running or queued to run.
+    pub fn is_active(self) -> bool {
+        matches!(self, ToolStatus::Pending | ToolStatus::InProgress)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +48,18 @@ pub struct ToolCallItem {
     pub parent_id: Option<String>,
     /// Text a sub-agent wrote (on its Task/Agent call).
     pub agent_text: Option<String>,
+}
+
+impl ToolCallItem {
+    /// Whether this call represents a sub-agent (Claude Task/Agent, normalized agy sub-agent,
+    /// or a legacy unnormalized `invoke_subagent` call).
+    pub fn is_sub_agent(&self) -> bool {
+        if self.kind.as_deref() == Some("agent") {
+            return true;
+        }
+        let lower = self.title.to_ascii_lowercase();
+        lower.starts_with("sub-agent") || lower == "run invoke_subagent" || lower == "invoke_subagent"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -287,6 +304,27 @@ impl ChatModel {
             }
             AcpUpdate::ToolCall { id, title, kind, status, raw_input, raw_output, parent_id, .. } => {
                 let m = self.streaming_assistant();
+                let mut resolved_parent = parent_id.clone();
+                let mut synthetic_parent_id: Option<String> = None;
+                if resolved_parent.is_none()
+                    && let Some(sub_uuid) = uuid_colon_prefix(id)
+                {
+                    let syn_id = format!("subagent:{}", sub_uuid.to_ascii_lowercase());
+                    if !m.tool_calls.iter().any(|t| t.id == syn_id) {
+                        m.tool_calls.push(ToolCallItem {
+                            id: syn_id.clone(),
+                            title: format!("Sub-agent ({})", &sub_uuid[..8]),
+                            kind: Some("agent".into()),
+                            status: ToolStatus::InProgress,
+                            input: None,
+                            output: None,
+                            parent_id: None,
+                            agent_text: None,
+                        });
+                    }
+                    synthetic_parent_id = Some(syn_id.clone());
+                    resolved_parent = Some(syn_id);
+                }
                 let existing = m.tool_calls.iter().position(|t| t.id == *id);
                 let item = match existing {
                     Some(i) => &mut m.tool_calls[i],
@@ -310,8 +348,8 @@ impl ChatModel {
                 if let Some(k) = kind {
                     item.kind = Some(k.clone());
                 }
-                if let Some(parent) = parent_id {
-                    item.parent_id = Some(parent.clone());
+                if let Some(parent) = resolved_parent {
+                    item.parent_id = Some(parent);
                 }
                 if let Some(s) = status {
                     item.status = ToolStatus::parse(s);
@@ -321,6 +359,12 @@ impl ChatModel {
                 }
                 if let Some(v) = raw_output {
                     item.output = Some(display_value(v));
+                }
+                if let Some(syn_id) = synthetic_parent_id {
+                    let any_active = m.tool_calls.iter().any(|t| t.parent_id.as_deref() == Some(syn_id.as_str()) && t.status.is_active());
+                    if let Some(parent) = m.tool_calls.iter_mut().find(|t| t.id == syn_id) {
+                        parent.status = if any_active { ToolStatus::InProgress } else { ToolStatus::Completed };
+                    }
                 }
             }
             AcpUpdate::SubagentMessage { parent_id, text } => {
@@ -444,4 +488,37 @@ mod tests {
         assert_eq!(c.messages[1].error.as_deref(), Some("Usage limit reached"));
         assert!(!c.streaming);
     }
+
+    #[test]
+    fn legacy_agy_uuid_prefixed_calls_group_under_synthetic_subagent() {
+        let mut c = ChatModel::new("agy-1");
+        let uuid = "3edddb05-f4f9-460e-89e1-13d4487c8dd6";
+        c.apply(&upd("agy-1", json!({"sessionUpdate": "tool_call", "toolCallId": format!("{uuid}:call_1"), "title": "Write logo.svg", "status": "in_progress"})));
+        let calls = &c.messages[0].tool_calls;
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].is_sub_agent());
+        assert_eq!(calls[0].id, format!("subagent:{uuid}"));
+        assert!(calls[0].status.is_active());
+        assert_eq!(calls[1].parent_id.as_deref(), Some(calls[0].id.as_str()));
+
+        c.apply(&upd("agy-1", json!({"sessionUpdate": "tool_call_update", "toolCallId": format!("{uuid}:call_1"), "status": "completed"})));
+        let calls = &c.messages[0].tool_calls;
+        assert_eq!(calls[0].status, ToolStatus::Completed);
+        assert!(!calls[0].status.is_active());
+    }
+}
+
+/// Extracts a leading 36-character UUID prefix from legacy agy subagent tool call IDs
+/// (`<uuid>:call_<digits>`).
+fn uuid_colon_prefix(id: &str) -> Option<&str> {
+    let bytes = id.as_bytes();
+    if bytes.len() <= 37 || bytes[36] != b':' {
+        return None;
+    }
+    let prefix = &id[..36];
+    let valid = prefix.bytes().enumerate().all(|(i, b)| match i {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    });
+    valid.then_some(prefix)
 }

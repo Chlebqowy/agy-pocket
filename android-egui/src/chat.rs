@@ -3,6 +3,7 @@
 
 use crate::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
+use crate::chat_subagents::{self, ToolPartition};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
 use crate::icons::{Icon, paint_icon};
@@ -11,10 +12,7 @@ use crate::theme::{self, RADIUS_MD, RADIUS_SM, TEXT_SM, TEXT_XS, Tone};
 use crate::{connection::{Connection, Status}, markdown, platform};
 use egui::{Color32, CornerRadius, Id, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use orbit_proto::{Backend, ChatMessage, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, ToolCallItem, ToolStatus, request, types::Usage};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -624,8 +622,11 @@ fn message_view(
                     thinking_block(ui, pal, &message.thinking, connected && message.streaming && message.text.is_empty(), msg_key, sel);
                 }
 
-                if !message.tool_calls.is_empty() {
-                    tools_block(ui, pal, &message.tool_calls, fx_clock, msg_key, sel, fold.tools_expanded);
+                let tool_part = (!message.tool_calls.is_empty()).then(|| ToolPartition::partition(&message.tool_calls));
+                if let Some(part) = &tool_part
+                    && part.has_regular_tools()
+                {
+                    tools_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel, fold.tools_expanded);
                 }
 
                 if !message.text.is_empty() {
@@ -649,6 +650,13 @@ fn message_view(
                             .job(&message.text, pal.text_secondary, ui.available_width());
                         sel.show_job(ui, pal, msg_key, "sys-text", job, pal.text_secondary, SelectableOptions::default());
                     }
+                }
+
+                // Sub-agents section: active sub-agents always stay visible; finished ones fold like files.
+                if let Some(part) = &tool_part
+                    && part.has_subagents()
+                {
+                    subagents_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel, fold.subagents_expanded);
                 }
 
                 // .file-list
@@ -721,6 +729,8 @@ fn message_view(
 
 /// `.msg.msg-user` + `.bubble`: right-aligned, max 88% width, radius `18 18 6 18`, `--user-grad`,
 /// drop shadow + top inset highlight, white text.
+// FONT PARITY: conversation text styled in this file is redrawn by the native overlay on
+// selection; see `native_text_overlay.rs` before changing fonts or `TextFormat`s.
 fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key: MessageKey, sel: &mut ChatSelection) {
     let avail_w = ui.available_width();
     let max_bubble_w = (avail_w * 0.88).max(120.0);
@@ -783,18 +793,20 @@ fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key:
     }
 }
 
-/// Collapsible skills/tools used section for an assistant message.
+/// Collapsible skills/tools used section for an assistant message (regular tools only; sub-agents
+/// render in [`subagents_block`]).
 #[allow(clippy::too_many_arguments)]
 fn tools_block(
     ui: &mut Ui,
     pal: &Palette,
     calls: &[ToolCallItem],
+    part: &ToolPartition,
     fx_clock: Fx,
     msg_key: MessageKey,
     sel: &mut ChatSelection,
     default_open: bool,
 ) {
-    let summary = chat_fold::summarize_tools(calls);
+    let summary = chat_fold::summarize_tool_indices(calls, &part.regular_all);
     let running_tag = (summary.running > 0).then(|| format!("{} running", summary.running));
     let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
     let mut badges = Vec::with_capacity(2);
@@ -816,12 +828,38 @@ fn tools_block(
     .show(ui);
 
     if open {
-        let tree = tool_tree(calls);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
-            for &index in &tree[calls.len()] {
-                show_tool(ui, pal, calls, &tree, index, fx_clock, msg_key, sel);
+            for &index in &part.regular_roots {
+                show_tool(ui, pal, calls, &part.tree, index, fx_clock, msg_key, sel);
+            }
+        });
+    }
+}
+
+/// Sub-agents section for an assistant message: active sub-agents are always visible, while
+/// finished sub-agents collapse under the pill header.
+#[allow(clippy::too_many_arguments)]
+fn subagents_block(
+    ui: &mut Ui,
+    pal: &Palette,
+    calls: &[ToolCallItem],
+    part: &ToolPartition,
+    fx_clock: Fx,
+    msg_key: MessageKey,
+    sel: &mut ChatSelection,
+    default_finished_open: bool,
+) {
+    let summary = part.subagents_summary(calls);
+    let finished_open = chat_subagents::show_subagents_fold_header(ui, pal, &summary, default_finished_open, fx_clock);
+    let visible = part.visible_subagents(finished_open);
+    if !visible.is_empty() {
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for index in visible {
+                show_tool(ui, pal, calls, &part.tree, index, fx_clock, msg_key, sel);
             }
         });
     }
@@ -863,12 +901,8 @@ enum ToolCategory {
     Other,
 }
 
-fn is_sub_agent(tc: &ToolCallItem) -> bool {
-    tc.kind.as_deref() == Some("agent") || tc.title.to_ascii_lowercase().starts_with("sub-agent")
-}
-
 fn tool_category(tc: &ToolCallItem) -> ToolCategory {
-    if is_sub_agent(tc) {
+    if tc.is_sub_agent() {
         return ToolCategory::Agent;
     }
     let k = format!("{} {}", tc.kind.as_deref().unwrap_or(""), tc.title).to_ascii_lowercase();
@@ -899,25 +933,6 @@ fn category_tone_and_icon(cat: ToolCategory, pal: &Palette) -> (Color32, Icon) {
     }
 }
 
-fn tool_tree(calls: &[ToolCallItem]) -> Vec<Vec<usize>> {
-    let by_id: HashMap<_, _> = calls.iter().enumerate().map(|(i, tool)| (tool.id.as_str(), i)).collect();
-    let parents: Vec<_> = calls.iter().map(|tool| tool.parent_id.as_deref().and_then(|id| by_id.get(id).copied())).collect();
-    let root = calls.len();
-    let mut tree = vec![Vec::new(); root + 1];
-    for (index, &parent) in parents.iter().enumerate() {
-        let mut next = parent;
-        for _ in 0..8 {
-            match next {
-                Some(i) if i != index => next = parents[i],
-                _ => break,
-            }
-        }
-        let parent = if next.is_none() { parent.unwrap_or(root) } else { root };
-        tree[parent].push(index);
-    }
-    tree
-}
-
 /// `.tool-item.tone-*`: glass + left gradient wash + 3px left tone strip, header with 28x28 tone
 /// icon + mono title + status chip, optional `.subagent-body` (trimmed to 600 chars), expandable
 /// `.tool-body` with Input/Output `.tool-pre`.
@@ -934,7 +949,12 @@ fn show_tool(
 ) {
     let tool = &calls[index];
     let children = &tree[index];
-    let sub_agent = is_sub_agent(tool);
+    let sub_agent = tool.is_sub_agent();
+    let effective_status = if sub_agent && !tool.status.is_active() && chat_subagents::is_subtree_active(calls, tree, index) {
+        ToolStatus::InProgress
+    } else {
+        tool.status
+    };
     let cat = tool_category(tool);
     let (tone_col, icon) = category_tone_and_icon(cat, pal);
     let display_title = if tool.title.is_empty() { "Tool call" } else { &tool.title };
@@ -961,14 +981,14 @@ fn show_tool(
 
         let cy = hrect.center().y;
         // Status chip on right
-        let status_text = status_label(tool.status);
-        let (chip_fg, chip_bg, chip_border) = match tool.status {
+        let status_text = status_label(effective_status);
+        let (chip_fg, chip_bg, chip_border) = match effective_status {
             ToolStatus::Completed => (pal.success, pal.success_tint, theme::fade(pal.success, 0.30)),
             ToolStatus::Failed => (pal.danger, pal.danger_tint, theme::fade(pal.danger, 0.30)),
             ToolStatus::InProgress | ToolStatus::Pending => (pal.info, pal.info_tint, theme::fade(pal.info, 0.30)),
         };
         let status_g = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS).galley(ui, status_text, chip_fg);
-        let lead_w = match tool.status {
+        let lead_w = match effective_status {
             ToolStatus::Completed | ToolStatus::Failed => 15.0,
             ToolStatus::InProgress => 12.0,
             ToolStatus::Pending => 0.0,
@@ -978,7 +998,7 @@ fn show_tool(
         let chip_rect = Rect::from_min_size(pos2(hrect.right() - 8.0 - chip_w, cy - chip_h / 2.0), vec2(chip_w, chip_h));
         p.rect(chip_rect, 11.0, chip_bg, Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
         let mut cx = chip_rect.left() + 8.0;
-        match tool.status {
+        match effective_status {
             ToolStatus::Completed => {
                 paint_icon(p, Icon::Check, pos2(cx + 5.5, cy), 11.0, chip_fg);
                 cx += lead_w;
@@ -1014,7 +1034,38 @@ fn show_tool(
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width()).max(40.0));
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    for &child in children {
+                    let split = chat_subagents::split_subagent_children(calls, children);
+                    if !split.earlier_finished.is_empty() {
+                        ui.push_id(("subagent-children", index, &tool.id), |ui| {
+                            let earlier_summary = chat_fold::summarize_tool_indices(calls, &split.earlier_finished);
+                            let label = if earlier_summary.total == 1 {
+                                "1 earlier tool".to_owned()
+                            } else {
+                                format!("{} earlier tools", earlier_summary.total)
+                            };
+                            let failed_tag = (earlier_summary.failed > 0).then(|| format!("{} failed", earlier_summary.failed));
+                            let mut badges = Vec::with_capacity(1);
+                            if let Some(tag) = &failed_tag {
+                                badges.push(FoldBadge { text: tag, color: pal.danger });
+                            }
+                            let show_earlier = FoldPill {
+                                id_salt: "earlier-open",
+                                default_open: false,
+                                icon: Icon::Wrench,
+                                tone: pal.tone(Tone::Other),
+                                label: &label,
+                                badges: &badges,
+                                pulse: None,
+                            }
+                            .show(ui);
+                            if show_earlier {
+                                for &child in &split.earlier_finished {
+                                    show_tool(ui, pal, calls, tree, child, fx_clock, msg_key, sel);
+                                }
+                            }
+                        });
+                    }
+                    for &child in &split.visible_direct {
                         show_tool(ui, pal, calls, tree, child, fx_clock, msg_key, sel);
                     }
                     if let Some(text) = tool.agent_text.as_deref().filter(|s| !s.is_empty()) {

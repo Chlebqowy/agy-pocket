@@ -296,6 +296,9 @@ pub struct Settings {
     pub run_on_phone: bool,
     /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
     pub expand_tools_by_default: bool,
+    /// Whether finished sub-agents in chat messages start expanded (`true`) or collapsed (`false`).
+    /// Active sub-agents are always visible regardless of this setting.
+    pub expand_subagents_by_default: bool,
     /// Default collapse mode for file lists in chat messages (`collapsed`, `changed-only`, or `expanded`).
     #[serde(alias = "expandFilesByDefault")]
     pub files_fold_default: FilesFoldMode,
@@ -320,6 +323,7 @@ impl Default for Settings {
             editor_pref: "auto".into(),
             run_on_phone: true,
             expand_tools_by_default: false,
+            expand_subagents_by_default: false,
             files_fold_default: FilesFoldMode::Collapsed,
         }
     }

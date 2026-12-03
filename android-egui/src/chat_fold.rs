@@ -115,6 +115,7 @@ impl<'de> Deserialize<'de> for FilesFoldMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FoldDefaults {
     pub tools_expanded: bool,
+    pub subagents_expanded: bool,
     pub files_mode: FilesFoldMode,
 }
 
@@ -177,12 +178,12 @@ pub struct FoldBadge<'a> {
     pub color: Color32,
 }
 
-/// Renders an Orbit collapsible pill with an explicit `expanded` state and returns whether it was
-/// clicked.
+/// Renders an Orbit section pill with optional trailing chevron (`Some(expanded)` makes it
+/// interactive and collapsible; `None` renders a non-collapsible status pill).
 #[allow(clippy::too_many_arguments)]
-pub fn show_fold_pill(
+fn show_section_pill(
     ui: &mut Ui,
-    expanded: bool,
+    chevron: Option<bool>,
     icon: Icon,
     tone: Color32,
     label: &str,
@@ -198,13 +199,19 @@ pub fn show_fold_pill(
 
     let pulse_w = if pulse.is_some() { 12.0 } else { 0.0 };
     let badges_w: f32 = badge_galleys.iter().map(|(g, _)| 6.0 + g.size().x).sum();
-    let natural_w = 12.0 + 13.0 + 5.0 + pulse_w + label_g.size().x + badges_w + 5.0 + 13.0 + 12.0;
+    let chev_w = if chevron.is_some() { 5.0 + 13.0 } else { 0.0 };
+    let natural_w = 12.0 + 13.0 + 5.0 + pulse_w + label_g.size().x + badges_w + chev_w + 12.0;
     let pill_w = natural_w.min(ui.available_width().max(48.0));
 
-    let (rect, resp) = ui.allocate_exact_size(vec2(pill_w, 28.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
+    let sense = if chevron.is_some() { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(pill_w, 28.0), sense);
+    if let Some(expanded) = chevron {
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
+    } else {
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+    }
 
-    let fill = theme::fade(tone, if resp.hovered() { 0.18 } else { 0.10 });
+    let fill = theme::fade(tone, if chevron.is_some() && resp.hovered() { 0.18 } else { 0.10 });
     let border = theme::fade(tone, 0.50);
     let p = ui.painter();
     let cy = rect.center().y;
@@ -215,7 +222,11 @@ pub fn show_fold_pill(
     x += 18.0;
 
     let chev_cx = rect.right() - 12.0 - 6.5;
-    let content_right = (chev_cx - 6.5 - 5.0).max(x);
+    let content_right = if chevron.is_some() {
+        (chev_cx - 6.5 - 5.0).max(x)
+    } else {
+        (rect.right() - 12.0).max(x)
+    };
     let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(content_right, rect.bottom()));
     let cp = p.with_clip_rect(p.clip_rect().intersect(clip));
 
@@ -232,8 +243,41 @@ pub fn show_fold_pill(
         x += bg.size().x;
     }
 
-    paint_icon(p, if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, pos2(chev_cx, cy), 13.0, tone);
-    resp.clicked()
+    if let Some(expanded) = chevron {
+        paint_icon(p, if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, pos2(chev_cx, cy), 13.0, tone);
+        resp.clicked()
+    } else {
+        false
+    }
+}
+
+/// Renders an Orbit collapsible pill with an explicit `expanded` state and returns whether it was
+/// clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn show_fold_pill(
+    ui: &mut Ui,
+    expanded: bool,
+    icon: Icon,
+    tone: Color32,
+    label: &str,
+    badges: &[FoldBadge<'_>],
+    pulse: Option<(Color32, Fx)>,
+) -> bool {
+    show_section_pill(ui, Some(expanded), icon, tone, label, badges, pulse)
+}
+
+/// Renders a non-collapsible Orbit status pill sharing [`show_fold_pill`]'s geometry (used when a
+/// section has only always-visible active items and nothing collapsible).
+#[allow(clippy::too_many_arguments)]
+pub fn show_status_pill(
+    ui: &mut Ui,
+    icon: Icon,
+    tone: Color32,
+    label: &str,
+    badges: &[FoldBadge<'_>],
+    pulse: Option<(Color32, Fx)>,
+) {
+    show_section_pill(ui, None, icon, tone, label, badges, pulse);
 }
 
 /// Renders a compact Orbit filter toggle pill (same 28pt height and pill radius as [`FoldPill`]).
@@ -366,10 +410,20 @@ pub struct ToolsSummary {
 }
 
 pub fn summarize_tools(calls: &[ToolCallItem]) -> ToolsSummary {
-    let total = calls.len();
+    summarize_tool_iter(calls.iter())
+}
+
+/// Summarizes a specific subset of `calls` by index (e.g. non-subagent tools only).
+pub fn summarize_tool_indices(calls: &[ToolCallItem], indices: &[usize]) -> ToolsSummary {
+    summarize_tool_iter(indices.iter().filter_map(|&i| calls.get(i)))
+}
+
+fn summarize_tool_iter<'a>(iter: impl Iterator<Item = &'a ToolCallItem>) -> ToolsSummary {
+    let mut total = 0;
     let mut running = 0;
     let mut failed = 0;
-    for tc in calls {
+    for tc in iter {
+        total += 1;
         match tc.status {
             ToolStatus::InProgress | ToolStatus::Pending => running += 1,
             ToolStatus::Failed => failed += 1,

@@ -672,6 +672,29 @@ class EguiActivity : GameActivity() {
         }
     }
 
+    /** The native TextView over conversation text (see [OrbitTextOverlay], font parity). */
+    private val textOverlay by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) OrbitTextOverlay(this, fieldLayer, interTypeface, monoTypeface) else null
+    }
+
+    /** Rust: whether [updateTextOverlay] works here (Android 9+). */
+    @Suppress("unused") // called through JNI
+    fun hasTextOverlay(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+    /** Rust: show or move the selectable copy of one conversation text block. */
+    @Suppress("unused", "NewApi") // called through JNI; textOverlay is null below Android 9
+    fun updateTextOverlay(
+        left: Int, top: Int, width: Int, visibleTop: Int, visibleBottom: Int, pressX: Int, pressY: Int,
+        text: String, runs: IntArray, lineHeight: Int, accent: Int, systemFont: Boolean,
+    ) {
+        textOverlay?.update(left, top, width, visibleTop, visibleBottom, pressX, pressY, text, runs, lineHeight, accent, systemFont)
+    }
+
+    @Suppress("unused", "NewApi") // called through JNI
+    fun removeTextOverlay() {
+        textOverlay?.remove()
+    }
+
     /**
      * GameActivity always draws edge-to-edge (the backdrop fills the screen, under the system
      * bars). The UI itself keeps out of the system bars, display cutout and soft keyboard.

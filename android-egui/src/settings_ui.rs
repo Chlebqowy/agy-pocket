@@ -2279,6 +2279,14 @@ impl OrbitApp {
                     changed = true;
                 }
             });
+            field(ui, pal, &[("Finished sub-agents", false)], |ui| {
+                let cur = usize::from(self.settings.expand_subagents_by_default);
+                if let Some(i) = segmented(ui, pal, "expand-subagents", &["Collapsed", "Expanded"], cur) {
+                    self.settings.expand_subagents_by_default = i == 1;
+                    changed = true;
+                }
+                hint(ui, pal, "Active sub-agents always stay visible.");
+            });
             field(ui, pal, &[("File list", false)], |ui| {
                 let cur = match self.settings.files_fold_default {
                     FilesFoldMode::Collapsed => 0,

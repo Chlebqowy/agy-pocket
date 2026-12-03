@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Orbit — Minimalist Orbital Monogram Logo">
+  <defs>
+    <!-- Deep-space obsidian-indigo surface -->
+    <linearGradient id="bg-grad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#161A2E"/>
+      <stop offset="55%" stop-color="#101325"/>
+      <stop offset="100%" stop-color="#0B0D1C"/>
+    </linearGradient>
+
+    <!-- Subtle warm ambient radial glow behind the orbital energy center -->
+    <radialGradient id="ambient-warm" cx="276" cy="248" r="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F74C00" stop-opacity="0.14"/>
+      <stop offset="45%" stop-color="#CE422B" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0B0D1C" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Whisper of cool starlight glow behind upper-left O crest -->
+    <radialGradient id="ambient-cool" cx="210" cy="196" r="185" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96AAFF" stop-opacity="0.07"/>
+      <stop offset="60%" stop-color="#6B7FD4" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#0B0D1C" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Crisp starlight-silver gradient oriented top-left to bottom-right in canvas space -->
+    <linearGradient id="silver-o" x1="-37" y1="-137" x2="37" y2="137" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0F4FF"/>
+      <stop offset="52%" stop-color="#D7DEF4"/>
+      <stop offset="100%" stop-color="#BCC4E4"/>
+    </linearGradient>
+
+    <!-- Shadowed ember-rust gradient for orbital back-tail receding behind the O -->
+    <linearGradient id="orbit-back" x1="-102" y1="-36" x2="-146" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B1B14"/>
+      <stop offset="55%" stop-color="#A62D1D"/>
+      <stop offset="100%" stop-color="#CE422B"/>
+    </linearGradient>
+
+    <!-- Signature warm Rust / solar flame gradient along orbital trajectory -->
+    <linearGradient id="orbit-flame" x1="-146" y1="8" x2="140" y2="-16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CE422B"/>
+      <stop offset="46%" stop-color="#F74C00"/>
+      <stop offset="82%" stop-color="#FF8C24"/>
+      <stop offset="100%" stop-color="#FFB347"/>
+    </linearGradient>
+
+    <!-- Radiant solar-gold gradient for the 4-point diamond star spark -->
+    <linearGradient id="star-grad" x1="334" y1="138" x2="358" y2="166" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF6DC"/>
+      <stop offset="55%" stop-color="#FFB347"/>
+      <stop offset="100%" stop-color="#F76B1C"/>
+    </linearGradient>
+
+    <!-- Soft non-clipping glow filters -->
+    <filter id="swoosh-glow" x="-35%" y="-60%" width="170%" height="220%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="spark-glow" x="-90%" y="-90%" width="280%" height="280%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded-square obsidian-indigo icon canvas -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg-grad)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#ambient-cool)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#ambient-warm)"/>
+  <rect x="1" y="1" width="510" height="510" rx="111" fill="none" stroke="#F0F4FF" stroke-opacity="0.065" stroke-width="2"/>
+
+  <!-- Focal monogram centered at (256, 256), tilted -30 deg, within 320px adaptive safe zone -->
+  <g transform="translate(256 256) rotate(-30)">
+    <!-- Layer 1: Orbital back-tail emerging from behind upper-left edge of O -->
+    <path
+      d="M -89.86 -40.99
+         A 146 52 0 0 0 -145.02 6.00
+         L -128.18 6.00
+         A 138 42 -3 0 1 -89.86 -40.99 Z"
+      fill="url(#orbit-back)"/>
+
+    <!-- Layer 2: Sculpted starlight-silver O ring with engineered diagonal orbital breaks -->
+    <!-- Upper-left major O arc (R_out=112, R_in=76, thickness=36) -->
+    <path
+      d="M -111.85 5.73
+         A 112 112 0 1 1 111.95 -3.50
+         A 127.5 31.5 -3 0 1 75.56 8.13
+         A 76 76 0 1 0 -74.51 14.98
+         A 127.5 31.5 -3 0 1 -111.85 5.73 Z"
+      fill="url(#silver-o)"/>
+
+    <!-- Lower-right minor O arc (R_out=112, R_in=76, thickness=36) -->
+    <path
+      d="M 101.37 47.62
+         A 112 112 0 0 1 -101.37 47.62
+         A 156.5 62.5 0 0 0 -47.17 59.59
+         A 76 76 0 0 0 47.17 59.59
+         A 156.5 62.5 0 0 0 101.37 47.62 Z"
+      fill="url(#silver-o)"/>
+
+    <!-- Layer 3: Subtle luminous aura behind foreground orbital sweep -->
+    <path
+      d="M -146.00 0.00
+         A 146 52 0 1 0 139.00 -15.91
+         A 138 42 -3 0 1 -133.59 0.00 Z"
+      fill="url(#orbit-flame)"
+      opacity="0.34"
+      filter="url(#swoosh-glow)"/>
+
+    <!-- Layer 4: Foreground tapered orbital swoosh -->
+    <path
+      d="M -146.00 0.00
+         A 146 52 0 1 0 139.00 -15.91
+         A 138 42 -3 0 1 -133.59 0.00 Z"
+      fill="url(#orbit-flame)"/>
+  </g>
+
+  <!-- Layer 5: Crisp upright 4-point geometric diamond star poised near upper-right tip -->
+  <g>
+    <path
+      d="M 346.08 135.53
+         C 346.08 148.23 349.88 152.03 362.58 152.03
+         C 349.88 152.03 346.08 155.83 346.08 168.53
+         C 346.08 155.83 342.28 152.03 329.58 152.03
+         C 342.28 152.03 346.08 148.23 346.08 135.53 Z"
+      fill="#FFB347"
+      opacity="0.48"
+      filter="url(#spark-glow)"/>
+    <path
+      d="M 346.08 135.53
+         C 346.08 148.23 349.88 152.03 362.58 152.03
+         C 349.88 152.03 346.08 155.83 346.08 168.53
+         C 346.08 155.83 342.28 152.03 329.58 152.03
+         C 342.28 152.03 346.08 148.23 346.08 135.53 Z"
+      fill="url(#star-grad)"/>
+  </g>
+</svg>

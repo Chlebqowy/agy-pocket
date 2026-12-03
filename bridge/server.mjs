@@ -769,6 +769,249 @@ function claudeToolTitle(block) {
   return name;
 }
 
+// --- agy subagent normalization ---
+const AGY_SUBAGENT_PREFIX_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):/i;
+const AGY_CREATED_SUBAGENT_RE = /Created the following subagent:\s*\{[\s\S]*?"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i;
+const AGY_SENDER_MSG_RE = /\[Message\][^\n]*?\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b[^\n]*?\bcontent=([\s\S]*)$/i;
+
+/** Formats an agy `invoke_subagent` tool call title to match Claude's `Sub-agent (Type): Role`. */
+function agySubagentTitle(rawInput) {
+  const i = rawInput && typeof rawInput === 'object' ? rawInput : {};
+  const typeRaw = String(i.TypeName || i.typeName || i.subagent_type || '').trim();
+  const type = typeRaw && typeRaw !== 'self' && typeRaw !== 'general-purpose' ? ` (${typeRaw})` : '';
+  const role = String(i.Role || i.role || i.description || '').trim();
+  const promptSnippet = String(i.Prompt || i.prompt || '').split('\n')[0].trim().slice(0, 60);
+  return `Sub-agent${type}: ${role || promptSnippet || 'working'}`;
+}
+
+function isAgySubagentLaunch(update) {
+  if (!update || typeof update !== 'object') return false;
+  if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return false;
+  return update.name === 'invoke_subagent' || update.title === 'Run invoke_subagent';
+}
+
+function agyTranscriptPath(sessionId) {
+  return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', String(sessionId), '.system_generated', 'logs', 'transcript.jsonl');
+}
+
+function ensureAgySubagentState(session, { seekEnd = false } = {}) {
+  if (!session._agySubagents) {
+    let offset = 0;
+    if (seekEnd && session.id) {
+      try {
+        offset = fs.statSync(agyTranscriptPath(session.id)).size || 0;
+      } catch {}
+    }
+    session._agySubagents = {
+      transcriptOffset: offset,
+      transcriptCarry: '',
+      byToolId: new Map(),
+      byConvId: new Map(),
+      unlinkedLaunches: [],
+      knownConvIds: new Set(),
+    };
+  }
+  return session._agySubagents;
+}
+
+/**
+ * Incrementally reads new lines from agy's transcript.jsonl to link `invoke_subagent` launches to
+ * their spawned `conversationId` and mark subagents completed when their reply arrives.
+ */
+function syncAgySubagentTranscript(session, emitUpdate) {
+  if (!session?.id) return;
+  const state = ensureAgySubagentState(session);
+  const p = agyTranscriptPath(session.id);
+  let size = 0;
+  try {
+    size = fs.statSync(p).size;
+  } catch {
+    return;
+  }
+  if (size < state.transcriptOffset) {
+    state.transcriptOffset = 0;
+    state.transcriptCarry = '';
+  }
+  if (size <= state.transcriptOffset) return;
+  let chunk = '';
+  try {
+    const fd = fs.openSync(p, 'r');
+    try {
+      const len = size - state.transcriptOffset;
+      const buf = Buffer.alloc(len);
+      const read = fs.readSync(fd, buf, 0, len, state.transcriptOffset);
+      state.transcriptOffset += read;
+      chunk = buf.toString('utf8', 0, read);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return;
+  }
+
+  const combined = state.transcriptCarry + chunk;
+  const lines = combined.split('\n');
+  state.transcriptCarry = lines.pop() || '';
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (!line.includes('Created the following subagent') && !line.includes('SYSTEM_MESSAGE') && !line.includes('sender=')) {
+      continue;
+    }
+    let v;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (v?.type === 'GENERIC' && typeof v.content === 'string') {
+      const m = AGY_CREATED_SUBAGENT_RE.exec(v.content);
+      if (m) {
+        const convId = m[1].toLowerCase();
+        if (!state.knownConvIds.has(convId)) {
+          state.knownConvIds.add(convId);
+          if (!state.byConvId.has(convId) && state.unlinkedLaunches.length > 0) {
+            const entry = state.unlinkedLaunches.shift();
+            entry.convId = convId;
+            state.byConvId.set(convId, entry);
+          }
+        }
+      }
+      continue;
+    }
+    if (v?.type === 'SYSTEM_MESSAGE' && typeof v.content === 'string') {
+      const m = AGY_SENDER_MSG_RE.exec(v.content);
+      if (!m) continue;
+      const senderId = m[1].toLowerCase();
+      const entry = state.byConvId.get(senderId);
+      if (!entry) continue;
+      const replyText = m[2].replace(/\s*<\/SYSTEM_MESSAGE>\s*$/i, '').trim();
+      const msgKey = `${v.step_index ?? ''}:${senderId}:${replyText.slice(0, 64)}`;
+      if (entry.deliveredMsgs.has(msgKey)) continue;
+      entry.deliveredMsgs.add(msgKey);
+      if (replyText) {
+        emitUpdate({
+          sessionUpdate: 'subagent_message',
+          parentToolCallId: entry.toolCallId,
+          content: { text: replyText },
+        });
+      }
+      if (entry.status !== 'completed' && entry.status !== 'failed') {
+        entry.status = 'completed';
+        emitUpdate({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: entry.toolCallId,
+          status: 'completed',
+          rawOutput: replyText || undefined,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Normalizes an agy ACP `session/update` so subagent launches become `kind: 'agent'` cards that
+ * stay `in_progress` while running and `<subagent-uuid>:call_*` tool calls nest under them.
+ */
+function normalizeAgyUpdate(session, rawUpdate, emitExtra) {
+  if (!session || !rawUpdate || typeof rawUpdate !== 'object') return rawUpdate;
+  const su = rawUpdate.sessionUpdate;
+  const state = ensureAgySubagentState(session);
+
+  if (isAgySubagentLaunch(rawUpdate)) {
+    const id = String(rawUpdate.toolCallId || '');
+    const title = agySubagentTitle(rawUpdate.rawInput || rawUpdate.args);
+    let entry = state.byToolId.get(id);
+    if (!entry) {
+      entry = { toolCallId: id, title, convId: null, status: 'in_progress', deliveredMsgs: new Set() };
+      state.byToolId.set(id, entry);
+      state.unlinkedLaunches.push(entry);
+    } else if (title && title !== 'Sub-agent: working') {
+      entry.title = title;
+    }
+    const rawStatus = String(rawUpdate.status || '').toLowerCase();
+    if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled') {
+      entry.status = rawStatus;
+    } else if (entry.status !== 'completed') {
+      entry.status = 'in_progress';
+    }
+    return {
+      ...rawUpdate,
+      kind: 'agent',
+      title: entry.title,
+      status: entry.status,
+    };
+  }
+
+  if ((su === 'tool_call' || su === 'tool_call_update') && typeof rawUpdate.toolCallId === 'string' && !rawUpdate.parentToolCallId) {
+    const m = AGY_SUBAGENT_PREFIX_RE.exec(rawUpdate.toolCallId);
+    if (m) {
+      syncAgySubagentTranscript(session, emitExtra);
+      const subConvId = m[1].toLowerCase();
+      let entry = state.byConvId.get(subConvId);
+      if (!entry && state.unlinkedLaunches.length === 1) {
+        entry = state.unlinkedLaunches.shift();
+        entry.convId = subConvId;
+        state.knownConvIds.add(subConvId);
+        state.byConvId.set(subConvId, entry);
+      }
+      if (!entry) {
+        const syntheticId = `subagent:${subConvId}`;
+        entry = {
+          toolCallId: syntheticId,
+          title: `Sub-agent (${subConvId.slice(0, 8)})`,
+          convId: subConvId,
+          status: 'in_progress',
+          deliveredMsgs: new Set(),
+        };
+        state.knownConvIds.add(subConvId);
+        state.byToolId.set(syntheticId, entry);
+        state.byConvId.set(subConvId, entry);
+        emitExtra({
+          sessionUpdate: 'tool_call',
+          toolCallId: syntheticId,
+          title: entry.title,
+          kind: 'agent',
+          status: 'in_progress',
+        });
+      }
+      const childStatus = String(rawUpdate.status || '').toLowerCase();
+      if ((childStatus === 'in_progress' || childStatus === 'pending') && entry.status === 'completed') {
+        entry.status = 'in_progress';
+        emitExtra({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: entry.toolCallId,
+          status: 'in_progress',
+        });
+      }
+      return { ...rawUpdate, parentToolCallId: entry.toolCallId };
+    }
+  }
+
+  if (state.byToolId.size > 0 && (su === 'usage_update' || su === 'agent_message_chunk')) {
+    syncAgySubagentTranscript(session, emitExtra);
+  }
+  return rawUpdate;
+}
+
+/** Finalizes any active agy subagent cards when a turn finishes so none stay stuck running. */
+function finishAgySubagentsForTurn(session, stopReason, emitExtra) {
+  if (!session?._agySubagents) return;
+  syncAgySubagentTranscript(session, emitExtra);
+  const finalStatus = stopReason === 'error' ? 'failed' : 'completed';
+  for (const entry of session._agySubagents.byToolId.values()) {
+    if (entry.status === 'in_progress' || entry.status === 'pending') {
+      entry.status = finalStatus;
+      emitExtra({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: entry.toolCallId,
+        status: finalStatus,
+      });
+    }
+  }
+}
+// --- end agy subagent normalization ---
+
 // Orbit modes -> Claude / agy permission modes:
 // - auto: yes to everything. Claude launches with bypassPermissions (as root, default + bridge
 //   approvals). agy runs in `default` (always available, no OS terminal sandbox required) and
@@ -2600,18 +2843,29 @@ class AcpManager {
     // Notification (e.g. session/update)
     if (msg.method === 'session/update') {
       const sessionId = msg.params?.sessionId;
-      const update = msg.params?.update || msg.params;
+      const rawUpdate = msg.params?.update || msg.params;
       if (sessionId && this.sessions.has(sessionId)) {
         const s = this.sessions.get(sessionId);
-        s.updatedAt = Date.now();
-        s.events.push({ ts: Date.now(), update });
-        if (s.events.length > 1500) s.events.shift();
-        this._scheduleSaveSessions();
+        const emitExtra = (extra) => this._pushAgyUpdate(s, extra);
+        const update = normalizeAgyUpdate(s, rawUpdate, emitExtra);
+        this._pushAgyUpdate(s, update);
+        if (isAgySubagentLaunch(rawUpdate)) {
+          syncAgySubagentTranscript(s, emitExtra);
+        }
+      } else {
+        this.broadcast({ type: 'acp:update', sessionId, update: rawUpdate });
       }
-      this.broadcast({ type: 'acp:update', sessionId, update });
     } else if (msg.method) {
       this.broadcast({ type: 'acp:notification', method: msg.method, params: msg.params });
     }
+  }
+
+  _pushAgyUpdate(session, update) {
+    session.updatedAt = Date.now();
+    session.events.push({ ts: Date.now(), update });
+    if (session.events.length > 1500) session.events.shift();
+    this._scheduleSaveSessions();
+    this.broadcast({ type: 'acp:update', sessionId: session.id, update });
   }
 
   _sendRaw(obj) {
@@ -3314,19 +3568,22 @@ ${msg}`);
       }
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
+    ensureAgySubagentState(session, { seekEnd: true });
     const acpPromptText = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
     session._orbitContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text: acpPromptText }],
     }, 600000);
+    const stopReason = res?.stopReason || 'end_turn';
+    finishAgySubagentsForTurn(session, stopReason, (extra) => this._pushAgyUpdate(session, extra));
     const agyUsage = agySessionUsage(sessionId);
     if (agyUsage) {
       session.usage = agyUsage;
       this.broadcast({ type: 'session:usage', sessionId, usage: agyUsage });
     }
     this._saveSessionsNow();
-    this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason: res?.stopReason || 'end_turn' });
+    this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason });
     broadcastUsageLimits();
     return res;
   }

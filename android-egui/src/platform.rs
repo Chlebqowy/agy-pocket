@@ -122,6 +122,12 @@ mod desktop {
         false
     }
     pub fn move_task_to_back() {}
+    /// No native text overlay on the desktop: egui's own selection is used.
+    pub fn has_text_overlay() -> bool {
+        false
+    }
+    pub fn update_text_overlay(_spec: &crate::native_text_overlay::OverlaySpec) {}
+    pub fn remove_text_overlay() {}
     pub fn app_build_tag() -> Option<String> {
         None
     }
@@ -275,6 +281,38 @@ mod android {
     pub fn move_task_to_back() {
         with_activity("moveAppToBack", |env, activity| {
             env.call_method(activity, "moveAppToBack", "()V", &[])?;
+            Ok(())
+        });
+    }
+
+    pub fn has_text_overlay() -> bool {
+        call_bool("hasTextOverlay", "()Z", &[])
+    }
+
+    /// The native `TextView` over conversation text (`native_text_overlay.rs`, font parity).
+    pub fn update_text_overlay(s: &crate::native_text_overlay::OverlaySpec) {
+        with_activity("updateTextOverlay", |env, activity| {
+            let text = env.new_string(&s.text)?;
+            let runs = env.new_int_array(s.runs.len() as i32)?;
+            env.set_int_array_region(&runs, 0, &s.runs)?;
+            let [left, top, width] = s.rect;
+            let ints = [left, top, width, s.visible_y[0], s.visible_y[1], s.press[0], s.press[1]];
+            let mut args: Vec<JValue> = ints.into_iter().map(JValue::Int).collect();
+            args.extend([
+                JValue::Object(&text),
+                JValue::Object(&runs),
+                JValue::Int(s.line_height),
+                JValue::Int(s.accent),
+                JValue::Bool(s.system_font.into()),
+            ]);
+            env.call_method(activity, "updateTextOverlay", "(IIIIIIILjava/lang/String;[IIIZ)V", &args)?;
+            Ok(())
+        });
+    }
+
+    pub fn remove_text_overlay() {
+        with_activity("removeTextOverlay", |env, activity| {
+            env.call_method(activity, "removeTextOverlay", "()V", &[])?;
             Ok(())
         });
     }
