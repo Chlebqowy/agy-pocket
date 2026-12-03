@@ -823,12 +823,63 @@ function pickAutoAllowOption(options) {
 }
 
 // ---------------------------------------------------------------------------
-// Rolling 5h / 7d local transcript usage estimator (100% local, zero OAuth scraping)
+// Rolling 5h / 7d local transcript usage estimator & persisted rate windows
+// (100% local, zero OAuth scraping)
 // ---------------------------------------------------------------------------
-const AGY_CAP_5H = 25_000_000;
-const AGY_CAP_7D = 200_000_000;
-const CLAUDE_CAP_5H = 19_200_000;
-const CLAUDE_CAP_7D = 150_000_000;
+const AGY_DEFAULT_CAP_5H = 15_000_000;
+const AGY_DEFAULT_CAP_7D = 120_000_000;
+const CAP_MIN_5H = 500_000;
+const CAP_MAX_5H = 500_000_000;
+const CAP_MIN_7D = 2_000_000;
+const CAP_MAX_7D = 2_000_000_000;
+const USAGE_STATE_PATH = path.join(os.homedir(), '.agy-pocket', 'usage-limits.json');
+
+/** Relative compute/quota weight for a model ID (1.0 = Pro / Sonnet baseline). */
+function modelQuotaWeight(model) {
+  const m = String(model || '').toLowerCase();
+  if (!m) return 1.0;
+  if (/opus|ultra/.test(m)) return 3.5;
+  if (/haiku|flash|mini|lite|hydrogen/.test(m)) return 0.35;
+  if (/xhigh|\bmax\b/.test(m)) return 1.25;
+  if (/medium/.test(m)) return 0.85;
+  if (/\blow\b|-low/.test(m)) return 0.6;
+  return 1.0;
+}
+
+/**
+ * Input-equivalent weighted tokens for quota estimation:
+ * output tokens cost ~5x input, cache creation ~1.25x, cache reads ~0.1x,
+ * scaled by model tier weight.
+ */
+function weightedTokens({ input = 0, output = 0, cacheCreate = 0, cacheRead = 0, model = '' }) {
+  const base =
+    Math.max(0, Number(input) || 0)
+    + Math.max(0, Number(output) || 0) * 5
+    + Math.max(0, Number(cacheCreate) || 0) * 1.25
+    + Math.max(0, Number(cacheRead) || 0) * 0.1;
+  return Math.round(base * modelQuotaWeight(model));
+}
+
+/** Rough text-to-token estimator for CLIs that don't report token counts (e.g. local coder). */
+function estimateTextTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  let cjk = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if ((code >= 0x3000 && code <= 0x9fff) || (code >= 0xac00 && code <= 0xd7af)) cjk++;
+  }
+  const other = s.length - cjk;
+  return Math.max(1, Math.round(other / 3.6 + cjk / 1.5));
+}
+
+function inferContextWindow(model) {
+  const m = String(model || '').toLowerCase();
+  if (!m) return null;
+  if (m.includes('gemini')) return 1_000_000;
+  if (m.includes('claude')) return 200_000;
+  return null;
+}
 
 function collectRecentJsonl(dir, out, maxAgeMs) {
   let entries;
@@ -856,9 +907,11 @@ function scanClaudeTranscripts(cutoff5h, cutoff7d) {
   if (!fs.existsSync(root)) return { tokens5h: 0, tokens7d: 0 };
   const files = [];
   collectRecentJsonl(root, files, 7 * 86400 * 1000);
-  const seenIds = new Set();
-  let sum5h = 0;
-  let sum7d = 0;
+  // Claude Code writes multiple streaming chunks with the same message.id; keep the final
+  // (largest output_tokens) usage snapshot per message.id instead of the first partial chunk.
+  const byId = new Map();
+  let loose5h = 0;
+  let loose7d = 0;
 
   for (const file of files) {
     let raw;
@@ -875,23 +928,38 @@ function scanClaudeTranscripts(cutoff5h, cutoff7d) {
       } catch {
         continue;
       }
+      if (v?.isApiErrorMessage) continue;
+      const model = v?.message?.model || '';
+      if (model === '<synthetic>') continue;
       const ts = v?.timestamp ? Date.parse(v.timestamp) : NaN;
       if (!Number.isFinite(ts) || ts < cutoff7d) continue;
-      const mid = v?.message?.id;
-      if (typeof mid === 'string') {
-        if (seenIds.has(mid)) continue;
-        seenIds.add(mid);
-      }
       const u = v?.message?.usage;
       if (!u || typeof u !== 'object') continue;
-      const inp = Number(u.input_tokens || 0);
-      const out = Number(u.output_tokens || 0);
-      const cacheCreate = Number(u.cache_creation_input_tokens || 0);
-      const cacheRead = Math.floor(Number(u.cache_read_input_tokens || 0) / 10);
-      const weighted = inp + out + cacheCreate + cacheRead;
-      sum7d += weighted;
-      if (ts >= cutoff5h) sum5h += weighted;
+      const w = weightedTokens({
+        input: u.input_tokens,
+        output: u.output_tokens,
+        cacheCreate: u.cache_creation_input_tokens,
+        cacheRead: u.cache_read_input_tokens,
+        model,
+      });
+      if (w <= 0) continue;
+      const mid = v?.message?.id;
+      if (typeof mid === 'string' && mid) {
+        const prev = byId.get(mid);
+        if (!prev || w > prev.w || (w === prev.w && ts > prev.ts)) {
+          byId.set(mid, { w, ts });
+        }
+      } else {
+        loose7d += w;
+        if (ts >= cutoff5h) loose5h += w;
+      }
     }
+  }
+  let sum5h = loose5h;
+  let sum7d = loose7d;
+  for (const { w, ts } of byId.values()) {
+    sum7d += w;
+    if (ts >= cutoff5h) sum5h += w;
   }
   return { tokens5h: sum5h, tokens7d: sum7d };
 }
@@ -930,7 +998,8 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
       const st = fs.statSync(p);
       if (!st.isFile() || now - st.mtimeMs > maxAgeMs) continue;
       const raw = fs.readFileSync(p, 'utf8');
-      const seenSteps = new Set();
+      const byStep = new Map();
+      const loose = [];
       for (const line of raw.split('\n')) {
         if (!line.includes('PLANNER_RESPONSE') && !line.includes('output_tokens')) continue;
         let v;
@@ -939,23 +1008,27 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
         } catch {
           continue;
         }
-        if (typeof v.step_index === 'number') {
-          if (seenSteps.has(v.step_index)) continue;
-          seenSteps.add(v.step_index);
-        }
         const tsStr = v?.created_at || v?.timestamp;
         const ts = tsStr ? Date.parse(tsStr) : NaN;
         if (!Number.isFinite(ts) || ts < cutoff7d) continue;
         const inp = typeof v.input_tokens === 'number' ? v.input_tokens : findNumberDeep(v, 'input_tokens');
         const out = typeof v.output_tokens === 'number' ? v.output_tokens : findNumberDeep(v, 'output_tokens');
+        const cacheCreate = typeof v.cache_creation_tokens === 'number' ? v.cache_creation_tokens : findNumberDeep(v, 'cache_creation_tokens');
         const cacheRead = typeof v.cache_read_tokens === 'number' ? v.cache_read_tokens : findNumberDeep(v, 'cache_read_tokens');
-        // Count actual tokens (uncached input + output + 10% cache-read weight); do not fabricate quota %
-        const weighted = inp + out + Math.floor(cacheRead / 10);
-        if (weighted <= 0) continue;
-        sum7d += weighted;
+        const w = weightedTokens({ input: inp, output: out, cacheCreate, cacheRead, model: v.model });
+        if (w <= 0) continue;
+        if (typeof v.step_index === 'number') {
+          const prev = byStep.get(v.step_index);
+          if (!prev || w > prev.w) byStep.set(v.step_index, { w, ts });
+        } else {
+          loose.push({ w, ts });
+        }
+      }
+      for (const item of [...byStep.values(), ...loose]) {
+        sum7d += item.w;
         turns7d++;
-        if (ts >= cutoff5h) {
-          sum5h += weighted;
+        if (item.ts >= cutoff5h) {
+          sum5h += item.w;
           turns5h++;
         }
       }
@@ -966,40 +1039,125 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 
 // ---------------------------------------------------------------------------
 // Unified per-agent usage windows + limit state (same shape for every agent):
-//   { pct5h, pct7d, tokens5h, tokens7d, exact, resets5hAt, resets7dAt,
-//     limitHit, limitResetsAt, limitMessage, noLimits }
+//   { pct5h, pct7d, tokens5h, tokens7d, exact, exact5h, exact7d, calibrated,
+//     resets5hAt, resets7dAt, limitHit, limitResetsAt, limitMessage, noLimits }
 // Exact numbers come from what each CLI itself reports locally:
 //   claude: stream-json `rate_limit_event` (utilization 0..1, resetsAt epoch s)
+//           Never fabricated from transcripts when missing -> null (UI shows N/A).
 //   codex:  ~/.codex/sessions rollout `token_count.rate_limits` (used_percent)
-// agy exposes no quota, so its % is an estimate from local transcripts (exact: false).
+//           null when unavailable -> UI shows N/A.
+//   agy:    no quota API -> weighted local transcript estimate (exact: false),
+//           auto-calibrated whenever an actual limit error is observed.
 // ---------------------------------------------------------------------------
-const rateWindows = { agy: {}, claude: {}, codex: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt} }
+const rateWindows = { agy: {}, claude: {}, codex: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt, at} }
 const limitState = { agy: null, claude: null, codex: null, local: null }; // backend -> { resetsAt, message, at } | null
+const calibratedCaps = { agy: { cap5h: null, cap7d: null, updatedAt: null } };
 
-function noteRateWindow(backend, kind, pct, resetsAt) {
+function loadUsageState() {
+  try {
+    if (!fs.existsSync(USAGE_STATE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(USAGE_STATE_PATH, 'utf8'));
+    const now = Date.now();
+    if (raw?.rateWindows && typeof raw.rateWindows === 'object') {
+      for (const b of Object.keys(rateWindows)) {
+        const bw = raw.rateWindows[b];
+        if (!bw || typeof bw !== 'object') continue;
+        for (const kind of ['five_hour', 'seven_day']) {
+          const w = bw[kind];
+          if (!w || typeof w !== 'object') continue;
+          const maxAge = kind === 'five_hour' ? 5 * 3600 * 1000 : 7 * 86400 * 1000;
+          const resetsAt = Number.isFinite(w.resetsAt) && w.resetsAt > 0 ? w.resetsAt : null;
+          if (resetsAt && resetsAt <= now) continue;
+          if (!resetsAt && (!Number.isFinite(w.at) || now - w.at > maxAge)) continue;
+          rateWindows[b][kind] = {
+            pct: Number.isFinite(w.pct) ? Math.max(0, Math.min(1, w.pct)) : null,
+            resetsAt,
+            at: Number.isFinite(w.at) ? w.at : now,
+          };
+        }
+      }
+    }
+    if (raw?.limitState && typeof raw.limitState === 'object') {
+      for (const b of Object.keys(limitState)) {
+        const l = raw.limitState[b];
+        if (!l || typeof l !== 'object') continue;
+        if (Number.isFinite(l.resetsAt) && l.resetsAt <= now) continue;
+        if (!l.resetsAt && (!Number.isFinite(l.at) || now - l.at > 5 * 3600 * 1000)) continue;
+        limitState[b] = {
+          resetsAt: Number.isFinite(l.resetsAt) ? l.resetsAt : null,
+          message: String(l.message || ''),
+          at: Number.isFinite(l.at) ? l.at : now,
+        };
+      }
+    }
+    if (raw?.calibratedCaps?.agy && typeof raw.calibratedCaps.agy === 'object') {
+      const a = raw.calibratedCaps.agy;
+      if (Number.isFinite(a.cap5h) && a.cap5h >= CAP_MIN_5H && a.cap5h <= CAP_MAX_5H) calibratedCaps.agy.cap5h = Math.round(a.cap5h);
+      if (Number.isFinite(a.cap7d) && a.cap7d >= CAP_MIN_7D && a.cap7d <= CAP_MAX_7D) calibratedCaps.agy.cap7d = Math.round(a.cap7d);
+      if (Number.isFinite(a.updatedAt)) calibratedCaps.agy.updatedAt = a.updatedAt;
+    }
+  } catch {}
+}
+
+let usageSaveTimer = null;
+function saveUsageStateSoon() {
+  if (usageSaveTimer) return;
+  usageSaveTimer = setTimeout(() => {
+    usageSaveTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(USAGE_STATE_PATH), { recursive: true });
+      const tmp = `${USAGE_STATE_PATH}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ rateWindows, limitState, calibratedCaps }, null, 2));
+      fs.renameSync(tmp, USAGE_STATE_PATH);
+    } catch {}
+  }, 250);
+  usageSaveTimer.unref?.();
+}
+
+loadUsageState();
+
+function noteRateWindow(backend, kind, pct, resetsAt, { onlyRaise = false } = {}) {
   if (!rateWindows[backend]) return;
   const prev = rateWindows[backend][kind] || {};
+  const validReset = Number.isFinite(resetsAt) && resetsAt > 0;
+  const newWindow = validReset && Number.isFinite(prev.resetsAt) && resetsAt > prev.resetsAt + 60_000;
+  let nextPct;
+  if (Number.isFinite(pct)) {
+    const clamped = Math.max(0, Math.min(1, pct));
+    if (onlyRaise && !newWindow && Number.isFinite(prev.pct)) {
+      nextPct = Math.max(prev.pct, clamped);
+    } else {
+      nextPct = clamped;
+    }
+  } else {
+    // Entering a new reset window without a utilization reading clears the stale prior window pct.
+    nextPct = newWindow ? null : (Number.isFinite(prev.pct) ? prev.pct : null);
+  }
   rateWindows[backend][kind] = {
-    pct: Number.isFinite(pct) ? Math.max(0, Math.min(1, pct)) : prev.pct,
-    resetsAt: Number.isFinite(resetsAt) && resetsAt > 0 ? resetsAt : prev.resetsAt,
+    pct: nextPct,
+    resetsAt: validReset ? resetsAt : (Number.isFinite(prev.resetsAt) ? prev.resetsAt : null),
     at: Date.now(),
   };
+  saveUsageStateSoon();
 }
 
 /** Claude Code `rate_limit_event.rate_limit_info`. */
 function noteClaudeRateLimit(info) {
   if (!info || typeof info !== 'object') return;
   const type = String(info.rateLimitType || '');
+  const isSubBucket = type.startsWith('seven_day_');
   const kind = type.startsWith('seven_day') ? 'seven_day' : type === 'five_hour' ? 'five_hour' : null;
   const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : NaN;
   if (kind) {
     const pct = typeof info.utilization === 'number' ? info.utilization : info.status === 'rejected' ? 1 : NaN;
-    noteRateWindow('claude', kind, pct, resetsAt);
+    noteRateWindow('claude', kind, pct, resetsAt, { onlyRaise: isSubBucket && info.status !== 'rejected' });
   }
   if (info.status === 'rejected' && !info.isUsingOverage) {
     limitState.claude = { resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, message: 'Claude usage limit reached', at: Date.now() };
-  } else if (info.status === 'allowed' && limitState.claude) {
+    saveUsageStateSoon();
+  } else if ((info.status === 'allowed' || info.status === 'allowed_warning') && limitState.claude) {
     limitState.claude = null;
+    saveUsageStateSoon();
   }
 }
 
@@ -1039,6 +1197,25 @@ function parseResetTime(text, now = Date.now()) {
 
 const LIMIT_ERROR_RE = /usage limit|limit reached|hit your (?:usage )?limit|rate.?limit(?:ed)?|quota|resource.?exhausted|too many requests|\b429\b|out of credits/i;
 
+/** Calibrates agy's estimated cap from the weighted tokens accumulated when a real limit hits. */
+function calibrateAgyCapOnLimit(resetsAt, now = Date.now()) {
+  const tok = scanAgyTranscripts(now - 5 * 3600 * 1000, now - 7 * 86400 * 1000);
+  const is7d = Number.isFinite(resetsAt) && resetsAt - now > 12 * 3600 * 1000;
+  const blend = (prev, observed, lo, hi) => {
+    const clamped = Math.max(lo, Math.min(hi, observed));
+    return Math.round(prev ? prev * 0.35 + clamped * 0.65 : clamped);
+  };
+  if (is7d && tok.tokens7d >= CAP_MIN_7D) {
+    calibratedCaps.agy.cap7d = blend(calibratedCaps.agy.cap7d, tok.tokens7d, CAP_MIN_7D, CAP_MAX_7D);
+    calibratedCaps.agy.updatedAt = now;
+    saveUsageStateSoon();
+  } else if (!is7d && tok.tokens5h >= CAP_MIN_5H) {
+    calibratedCaps.agy.cap5h = blend(calibratedCaps.agy.cap5h, tok.tokens5h, CAP_MIN_5H, CAP_MAX_5H);
+    calibratedCaps.agy.updatedAt = now;
+    saveUsageStateSoon();
+  }
+}
+
 /** Marks an agent as limited when an error looks like a quota/rate-limit error. */
 function noteLimitError(backend, text) {
   if (!Object.prototype.hasOwnProperty.call(limitState, backend) || !LIMIT_ERROR_RE.test(String(text || ''))) return false;
@@ -1048,6 +1225,8 @@ function noteLimitError(backend, text) {
     message: String(text).replace(/\|\d{10,13}\b/, '').trim().split('\n')[0].slice(0, 200),
     at: Date.now(),
   };
+  if (backend === 'agy') calibrateAgyCapOnLimit(resetsAt);
+  saveUsageStateSoon();
   bridgeLog('limit', `${backend} limit hit`, { resetsAt, text: String(text).slice(0, 300) });
   return true;
 }
@@ -1104,50 +1283,100 @@ async function scanUsageLimits() {
 
   const build = (backend, estimate) => {
     const w = rateWindows[backend] || {};
-    // A window whose reset time has passed is stale: fall back to the estimate.
-    const fresh = (x) => x && Number.isFinite(x.pct) && (!x.resetsAt || x.resetsAt > now);
-    const f5 = fresh(w.five_hour) ? w.five_hour : null;
-    const f7 = fresh(w.seven_day) ? w.seven_day : null;
+    const maxAge5h = 5 * 3600 * 1000;
+    const maxAge7d = 7 * 86400 * 1000;
+    const freshPct = (x, maxAge) =>
+      x && Number.isFinite(x.pct) && (x.resetsAt ? x.resetsAt > now : (Number.isFinite(x.at) && now - x.at <= maxAge));
+    const freshReset = (x) => (x && Number.isFinite(x.resetsAt) && x.resetsAt > now ? x.resetsAt : null);
+    const f5 = freshPct(w.five_hour, maxAge5h) ? w.five_hour : null;
+    const f7 = freshPct(w.seven_day, maxAge7d) ? w.seven_day : null;
     let lim = limitState[backend];
-    if (lim && lim.resetsAt && lim.resetsAt <= now) lim = limitState[backend] = null;
-    if (lim && !lim.resetsAt && now - lim.at > 5 * 3600 * 1000) lim = limitState[backend] = null;
+    let cleared = false;
+    if (lim && lim.resetsAt && lim.resetsAt <= now) { lim = limitState[backend] = null; cleared = true; }
+    if (lim && !lim.resetsAt && now - lim.at > 5 * 3600 * 1000) { lim = limitState[backend] = null; cleared = true; }
+    if (cleared) saveUsageStateSoon();
+
+    const est5 = Number.isFinite(estimate.pct5h) ? clamp01(estimate.pct5h) : null;
+    const est7 = Number.isFinite(estimate.pct7d) ? clamp01(estimate.pct7d) : null;
+    const pct5h = f5 ? f5.pct : est5;
+    const pct7d = f7 ? f7.pct : est7;
+    const exact5h = Boolean(f5);
+    const exact7d = Boolean(f7);
+    const hasApprox = (pct5h !== null && !exact5h) || (pct7d !== null && !exact7d);
     return {
-      pct5h: f5 ? f5.pct : estimate.pct5h,
-      pct7d: f7 ? f7.pct : estimate.pct7d,
+      pct5h,
+      pct7d,
       tokens5h: estimate.tokens5h || 0,
       tokens7d: estimate.tokens7d || 0,
-      exact: Boolean(f5 || f7),
-      resets5hAt: f5?.resetsAt || null,
-      resets7dAt: f7?.resetsAt || null,
+      exact: !hasApprox && (exact5h || exact7d),
+      exact5h,
+      exact7d,
+      calibrated: Boolean(estimate.calibrated),
+      resets5hAt: freshReset(w.five_hour),
+      resets7dAt: freshReset(w.seven_day),
       limitHit: Boolean(lim),
       limitResetsAt: lim?.resetsAt || null,
       limitMessage: lim?.message || '',
     };
   };
 
+  // For agy, avoid falsely claiming ~100% when no limit error has been hit yet:
+  // softly cap uncalibrated estimates at 95% until a real limit calibrates the denominator.
+  const agyCap5 = calibratedCaps.agy.cap5h || AGY_DEFAULT_CAP_5H;
+  const agyCap7 = calibratedCaps.agy.cap7d || AGY_DEFAULT_CAP_7D;
+  const agySoftMax = limitState.agy ? 1 : 0.95;
+  const agyPct5 = calibratedCaps.agy.cap5h
+    ? clamp01(agyTok.tokens5h / agyCap5)
+    : Math.min(agySoftMax, clamp01(agyTok.tokens5h / agyCap5));
+  const agyPct7 = calibratedCaps.agy.cap7d
+    ? clamp01(agyTok.tokens7d / agyCap7)
+    : Math.min(agySoftMax, clamp01(agyTok.tokens7d / agyCap7));
+
   const snapshot = {
     agy: {
       ...build('agy', {
-        pct5h: clamp01(agyTok.tokens5h / AGY_CAP_5H),
-        pct7d: clamp01(agyTok.tokens7d / AGY_CAP_7D),
+        pct5h: agyPct5,
+        pct7d: agyPct7,
         tokens5h: agyTok.tokens5h,
         tokens7d: agyTok.tokens7d,
+        calibrated: Boolean(calibratedCaps.agy.cap5h || calibratedCaps.agy.cap7d),
       }),
       turns5h: agyTok.turns5h,
       turns7d: agyTok.turns7d,
     },
+    // Claude and Codex quotas cannot be reliably inferred from local token counts:
+    // report exact values when their CLIs emit them, otherwise null (N/A in UI).
     claude: build('claude', {
-      pct5h: clamp01(claudeTok.tokens5h / CLAUDE_CAP_5H),
-      pct7d: clamp01(claudeTok.tokens7d / CLAUDE_CAP_7D),
+      pct5h: null,
+      pct7d: null,
       tokens5h: claudeTok.tokens5h,
       tokens7d: claudeTok.tokens7d,
     }),
-    codex: build('codex', { pct5h: 0, pct7d: 0 }),
-    local: { pct5h: 0, pct7d: 0, exact: true, noLimits: true, limitHit: false },
+    codex: build('codex', { pct5h: null, pct7d: null }),
+    local: { pct5h: 0, pct7d: 0, exact: true, exact5h: true, exact7d: true, noLimits: true, limitHit: false },
     updatedAt: now,
   };
   lastLimitsSnapshot = snapshot;
   return snapshot;
+}
+
+function limitsSnapshotSignature(snap) {
+  if (!snap) return '';
+  const { updatedAt: _ignore, ...rest } = snap;
+  return JSON.stringify(rest);
+}
+
+function limitsNeedsFastRefresh(snap, now = Date.now()) {
+  if (!snap) return true;
+  for (const key of ['agy', 'claude', 'codex']) {
+    const l = snap[key];
+    if (!l || l.noLimits) continue;
+    if ((l.pct5h !== null && !l.exact5h) || (l.pct7d !== null && !l.exact7d)) return true;
+    if (l.resets5hAt && l.resets5hAt <= now) return true;
+    if (l.resets7dAt && l.resets7dAt <= now) return true;
+    if (l.limitHit && l.limitResetsAt && l.limitResetsAt <= now) return true;
+  }
+  return false;
 }
 
 function broadcastUsageLimits() {
@@ -1186,40 +1415,46 @@ function agySessionUsage(sessionId) {
   } catch {
     return null;
   }
-  let inp = 0;
-  let out = 0;
-  let cache = 0;
-  let turns = 0;
-  let last = null;
-  const seen = new Set();
+  const byStep = new Map();
+  const loose = [];
   for (const line of raw.split('\n')) {
     if (!line.includes('output_tokens')) continue;
     let v;
     try { v = JSON.parse(line); } catch { continue; }
-    if (typeof v.step_index === 'number') {
-      if (seen.has(v.step_index)) continue;
-      seen.add(v.step_index);
-    }
     const i = typeof v.input_tokens === 'number' ? v.input_tokens : findNumberDeep(v, 'input_tokens');
     const o = typeof v.output_tokens === 'number' ? v.output_tokens : findNumberDeep(v, 'output_tokens');
     const c = typeof v.cache_read_tokens === 'number' ? v.cache_read_tokens : findNumberDeep(v, 'cache_read_tokens');
     if (i + o <= 0) continue;
-    inp += i;
-    out += o;
-    cache += c;
-    turns++;
-    last = { i, o, c };
+    const rec = { i, o, c, model: v.model || '' };
+    if (typeof v.step_index === 'number') {
+      const prev = byStep.get(v.step_index);
+      if (!prev || i + o + c >= prev.i + prev.o + prev.c) byStep.set(v.step_index, rec);
+    } else {
+      loose.push(rec);
+    }
   }
-  if (!last) return null;
+  const items = [...byStep.values(), ...loose];
+  if (items.length === 0) return null;
+  let inp = 0;
+  let out = 0;
+  let cache = 0;
+  for (const it of items) {
+    inp += it.i;
+    out += it.o;
+    cache += it.c;
+  }
+  const last = items[items.length - 1];
+  const promptTokens = last.i + last.c;
   return {
-    inputTokens: last.i + last.c,
+    inputTokens: promptTokens,
     outputTokens: last.o,
     cacheReadTokens: last.c,
-    contextWindow: null,
+    contextWindow: inferContextWindow(last.model),
+    contextTokens: promptTokens > 0 ? promptTokens : null,
     totalInputTokens: inp,
     totalOutputTokens: out,
     totalCacheReadTokens: cache,
-    turns,
+    turns: items.length,
   };
 }
 
@@ -3184,12 +3419,14 @@ ${msg}`);
             }
           } else if (ev.type === 'turn.completed' && ev.usage) {
             const u = ev.usage;
+            const promptTokens = Number(u.input_tokens || 0) + Number(u.cached_input_tokens || 0);
             const usage = {
-              inputTokens: Number(u.input_tokens || 0) + Number(u.cached_input_tokens || 0),
+              inputTokens: promptTokens,
               outputTokens: Number(u.output_tokens || 0),
               cacheReadTokens: Number(u.cached_input_tokens || 0),
               costUsd: null,
               contextWindow: 200_000,
+              contextTokens: promptTokens > 0 ? promptTokens : null,
               durationMs: Date.now() - startedAt,
             };
             session.usage = addTurnUsage(session, usage);
@@ -3294,9 +3531,9 @@ ${msg}`);
           const durationMs = Date.now() - startedAt;
           if (code === 0 && out.trim()) {
             session.localHistory.push({ role: 'assistant', content: out.trim() });
-            const approxTokens = Math.max(1, Math.round(out.length / 4));
+            const approxTokens = estimateTextTokens(out);
             const usage = {
-              inputTokens: Math.round(text.length / 4),
+              inputTokens: estimateTextTokens(text),
               outputTokens: approxTokens,
               tokensPerSec: Number((approxTokens / Math.max(0.1, durationMs / 1000)).toFixed(1)),
               durationMs,
@@ -7313,13 +7550,36 @@ server.listen(config.port, config.host, () => {
   if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);
   scanUsageLimits(false).catch(() => {});
   collectVersionInfo(true).catch(() => {});
+  let lastLimitsSig = '';
+  let lastFullScanAt = Date.now();
   setInterval(() => {
-    if (acp.clients.size > 0) {
-      scanUsageLimits(false)
-        .then((limits) => acp.broadcast({ type: 'usage:limits', limits }))
-        .catch(() => {});
+    if (acp.clients.size === 0) return;
+    const now = Date.now();
+    const activeTurn = acp.activeTurns.size > 0;
+    const fast = activeTurn || limitsNeedsFastRefresh(lastLimitsSnapshot, now);
+    if (!fast && now - lastFullScanAt < 60_000) return;
+    lastFullScanAt = now;
+    // During an active agy turn, stream live per-session token totals from its transcript.
+    if (activeTurn) {
+      for (const s of acp.activeTurns) {
+        if ((s.backend || 'agy') !== 'agy') continue;
+        const live = agySessionUsage(s.id);
+        if (live && (live.turns !== s.usage?.turns || live.totalOutputTokens !== s.usage?.totalOutputTokens)) {
+          s.usage = live;
+          acp.broadcast({ type: 'session:usage', sessionId: s.id, usage: live });
+        }
+      }
     }
-  }, 60_000).unref();
+    scanUsageLimits(false)
+      .then((limits) => {
+        const sig = limitsSnapshotSignature(limits);
+        if (sig !== lastLimitsSig) {
+          lastLimitsSig = sig;
+          acp.broadcast({ type: 'usage:limits', limits });
+        }
+      })
+      .catch(() => {});
+  }, 15_000).unref();
 
   // Automatic background Git sync (startup ~2.5s + every 5 minutes)
   setTimeout(() => {

@@ -30,6 +30,7 @@ pub mod style;
 mod terminal;
 pub mod theme;
 pub mod text_field;
+pub mod usage;
 mod version;
 mod workspace;
 
@@ -43,7 +44,7 @@ use settings::{Settings, TargetKind};
 use settings_ui::{SettingsLive, SettingsSheet, SettingsTab};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use style::{ButtonKind, Chip, Icon, Palette, alpha, button};
 
 /// Full = decorations move (blobs drift); Fast = everything parked, repaint only on input or
@@ -138,6 +139,7 @@ pub struct OrbitApp {
     toast: Option<Toast>,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
     termux_permission: Option<(bool, Instant)>,
+    usage_auto_refresh: usage::UsageAutoRefresh,
     /// Frame-to-frame intervals (seconds) for the fps log.
     frame_dts: VecDeque<f32>,
     last_frame: Option<Instant>,
@@ -219,6 +221,7 @@ impl OrbitApp {
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
             termux_permission: None,
+            usage_auto_refresh: usage::UsageAutoRefresh::default(),
             frame_dts: VecDeque::new(),
             last_frame: None,
             frames_since_log: 0,
@@ -359,6 +362,23 @@ impl eframe::App for OrbitApp {
         fonts::set_mode(&ctx, self.settings.font);
         fx::Fx::install(&ctx, self.effects(), self.demo_clock.map(f64::from));
         if self.conn.status() == Status::Connected {
+            if !self.conn.is_demo() {
+                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
+                let decision = self.usage_auto_refresh.poll(
+                    true,
+                    self.settings.agent,
+                    self.conn.limits_for(self.settings.agent),
+                    self.chat.is_streaming(),
+                    Instant::now(),
+                    now_ms,
+                );
+                if decision.send_now {
+                    self.conn.send(request::usage_refresh());
+                }
+                if let Some(after) = decision.next_check_after {
+                    ctx.request_repaint_after(after);
+                }
+            }
             if !self.termux_status_queried {
                 self.termux_status_queried = true;
                 self.conn.send(request::termux_appearance_status());
@@ -397,6 +417,7 @@ impl eframe::App for OrbitApp {
         } else {
             self.termux_status_queried = false;
             self.last_termux_sync = None;
+            self.usage_auto_refresh.reset();
         }
         let safe = safe_area(&ctx, screen);
         // `@media (min-width: 900px)` in web styles.css: permanent side-by-side drawer.
@@ -1068,6 +1089,7 @@ impl OrbitApp {
             ComposerAction::ChangeEffort(effort) => self.change_effort(&effort),
             ComposerAction::ChangeModel(model) => self.change_model(&model),
             ComposerAction::RefreshUsage => {
+                self.usage_auto_refresh.note_manual_refresh(Instant::now());
                 self.conn.send(request::usage_refresh());
                 self.toast("Refreshing usage…");
             }

@@ -350,7 +350,8 @@ fn build(state: &str, now: f64) -> Snapshot {
             s.chat.push(plan);
             let mins = if hit { 72.0 } else { 95.0 };
             s.limits = json!({"claude": {
-                "pct5h": if hit { 1.0 } else { 0.93 }, "pct7d": if hit { 0.71 } else { 0.64 }, "exact": true,
+                "pct5h": if hit { 1.0 } else { 0.93 }, "pct7d": if hit { 0.71 } else { 0.64 },
+                "exact": true, "exact5h": true, "exact7d": true,
                 "resets5hAt": now + mins * 60_000.0, "resets7dAt": now + 3.0 * 86_400_000.0,
                 "limitHit": hit, "limitResetsAt": if hit { json!(now + 72.0 * 60_000.0) } else { Value::Null },
                 "limitMessage": if hit { "Claude usage limit reached" } else { "" }}});
@@ -358,7 +359,11 @@ fn build(state: &str, now: f64) -> Snapshot {
         _ => {
             // populated
             s.chat.push(plan);
-            s.limits = json!({"agy": {"pct5h": 0, "pct7d": 0, "tokens5h": 482100, "tokens7d": 3240000, "exact": false}});
+            s.limits = json!({
+                "agy": {"pct5h": 0.08, "pct7d": 0.03, "tokens5h": 1200000, "tokens7d": 3600000, "exact": false, "exact5h": false, "exact7d": false},
+                "claude": {"pct5h": null, "pct7d": null, "tokens5h": 420000, "tokens7d": 2100000, "exact": false, "exact5h": false, "exact7d": false},
+                "codex": {"pct5h": null, "pct7d": null, "exact": false, "exact5h": false, "exact7d": false}
+            });
         }
     }
     s

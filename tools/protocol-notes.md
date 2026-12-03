@@ -41,8 +41,9 @@ cmd:exec, sync:*, cloud:*, auth:*, claude:rc_*, pairing) live at S:4628-5470.
 - `bridge:hello`: `version, bridgeBuildTag, versionInfo, host, platform, *Available, *Error,
   sessions:[SessionMeta], pendingPermissions:[Permission], usageLimits, availableModelsByBackend`.
 - `sessions:list {sessions}`: full replacement, sorted by `updatedAt` desc.
-- `models:list {backend, models}`, `usage:limits {limits:{<backend>:{pct5h, pct7d (0..1),
-  exact, resets5hAt, resets7dAt (ms|null), limitHit, limitResetsAt, limitMessage}}, updatedAt}`.
+- `models:list {backend, models}`, `usage:limits {limits:{<backend>:{pct5h, pct7d (0..1|null),
+  tokens5h, tokens7d, exact, exact5h, exact7d, calibrated, resets5hAt, resets7dAt (ms|null),
+  limitHit, limitResetsAt, limitMessage, noLimits}}, updatedAt}`.
 - `session:usage {sessionId, usage:{inputTokens, outputTokens, cacheReadTokens?, costUsd?,
   contextWindow?, durationMs?, tokensPerSec?, total*, turns}}`.
 - Turn: `acp:prompt_started {sessionId, text}` (also to the sender: dedupe the optimistic

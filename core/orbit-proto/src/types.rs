@@ -116,12 +116,41 @@ pub struct Limits {
     pub tokens5h: Option<u64>,
     pub tokens7d: Option<u64>,
     pub exact: bool,
+    pub exact5h: Option<bool>,
+    pub exact7d: Option<bool>,
+    pub calibrated: bool,
     pub resets5h_at: Option<f64>,
     pub resets7d_at: Option<f64>,
     pub limit_hit: bool,
     pub limit_resets_at: Option<f64>,
     pub limit_message: Option<String>,
     pub no_limits: bool,
+}
+
+impl Limits {
+    /// Whether the 5-hour window figure is an exact CLI/API reading (falls back to `exact` for older bridges).
+    pub fn is_5h_exact(&self) -> bool {
+        self.exact5h.unwrap_or(self.exact)
+    }
+
+    /// Whether the 7-day window figure is an exact CLI/API reading (falls back to `exact` for older bridges).
+    pub fn is_7d_exact(&self) -> bool {
+        self.exact7d.unwrap_or(self.exact)
+    }
+
+    /// Whether any displayed percentage is an approximate (`~`) estimate.
+    pub fn has_approx(&self) -> bool {
+        if self.no_limits {
+            return false;
+        }
+        (self.pct5h.is_some() && !self.is_5h_exact()) || (self.pct7d.is_some() && !self.is_7d_exact())
+    }
+
+    /// Whether any known reset timestamp has passed so the snapshot is stale and needs a refresh.
+    pub fn has_expired_reset(&self, now_ms: f64) -> bool {
+        let expired = |t: Option<f64>| t.is_some_and(|at| at > 0.0 && at <= now_ms);
+        expired(self.resets5h_at) || expired(self.resets7d_at) || (self.limit_hit && expired(self.limit_resets_at))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -229,5 +258,26 @@ mod tests {
         assert_eq!(p.rpc_id, json!(7));
         let q: Permission = serde_json::from_value(json!({"rpcId": "abc", "kind": "question", "questions": [{"question": "Which?", "multiSelect": true, "options": [{"label": "A"}]}]})).unwrap();
         assert!(q.is_question() && q.questions[0].multi_select);
+    }
+
+    #[test]
+    fn limits_exactness_and_expiry() {
+        let partial: Limits = serde_json::from_value(json!({
+            "pct5h": 0.42, "pct7d": null, "exact": true, "exact5h": true, "exact7d": false,
+            "resets5hAt": 5000.0
+        }))
+        .unwrap();
+        assert!(partial.is_5h_exact());
+        assert!(!partial.is_7d_exact());
+        assert!(!partial.has_approx());
+        assert!(!partial.has_expired_reset(4000.0));
+        assert!(partial.has_expired_reset(5000.0));
+
+        let approx: Limits = serde_json::from_value(json!({
+            "pct5h": 0.2, "pct7d": 0.1, "exact": false, "calibrated": true
+        }))
+        .unwrap();
+        assert!(approx.has_approx());
+        assert!(approx.calibrated);
     }
 }

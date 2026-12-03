@@ -1680,7 +1680,7 @@ pub enum Floating {
     Toast,
     /// `.permission-card`: radius 14, 1.5 px warning gradient border, 2 drifting blobs.
     PermissionCard,
-    /// `.usage-notice` in `tone` (the usage colour, see `composer::usage_colour`): radius 14.
+    /// `.usage-notice` in `tone` (the usage colour, see `usage::usage_colour`): radius 14.
     UsageNotice { tone: Color32 },
     /// `.unavailable-callout`: radius 14, `--glass`, decor blobs (the web's warning tint is
     /// overridden by `background-image: none`).

@@ -18,7 +18,8 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Ease, Floating, Fx, Motion};
 use crate::style::{Icon, Palette, alpha, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, hex, mix};
+use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, mix};
+use crate::usage::{UsageLevel, UsageNotice, describe_usage, usage_colour};
 use egui::emath::TSTransform;
 use egui::{Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use orbit_proto::types::{Limits, ModelInfo, Usage};
@@ -26,8 +27,6 @@ use orbit_proto::Backend;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-pub const USAGE_WARN_AT: f64 = 0.9;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AgentMode {
@@ -306,200 +305,6 @@ pub fn pick_variant<'a>(group: &'a EffortGroup, effort: &str) -> &'a str {
     &group.variants[mid].1
 }
 
-// --- Usage presentation (`web/src/usage.ts`) ---
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UsageLevel {
-    Warn,
-    Limit,
-}
-
-#[derive(Debug, Clone)]
-pub struct UsageNotice {
-    pub level: UsageLevel,
-    pub key: String,
-    pub title: String,
-    pub body: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct UsageView {
-    pub pill: Option<String>,
-    pub tooltip: String,
-    pub notice: Option<UsageNotice>,
-    /// The fullest quota window, 0..=1 (1 at the limit); `None` without quota information.
-    pub fraction: Option<f64>,
-}
-
-/// Colour stops of the usage ramp: (fraction used, dark theme, light theme). Uneven on purpose:
-/// green stays calm for the first half, then the warm colours follow quickly.
-const USAGE_RAMP: [(f32, Color32, Color32); 5] = [
-    (0.0, hex(0x5ad08a), hex(0x1c7a45)),
-    (0.5, hex(0xa6d85a), hex(0x5f8a12)),
-    (0.7, hex(0xefd84a), hex(0x9a7d00)),
-    (0.85, hex(0xf09a3e), hex(0xb35a00)),
-    (1.0, hex(0xef6b5b), hex(0xbd382b)),
-];
-
-/// One figure for the two quota windows: the fuller one leads and the other pulls it down by up
-/// to 30 %, less the closer the fuller one is to its limit (at 100 % it is exactly 1).
-fn blend_windows(a: f64, b: f64) -> f64 {
-    let (hi, lo) = (a.max(b).clamp(0.0, 1.0), a.min(b).clamp(0.0, 1.0));
-    let pull = 0.3 * (1.0 - hi.powi(3));
-    hi + (lo - hi) * pull
-}
-
-/// The colour for `fraction` of a quota used: green, lime, yellow, orange, red, with every
-/// segment eased so the change is smooth and has no visible kinks at the stops.
-pub fn usage_colour(pal: &Palette, fraction: f32) -> Color32 {
-    let f = fraction.clamp(0.0, 1.0);
-    let pick = |s: &(f32, Color32, Color32)| if pal.light { s.2 } else { s.1 };
-    let i = USAGE_RAMP.iter().rposition(|s| s.0 <= f).unwrap_or(0).min(USAGE_RAMP.len() - 2);
-    let (a, b) = (&USAGE_RAMP[i], &USAGE_RAMP[i + 1]);
-    let t = ((f - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-    crate::theme::lerp(pick(a), pick(b), t * t * (3.0 - 2.0 * t))
-}
-
-pub fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
-    } else {
-        n.to_string()
-    }
-}
-
-pub fn format_duration_ms(ms: f64) -> String {
-    let mins = (ms / 60_000.0).round().max(1.0) as u64;
-    if mins < 60 {
-        return format!("{mins} min");
-    }
-    let h = mins / 60;
-    let m = mins % 60;
-    if h < 24 {
-        if m > 0 { format!("{h} h {m} min") } else { format!("{h} h") }
-    } else {
-        let d = h / 24;
-        let rem = h % 24;
-        if rem > 0 { format!("{d} d {rem} h") } else { format!("{d} d") }
-    }
-}
-
-fn pct(x: Option<f64>) -> u32 {
-    (x.unwrap_or(0.0) * 100.0).round().clamp(0.0, 100.0) as u32
-}
-
-/// `formatReset`: "15:40 (in 1 h 12 min)", with the weekday when it isn't today (local time
-/// and the system's 12/24 h setting on Android; UTC on the desktop).
-pub fn format_reset(at_ms: f64, now_ms: f64) -> String {
-    format!("{} (in {})", clock::when(at_ms, now_ms), format_duration_ms(at_ms - now_ms))
-}
-
-pub fn describe_usage(agent_name: &str, limits: Option<&Limits>, usage: Option<&Usage>, now_ms: f64) -> UsageView {
-    let mut parts = Vec::new();
-    let mut tips = Vec::new();
-    let mut notice = None;
-    let mut fraction = None;
-
-    if let Some(lim) = limits
-        && !lim.no_limits
-    {
-        let approx = if lim.exact { "" } else { "~" };
-        let p5 = pct(lim.pct5h);
-        let p7 = pct(lim.pct7d);
-        parts.push(format!("5h {approx}{p5}% · 7d {approx}{p7}%"));
-        let reset5 = lim.resets5h_at.filter(|v| *v != 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
-        let reset7 = lim.resets7d_at.filter(|v| *v != 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
-        tips.push(format!("5-hour window: {approx}{p5}%{reset5}"));
-        tips.push(format!("7-day window: {approx}{p7}%{reset7}"));
-        if !lim.exact {
-            tips.push(format!(
-                "Estimated from local transcripts (5h {}, 7d {} tokens): {agent_name} doesn't report its quota.",
-                format_tokens(lim.tokens5h.unwrap_or(0)),
-                format_tokens(lim.tokens7d.unwrap_or(0)),
-            ));
-        }
-        fraction = Some(if lim.limit_hit { 1.0 } else { blend_windows(lim.pct5h.unwrap_or(0.0), lim.pct7d.unwrap_or(0.0)) });
-        if lim.limit_hit {
-            let reset_at = lim.limit_resets_at.filter(|v| *v != 0.0);
-            let key = format!("limit-{}", reset_at.map_or_else(|| "unknown".to_owned(), |v| (v as u64).to_string()));
-            let body = if let Some(at) = reset_at {
-                format!("It resets at {}.", format_reset(at, now_ms))
-            } else if let Some(msg) = lim.limit_message.as_deref().filter(|m| !m.is_empty()) {
-                format!("The reset time wasn't reported: {msg}")
-            } else {
-                "The reset time wasn't reported.".into()
-            };
-            notice = Some(UsageNotice { level: UsageLevel::Limit, key, title: format!("{agent_name} usage limit reached"), body });
-        } else {
-            let p5f = lim.pct5h.unwrap_or(0.0);
-            let p7f = lim.pct7d.unwrap_or(0.0);
-            let (worst, worst_pct, reset_at, window_name) =
-                if p7f >= p5f { ("7d", p7f, lim.resets7d_at, "7-day") } else { ("5h", p5f, lim.resets5h_at, "5-hour") };
-            let reset_at = reset_at.filter(|v| *v != 0.0);
-            if worst_pct >= USAGE_WARN_AT {
-                let key = format!("warn-{worst}-{}", reset_at.map(|v| v as u64).unwrap_or((worst_pct * 20.0).floor() as u64));
-                let body = if let Some(at) = reset_at {
-                    format!("The window resets at {}.", format_reset(at, now_ms))
-                } else if lim.exact {
-                    "Close to the limit.".into()
-                } else {
-                    "Estimated from local transcripts, the real limit may differ.".into()
-                };
-                notice = Some(UsageNotice {
-                    level: UsageLevel::Warn,
-                    key,
-                    title: format!("{agent_name} {window_name} usage at {approx}{}%", pct(Some(worst_pct))),
-                    body,
-                });
-            }
-        }
-    }
-
-    if let Some(u) = usage {
-        if u.total_input_tokens > 0 || u.total_output_tokens > 0 {
-            let conv = u.total_input_tokens + u.total_output_tokens;
-            parts.push(format!("{} tok", format_tokens(conv)));
-            let mut tip = format!("This conversation: {} in / {} out", format_tokens(u.total_input_tokens), format_tokens(u.total_output_tokens));
-            if u.total_cache_read_tokens > 0 {
-                tip.push_str(&format!(" (+{} cache reads)", format_tokens(u.total_cache_read_tokens)));
-            }
-            if u.turns > 0 {
-                tip.push_str(&format!(" over {} turn{}", u.turns, if u.turns == 1 { "" } else { "s" }));
-            }
-            tips.push(tip);
-        } else if u.input_tokens > 0 || u.output_tokens > 0 {
-            parts.push(format!("{} in / {} out", format_tokens(u.input_tokens), format_tokens(u.output_tokens)));
-        }
-        // `input_tokens` adds up every API call of a turn, so only the bridge's last-call count
-        // says how full the window is.
-        if let Some(ctx) = u.context_window
-            && ctx > 0
-            && let Some(used) = u.context_tokens.filter(|n| *n > 0)
-        {
-            let pct_ctx = ((used as f64 / ctx as f64) * 100.0).round().clamp(0.0, 100.0) as u32;
-            parts.push(format!("ctx {pct_ctx}%"));
-            tips.push(format!("Context window: {pct_ctx}% ({} of {})", format_tokens(used), format_tokens(ctx)));
-        }
-        if let Some(tps) = u.tokens_per_sec
-            && tps.is_finite()
-            && tps > 0.0
-        {
-            parts.push(format!("{tps:.1} tok/s"));
-        }
-        if let Some(cost) = u.cost_usd
-            && cost.is_finite()
-            && cost > 0.0
-        {
-            tips.push(format!("Last turn cost: ${cost:.3}"));
-        }
-    }
-
-    tips.push("Tap to refresh.".into());
-    UsageView { pill: (!parts.is_empty()).then(|| parts.join(" · ")), tooltip: tips.join("\n"), notice, fraction }
-}
-
 // --- Composer state & UI ---
 
 /// `--space-1` / `--space-2` / `--space-3`.
@@ -707,7 +512,7 @@ impl ComposerState {
         let selected_option_id = group.map_or(current_model_id.clone(), |g| g.base.clone());
 
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
-        let usage_view = describe_usage(agent_full_name(backend), props.limits, props.usage, now_ms);
+        let usage_view = describe_usage(backend, agent_full_name(backend), props.limits, props.usage, now_ms);
 
         // .composer-wrap: padding-top 8; the menus hang from its top edge
         let wrap_top = ui.cursor().top();
@@ -1550,84 +1355,6 @@ fn ghost_icon_button(ui: &Ui, pal: &Palette, rect: Rect, icon: Icon, size: f32, 
     paint_icon(ui.painter(), icon, rect.center(), size, crate::theme::lerp(pal.text_secondary, pal.text, h));
 }
 
-/// Local clock text for [`format_reset`] (`toLocaleTimeString({hour: '2-digit', minute:
-/// '2-digit'})`, weekday prefix on other days), cached per minute.
-mod clock {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-
-    thread_local! {
-        static CACHE: RefCell<HashMap<(i64, i64), String>> = RefCell::new(HashMap::new());
-    }
-
-    pub fn when(at_ms: f64, now_ms: f64) -> String {
-        let key = ((at_ms / 60_000.0).floor() as i64, (now_ms / 60_000.0).floor() as i64);
-        if let Some(s) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
-            return s;
-        }
-        let s = compute(at_ms as i64, now_ms as i64);
-        CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.len() > 64 {
-                c.clear();
-            }
-            c.insert(key, s.clone());
-        });
-        s
-    }
-
-    #[cfg(target_os = "android")]
-    fn compute(at: i64, now: i64) -> String {
-        java(at, now).unwrap_or_else(|| utc(at, now))
-    }
-
-    #[cfg(not(target_os = "android"))]
-    fn compute(at: i64, now: i64) -> String {
-        utc(at, now)
-    }
-
-    /// `HH:MM` in UTC (desktop fallback), weekday when not today.
-    pub(super) fn utc(at: i64, now: i64) -> String {
-        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        let day = |ms: i64| ms.div_euclid(86_400_000);
-        let mins = at.rem_euclid(86_400_000) / 60_000;
-        let time = format!("{:02}:{:02}", mins / 60, mins % 60);
-        if day(at) == day(now) { time } else { format!("{} {time}", DAYS[(day(at) + 4).rem_euclid(7) as usize]) }
-    }
-
-    /// The device's time zone, locale and 12/24 h setting, through `SimpleDateFormat`.
-    #[cfg(target_os = "android")]
-    fn java(at: i64, now: i64) -> Option<String> {
-        use jni::objects::{JObject, JString, JValue};
-        let ctx = ndk_context::android_context();
-        // Safety: android-activity initialised ndk-context with the process VM and the
-        // application context (a global reference that lives as long as the process).
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-        let mut env = vm.attach_current_thread().ok()?;
-        let app = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let out = env.with_local_frame(16, |env| -> jni::errors::Result<String> {
-            let is24 = env
-                .call_static_method("android/text/format/DateFormat", "is24HourFormat", "(Landroid/content/Context;)Z", &[JValue::Object(&app)])?
-                .z()?;
-            let fmt = |env: &mut jni::JNIEnv, pattern: &str, ms: i64| -> jni::errors::Result<String> {
-                let p = env.new_string(pattern)?;
-                let f = env.new_object("java/text/SimpleDateFormat", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
-                let d = env.new_object("java/util/Date", "(J)V", &[JValue::Long(ms)])?;
-                let s = env.call_method(&f, "format", "(Ljava/util/Date;)Ljava/lang/String;", &[JValue::Object(&d)])?.l()?;
-                let s: String = env.get_string(&JString::from(s))?.into();
-                Ok(s)
-            };
-            let time = fmt(env, if is24 { "HH:mm" } else { "hh:mm a" }, at)?;
-            let same = fmt(env, "yyyyMMdd", at)? == fmt(env, "yyyyMMdd", now)?;
-            Ok(if same { time } else { format!("{} {time}", fmt(env, "EEE", at)?) })
-        });
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_clear();
-        }
-        out.map_err(|e| log::warn!("format reset time: {e}")).ok()
-    }
-}
-
 fn build_raw_models(backend: Backend, unavailable: bool, available: &[ModelInfo], current_model: &str) -> Vec<ModelOption> {
     if unavailable {
         return Vec::new();
@@ -1677,7 +1404,6 @@ fn build_raw_models(backend: Backend, unavailable: bool, available: &[ModelInfo]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::ThemeMode;
 
     #[test]
     fn switching_menus_finishes_the_exit_before_entering() {
@@ -1729,40 +1455,5 @@ mod tests {
         let names: Vec<_> = c.filter_commands().into_iter().map(|x| x.name).collect();
         assert!(names.contains(&"/shell"));
         assert!(names.contains(&"/run"), "matches description containing 'shell'");
-    }
-
-    #[test]
-    fn usage_view_formats_windows_and_notices() {
-        let limits = Limits { pct5h: Some(0.92), pct7d: Some(0.41), exact: true, resets5h_at: Some(3_600_000.0), ..Default::default() };
-        let usage = Usage { total_input_tokens: 1200, total_output_tokens: 300, input_tokens: 500, context_window: Some(1000), turns: 2, ..Default::default() };
-        let view = describe_usage("Claude Code", Some(&limits), Some(&usage), 0.0);
-        let pill = view.pill.as_deref().unwrap();
-        assert!(pill.contains("5h 92% · 7d 41%"));
-        assert!(pill.contains("1.5k tok"));
-        assert!(pill.contains("ctx 50%"));
-        assert_eq!(view.notice.as_ref().unwrap().level, UsageLevel::Warn);
-        assert!(view.notice.as_ref().unwrap().title.contains("92%"));
-        let f = view.fraction.unwrap();
-        assert!(f < 0.92 && f > 0.85, "{f}: leans on the fuller window");
-        assert_eq!(blend_windows(1.0, 0.0), 1.0);
-        assert_eq!(blend_windows(0.4, 0.4), 0.4);
-        assert!(blend_windows(0.5, 0.1) > blend_windows(0.3, 0.3) && blend_windows(0.5, 0.1) < 0.5);
-    }
-
-    #[test]
-    fn usage_colour_runs_from_green_to_red_without_jumps() {
-        let pal = Palette::of(ThemeMode::Dark, crate::backdrop::Agent::Agy, &Default::default());
-        assert_eq!(usage_colour(&pal, 0.0), USAGE_RAMP[0].1);
-        assert_eq!(usage_colour(&pal, 0.5), USAGE_RAMP[1].1);
-        assert_eq!(usage_colour(&pal, 0.7), USAGE_RAMP[2].1);
-        assert_eq!(usage_colour(&pal, 1.0), USAGE_RAMP[4].1);
-        assert_eq!(usage_colour(&pal, 3.0), USAGE_RAMP[4].1, "clamped");
-        let step = |a: Color32, b: Color32| (a.r() as i32 - b.r() as i32).abs().max((a.g() as i32 - b.g() as i32).abs()).max((a.b() as i32 - b.b() as i32).abs());
-        for i in 0..1000 {
-            let (a, b) = (usage_colour(&pal, i as f32 / 1000.0), usage_colour(&pal, (i + 1) as f32 / 1000.0));
-            assert!(step(a, b) <= 3, "jump at {i}: {a:?} -> {b:?}");
-        }
-        let light = Palette::of(ThemeMode::Light, crate::backdrop::Agent::Agy, &Default::default());
-        assert_eq!(usage_colour(&light, 0.0), USAGE_RAMP[0].2);
     }
 }
