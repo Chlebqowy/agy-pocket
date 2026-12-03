@@ -13,6 +13,7 @@
 pub mod chat;
 pub mod client;
 pub mod event;
+pub mod pair;
 pub mod pty;
 pub mod request;
 pub mod sync;

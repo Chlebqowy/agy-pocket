@@ -187,14 +187,14 @@ elif bridge_alive; then
 fi
 
 if [ "$LAN" -eq 1 ]; then
-  if [ -z "$TOKEN" ]; then
-    if [ -f "$TOKENFILE" ]; then
-      TOKEN="$(cat "$TOKENFILE")"
-    else
-      TOKEN="$(node -e "console.log(require('crypto').randomBytes(12).toString('hex'))")"
-      echo "$TOKEN" > "$TOKENFILE"
-      chmod 600 "$TOKENFILE"
-    fi
+  if [ -z "${TOKEN//[[:space:]]/}" ] && [ -f "$TOKENFILE" ]; then
+    TOKEN="$(cat "$TOKENFILE")"
+  fi
+  if [ -z "${TOKEN//[[:space:]]/}" ]; then
+    TOKEN="$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")" || exit 1
+    [ -n "$TOKEN" ] || exit 1
+    (umask 077; printf '%s\n' "$TOKEN" > "$TOKENFILE") || exit 1
+    chmod 600 "$TOKENFILE" || exit 1
   fi
   echo "Starting Orbit Termux bridge on LAN (0.0.0.0:$PORT)"
   echo "Token: $TOKEN"

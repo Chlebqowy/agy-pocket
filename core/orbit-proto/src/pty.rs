@@ -67,9 +67,6 @@ impl PtySpec {
         if self.fresh {
             params.push(("fresh".into(), "1".into()));
         }
-        if let Some(tok) = self.target.token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            params.push(("token".into(), tok.to_owned()));
-        }
         let query = params
             .into_iter()
             .map(|(k, v)| format!("{}={}", pct_encode(&k), pct_encode(&v)))
@@ -284,7 +281,7 @@ mod tests {
         assert!(url.contains("cols=90&rows=30&backend=claude"));
         assert!(url.contains("cmd=editor&file=%2Ftmp%2Fa%20b.rs&editor=micro"));
         assert!(url.contains("fresh=1"));
-        assert!(url.contains("token=abc%20123"));
+        assert!(!url.contains("token="));
 
         let shell = PtySpec { kind: PtyKind::Shell, ..spec.clone() }.ws_url();
         assert!(shell.contains("cmd=shell") && !shell.contains("shellId="));

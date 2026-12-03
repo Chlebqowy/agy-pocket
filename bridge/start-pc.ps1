@@ -3,10 +3,13 @@
   Starts the Orbit PC bridge on Windows so Android devices or other PCs can connect over LAN or Tailscale.
 #>
 param(
+  [ValidateRange(1, 65535)]
   [int]$Port = 8787,
   [string]$Token = "",
   [string]$Workspace = ""
 )
+
+$ErrorActionPreference = 'Stop'
 
 if (-not $Workspace) {
   $defaultProjects = Join-Path $env:USERPROFILE "Projects"
@@ -24,13 +27,16 @@ $BridgeDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Test-Path "$BridgeDir\node_modules")) {
   Write-Host "Installing bridge dependencies..."
   Push-Location $BridgeDir
-  npm install --omit=dev
-  Pop-Location
+  try {
+    npm.cmd install --omit=dev
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally { Pop-Location }
 }
 
-if (-not $Token) {
-  $bytes = New-Object byte[] 12
-  [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+if ([string]::IsNullOrWhiteSpace($Token)) {
+  $bytes = New-Object byte[] 32
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
   $Token = [System.BitConverter]::ToString($bytes).Replace("-", "").ToLower()
 }
 
@@ -50,5 +56,12 @@ foreach ($ip in $ips) {
 Write-Host ""
 
 Push-Location $BridgeDir
-node server.mjs --lan --port $Port --token $Token --workspace $Workspace
-Pop-Location
+$previousToken = $env:AGY_POCKET_TOKEN
+try {
+  $env:AGY_POCKET_TOKEN = $Token
+  node server.mjs --lan --port $Port --workspace $Workspace
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+  $env:AGY_POCKET_TOKEN = $previousToken
+  Pop-Location
+}

@@ -94,10 +94,12 @@ cd bridge
 # Linux / macOS
 cd bridge
 npm install --omit=dev
-node server.mjs --lan --port 8787 --token your-secret-token
+token="$(openssl rand -hex 32)"
+printf 'Pairing token: %s\n' "$token"
+AGY_POCKET_TOKEN="$token" node server.mjs --lan --port 8787
 ```
 
-Add the printed URL as a PC peer in the Orbit Android app (or scan the QR code from Settings → Bridges).
+For this standalone bridge, add the printed URL and token as a PC peer in Orbit. For an active Orbit Deck chat, run the separate Deck `start-pc.ps1`, paste the printed invitation under **Settings → Bridges** in Orbit Native, and confirm the matching code on both devices. Use the Tailscale address for encrypted traffic between devices.
 
 
 ## Themes & Customisation

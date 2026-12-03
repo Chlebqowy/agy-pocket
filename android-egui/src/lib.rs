@@ -388,7 +388,7 @@ impl eframe::App for OrbitApp {
             }
             // Auto-update the local Termux bridge when the APK bundles a newer bridge build tag.
             if !self.bridge_update_pushed
-                && self.settings.active().kind == TargetKind::Phone
+                && self.settings.active().is_this_phone()
                 && !self.conn.is_demo()
                 && let Some(app_tag) = platform::app_build_tag()
                 && let Some(v) = self.settings_live.version_info.as_ref()

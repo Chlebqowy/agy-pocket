@@ -3,6 +3,7 @@ use orbit_egui::backdrop::Agent;
 use orbit_egui::chat_fold::summarize_tool_indices;
 use orbit_egui::chat_subagents::{ToolPartition, show_subagents_fold_header};
 use orbit_egui::fx::Fx;
+use orbit_egui::Effects;
 use orbit_egui::settings::{CustomPalette, Settings, ThemeMode};
 use orbit_egui::style::Palette;
 use orbit_proto::{ToolCallItem, ToolStatus};
@@ -91,7 +92,7 @@ fn active_only_subagents_are_always_visible_and_not_collapsible() {
     let draw = |ui: &mut egui::Ui| -> (Vec<usize>, Rect) {
         let mut visible = Vec::new();
         let resp = ui.vertical(|ui| {
-            let finished_open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::static_at(0.0));
+            let finished_open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::at(0.0, Effects::Fast));
             visible = part.visible_subagents(finished_open);
         });
         (visible, resp.response.rect)
@@ -132,7 +133,7 @@ fn mixed_active_and_finished_subagents_collapse_only_finished_ones() {
         let mut finished_open = false;
         let mut visible = Vec::new();
         let resp = ui.vertical(|ui| {
-            finished_open = show_subagents_fold_header(ui, &pal, &summary, default_open, Fx::static_at(0.5));
+            finished_open = show_subagents_fold_header(ui, &pal, &summary, default_open, Fx::at(0.5, Effects::Fast));
             visible = part.visible_subagents(finished_open);
         });
         (finished_open, visible, resp.response.rect)
@@ -178,7 +179,7 @@ fn finished_only_subagents_collapse_completely_and_clamp_on_narrow_screens() {
     let mut out = ctx.run_ui(frame_input(0.0, 200.0, vec![]), |ui| {
         ui.allocate_ui_with_layout(vec2(max_w, 120.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             let resp = ui.vertical(|ui| {
-                let open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::static_at(0.0));
+                let open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::at(0.0, Effects::Fast));
                 visible = part.visible_subagents(open);
             });
             pill_rect = resp.response.rect;

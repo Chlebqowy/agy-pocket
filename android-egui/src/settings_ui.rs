@@ -28,6 +28,7 @@ use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, mix};
 use crate::{Effects, OrbitApp, platform};
 use egui::{Color32, Id, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use orbit_proto::pair::{PairClient, PairEvent};
 use orbit_proto::sync::{
     BranchSyncDirection, ClaudeRcStatus, CloudConfig, CloudLocation, SyncConfig,
 };
@@ -107,6 +108,7 @@ pub struct SettingsSheet {
     pub palette: CustomPalette,
     pub editor: String,
     pub pair: String,
+    deck_pair: Option<DeckPair>,
     pub rc_input: String,
     pub link_type: LinkType,
     /// The link type list is expanded (inline, so it never covers a native field).
@@ -122,6 +124,13 @@ pub struct SettingsSheet {
     fields_live: bool,
     /// Which agent's custom colour scheme Look shows (index into [`SCHEME_AGENTS`]).
     scheme_agent: usize,
+}
+
+struct DeckPair {
+    client: PairClient,
+    target: settings::Pairing,
+    code: Option<String>,
+    confirmed: bool,
 }
 
 /// The agents with their own colour scheme in the Custom theme.
@@ -585,6 +594,7 @@ impl OrbitApp {
             palette: s.custom_palette.clone(),
             editor: s.editor_pref.clone(),
             pair: String::new(),
+            deck_pair: None,
             rc_input: String::new(),
             link_type: LinkType::Bridge,
             link_open: false,
@@ -603,6 +613,7 @@ impl OrbitApp {
     pub(crate) fn close_sheet(&mut self, ctx: &egui::Context) {
         if let Some(s) = self.sheet.as_mut() {
             s.closing = true;
+            s.deck_pair = None;
         }
         self.save_if_due(ctx, true);
     }
@@ -1474,7 +1485,7 @@ impl OrbitApp {
                         hint(
                             ui,
                             pal,
-                            "Paste a link from another phone's Pair another device, or enter a PC's URL and token below.",
+                            "Paste the link printed by Deck or a pairing link from another phone.",
                         );
                         let mut apply = false;
                         inline_form(ui, |ui, w| {
@@ -1499,6 +1510,19 @@ impl OrbitApp {
                         });
                         if apply {
                             match settings::parse_pairing(&s.pair) {
+                                Some(p) if p.url.is_some() && p.invite.is_some() => {
+                                    let mut target = BridgeTarget::pc();
+                                    target.url = p.url.clone().unwrap_or_default();
+                                    let repaint = ctx.clone();
+                                    match PairClient::start(&target.ws_target().base_url, p.invite.as_deref().unwrap_or_default(), move || repaint.request_repaint()) {
+                                        Ok(client) => {
+                                            s.deck_pair = Some(DeckPair { client, target: p, code: None, confirmed: false });
+                                            s.pair.clear();
+                                            s.url_error.clear();
+                                        }
+                                        Err(error) => s.url_error = error,
+                                    }
+                                }
                                 Some(p) if p.url.is_some() => {
                                     let mut tmp = Settings {
                                         targets: s.targets.clone(),
@@ -1563,6 +1587,7 @@ impl OrbitApp {
                 });
             }
 
+            self.deck_pairing_box(ui, s, pal, &ctx);
             self.pairing_box(ui, s, pal, &ctx);
 
             let editing = s.editing.clone();
@@ -1573,6 +1598,7 @@ impl OrbitApp {
             let phone = editing == settings::PHONE_ID;
             let kind = s.targets[idx].kind;
             let live = s.fields_live;
+            let deck_paired = s.targets[idx].deck_paired;
             if !builtin {
                 field(ui, pal, &[("Peer name", false)], |ui| {
                     input(
@@ -1593,7 +1619,10 @@ impl OrbitApp {
                 } else {
                     "http://100.64.0.12:8787"
                 };
-                if input(
+                if deck_paired {
+                    hint(ui, pal, &s.targets[idx].url);
+                    hint(ui, pal, "Paste a new Deck invitation to pair again.");
+                } else if input(
                     ui,
                     pal,
                     live,
@@ -1621,18 +1650,20 @@ impl OrbitApp {
             } else {
                 "Auth token (printed by start-pc.ps1 or pairing link)"
             };
-            field(ui, pal, &[(token_label, false)], |ui| {
-                input(
-                    ui,
-                    pal,
-                    live,
-                    format!("token-{editing}"),
-                    &mut s.targets[idx].token,
-                    "Paste bearer token",
-                    FieldKind::Secret,
-                    false,
-                );
-            });
+            if !deck_paired {
+                field(ui, pal, &[(token_label, false)], |ui| {
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        format!("token-{editing}"),
+                        &mut s.targets[idx].token,
+                        "Paste bearer token",
+                        FieldKind::Secret,
+                        false,
+                    );
+                });
+            }
             field(
                 ui,
                 pal,
@@ -1781,8 +1812,87 @@ impl OrbitApp {
 
     /// The web's "Share this device" pairing box (+ the native QR code); when there's no live
     /// pairing info, the native "Pair another device" box for the edited target.
+    fn deck_pairing_box(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette, ctx: &egui::Context) {
+        let Some(pair) = s.deck_pair.as_mut() else { return };
+        let mut outcome = None;
+        for event in pair.client.poll() {
+            match event {
+                PairEvent::Code(code) => pair.code = Some(code),
+                PairEvent::Linked(token) => outcome = Some(Ok(token)),
+                PairEvent::Error(error) => outcome = Some(Err(error)),
+            }
+        }
+        if let Some(result) = outcome {
+            let mut paired = s.deck_pair.take().expect("active pairing").target;
+            match result {
+                Ok(token) => {
+                    paired.token = Some(token);
+                    paired.invite = None;
+                    let mut draft = Settings { targets: std::mem::take(&mut s.targets), ..Settings::default() };
+                    let matching = draft.targets.iter().find(|t| t.kind == TargetKind::Pc && Some(&t.url) == paired.url.as_ref()).map(|t| t.id.clone());
+                    let id = if let Some(id) = matching {
+                        if let Some(t) = draft.target_mut(&id) {
+                            t.token = paired.token.take().unwrap_or_default();
+                        }
+                        id
+                    } else {
+                        draft.add_peer(TargetKind::Pc, Some(paired))
+                    };
+                    if let Some(t) = draft.target_mut(&id) {
+                        t.deck_paired = true;
+                    }
+                    s.targets = draft.targets;
+                    s.editing = id;
+                    if let Some(target) = s.targets.iter().find(|t| t.id == s.editing).cloned() {
+                        if let Some(existing) = self.settings.target_mut(&target.id) {
+                            *existing = target;
+                        } else {
+                            self.settings.targets.push(target);
+                        }
+                        self.settings.active_target = s.editing.clone();
+                        self.settings.run_on_phone = false;
+                        self.settings_live.reset_for_target();
+                        self.mark_dirty();
+                        self.save_if_due(ctx, true);
+                        self.toast("Paired with Orbit Deck");
+                        s.closing = true;
+                    }
+                }
+                Err(error) => s.url_error = error,
+            }
+            return;
+        }
+
+        let mut cancel = false;
+        pbox(ui, pal, |ui| {
+            field_label(ui, pal, "Confirm on both devices");
+            if let Some(code) = &pair.code {
+                field_label(ui, pal, code);
+                hint(ui, pal, if pair.confirmed { "Waiting for Deck to confirm." } else { "Check that Deck shows the same code." });
+            } else {
+                hint(ui, pal, "Connecting to Deck…");
+            }
+            actions(ui, |ui| {
+                if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Confirm", pair.code.is_some() && !pair.confirmed).clicked()
+                    && pair.code.is_some() && !pair.confirmed
+                {
+                    pair.client.confirm();
+                    pair.confirmed = true;
+                }
+                cancel = btn(ui, pal, Kind::Ghost, Size::Sm, None, "Cancel pairing", true).clicked();
+            });
+        });
+        if cancel {
+            s.deck_pair = None;
+        }
+    }
+
     fn pairing_box(&mut self, ui: &mut Ui, s: &SettingsSheet, pal: &Palette, ctx: &egui::Context) {
         let connected = self.connected();
+        let edited = s.targets.iter().find(|t| t.id == s.editing);
+        if edited.is_some_and(|t| t.deck_paired) {
+            return;
+        }
         let live = connected && self.settings_live.pairing_uri.is_some();
         let mut act: Option<&str> = None;
         pbox(ui, pal, |ui| {
@@ -3191,6 +3301,7 @@ fn add_draft_peer(s: &mut SettingsSheet, kind: TargetKind, init: Option<settings
             .url
             .unwrap_or_else(|| "http://192.168.1.100:8787".into()),
         hide_url: false,
+        deck_paired: false,
         token: init.token.unwrap_or_default(),
         default_workspace: if kind == TargetKind::Phone {
             "/data/data/com.termux/files/home".into()

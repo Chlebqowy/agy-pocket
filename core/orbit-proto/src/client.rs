@@ -29,10 +29,7 @@ impl Target {
 
     fn ws_url(&self) -> String {
         let base = self.base_url.trim_end_matches('/');
-        match &self.token {
-            Some(t) if !t.is_empty() => format!("{base}/ws?token={t}"),
-            _ => format!("{base}/ws"),
-        }
+        format!("{base}/ws")
     }
 }
 
@@ -293,8 +290,8 @@ mod tests {
     }
 
     #[test]
-    fn token_goes_in_the_url() {
+    fn token_stays_out_of_the_url() {
         let t = Target { base_url: "ws://10.0.0.2:8787/".into(), token: Some("abc".into()) };
-        assert_eq!(t.ws_url(), "ws://10.0.0.2:8787/ws?token=abc");
+        assert_eq!(t.ws_url(), "ws://10.0.0.2:8787/ws");
     }
 }

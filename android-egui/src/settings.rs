@@ -32,6 +32,8 @@ pub struct BridgeTarget {
     #[serde(default)]
     pub token: String,
     #[serde(default)]
+    pub deck_paired: bool,
+    #[serde(default)]
     pub default_workspace: String,
 }
 
@@ -47,6 +49,7 @@ impl BridgeTarget {
             label: "Phone".into(),
             url: "http://127.0.0.1:8787".into(),
             hide_url: false,
+            deck_paired: false,
             token: String::new(),
             default_workspace: TERMUX_HOME.into(),
         }
@@ -59,6 +62,7 @@ impl BridgeTarget {
             label: "PC".into(),
             url: "http://192.168.1.100:8787".into(),
             hide_url: false,
+            deck_paired: false,
             token: String::new(),
             default_workspace: String::new(),
         }
@@ -112,7 +116,7 @@ impl BridgeTarget {
     pub fn pairing_link(&self) -> String {
         let mut qs = format!("url={}", percent_encode(self.url.trim()));
         let tok = self.token.trim();
-        if !tok.is_empty() {
+        if !self.deck_paired && !tok.is_empty() {
             qs.push_str(&format!("&token={}", percent_encode(tok)));
         }
         let kind = match self.kind {
@@ -416,6 +420,7 @@ impl Settings {
             label,
             url: init.url.unwrap_or_else(|| "http://192.168.1.100:8787".into()),
             hide_url: false,
+            deck_paired: false,
             token: init.token.unwrap_or_default(),
             default_workspace: if kind == TargetKind::Phone { TERMUX_HOME.into() } else { String::new() },
         });
@@ -445,6 +450,7 @@ impl Settings {
             }
             if let Some(token) = p.token {
                 pc.token = token;
+                pc.deck_paired = false;
             }
             return PC_ID.into();
         }
@@ -692,6 +698,7 @@ pub struct Pairing {
     pub token: Option<String>,
     pub kind: Option<TargetKind>,
     pub label: Option<String>,
+    pub invite: Option<String>,
 }
 
 /// Parses `orbit://pair?url=..&token=..&kind=..&label=..` or a `<url> [token]` line
@@ -714,12 +721,12 @@ pub fn parse_pairing(raw: &str) -> Option<Pairing> {
         if let Some(url) = get("url") {
             let kind = if get("kind").as_deref() == Some("phone") { TargetKind::Phone } else { TargetKind::Pc };
             let label = get("label").unwrap_or_else(|| if kind == TargetKind::Phone { "Linked Phone".into() } else { "Linked PC".into() });
-            return Some(Pairing { url: Some(url), token: Some(get("token").unwrap_or_default()), kind: Some(kind), label: Some(label) });
+            return Some(Pairing { url: Some(url), token: Some(get("token").unwrap_or_default()), kind: Some(kind), label: Some(label), invite: get("invite") });
         }
     }
     let mut parts = s.split_whitespace();
     let url = parts.next()?.to_owned();
-    Some(Pairing { url: Some(url), token: Some(parts.next().unwrap_or_default().to_owned()), kind: None, label: None })
+    Some(Pairing { url: Some(url), token: Some(parts.next().unwrap_or_default().to_owned()), kind: None, label: None, invite: None })
 }
 
 /// `%XX` and `+` decoding; `None` for invalid UTF-8.
@@ -856,6 +863,15 @@ mod tests {
     #[test]
     fn percent_decoding() {
         assert_eq!(percent_decode("a%20b+c%zz%").as_deref(), Some("a b c%zz%"));
+    }
+
+    #[test]
+    fn deck_credentials_are_not_in_exported_links() {
+        let mut pc = BridgeTarget::pc();
+        pc.deck_paired = true;
+        pc.token = "credential".into();
+        assert!(!pc.pairing_link().contains("credential"));
+        assert_eq!(pc.ws_target().token.as_deref(), Some("credential"));
     }
 
     #[test]

@@ -118,6 +118,36 @@ function parseArgs(argv) {
 }
 
 const config = parseArgs(process.argv);
+delete process.env.AGY_POCKET_TOKEN;
+
+function isLoopback(address) {
+  return typeof address === 'string' && (
+    address === '::1' ||
+    (net.isIPv4(address) && address.startsWith('127.')) ||
+    (address.startsWith('::ffff:') && net.isIPv4(address.slice(7)) && address.slice(7).startsWith('127.'))
+  );
+}
+
+if (!isLoopback(config.host) && !config.token.trim()) {
+  console.error('A non-loopback Orbit bridge requires --token or AGY_POCKET_TOKEN.');
+  process.exit(1);
+}
+
+const allowedWebOrigins = new Set([
+  'https://appassets.androidplatform.net',
+  ...(process.env.ORBIT_WEB_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
+]);
+
+function isLocalRequest(req) {
+  return isLoopback(req.socket.remoteAddress) &&
+    /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(req.headers.host || '');
+}
+
+function isAllowedBrowser(req) {
+  const origin = req.headers.origin;
+  return !origin || allowedWebOrigins.has(origin) ||
+    (isLocalRequest(req) && /^http:\/\/(?:localhost|127\.0\.0\.1):5173$/.test(origin));
+}
 
 function checkCliStatus(bin, args = ['--help']) {
   try {
@@ -4297,11 +4327,11 @@ const acp = new AcpManager(config.agyBin);
 
 // Auth helper
 function isAuthorized(req) {
-  if (!config.token) return true;
+  if (!config.token) return isLocalRequest(req);
   const auth = req.headers.authorization || '';
   if (auth === `Bearer ${config.token}`) return true;
   try {
-    const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const u = new URL(req.url, 'http://localhost');
     if (u.searchParams.get('token') === config.token) return true;
   } catch {}
   return false;
@@ -5994,18 +6024,33 @@ function restoreTermuxAppearance(homeDir = os.homedir(), internal = {}, backupId
 
 let termuxAppearanceQueue = Promise.resolve();
 const activeAuthProcs = new Map();
-let activeClaudeRc = { proc: null, running: false, url: '', log: '' };
+let activeClaudeRc = { proc: null, owner: null, running: false, url: '', log: '' };
 
-function getClaudeRcStatus() {
+function stopClaudeRcProcess(proc) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return true;
+  try {
+    if (process.platform !== 'win32') return proc.kill('SIGTERM');
+    if (!Number.isSafeInteger(proc.pid) || proc.pid <= 0) return false;
+    // The Windows Claude npm shim may be running under cmd.exe.
+    execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+      ['/PID', String(proc.pid), '/T', '/F'], { timeout: 5000, stdio: 'ignore', windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getClaudeRcStatus(ws, local = false) {
+  const canRead = local || activeClaudeRc.owner === ws;
   return {
     available: !isTermuxEnv,
     running: activeClaudeRc.running,
-    url: activeClaudeRc.url,
-    log: activeClaudeRc.log,
+    url: canRead ? activeClaudeRc.url : '',
+    log: canRead ? activeClaudeRc.log : '',
   };
 }
 
-function getPairingInfo() {
+function getPairingInfo(includeToken = false) {
   const ips = getLocalLanIps();
   const isLan = config.host === '0.0.0.0' || config.host === '::';
   const primaryHost = isLan && ips.length > 0 ? ips[0] : config.host === '0.0.0.0' ? '127.0.0.1' : config.host;
@@ -6013,13 +6058,13 @@ function getPairingInfo() {
   const kind = isTermuxEnv ? 'phone' : 'pc';
   const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
   const qs = new URLSearchParams({ url: primaryUrl, kind, label });
-  if (config.token) qs.set('token', config.token);
+  if (includeToken && config.token) qs.set('token', config.token);
   return {
     host: config.host,
     port: config.port,
     isLan,
     ips,
-    token: config.token,
+    token: includeToken ? config.token : '',
     kind,
     label,
     primaryUrl,
@@ -6028,7 +6073,15 @@ function getPairingInfo() {
 }
 
 const server = http.createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (!isAllowedBrowser(req) || (!config.token && !isLocalRequest(req))) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+  if (req.headers.origin) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
 
@@ -6038,9 +6091,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let u;
+  try { u = new URL(req.url || '/', 'http://localhost'); }
+  catch { res.writeHead(400); res.end(); return; }
 
   if (u.pathname === '/chezmoi-theme.css') {
+    if (!isAuthorized(req)) { res.writeHead(401); res.end(); return; }
     const tp = getChezmoiThemePath();
     if (hasChezmoiTheme() && fs.existsSync(tp) && fs.statSync(tp).isFile()) {
       res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -6054,6 +6110,10 @@ const server = http.createServer((req, res) => {
 
   if (u.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (!isAuthorized(req)) {
+      res.end(JSON.stringify({ ok: true, name: 'agy-pocket-bridge', authRequired: true }));
+      return;
+    }
     res.end(JSON.stringify({
       ok: true,
       name: 'agy-pocket-bridge',
@@ -6133,12 +6193,14 @@ const wssAcp = new WebSocketServer({ noServer: true });
 const wssTui = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
-  if (!isAuthorized(req)) {
+  if (!isAllowedBrowser(req) || !isAuthorized(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
   }
-  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let u;
+  try { u = new URL(req.url || '/', 'http://localhost'); }
+  catch { socket.destroy(); return; }
   if (u.pathname === '/ws') {
     wssAcp.handleUpgrade(req, socket, head, (ws) => wssAcp.emit('connection', ws, req));
   } else if (u.pathname === '/ws/tui') {
@@ -6426,7 +6488,15 @@ function refreshAgentStatus(force = false) {
   });
 }
 
-wssAcp.on('connection', (ws) => {
+wssAcp.on('connection', (ws, req) => {
+  const local = isLocalRequest(req);
+  const sendRcStatus = () => {
+    for (const client of acp.clients) {
+      if (client.readyState === 1) {
+        client.send(JSON.stringify({ type: 'claude:rc_status', rc: getClaudeRcStatus(client) }));
+      }
+    }
+  };
   acp.clients.add(ws);
   // Never spawn CLIs synchronously here: a slow phone start used to block the event loop
   // and mark agents as "not installed". Use the last probe (or a PATH lookup) and refresh async.
@@ -6456,8 +6526,8 @@ wssAcp.on('connection', (ws) => {
     platform: process.platform,
     chezmoiAvailable: hasChezmoiTheme(),
     authStatus: checkAuthStatus(),
-    pairing: getPairingInfo(),
-    claudeRc: getClaudeRcStatus(),
+    pairing: local ? getPairingInfo(true) : undefined,
+    claudeRc: getClaudeRcStatus(ws, local),
     editorInfo: detectEditors(),
     syncDefaults: getEffectiveSyncDefaults(),
     agyAvailable: currentAvailable,
@@ -6657,6 +6727,10 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'bridge:restart': {
+          if (!local) {
+            reply({ type: 'bridge:error', message: 'Restart the bridge on its host device.' });
+            break;
+          }
           reply({ type: 'bridge:restarting' });
           acp.broadcast({ type: 'bridge:restarting' });
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
@@ -6677,6 +6751,7 @@ wssAcp.on('connection', (ws) => {
               const child = spawn(process.execPath, process.argv.slice(1), {
                 detached: true,
                 stdio: 'ignore',
+                env: { ...process.env, AGY_POCKET_TOKEN: config.token },
               });
               child.unref();
             }
@@ -6685,8 +6760,8 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'bridge:run_setup': {
-          if (process.platform === 'win32') {
-            reply({ type: 'bridge:error', message: 'termux-setup.sh is only for Android Termux.' });
+          if (!isTermuxEnv || !local) {
+            reply({ type: 'bridge:error', message: 'Termux setup requires the local Android Termux connection.' });
             break;
           }
           const candidates = [
@@ -6983,8 +7058,8 @@ wssAcp.on('connection', (ws) => {
         case 'bridge:update_files': {
           // Allow the updated Orbit Android APK to push its bundled bridge scripts directly to Termux
           // and automatically re-run termux-setup.sh + restart the bridge.
-          if (process.platform === 'win32') {
-            reply({ type: 'bridge:error', message: 'bridge:update_files is only for Android Termux.' });
+          if (!isTermuxEnv || !local) {
+            reply({ type: 'bridge:error', message: 'Bridge updates require the local Android Termux connection.' });
             break;
           }
           const allowed = new Set([
@@ -7412,6 +7487,10 @@ wssAcp.on('connection', (ws) => {
         }
         case 'termux:appearance_apply':
         case 'termux:appearance_restore': {
+          if (!isTermuxEnv || !local) {
+            reply({ type: 'bridge:error', message: 'Termux appearance requires the local Android Termux connection.' });
+            break;
+          }
           const apply = msg.type === 'termux:appearance_apply';
           const operation = termuxAppearanceQueue.then(() => apply
             ? applyTermuxAppearance(msg)
@@ -7423,16 +7502,21 @@ wssAcp.on('connection', (ws) => {
           break;
         }
         case 'claude:rc_status': {
-          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus(ws, local) });
           break;
         }
         case 'claude:rc_stop': {
-          if (activeClaudeRc.proc) {
-            try { activeClaudeRc.proc.kill('SIGTERM'); } catch {}
+          if (activeClaudeRc.proc && !local && activeClaudeRc.owner !== ws) {
+            reply({ type: 'bridge:error', message: 'Only the device that started this session can stop it remotely.' });
+            break;
           }
-          activeClaudeRc = { proc: null, running: false, url: '', log: activeClaudeRc.log };
-          const rc = getClaudeRcStatus();
-          acp.broadcast({ type: 'claude:rc_status', rc });
+          if (!stopClaudeRcProcess(activeClaudeRc.proc)) {
+            reply({ type: 'bridge:error', message: 'Could not stop the current Claude Remote Control process.' });
+            break;
+          }
+          activeClaudeRc = { proc: null, owner: ws, running: false, url: '', log: '' };
+          const rc = getClaudeRcStatus(ws, local);
+          sendRcStatus();
           reply({ type: 'claude:rc_status', rc });
           break;
         }
@@ -7441,12 +7525,17 @@ wssAcp.on('connection', (ws) => {
             reply({ type: 'bridge:error', message: 'Claude Remote Control (`claude rc`) is only available on PC.' });
             break;
           }
-          if (activeClaudeRc.proc) {
-            try { activeClaudeRc.proc.kill('SIGTERM'); } catch {}
+          if (activeClaudeRc.proc && !local && activeClaudeRc.owner !== ws) {
+            reply({ type: 'bridge:error', message: 'Another device already started Claude Remote Control.' });
+            break;
+          }
+          if (!stopClaudeRcProcess(activeClaudeRc.proc)) {
+            reply({ type: 'bridge:error', message: 'Could not stop the current Claude Remote Control process.' });
+            break;
           }
           const cwd = msg.cwd || config.workspaceRoot;
-          activeClaudeRc = { proc: null, running: true, url: '', log: 'Starting `claude remote-control`…\n' };
-          acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          activeClaudeRc = { proc: null, owner: ws, running: true, url: '', log: 'Starting `claude remote-control`…\n' };
+          sendRcStatus();
           const proc = spawn(config.claudeBin, ['remote-control'], {
             cwd,
             stdio: ['ignore', 'pipe', 'pipe'],
@@ -7455,39 +7544,57 @@ wssAcp.on('connection', (ws) => {
           });
           activeClaudeRc.proc = proc;
           const onRcChunk = (chunk) => {
+            if (activeClaudeRc.proc !== proc) return;
             const clean = chunk.toString('utf8').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
             if (!clean) return;
             activeClaudeRc.log = (activeClaudeRc.log + clean).slice(-5000);
-            const urlMatch = clean.match(/https?:\/\/[^\s"'<>)\]]+/);
-            if (urlMatch && !activeClaudeRc.url) {
-              activeClaudeRc.url = urlMatch[0].replace(/[.,;:]+$/, '');
+            if (!activeClaudeRc.url) {
+              const urls = activeClaudeRc.log.match(/https:\/\/[^\s"'<>)\]]+/g) || [];
+              for (const raw of urls) {
+                try {
+                  const parsed = new URL(raw.replace(/[.,;:]+$/, ''));
+                  if (parsed.origin === 'https://claude.ai' && !parsed.username && !parsed.password &&
+                      (parsed.pathname === '/code' || parsed.pathname.startsWith('/code/'))) {
+                    activeClaudeRc.url = parsed.href;
+                  }
+                } catch {}
+              }
             }
-            acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+            sendRcStatus();
           };
           proc.stdout.on('data', onRcChunk);
           proc.stderr.on('data', onRcChunk);
           proc.on('error', (err) => {
+            if (activeClaudeRc.proc !== proc) return;
             activeClaudeRc.running = false;
             activeClaudeRc.proc = null;
             activeClaudeRc.log += `\nFailed to launch claude remote-control: ${err.message}\n`;
-            acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+            sendRcStatus();
           });
           proc.on('close', (code) => {
             if (activeClaudeRc.proc === proc) {
               activeClaudeRc.running = false;
               activeClaudeRc.proc = null;
               activeClaudeRc.log += `\n[claude remote-control exited with code ${code}]\n`;
-              acp.broadcast({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+              sendRcStatus();
             }
           });
-          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus() });
+          reply({ type: 'claude:rc_status', rc: getClaudeRcStatus(ws, local) });
           break;
         }
         case 'bridge:pairing_info': {
-          reply({ type: 'bridge:pairing_info', pairing: getPairingInfo() });
+          if (!local) {
+            reply({ type: 'bridge:error', message: 'Pairing details are available on the host device.' });
+            break;
+          }
+          reply({ type: 'bridge:pairing_info', pairing: getPairingInfo(true) });
           break;
         }
         case 'bridge:enable_lan': {
+          if (!isTermuxEnv || !local) {
+            reply({ type: 'bridge:error', message: 'LAN hosting can only be enabled from the local Android Termux connection.' });
+            break;
+          }
           const tokenFile = path.join(os.homedir(), '.agy-pocket', 'lan.token');
           let tok = config.token;
           if (!tok) {
@@ -7496,7 +7603,7 @@ wssAcp.on('connection', (ws) => {
             } catch {}
           }
           if (!tok) {
-            tok = crypto.randomBytes(12).toString('hex');
+            tok = crypto.randomBytes(32).toString('hex');
             try {
               fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
               fs.writeFileSync(tokenFile, tok, { mode: 0o600 });
@@ -7562,6 +7669,16 @@ wssAcp.on('connection', (ws) => {
 
   ws.on('close', () => {
     acp.clients.delete(ws);
+    if (!local && activeClaudeRc.owner === ws) {
+      if (stopClaudeRcProcess(activeClaudeRc.proc)) {
+        activeClaudeRc = { proc: null, owner: null, running: false, url: '', log: '' };
+      } else {
+        activeClaudeRc.owner = null;
+        activeClaudeRc.url = '';
+        activeClaudeRc.log = 'Claude Remote Control could not be stopped remotely. Stop it on the PC.';
+      }
+      sendRcStatus();
+    }
   });
 });
 
@@ -7856,7 +7973,9 @@ function spawnPty(key, sig, spec, cols, rows) {
 }
 
 wssTui.on('connection', (ws, req) => {
-  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let u;
+  try { u = new URL(req.url || '/', 'http://localhost'); }
+  catch { ws.close(1008, 'Invalid terminal request'); return; }
   const cwd = u.searchParams.get('cwd') || config.workspaceRoot;
   const cols = Number(u.searchParams.get('cols') || 80);
   const rows = Number(u.searchParams.get('rows') || 28);

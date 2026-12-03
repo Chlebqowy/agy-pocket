@@ -2,6 +2,12 @@
 
 Mobile-first Android client + Termux/PC bridge for **Google Antigravity CLI (`agy`)**, **Claude Code CLI (`claude`)**, **OpenAI Codex CLI (`codex`)**, and PC-only **Local LLMs** (`Ollama` / `coder`).
 
+## PC and phone links
+
+Orbit Pocket Native can join an active Orbit Deck chat from a Deck invitation in Settings → Bridges. The separate pairing socket exchanges a matching code and confirmations. The resulting chat credential is sent in the native client's authorization header and is excluded from Pocket's sharing controls. Deck owns credential revocation.
+
+The standalone bridge requires a bearer token on every non-loopback bind. The APK WebView origin is allowed, and standalone development origins can be configured explicitly with `ORBIT_WEB_ORIGINS`. Termux update and LAN controls require a same-device connection. Claude Remote Control shares its URL and log with the connection that started it, with host access available on loopback. On a network where traffic can be observed, use the encrypted Tailscale route between devices.
+
 ## How to build / run / test
 
 - **Web UI** (`web/`): ensure Node.js is on `PATH` (e.g. `%APPDATA%\fnm\aliases\default` on Windows), then `npm install && npm run build`. Dev server: `npm run dev`.
