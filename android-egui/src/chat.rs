@@ -1,6 +1,7 @@
 //! Selected session history, live updates and transcript rendering (Z4 U3).
 //! Styled 1:1 against `web/src/components/ChatView.tsx` and `web/src/styles.css`.
 
+use crate::chat_fold::{self, FoldBadge, FoldDefaults, FoldPill};
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
@@ -253,7 +254,14 @@ impl Chat {
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, pal: &Palette, connected: bool, allow_selection_overlay: bool) -> ChatOutput {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        pal: &Palette,
+        connected: bool,
+        allow_selection_overlay: bool,
+        fold: FoldDefaults,
+    ) -> ChatOutput {
         let Some(model) = &self.model else {
             self.selection.clear();
             return ChatOutput::default();
@@ -365,6 +373,7 @@ impl Chat {
                                         MessageKey::Sent(index),
                                         &mut self.markdown[index],
                                         &mut self.selection,
+                                        fold,
                                     ) {
                                         open_file = Some(req);
                                     }
@@ -569,6 +578,7 @@ fn message_view(
     msg_key: MessageKey,
     cache: &mut Option<RenderedMessage>,
     sel: &mut ChatSelection,
+    fold: FoldDefaults,
 ) -> Option<FileOpenRequest> {
     if message.role == Role::User {
         show_user_message(ui, pal, message, msg_key, sel);
@@ -615,14 +625,7 @@ fn message_view(
                 }
 
                 if !message.tool_calls.is_empty() {
-                    let tree = tool_tree(&message.tool_calls);
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 8.0;
-                        for &index in &tree[message.tool_calls.len()] {
-                            show_tool(ui, pal, &message.tool_calls, &tree, index, fx_clock, msg_key, sel);
-                        }
-                    });
+                    tools_block(ui, pal, &message.tool_calls, fx_clock, msg_key, sel, fold.tools_expanded);
                 }
 
                 if !message.text.is_empty() {
@@ -661,15 +664,9 @@ fn message_view(
                         .collect();
                     let touched = orbit_core::files::extract(&calls, &message.text, &message.changed_files);
                     if !touched.is_empty() {
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            for f in touched {
-                                if let Some(req) = file_row(ui, pal, &f) {
-                                    open_file = Some(req);
-                                }
-                            }
-                        });
+                        if let Some(req) = files_block(ui, pal, &touched, fold.files_expanded) {
+                            open_file = Some(req);
+                        }
                     }
                 }
 
@@ -758,27 +755,18 @@ fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key:
 
 /// `.thinking-block` / `.thinking-toggle` / `.thinking-body`.
 fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key: MessageKey, sel: &mut ChatSelection) {
-    let id = ui.make_persistent_id("thinking-open");
-    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let tone = pal.tone(Tone::Search);
     let label = if active { "Thinking…" } else { "Thinking" };
-    let g = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS).galley(ui, label, tone);
-    let pill_w = 12.0 + 13.0 + 5.0 + g.size().x + 5.0 + 13.0 + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(pill_w, 28.0), Sense::click());
-    if resp.clicked() {
-        open = !open;
-        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    let open = FoldPill {
+        id_salt: "thinking-open",
+        default_open: false,
+        icon: Icon::Spark,
+        tone,
+        label,
+        badges: &[],
+        pulse: None,
     }
-    let fill = theme::fade(tone, if resp.hovered() { 0.18 } else { 0.10 });
-    let border = theme::fade(tone, 0.50);
-    let p = ui.painter();
-    p.rect(rect, 14.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    let mut x = rect.left() + 12.0;
-    paint_icon(p, Icon::Spark, pos2(x + 6.5, rect.center().y), 13.0, tone);
-    x += 18.0;
-    p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), tone);
-    x += g.size().x + 5.0;
-    paint_icon(p, if open { Icon::ChevronDown } else { Icon::ChevronRight }, pos2(x + 6.5, rect.center().y), 13.0, tone);
+    .show(ui);
 
     if open {
         egui::Frame::new()
@@ -793,6 +781,98 @@ fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key:
                 sel.show_job(ui, pal, msg_key, "thinking-body", job, pal.text_secondary, SelectableOptions::default());
             });
     }
+}
+
+/// Collapsible skills/tools used section for an assistant message.
+#[allow(clippy::too_many_arguments)]
+fn tools_block(
+    ui: &mut Ui,
+    pal: &Palette,
+    calls: &[ToolCallItem],
+    fx_clock: Fx,
+    msg_key: MessageKey,
+    sel: &mut ChatSelection,
+    default_open: bool,
+) {
+    let summary = chat_fold::summarize_tools(calls);
+    let running_tag = (summary.running > 0).then(|| format!("{} running", summary.running));
+    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
+    let mut badges = Vec::with_capacity(2);
+    if let Some(tag) = &running_tag {
+        badges.push(FoldBadge { text: tag, color: pal.info });
+    }
+    if let Some(tag) = &failed_tag {
+        badges.push(FoldBadge { text: tag, color: pal.danger });
+    }
+    let open = FoldPill {
+        id_salt: "tools-open",
+        default_open,
+        icon: Icon::Wrench,
+        tone: pal.tone(Tone::Other),
+        label: &summary.label,
+        badges: &badges,
+        pulse: (summary.running > 0).then_some((pal.info, fx_clock)),
+    }
+    .show(ui);
+
+    if open {
+        let tree = tool_tree(calls);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for &index in &tree[calls.len()] {
+                show_tool(ui, pal, calls, &tree, index, fx_clock, msg_key, sel);
+            }
+        });
+    }
+}
+
+/// Collapsible files modified/touched section for an assistant message.
+fn files_block(
+    ui: &mut Ui,
+    pal: &Palette,
+    touched: &[orbit_core::files::FileTouch],
+    default_open: bool,
+) -> Option<FileOpenRequest> {
+    let summary = chat_fold::summarize_files(touched);
+    let added_tag = (summary.added > 0).then(|| format!("+{}", summary.added));
+    let removed_tag = (summary.removed > 0).then(|| format!("-{}", summary.removed));
+    let mut badges = Vec::with_capacity(2);
+    if let Some(tag) = &added_tag {
+        badges.push(FoldBadge { text: tag, color: pal.success });
+    }
+    if let Some(tag) = &removed_tag {
+        badges.push(FoldBadge { text: tag, color: pal.danger });
+    }
+    let (icon, tone) = if summary.has_modifications() {
+        (Icon::Pencil, pal.tone(Tone::Edit))
+    } else {
+        (Icon::File, pal.tone(Tone::Read))
+    };
+    let open = FoldPill {
+        id_salt: "files-open",
+        default_open,
+        icon,
+        tone,
+        label: &summary.label,
+        badges: &badges,
+        pulse: None,
+    }
+    .show(ui);
+
+    let mut open_file = None;
+    if open {
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for f in touched {
+                if let Some(req) = file_row(ui, pal, f) {
+                    open_file = Some(req);
+                }
+            }
+        });
+    }
+    open_file
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

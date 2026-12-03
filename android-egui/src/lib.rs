@@ -8,6 +8,7 @@
 
 pub mod backdrop;
 mod chat;
+pub mod chat_fold;
 pub mod chat_select;
 mod composer;
 pub mod connection;
@@ -877,44 +878,50 @@ impl OrbitApp {
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             self.keep_running_notice(ui, pal);
             match self.active_tab {
-                ViewTab::Chat => match self.conn.status() {
-                    Status::Connected => {
-                        self.workspace_bar(ui, pal);
-                        if self.chat.has_messages() || self.chat.needs_feedback() {
-                            let chat_out = self.chat.show(ui, pal, true, show_native_fields);
-                            open_file = chat_out.open_file;
-                            chat_copied |= chat_out.copied;
-                        } else {
-                            self.chat.clear_selection();
-                            self.empty_chat(ui, pal);
+                ViewTab::Chat => {
+                    let fold = chat_fold::FoldDefaults {
+                        tools_expanded: self.settings.expand_tools_by_default,
+                        files_expanded: self.settings.expand_files_by_default,
+                    };
+                    match self.conn.status() {
+                        Status::Connected => {
+                            self.workspace_bar(ui, pal);
+                            if self.chat.has_messages() || self.chat.needs_feedback() {
+                                let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
+                                open_file = chat_out.open_file;
+                                chat_copied |= chat_out.copied;
+                            } else {
+                                self.chat.clear_selection();
+                                self.empty_chat(ui, pal);
+                            }
+                        }
+                        Status::StartingTermux => {
+                            self.loading_state(
+                                ui,
+                                pal,
+                                "Starting Termux bridge…",
+                                "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
+                            );
+                        }
+                        Status::Connecting => {
+                            let label = self.settings.active().label.clone();
+                            self.loading_state(
+                                ui,
+                                pal,
+                                &format!("Connecting to {label} bridge…"),
+                                "Waiting for WebSocket handshake with the Orbit bridge.",
+                            );
+                        }
+                        Status::Offline => {
+                            self.offline_banner(ui, pal);
+                            if self.chat.has_messages() {
+                                let chat_out = self.chat.show(ui, pal, false, show_native_fields, fold);
+                                open_file = chat_out.open_file;
+                                chat_copied |= chat_out.copied;
+                            }
                         }
                     }
-                    Status::StartingTermux => {
-                        self.loading_state(
-                            ui,
-                            pal,
-                            "Starting Termux bridge…",
-                            "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
-                        );
-                    }
-                    Status::Connecting => {
-                        let label = self.settings.active().label.clone();
-                        self.loading_state(
-                            ui,
-                            pal,
-                            &format!("Connecting to {label} bridge…"),
-                            "Waiting for WebSocket handshake with the Orbit bridge.",
-                        );
-                    }
-                    Status::Offline => {
-                        self.offline_banner(ui, pal);
-                        if self.chat.has_messages() {
-                            let chat_out = self.chat.show(ui, pal, false, show_native_fields);
-                            open_file = chat_out.open_file;
-                            chat_copied |= chat_out.copied;
-                        }
-                    }
-                },
+                }
                 ViewTab::Files => {
                     self.file_manager_view(ui, pal, show_native_fields);
                 }

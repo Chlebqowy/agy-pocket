@@ -293,6 +293,10 @@ pub struct Settings {
     /// Agents run on this phone in Termux (true) or on a PC bridge (false: the PC is the default
     /// target and the connection card shows the PC bridge guide instead of the Termux setup).
     pub run_on_phone: bool,
+    /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
+    pub expand_tools_by_default: bool,
+    /// Whether modified/touched file lists in chat messages start expanded (`true`) or collapsed (`false`).
+    pub expand_files_by_default: bool,
 }
 
 impl Default for Settings {
@@ -313,6 +317,8 @@ impl Default for Settings {
             sync: Default::default(),
             editor_pref: "auto".into(),
             run_on_phone: true,
+            expand_tools_by_default: false,
+            expand_files_by_default: false,
         }
     }
 }
@@ -858,5 +864,22 @@ mod tests {
         assert_eq!(parsed.token.as_deref(), Some("tok+1/2=3"));
         assert_eq!(parsed.kind, Some(TargetKind::Pc));
         assert_eq!(parsed.label.as_deref(), Some("PC"));
+    }
+
+    #[test]
+    fn chat_fold_defaults_and_json_round_trip() {
+        let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(!legacy.expand_tools_by_default);
+        assert!(!legacy.expand_files_by_default);
+
+        let mut custom = Settings::default();
+        custom.expand_tools_by_default = true;
+        custom.expand_files_by_default = true;
+        let json = serde_json::to_string(&custom).unwrap();
+        assert!(json.contains("\"expandToolsByDefault\":true"));
+        assert!(json.contains("\"expandFilesByDefault\":true"));
+        let decoded: Settings = serde_json::from_str(&json).unwrap();
+        assert!(decoded.expand_tools_by_default);
+        assert!(decoded.expand_files_by_default);
     }
 }

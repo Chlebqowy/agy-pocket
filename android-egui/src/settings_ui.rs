@@ -2263,6 +2263,34 @@ impl OrbitApp {
             });
         });
 
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Other,
+                Icon::Chat,
+                "Chat messages",
+                Some("Choose whether collapsible message sections start collapsed or expanded"),
+            );
+            for (label, id, expanded) in [
+                ("Skills & tools used", "expand-tools", &mut self.settings.expand_tools_by_default),
+                ("Files modified", "expand-files", &mut self.settings.expand_files_by_default),
+            ] {
+                field(ui, pal, &[(label, false)], |ui| {
+                    let cur = usize::from(*expanded);
+                    if let Some(i) = segmented(ui, pal, id, &["Collapsed", "Expanded"], cur) {
+                        *expanded = i == 1;
+                        changed = true;
+                    }
+                });
+            }
+            hint(
+                ui,
+                pal,
+                "You can still tap any section pill in chat to expand or collapse it individually.",
+            );
+        });
+
         self.termux_appearance_section(ui, s, pal);
 
         if changed {
