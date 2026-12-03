@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -567,6 +567,23 @@ function codexEnv(base = agentEnv()) {
     ...(!(base.HTTPS_PROXY || base.https_proxy) && codexProxyUrl ? { HTTPS_PROXY: codexProxyUrl } : {}),
   };
 }
+
+function checkTermuxCodexSandbox(bin, mode, cwd, env) {
+  const trueBin = path.join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'bin', 'true');
+  return new Promise((resolve, reject) => {
+    execFile(bin, ['sandbox', 'linux', '--sandbox-mode', mode, '--', trueBin], {
+      cwd, env, timeout: 5000,
+    }, (error, stdout, stderr) => {
+      if (!error) return resolve();
+      const reason = stderr.trim() || stdout.trim() || error.message;
+      reject(new Error(
+        `Codex could not start the ${mode} sandbox on this Termux host. `
+        + `To use this mode, connect Orbit to a Linux bridge where the Codex sandbox works.\n\n${reason}`
+      ));
+    });
+  });
+}
+
 
 const CODEX_SIGNED_OUT = 'Unauthorized: Codex is not signed in. Send /login to sign in, then send your message again.';
 
@@ -3332,6 +3349,10 @@ ${msg}`);
     const sandboxMode = modeMap[session.mode] || 'workspace-write';
     // Signed out, `codex exec` retries for a long time without saying why: fail at once instead.
     if (!checkAuthStatus().codex && !(await refreshAuthStatus()).codex) throw new Error(CODEX_SIGNED_OUT);
+    const env = codexEnv();
+    if (isTermuxEnv && sandboxMode !== 'danger-full-access') {
+      await checkTermuxCodexSandbox(config.codexBin, sandboxMode, session.cwd, env);
+    }
     // Resume accepts its own flags, but --sandbox belongs to the parent exec command.
     const args = ['exec', '--sandbox', sandboxMode];
     if (session.codexThreadId) {
@@ -3367,7 +3388,7 @@ ${msg}`);
       const proc = spawn(config.codexBin, args, {
         cwd: session.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: codexEnv(),
+        env,
         shell: process.platform === 'win32',
       });
       this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
