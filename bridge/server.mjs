@@ -1298,10 +1298,17 @@ async function scanUsageLimits() {
 
     const est5 = Number.isFinite(estimate.pct5h) ? clamp01(estimate.pct5h) : null;
     const est7 = Number.isFinite(estimate.pct7d) ? clamp01(estimate.pct7d) : null;
-    const pct5h = f5 ? f5.pct : est5;
-    const pct7d = f7 ? f7.pct : est7;
-    const exact5h = Boolean(f5);
-    const exact7d = Boolean(f7);
+    const message = backend === "agy" ? lim?.message || "" : "";
+    const exhausted = /usage limit (?:reached|exceeded)|hit your (?:usage )?limit|out of credits|quota[\s_-]+(?:(?:has been|is) )?(?:exhausted|exceeded|reached)|(?:exhausted|exceeded|reached) (?:your )?(?:\w+ )?quota/i.test(message);
+    const shortWindow = /\b(?:5|five)[\s_-]*(?:h|hours?)\b/i.test(message);
+    const longWindow = /\b(?:7|seven)[\s_-]*(?:d|days?)\b|\bweekly\b/i.test(message);
+    const full5h = exhausted && shortWindow && !longWindow;
+    const full7d = exhausted && longWindow && !shortWindow;
+    const unknownWindow = exhausted && !full5h && !full7d;
+    const pct5h = full5h ? 1 : (f5?.pct ?? (unknownWindow ? null : est5));
+    const pct7d = full7d ? 1 : (f7?.pct ?? (unknownWindow ? null : est7));
+    const exact5h = Boolean(full5h || f5);
+    const exact7d = Boolean(full7d || f7);
     const hasApprox = (pct5h !== null && !exact5h) || (pct7d !== null && !exact7d);
     return {
       pct5h,
