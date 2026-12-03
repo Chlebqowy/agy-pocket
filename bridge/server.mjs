@@ -9,6 +9,7 @@
  */
 
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -525,6 +526,50 @@ function termuxAgentEnv() {
 function agentEnv(extra = {}) {
   return { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? termuxAgentEnv() : {}), ...extra };
 }
+// Codex on Termux is a static musl binary: it finds neither Android's DNS servers (there is no
+// /etc/resolv.conf) nor Termux's CA certificates. Give it the certificate file and a loopback
+// HTTPS proxy, so that this process does the lookups. The password keeps other apps out.
+let codexProxyUrl = '';
+function startCodexProxy() {
+  const password = crypto.randomBytes(18).toString('hex');
+  const expected = `Basic ${Buffer.from(`orbit:${password}`).toString('base64')}`;
+  const proxy = http.createServer((req, res) => res.writeHead(405).end());
+  proxy.on('connect', (req, client, head) => {
+    client.on('error', () => {});
+    if (req.headers['proxy-authorization'] !== expected) {
+      client.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic\r\n\r\n');
+      return;
+    }
+    const target = URL.parse(`http://${req.url}`);
+    if (!target) return client.destroy();
+    const upstream = net.connect(Number(target.port) || 443, target.hostname.replace(/^\[|\]$/g, ''), () => {
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      upstream.write(head);
+      upstream.pipe(client).pipe(upstream);
+    });
+    upstream.on('error', () => client.destroy());
+    client.on('close', () => upstream.destroy());
+  });
+  proxy.on('error', (err) => bridgeLog('codex', `proxy failed: ${err.message}`));
+  proxy.listen(0, '127.0.0.1', () => {
+    codexProxyUrl = `http://orbit:${password}@127.0.0.1:${proxy.address().port}`;
+  });
+  proxy.unref();
+}
+
+/** `agentEnv` plus what Codex needs to reach the network; the user's own settings win. */
+function codexEnv(base = agentEnv()) {
+  if (!isTermuxEnv) return base;
+  const cert = path.join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'etc/tls/cert.pem');
+  return {
+    ...base,
+    ...(!base.SSL_CERT_FILE && fs.existsSync(cert) ? { SSL_CERT_FILE: cert } : {}),
+    ...(!(base.HTTPS_PROXY || base.https_proxy) && codexProxyUrl ? { HTTPS_PROXY: codexProxyUrl } : {}),
+  };
+}
+
+const CODEX_SIGNED_OUT = 'Unauthorized: Codex is not signed in. Send /login to sign in, then send your message again.';
+
 const termuxAgyArchitectureHint = 'The bundled Termux Antigravity installer requires ARM64.';
 
 let cachedLocalModels = [...LOCAL_DEFAULT_MODELS];
@@ -2993,6 +3038,8 @@ ${msg}`);
       'danger-full-access': 'danger-full-access',
     };
     const sandboxMode = modeMap[session.mode] || 'workspace-write';
+    // Signed out, `codex exec` retries for a long time without saying why: fail at once instead.
+    if (!checkAuthStatus().codex && !(await refreshAuthStatus()).codex) throw new Error(CODEX_SIGNED_OUT);
     // Resume accepts its own flags, but --sandbox belongs to the parent exec command.
     const args = ['exec', '--sandbox', sandboxMode];
     if (session.codexThreadId) {
@@ -3028,7 +3075,7 @@ ${msg}`);
       const proc = spawn(config.codexBin, args, {
         cwd: session.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: agentEnv(),
+        env: codexEnv(),
         shell: process.platform === 'win32',
       });
       this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
@@ -3118,7 +3165,11 @@ ${msg}`);
         const ok = code === 0 && !turnError;
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: ok ? 'end_turn' : 'error' });
         if (ok) resolve({ stopReason: 'end_turn' });
-        else reject(new Error(turnError || stderrText.trim() || `codex exited with code ${code}`));
+        else {
+          const reason = turnError || stderrText.trim() || `codex exited with code ${code}`;
+          const unauthorized = /\b401\b|unauthorized/i.test(reason);
+          reject(new Error(unauthorized ? `Unauthorized: Codex rejected the sign-in. Send /login to sign in again.\n\n${reason}` : reason));
+        }
       });
     });
   }
@@ -6455,6 +6506,7 @@ wssAcp.on('connection', (ws) => {
                 ? [config.codexBin, codexDeviceAuth ? ['login', '--device-auth'] : ['login']]
                 : [config.agyBin, ['acp', '--login']];
 
+          const withNetwork = (env) => (b === 'codex' ? codexEnv(env) : env);
           const launchAuthProc = (cmdSpec, allowCodexBrowserFallback) => {
             const isCodexDevice = b === 'codex' && cmdSpec[1].includes('--device-auth');
             acp.broadcast({ type: 'auth:started', backend: b, command: `${cmdSpec[0]} ${cmdSpec[1].join(' ')}` });
@@ -6533,13 +6585,13 @@ wssAcp.on('connection', (ws) => {
               const proc = spawn('python3', [helperPath, cmdSpec[0], ...cmdSpec[1]], {
                 cwd: config.workspaceRoot,
                 stdio: ['pipe', 'pipe', 'pipe'],
-                env: agentEnv({
+                env: withNetwork(agentEnv({
                   BROWSER: 'echo',
                   AGY_POCKET_CWD: config.workspaceRoot,
                   // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
                   AGY_POCKET_COLS: '4000',
                   AGY_POCKET_ROWS: '28',
-                }),
+                })),
               });
               activeAuthProcs.set(b, {
                 kill: () => { try { proc.kill('SIGTERM'); } catch {} },
@@ -6603,7 +6655,7 @@ wssAcp.on('connection', (ws) => {
               const proc = spawn(cmdSpec[0], cmdSpec[1], {
                 cwd: config.workspaceRoot,
                 stdio: ['pipe', 'pipe', 'pipe'],
-                env: agentEnv({ BROWSER: 'echo' }),
+                env: withNetwork(agentEnv({ BROWSER: 'echo' })),
                 shell: process.platform === 'win32',
               });
               activeAuthProcs.set(b, {
@@ -7022,7 +7074,7 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
 function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
   // Agent TUIs get the agent environment ($SHELL, ripgrep); shells and editors keep the user's.
-  const ptyEnv = spec.kind === 'agent' ? agentEnv() : { ...process.env };
+  const ptyEnv = spec.kind !== 'agent' ? { ...process.env } : spec.backend === 'codex' ? codexEnv() : agentEnv();
   delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') {
     delete ptyEnv.ORBIT_NO_GREETING;
@@ -7181,6 +7233,7 @@ wssTui.on('connection', (ws, req) => {
 });
 
 server.listen(config.port, config.host, () => {
+  if (isTermuxEnv) startCodexProxy();
   runningBuildTag();
   detectClaudeHelpFlags();
   console.log(`[agy-pocket] bridge listening on http://${config.host}:${config.port}`);
