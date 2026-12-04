@@ -16,6 +16,7 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 
 ## Bridge (`bridge/package.json`)
 - **ws** (`ws`) — MIT License — Copyright (c) Einar Otto Stangvik.
+- **node-forge** (`node-forge`) — used under the BSD 3-Clause License (offered as BSD-3-Clause OR GPL-2.0) — Copyright (c) Digital Bazaar, Inc. Generates the bridge's TLS certificate.
 
 ## Android Wrapper (`android/app/build.gradle.kts`)
 - **AndroidX Core KTX, AppCompat, WebKit, Games Activity** (`androidx.*`) — Apache License 2.0 — Copyright (c) The Android Open Source Project.
@@ -25,6 +26,9 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 - **winit / android-activity / jni / ndk-context** — MIT / Apache-2.0 License.
 - **pulldown-cmark** — MIT License — CommonMark parsing.
 - **syntect** — MIT License — syntax and theme assets for fenced code.
+- **tokio / tokio-tungstenite** — MIT License — async runtime and WebSocket client.
+- **rustls** (Apache-2.0 OR ISC OR MIT), **rustls-webpki** (ISC), **ring** (Apache-2.0 AND ISC) — TLS and certificate pinning.
+- **webpki-roots** — CDLA-Permissive-2.0 — Mozilla's root certificates.
 - **qrcode** — MIT / Apache-2.0 License — QR code matrix generation for pairing links.
 - **vt100** — MIT License — VT100/ANSI terminal emulation for native Shell, TUI, and terminal editor tabs.
 - **Noto Emoji** (`android-egui/assets/fonts/NotoEmoji.ttf`) — SIL Open Font License 1.1 — Copyright Google LLC. Full text: `android-egui/assets/fonts/NOTO_EMOJI_OFL.txt`.
