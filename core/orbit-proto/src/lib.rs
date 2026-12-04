@@ -12,6 +12,7 @@
 
 pub mod chat;
 pub mod client;
+pub mod direct_api;
 pub mod event;
 pub mod pair;
 pub mod pty;

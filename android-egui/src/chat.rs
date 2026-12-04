@@ -64,8 +64,16 @@ struct RenderedMessage {
 }
 
 impl Chat {
-    pub(crate) fn sync(&mut self, conn: &Connection, selected: Option<&SessionMeta>, events: &[ClientEvent], ctx: &egui::Context) {
+    pub(crate) fn sync(
+        &mut self,
+        conn: &Connection,
+        selected: Option<&SessionMeta>,
+        direct_history: Option<ServerEvent>,
+        events: &[ClientEvent],
+        ctx: &egui::Context,
+    ) {
         let id = selected.map(|session| session.id.as_str());
+        let is_direct = id.is_some_and(crate::direct_chat::is_direct_session);
         let scratch = id.is_none() && self.origin == conn.origin && self.model.as_ref().is_some_and(|m| m.session_id.is_empty());
         if !scratch && (self.origin != conn.origin || self.model.as_ref().map(|model| model.session_id.as_str()) != id) {
             self.origin = conn.origin;
@@ -76,9 +84,14 @@ impl Chat {
                 if let Some(hello) = &conn.hello {
                     model.permissions = hello.pending_permissions.iter().filter(|p| p.session_id == session.id).cloned().collect();
                 }
+                if is_direct
+                    && let Some(hist) = direct_history.as_ref()
+                {
+                    model.apply(hist);
+                }
                 model
             });
-            self.history = HistoryState::Needed;
+            self.history = if is_direct { HistoryState::Ready } else { HistoryState::Needed };
             self.markdown.clear();
             self.selection.clear();
         }
@@ -89,8 +102,10 @@ impl Chat {
         for event in events {
             match event {
                 ClientEvent::State(ConnState::Connecting | ConnState::Disconnected { .. }) => {
-                    self.history = HistoryState::Needed;
-                    model.finish_stream();
+                    if !is_direct {
+                        self.history = HistoryState::Needed;
+                        model.finish_stream();
+                    }
                 }
                 ClientEvent::Event { event: history @ ServerEvent::History { session_id, .. }, req_id }
                     if self.history.matches(*req_id) && session_id == &model.session_id =>
@@ -128,7 +143,8 @@ impl Chat {
                 ctx.request_repaint_after(remaining);
             }
         }
-        if matches!(self.history, HistoryState::Needed)
+        if !is_direct
+            && matches!(self.history, HistoryState::Needed)
             && conn.status() == Status::Connected
             && conn.hello.is_some()
             && let Some(id) = conn.send(request::history(&model.session_id))

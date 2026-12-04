@@ -832,6 +832,17 @@ impl ComposerState {
             }
         }
 
+        // Subtle AI accuracy notice below the composer bar
+        ui.add_space(3.0);
+        let disc_g = TextStyle::web(Family::Sans, Weight::W400, 10.5)
+            .galley_wrapped(ui, crate::tos::AI_CHAT_DISCLAIMER, pal.text_muted, comp_w);
+        let (disc_r, _) = ui.allocate_exact_size(vec2(full.width(), disc_g.size().y + 2.0), Sense::hover());
+        ui.painter().galley(
+            pos2(disc_r.center().x - disc_g.size().x / 2.0, disc_r.top()),
+            disc_g,
+            pal.text_muted,
+        );
+
         actions
     }
 

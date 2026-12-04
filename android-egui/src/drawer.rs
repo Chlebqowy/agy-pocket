@@ -191,6 +191,16 @@ impl OrbitApp {
     }
 
     pub(crate) fn new_session_for(&mut self, backend: Backend) {
+        if self.settings.direct_api.is_ready(backend) {
+            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            let model = self.settings.direct_api.entry(provider).effective_model(provider);
+            let id = self.direct_chat.create_session(backend, &model);
+            self.active_session = Some(id.clone());
+            self.settings.agent = backend;
+            self.chat.attach_new_session(self.conn.origin, &id, backend);
+            self.mark_dirty();
+            return;
+        }
         let cwd = self.settings.active().default_workspace.trim();
         let mode = crate::composer::agent_mode(backend, &self.composer.mode_pref)
             .id
@@ -210,7 +220,7 @@ impl OrbitApp {
     }
 
     fn select_session(&mut self, id: &str) {
-        if let Some(session) = self.conn.sessions.iter().find(|s| s.id == id) {
+        if let Some(session) = self.find_session(id) {
             self.active_session = Some(id.to_owned());
             self.settings.agent = session.backend();
             self.mark_dirty();
@@ -218,6 +228,9 @@ impl OrbitApp {
     }
 
     pub(crate) fn agent_unavailable(&self, agent: Backend) -> bool {
+        if self.settings.direct_api.is_ready(agent) {
+            return false;
+        }
         self.conn.agent_availability(self.settings.active(), agent).is_unavailable()
     }
 
@@ -1219,20 +1232,25 @@ impl OrbitApp {
         act: &mut DrawerActions,
     ) {
         let can_change = self.conn.can_change_session();
+        let direct_ready = self.settings.direct_api.is_ready(self.settings.agent);
+        let can_new = direct_ready || (can_change && connected);
+        let mut sessions: Vec<SessionMeta> = self.conn.sessions.clone();
+        sessions.extend(self.direct_chat.session_metas());
+        sessions.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
         let painter = ui.painter().clone();
         // .section-row: label + New (btn-secondary btn-xs)
         let head = Rect::from_min_size(section.min, vec2(section.width(), 28.0));
-        let label = format!("SESSIONS ({})", self.conn.sessions.len());
+        let label = format!("SESSIONS ({})", sessions.len());
         section_label(ui, head.left(), head.center().y + 2.0, None, &label, pal);
         let new_w = xs_width(ui, Some(13.0), "New", Weight::W600);
         let new = Rect::from_min_max(pos2(head.right() - new_w, head.top()), head.max);
-        let hint = if connected {
+        let hint = if can_new {
             format!(
                 "Create a new {} session",
                 crate::composer::agent_full_name(self.settings.agent)
             )
         } else {
-            "Connect to a bridge first".into()
+            "Connect to a bridge or enable a Direct API key".into()
         };
         if xs_button(
             ui,
@@ -1240,7 +1258,7 @@ impl OrbitApp {
             Btn::Secondary,
             Some((Icon::Plus, 13.0)),
             "New",
-            can_change && connected,
+            can_new,
             pal,
         )
         .on_hover_text(hint)
@@ -1248,9 +1266,6 @@ impl OrbitApp {
         {
             act.new_session = true;
         }
-
-        let mut sessions: Vec<SessionMeta> = self.conn.sessions.clone();
-        sessions.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
         if let Some((_, armed)) = self.drawer.armed_delete.as_ref() {
             let left = DELETE_WINDOW.saturating_sub(armed.elapsed());
             if left.is_zero() {
@@ -1401,13 +1416,27 @@ impl OrbitApp {
                 }
                 RowAction::Cancel => self.drawer.rename = None,
                 RowAction::Save(title) => {
-                    self.conn
-                        .change_session(request::rename(&session.id, &title));
+                    if crate::direct_chat::is_direct_session(&session.id) {
+                        self.direct_chat.rename(&session.id, &title);
+                        self.drawer.rename = None;
+                        self.toast("Session renamed");
+                    } else {
+                        self.conn
+                            .change_session(request::rename(&session.id, &title));
+                    }
                     return;
                 }
                 RowAction::Delete if armed => {
-                    self.conn
-                        .change_session(request::delete(std::slice::from_ref(&session.id)));
+                    if crate::direct_chat::is_direct_session(&session.id) {
+                        self.direct_chat.delete(&session.id);
+                        if self.active_session.as_deref() == Some(session.id.as_str()) {
+                            self.active_session = None;
+                        }
+                        self.toast("Session deleted");
+                    } else {
+                        self.conn
+                            .change_session(request::delete(std::slice::from_ref(&session.id)));
+                    }
                     self.drawer.armed_delete = None;
                     return;
                 }

@@ -15,7 +15,9 @@
 //! Look -> Agent colours (next to the themes) and the Termux appearance section; About -> renderer
 //! fps row in the versions grid.
 
+mod direct_api_ui;
 mod termux_appearance;
+mod tos_modal;
 
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
@@ -121,6 +123,11 @@ pub struct SettingsSheet {
     app_crashes: String,
     /// The Termux "Restore backup" menu is open over the sheet.
     restore_menu: bool,
+    /// Terms of Service consent modal open over the sheet.
+    tos_modal: Option<tos_modal::PendingTos>,
+    /// Drafts for Direct API providers (Settings > Accounts).
+    pub direct_api: settings::DirectApiSettings,
+    direct_api_tab: orbit_proto::direct_api::ApiProvider,
     scroll_to_tab: bool,
     reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
@@ -612,6 +619,9 @@ impl OrbitApp {
             log_view: None,
             app_crashes: String::new(),
             restore_menu: false,
+            tos_modal: None,
+            direct_api: s.direct_api.clone(),
+            direct_api_tab: orbit_proto::direct_api::ApiProvider::from_backend(s.agent),
             scroll_to_tab: true,
             reset_scroll: true,
             fields_live: false,
@@ -788,7 +798,7 @@ impl OrbitApp {
         if !p.mounted {
             return; // exit finished: unmounted
         }
-        s.fields_live = open && !p.animating && !s.restore_menu;
+        s.fields_live = open && !p.animating && !s.restore_menu && s.tos_modal.is_none();
         let fxc = fx::Fx::of(ctx);
 
         // .modal-backdrop (scrim-in 220 ms; fades on exit)
@@ -923,6 +933,7 @@ impl OrbitApp {
             });
         if open {
             self.restore_menu(ctx, screen, &mut s, &env, pal);
+            self.tos_modal(ctx, screen, &mut s, &env, pal);
         }
         if close {
             s.closing = true;
@@ -1172,16 +1183,14 @@ impl OrbitApp {
                 let auth_ok = connected && !self.settings_live.auth_running;
                 match auth_row(ui, pal, &row, setup_ok, auth_ok) {
                     Some(AuthAction::Setup) => {
-                        self.settings_live.setup_running = true;
-                        self.settings_live.setup_logs = format!(
-                            "{} {name}…\n",
-                            if installed { "Updating" } else { "Installing" }
+                        self.request_tos_or_run(
+                            s,
+                            crate::tos::TosSubject::Cli(b),
+                            crate::tos::TosAction::InstallCli {
+                                backend: b,
+                                update: installed,
+                            },
                         );
-                        self.conn.send(if installed {
-                            request::setup_update(b)
-                        } else {
-                            request::setup_install(b)
-                        });
                     }
                     Some(AuthAction::SignIn) => self.start_auth(b),
                     None => {}
@@ -1382,6 +1391,9 @@ impl OrbitApp {
                 }
             }
         }
+
+        // Direct HTTPS API linking (standalone, no bridge or CLI needed)
+        self.direct_api_section(ui, s, pal);
     }
 
     // ---------------------------------------------------------------------------------------

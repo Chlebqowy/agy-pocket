@@ -37,15 +37,16 @@ Add [x] to each part of the plan when completed.
 - [x] Show subagent chats, selectable message text and collapsible tool and file lists.
 
 ## 3.1
-  Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
+  Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding. Keep
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
   Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.
   Don't make term editor a seperate button in agents dir
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
-  Add a file that informs the agents of their capabilities and inform them in the system prompt
-  Make file pills scrollable horizontally
+  Add a file that informs the agents of all their capabilities and inform them in the system prompt
+  Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally
+  Make it so that you can 
 ## 3.2
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
@@ -62,3 +63,8 @@ Add [x] to each part of the plan when completed.
   Maybe iOS port but only with APIs and PC
   Cloud hosting maybe      
   Add a way to spawn subagent types as main      
+  Play store version w/ custom dir, bundled coreutils and git and some other nice terminal utilities
+  Way to run python and c on play store, few bundled libs including textual and ncurses but also some other nice libs like nlohmann json
+  Custom small API for rendering stuff to be compiled into wasm and ran in the browser
+  Describe the API and make it consistent with the rest so the aesthetic stays the same
+  Make agents aware of how to use it

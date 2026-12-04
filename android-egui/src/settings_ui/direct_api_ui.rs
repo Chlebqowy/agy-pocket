@@ -1,0 +1,217 @@
+//! Settings > Accounts > Direct APIs: configure API keys and endpoints for standalone HTTPS chat
+//! without Termux, a PC bridge, or vendor CLIs.
+
+use super::*;
+use crate::tos::{TosAction, TosSubject};
+use orbit_proto::direct_api::ApiProvider;
+
+impl OrbitApp {
+    pub(super) fn direct_api_section(
+        &mut self,
+        ui: &mut Ui,
+        s: &mut SettingsSheet,
+        pal: &Palette,
+    ) {
+        ui.add_space(12.0);
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Exec,
+                Icon::Link,
+                "Direct APIs (no CLI or bridge)",
+                Some("Chat directly over HTTPS with your own API keys"),
+            );
+            hint(
+                ui,
+                pal,
+                "Keys stay on this device and are never sent to a bridge. Enabling an API routes that agent's chat directly to the provider without needing Termux or installed CLIs.",
+            );
+
+            // 4-provider pill row
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for provider in ApiProvider::ALL {
+                    let active = s.direct_api_tab == provider;
+                    let enabled = self.settings.direct_api.entry(provider).is_ready(provider);
+                    let short = match provider {
+                        ApiProvider::Gemini => "Gemini",
+                        ApiProvider::Anthropic => "Anthropic",
+                        ApiProvider::OpenAi => "OpenAI",
+                        ApiProvider::Custom => "Custom",
+                    };
+                    let label = if enabled { format!("{short} ●") } else { short.to_owned() };
+                    let kind = if active { Kind::Primary } else { Kind::Secondary };
+                    if btn(ui, pal, kind, Size::Sm, None, &label, true).clicked() {
+                        s.direct_api_tab = provider;
+                    }
+                }
+            });
+
+            let provider = s.direct_api_tab;
+            let live_ready = self.settings.direct_api.entry(provider).is_ready(provider);
+            let mut action_enable = false;
+            let mut action_disable = false;
+            let mut action_review = false;
+            let mut validation_err: Option<String> = None;
+
+            pbox(ui, pal, |ui| {
+                let status_txt = if live_ready {
+                    format!(
+                        "{} · Active (Direct HTTPS)",
+                        provider.label()
+                    )
+                } else {
+                    format!("{} · Off (using bridge CLI)", provider.label())
+                };
+                line(
+                    ui,
+                    ts(Family::Sans, Weight::W600, 12.5),
+                    &status_txt,
+                    if live_ready { pal.success } else { pal.text_secondary },
+                );
+
+                let draft = s.direct_api.entry_mut(provider);
+                let id_prefix = format!("direct-api-{}", provider.id());
+
+                field_label(
+                    ui,
+                    pal,
+                    if provider == ApiProvider::Custom {
+                        "API key (optional for local servers)"
+                    } else {
+                        "API key"
+                    },
+                );
+                let _ = input(
+                    ui,
+                    pal,
+                    s.fields_live,
+                    &format!("{id_prefix}-key"),
+                    &mut draft.api_key,
+                    if provider == ApiProvider::Custom {
+                        "Optional Bearer token…"
+                    } else {
+                        "Paste API key…"
+                    },
+                    FieldKind::Secret,
+                    true,
+                );
+
+                field_label(
+                    ui,
+                    pal,
+                    if provider == ApiProvider::Custom {
+                        "Model ID (required)"
+                    } else {
+                        "Model ID (leave blank for default)"
+                    },
+                );
+                let model_hint = if provider.default_model().is_empty() {
+                    "e.g. llama3.2 or deepseek/deepseek-chat"
+                } else {
+                    provider.default_model()
+                };
+                let _ = input(
+                    ui,
+                    pal,
+                    s.fields_live,
+                    &format!("{id_prefix}-model"),
+                    &mut draft.model,
+                    model_hint,
+                    FieldKind::Text,
+                    true,
+                );
+
+                field_label(
+                    ui,
+                    pal,
+                    if provider == ApiProvider::Custom {
+                        "Base URL (OpenAI-compatible, required)"
+                    } else {
+                        "Base URL (optional override)"
+                    },
+                );
+                let url_hint = if provider.default_base_url().is_empty() {
+                    "https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1"
+                } else {
+                    provider.default_base_url()
+                };
+                let _ = input(
+                    ui,
+                    pal,
+                    s.fields_live,
+                    &format!("{id_prefix}-url"),
+                    &mut draft.base_url,
+                    url_hint,
+                    FieldKind::Url,
+                    true,
+                );
+
+                let key_ok = provider == ApiProvider::Custom || !draft.api_key.trim().is_empty();
+                let url_val = draft.effective_base_url(provider);
+                let model_val = draft.effective_model(provider);
+                let url_ok = !url_val.is_empty();
+                let model_ok = !model_val.is_empty();
+                let can_enable = key_ok && url_ok && model_ok;
+
+                actions(ui, |ui| {
+                    let save_label = if live_ready {
+                        "Save API settings"
+                    } else {
+                        "Enable direct API"
+                    };
+                    if btn(ui, pal, Kind::Primary, Size::Sm, None, save_label, can_enable).clicked()
+                    {
+                        if let Err(e) = validate_api_url(&url_val) {
+                            validation_err = Some(e);
+                        } else {
+                            action_enable = true;
+                        }
+                    }
+                    if live_ready
+                        && btn(ui, pal, Kind::Secondary, Size::Sm, None, "Disable", true).clicked()
+                    {
+                        action_disable = true;
+                    }
+                    if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Terms", true).clicked() {
+                        action_review = true;
+                    }
+                });
+            });
+
+            if let Some(err) = validation_err {
+                self.toast(err);
+            } else if action_enable {
+                self.request_tos_or_run(
+                    s,
+                    TosSubject::Api(provider),
+                    TosAction::EnableApi { provider },
+                );
+            } else if action_disable {
+                let draft = s.direct_api.entry_mut(provider);
+                draft.enabled = false;
+                self.settings.direct_api.entry_mut(provider).enabled = false;
+                self.mark_dirty();
+                self.toast(format!("Disabled {}", provider.label()));
+            } else if action_review {
+                self.request_tos_or_run(s, TosSubject::Api(provider), TosAction::ReviewOnly);
+            }
+        });
+    }
+}
+
+fn validate_api_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = trimmed.strip_prefix("http://") {
+        let host = rest.split(['/', ':']).next().unwrap_or("");
+        if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]" {
+            return Ok(());
+        }
+        return Err("Remote API URLs must use https://".into());
+    }
+    Err("API URL must start with https:// (or http:// for localhost)".into())
+}

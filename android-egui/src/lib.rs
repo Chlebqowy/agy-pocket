@@ -15,6 +15,7 @@ mod composer;
 mod crash;
 pub mod connection;
 mod demo;
+mod direct_chat;
 mod drawer;
 mod editor;
 mod external_open;
@@ -35,6 +36,7 @@ pub mod style;
 mod terminal;
 pub mod theme;
 pub mod text_field;
+pub mod tos;
 pub mod usage;
 mod version;
 mod workspace;
@@ -115,6 +117,7 @@ pub struct OrbitApp {
     store: Option<PathBuf>,
     dirty_since: Option<Instant>,
     conn: Connection,
+    direct_chat: direct_chat::DirectChatManager,
     active_tab: ViewTab,
     active_session: Option<String>,
     topbar_renaming: bool,
@@ -193,6 +196,7 @@ impl OrbitApp {
         let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
         backdrop.set_theme(settings.theme, &settings.custom_palette, true);
         backdrop.set_follow_agent(settings.follow_agent, true);
+        let direct_chat = direct_chat::DirectChatManager::load(store.clone());
         Self {
             started: Instant::now(),
             demo_clock: None,
@@ -200,6 +204,7 @@ impl OrbitApp {
             store,
             dirty_since: None,
             conn: Connection::default(),
+            direct_chat,
             active_tab: ViewTab::Chat,
             active_session: None,
             topbar_renaming: false,
@@ -240,6 +245,14 @@ impl OrbitApp {
     #[allow(dead_code)]
     fn clock(&self) -> f32 {
         self.demo_clock.unwrap_or_else(|| self.started.elapsed().as_secs_f32())
+    }
+
+    pub(crate) fn find_session(&self, id: &str) -> Option<orbit_proto::SessionMeta> {
+        if direct_chat::is_direct_session(id) {
+            self.direct_chat.find_meta(id)
+        } else {
+            self.conn.sessions.iter().find(|s| s.id == id).cloned()
+        }
     }
 
     fn effects(&self) -> Effects {
@@ -331,7 +344,8 @@ impl eframe::App for OrbitApp {
                 self.agent_term.disconnect();
             }
         }
-        let events = self.conn.poll(&ctx);
+        let mut events = self.conn.poll(&ctx);
+        events.extend(self.direct_chat.poll());
         self.poll_external_open(&ctx);
         self.handle_session_result();
         self.handle_composer_events(&events);
@@ -342,11 +356,15 @@ impl eframe::App for OrbitApp {
             self.toast("Created folder");
             self.browse_workspace(Some(&created));
         }
-        let selected = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|session| &session.id == id));
+        let selected = self.active_session.as_ref().and_then(|id| self.find_session(id));
         if selected.is_none() {
             self.active_session = None;
         }
-        self.chat.sync(&self.conn, selected, &events, &ctx);
+        let direct_history = selected
+            .as_ref()
+            .filter(|s| direct_chat::is_direct_session(&s.id))
+            .and_then(|s| self.direct_chat.history_for(&s.id));
+        self.chat.sync(&self.conn, selected.as_ref(), direct_history, &events, &ctx);
 
         // Colours follow the theme, agent and target (theme switches snap; Fast mode snaps all).
         let snap = self.effects() == Effects::Fast;
@@ -450,6 +468,8 @@ impl eframe::App for OrbitApp {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
+            } else if self.close_tos_modal() {
+                // The TOS modal over Settings closes before the sheet.
             } else if self.close_restore_menu() {
                 // The menu over Settings closes before the sheet.
             } else if self.sheet.is_some() {
@@ -624,7 +644,7 @@ impl OrbitApp {
                 style::paint_orbit_mark(ui.painter(), r.center(), mark_size, pal);
             }
             let col_w = (left_rect.right() - ui.cursor().left()).max(40.0);
-            let active_meta = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id)).cloned();
+            let active_meta = self.active_session.as_ref().and_then(|id| self.find_session(id));
             if active_meta.is_none() {
                 self.topbar_renaming = false;
                 self.topbar_rename_focus = false;
@@ -753,12 +773,26 @@ impl OrbitApp {
             });
         });
         if let Some((id, title)) = commit_rename {
-            self.conn.change_session(request::rename(&id, &title));
+            if direct_chat::is_direct_session(&id) {
+                self.direct_chat.rename(&id, &title);
+                self.toast("Session renamed");
+            } else {
+                self.conn.change_session(request::rename(&id, &title));
+            }
         }
         bar
     }
 
     fn status_chip(&mut self, ui: &mut egui::Ui, pal: &Palette, compact: bool, max_width: f32) {
+        if self.conn.status() != Status::Connected && self.settings.direct_api.is_ready(self.settings.agent) {
+            let text = if compact { "API ✓" } else { "Direct API" };
+            let fg = pal.success;
+            let chip = Chip { icon: Some(Icon::Link), dot: None, text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
+            if chip.show(ui).on_hover_text("Direct HTTPS API active (tap for Accounts)").clicked() {
+                self.open_settings(SettingsTab::Accounts);
+            }
+            return;
+        }
         let target = self.settings.active();
         let (state, glyph, label, fg) = match self.conn.status() {
             Status::Connected => ("Connected", "✓", target.label.as_str(), pal.success),
@@ -789,7 +823,12 @@ impl OrbitApp {
         };
         let hint = if unavailable { format!("Agent: {} (unavailable here; tap to switch)", agent_short(b)) } else { format!("Agent: {} (tap to switch)", agent_short(b)) };
         if chip.show(ui).on_hover_text(hint).clicked() {
-            self.settings.agent = next_agent(b, self.settings.active().kind);
+            let kind = if self.settings.direct_api.is_ready(Backend::Local) {
+                TargetKind::Pc
+            } else {
+                self.settings.active().kind
+            };
+            self.settings.agent = next_agent(b, kind);
             self.active_session = None;
             self.mark_dirty();
         }
@@ -807,8 +846,9 @@ impl OrbitApp {
         let mut open_file = None;
         let mut chat_copied = false;
 
+        let direct_ready = self.settings.direct_api.is_ready(self.settings.agent);
         // Also removes the native text overlay when the transcript is not drawn.
-        if self.active_tab != ViewTab::Chat || !connected {
+        if self.active_tab != ViewTab::Chat || (!connected && !direct_ready) {
             self.chat.clear_selection();
         }
 
@@ -839,32 +879,62 @@ impl OrbitApp {
                     if ui.cursor().top() > perm_before + 1.0 {
                         ui.add_space(6.0);
                     }
-                    let active = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
+                    let active = self.active_session.as_ref().and_then(|id| self.find_session(id));
                     let agent = self.settings.agent;
-                    let availability = self.conn.agent_availability(self.settings.active(), agent);
-                    let unavailable = availability.is_unavailable();
-                    let disabled_reason = match self.conn.status() {
-                        Status::Connected if availability == AgentAvailability::NotLinked => Some("Waiting for the linked bridge…"),
-                        Status::Connected if availability == AgentAvailability::NeedsSetup => Some("Agent needs setup on this bridge"),
-                        Status::Connected => None,
-                        Status::StartingTermux => Some("Starting Termux bridge…"),
-                        Status::Connecting => Some("Connecting to bridge…"),
-                        Status::Offline => Some("Connect to send a prompt…"),
+                    let direct_ready = self.settings.direct_api.is_ready(agent);
+                    let availability = if direct_ready {
+                        AgentAvailability::Available
+                    } else {
+                        self.conn.agent_availability(self.settings.active(), agent)
                     };
-                    let available_models = self.conn.models_for(agent, active);
+                    let unavailable = availability.is_unavailable();
+                    let disabled_reason = if direct_ready {
+                        None
+                    } else {
+                        match self.conn.status() {
+                            Status::Connected if availability == AgentAvailability::NotLinked => Some("Waiting for the linked bridge…"),
+                            Status::Connected if availability == AgentAvailability::NeedsSetup => Some("Agent needs setup on this bridge"),
+                            Status::Connected => None,
+                            Status::StartingTermux => Some("Starting Termux bridge…"),
+                            Status::Connecting => Some("Connecting to bridge…"),
+                            Status::Offline => Some("Connect to a bridge or add an API key…"),
+                        }
+                    };
+                    let available_models = if direct_ready {
+                        let provider = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+                        let mut list = provider.preset_models();
+                        let cur = self.settings.direct_api.entry(provider).effective_model(provider);
+                        if !cur.is_empty() && !list.iter().any(|m| m.id == cur) {
+                            list.insert(
+                                0,
+                                orbit_proto::types::ModelInfo {
+                                    id: cur.clone(),
+                                    name: cur,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        list
+                    } else {
+                        self.conn.models_for(agent, active.as_ref())
+                    };
+                    let direct_model = direct_ready.then(|| {
+                        let p = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+                        self.settings.direct_api.entry(p).effective_model(p)
+                    });
                     let props = ComposerProps {
-                        disabled: !connected || unavailable,
+                        disabled: (!connected && !direct_ready) || unavailable,
                         disabled_reason,
                         is_streaming: self.chat.is_streaming(),
-                        can_queue: self.can_queue(),
+                        can_queue: !direct_ready && self.can_queue(),
                         backend: agent,
                         agent_unavailable: unavailable,
-                        session_mode: active.and_then(|s| s.mode.as_deref()),
-                        session_effort: active.and_then(|s| s.effort.as_deref()),
-                        session_model: active.and_then(|s| s.model.as_deref()),
+                        session_mode: active.as_ref().and_then(|s| s.mode.as_deref()),
+                        session_effort: active.as_ref().and_then(|s| s.effort.as_deref()),
+                        session_model: direct_model.as_deref().or_else(|| active.as_ref().and_then(|s| s.model.as_deref())),
                         available_models: &available_models,
                         usage: self.chat.usage(),
-                        limits: self.conn.limits_for(agent),
+                        limits: if direct_ready { None } else { self.conn.limits_for(agent) },
                         show_native_fields,
                         frost: self.backdrop.frost(),
                     };
@@ -898,41 +968,52 @@ impl OrbitApp {
                         subagents_expanded: self.settings.expand_subagents_by_default,
                         files_mode: self.settings.files_fold_default,
                     };
-                    match self.conn.status() {
-                        Status::Connected => {
-                            self.workspace_bar(ui, pal);
-                            if self.chat.has_messages() || self.chat.needs_feedback() {
-                                let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
-                                open_file = chat_out.open_file;
-                                chat_copied |= chat_out.copied;
-                            } else {
-                                self.chat.clear_selection();
-                                self.empty_chat(ui, pal);
+                    if self.settings.direct_api.is_ready(self.settings.agent) {
+                        if self.chat.has_messages() || self.chat.needs_feedback() {
+                            let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
+                            open_file = chat_out.open_file;
+                            chat_copied |= chat_out.copied;
+                        } else {
+                            self.chat.clear_selection();
+                            self.empty_chat(ui, pal);
+                        }
+                    } else {
+                        match self.conn.status() {
+                            Status::Connected => {
+                                self.workspace_bar(ui, pal);
+                                if self.chat.has_messages() || self.chat.needs_feedback() {
+                                    let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
+                                    open_file = chat_out.open_file;
+                                    chat_copied |= chat_out.copied;
+                                } else {
+                                    self.chat.clear_selection();
+                                    self.empty_chat(ui, pal);
+                                }
                             }
-                        }
-                        Status::StartingTermux => {
-                            self.loading_state(
-                                ui,
-                                pal,
-                                "Starting Termux bridge…",
-                                "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
-                            );
-                        }
-                        Status::Connecting => {
-                            let label = self.settings.active().label.clone();
-                            self.loading_state(
-                                ui,
-                                pal,
-                                &format!("Connecting to {label} bridge…"),
-                                "Waiting for WebSocket handshake with the Orbit bridge.",
-                            );
-                        }
-                        Status::Offline => {
-                            self.offline_banner(ui, pal);
-                            if self.chat.has_messages() {
-                                let chat_out = self.chat.show(ui, pal, false, show_native_fields, fold);
-                                open_file = chat_out.open_file;
-                                chat_copied |= chat_out.copied;
+                            Status::StartingTermux => {
+                                self.loading_state(
+                                    ui,
+                                    pal,
+                                    "Starting Termux bridge…",
+                                    "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
+                                );
+                            }
+                            Status::Connecting => {
+                                let label = self.settings.active().label.clone();
+                                self.loading_state(
+                                    ui,
+                                    pal,
+                                    &format!("Connecting to {label} bridge…"),
+                                    "Waiting for WebSocket handshake with the Orbit bridge.",
+                                );
+                            }
+                            Status::Offline => {
+                                self.offline_banner(ui, pal);
+                                if self.chat.has_messages() {
+                                    let chat_out = self.chat.show(ui, pal, false, show_native_fields, fold);
+                                    open_file = chat_out.open_file;
+                                    chat_copied |= chat_out.copied;
+                                }
                             }
                         }
                     }
@@ -1101,7 +1182,7 @@ impl OrbitApp {
 
     fn handle_composer_action(&mut self, action: ComposerAction, ctx: &egui::Context) {
         match action {
-            ComposerAction::Send(text) => self.send_prompt(text, None),
+            ComposerAction::Send(text) => self.send_prompt(text, None, ctx),
             ComposerAction::RunCommand(cmd) => self.execute_command(&cmd, ctx),
             ComposerAction::Stop => self.stop_turn(),
             ComposerAction::ChangeMode(mode) => self.change_mode(&mode),
@@ -1131,10 +1212,36 @@ impl OrbitApp {
         self.pending_prompt_req = self.conn.send(request::prompt(session_id, text, backend));
     }
 
-    fn send_prompt(&mut self, text: String, override_backend: Option<Backend>) {
+    fn send_prompt(&mut self, text: String, override_backend: Option<Backend>, ctx: &egui::Context) {
         let backend = override_backend.unwrap_or(self.settings.agent);
+        if self.settings.direct_api.is_ready(backend) {
+            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            let entry = self.settings.direct_api.entry(provider).clone();
+            let model = entry.effective_model(provider);
+            let sid = self
+                .active_session
+                .as_ref()
+                .filter(|id| direct_chat::is_direct_session(id))
+                .and_then(|id| self.direct_chat.find_meta(id))
+                .filter(|m| m.backend() == backend)
+                .map(|m| m.id)
+                .unwrap_or_else(|| {
+                    let id = self.direct_chat.create_session(backend, &model);
+                    self.active_session = Some(id.clone());
+                    self.chat.attach_new_session(self.conn.origin, &id, backend);
+                    id
+                });
+            if self.direct_chat.is_streaming(&sid) {
+                self.toast("Wait for the current response or tap Stop");
+                self.composer.set_draft(&text);
+                return;
+            }
+            self.chat.send_optimistic(self.conn.origin, &sid, backend, &text);
+            self.direct_chat.send(&sid, backend, &entry, &text, ctx);
+            return;
+        }
         if self.conn.status() != Status::Connected {
-            self.toast("Connect to a bridge first");
+            self.toast("Connect to a bridge or enable a Direct API key");
             return;
         }
         match self.conn.agent_availability(self.settings.active(), backend) {
@@ -1167,7 +1274,11 @@ impl OrbitApp {
             self.composer.set_draft(&queued.join("\n"));
         }
         if let Some(sid) = &self.active_session {
-            self.conn.send(request::cancel(sid));
+            if direct_chat::is_direct_session(sid) {
+                self.direct_chat.stop();
+            } else {
+                self.conn.send(request::cancel(sid));
+            }
         }
         self.pending_prompt = None;
         self.pending_prompt_req = None;
@@ -1201,6 +1312,18 @@ impl OrbitApp {
     fn change_model(&mut self, model: &str) {
         let backend = self.settings.agent;
         self.composer.set_model_pref(backend, model);
+        if self.settings.direct_api.is_ready(backend) {
+            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            self.settings.direct_api.entry_mut(provider).model = model.to_owned();
+            if let Some(sid) = self.active_session.clone()
+                && direct_chat::is_direct_session(&sid)
+            {
+                self.direct_chat.set_model(&sid, model);
+            }
+            self.mark_dirty();
+            self.toast(format!("API model set to {model}"));
+            return;
+        }
         if let Some(sid) = self.active_session.clone()
             && self.conn.status() == Status::Connected
         {
@@ -1212,8 +1335,11 @@ impl OrbitApp {
     }
 
     fn switch_backend(&mut self, next: Backend) {
-        if next == Backend::Local && self.settings.active().kind != TargetKind::Pc {
-            self.toast("Local LLM is only available when connected to a PC bridge");
+        if next == Backend::Local
+            && self.settings.active().kind != TargetKind::Pc
+            && !self.settings.direct_api.is_ready(Backend::Local)
+        {
+            self.toast("Local LLM needs a PC bridge or a Custom Direct API key");
             return;
         }
         self.settings.agent = next;
@@ -1355,7 +1481,7 @@ impl OrbitApp {
                     self.switch_backend(Backend::Claude);
                 }
                 if !rest_text.is_empty() {
-                    self.send_prompt(rest_text.to_owned(), Some(Backend::Claude));
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Claude), ctx);
                 }
             }
             "/codex" => {
@@ -1363,7 +1489,7 @@ impl OrbitApp {
                     self.switch_backend(Backend::Codex);
                 }
                 if !rest_text.is_empty() {
-                    self.send_prompt(rest_text.to_owned(), Some(Backend::Codex));
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Codex), ctx);
                 }
             }
             "/local" => {
@@ -1375,7 +1501,7 @@ impl OrbitApp {
                     self.switch_backend(Backend::Local);
                 }
                 if !rest_text.is_empty() {
-                    self.send_prompt(rest_text.to_owned(), Some(Backend::Local));
+                    self.send_prompt(rest_text.to_owned(), Some(Backend::Local), ctx);
                 }
             }
             "/model" => {
@@ -1439,7 +1565,7 @@ impl OrbitApp {
             "/files" => self.active_tab = ViewTab::Files,
             "/shell" => self.active_tab = ViewTab::Shell,
             "/edit" | "/open" => self.open_editor_tab(rest_text, editor::EditorMode::Visual),
-            _ => self.send_prompt(trimmed.to_owned(), None),
+            _ => self.send_prompt(trimmed.to_owned(), None, ctx),
         }
     }
 
@@ -1482,9 +1608,19 @@ impl OrbitApp {
             Backend::Codex => "Codex",
             Backend::Local => "Local LLM",
         };
-        let chosen = self.active_session.as_ref().and_then(|id| self.conn.sessions.iter().find(|s| &s.id == id));
-        let model = self.model_caption(agent, chosen.and_then(|s| s.model.as_deref()));
-        let availability = self.conn.agent_availability(self.settings.active(), agent);
+        let chosen = self.active_session.as_ref().and_then(|id| self.find_session(id));
+        let direct_ready = self.settings.direct_api.is_ready(agent);
+        let model = if direct_ready {
+            let p = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+            format!("Direct API · {}", self.settings.direct_api.entry(p).effective_model(p))
+        } else {
+            self.model_caption(agent, chosen.as_ref().and_then(|s| s.model.as_deref()))
+        };
+        let availability = if direct_ready {
+            AgentAvailability::Available
+        } else {
+            self.conn.agent_availability(self.settings.active(), agent)
+        };
         let target_label = self.settings.active().label.clone();
         let target_is_phone = self.settings.active().kind == TargetKind::Phone;
         let avail_h = ui.available_height();
@@ -1711,7 +1847,8 @@ impl OrbitApp {
         });
 
         if let Some(prompt) = suggest_prompt {
-            self.send_prompt(prompt.to_owned(), None);
+            let ctx = ui.ctx().clone();
+            self.send_prompt(prompt.to_owned(), None, &ctx);
         } else if open_install {
             self.open_settings(SettingsTab::Accounts);
         } else if check_again {
@@ -1930,6 +2067,7 @@ impl OrbitApp {
                             }
 
                             // `.banner-actions`
+                            let mut open_api_settings = false;
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                                 retry = button(ui, ButtonKind::Secondary, Some(Icon::Refresh), "Retry", pal, true).clicked();
@@ -1941,7 +2079,11 @@ impl OrbitApp {
                                 } else {
                                     bridge_settings = button(ui, ButtonKind::Ghost, Some(Icon::Settings), "Bridge settings", pal, true).clicked();
                                 }
+                                open_api_settings = button(ui, ButtonKind::Ghost, Some(Icon::Link), "Use Direct API key", pal, true).clicked();
                             });
+                            if open_api_settings {
+                                self.open_settings(settings_ui::SettingsTab::Accounts);
+                            }
                         });
                 });
         });

@@ -7,6 +7,7 @@
 use crate::Effects;
 use crate::backdrop::{Agent, Link};
 pub use crate::chat_fold::FilesFoldMode;
+use orbit_proto::direct_api::ApiProvider;
 use orbit_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -278,6 +279,82 @@ impl Default for CustomPalette {
     }
 }
 
+/// Configuration for one direct HTTPS API provider (no bridge or CLI needed).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DirectApiEntry {
+    pub enabled: bool,
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+}
+
+impl DirectApiEntry {
+    pub fn effective_model(&self, provider: ApiProvider) -> String {
+        let m = self.model.trim();
+        if m.is_empty() { provider.default_model().to_owned() } else { m.to_owned() }
+    }
+
+    pub fn effective_base_url(&self, provider: ApiProvider) -> String {
+        let u = self.base_url.trim();
+        if u.is_empty() { provider.default_base_url().to_owned() } else { u.to_owned() }
+    }
+
+    /// Ready to send requests without a bridge.
+    pub fn is_ready(&self, provider: ApiProvider) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match provider {
+            ApiProvider::Custom => !self.base_url.trim().is_empty() && !self.model.trim().is_empty(),
+            _ => !self.api_key.trim().is_empty(),
+        }
+    }
+}
+
+/// Direct API configurations for all four agent slots.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DirectApiSettings {
+    pub gemini: DirectApiEntry,
+    pub anthropic: DirectApiEntry,
+    pub openai: DirectApiEntry,
+    pub custom: DirectApiEntry,
+}
+
+impl DirectApiSettings {
+    pub fn entry(&self, provider: ApiProvider) -> &DirectApiEntry {
+        match provider {
+            ApiProvider::Gemini => &self.gemini,
+            ApiProvider::Anthropic => &self.anthropic,
+            ApiProvider::OpenAi => &self.openai,
+            ApiProvider::Custom => &self.custom,
+        }
+    }
+
+    pub fn entry_mut(&mut self, provider: ApiProvider) -> &mut DirectApiEntry {
+        match provider {
+            ApiProvider::Gemini => &mut self.gemini,
+            ApiProvider::Anthropic => &mut self.anthropic,
+            ApiProvider::OpenAi => &mut self.openai,
+            ApiProvider::Custom => &mut self.custom,
+        }
+    }
+
+    pub fn for_backend(&self, backend: Backend) -> &DirectApiEntry {
+        self.entry(ApiProvider::from_backend(backend))
+    }
+
+    pub fn is_ready(&self, backend: Backend) -> bool {
+        let p = ApiProvider::from_backend(backend);
+        self.entry(p).is_ready(p)
+    }
+
+    pub fn any_ready(&self) -> bool {
+        ApiProvider::ALL.into_iter().any(|p| self.entry(p).is_ready(p))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -313,6 +390,10 @@ pub struct Settings {
     /// Default collapse mode for file lists in chat messages (`collapsed`, `changed-only`, or `expanded`).
     #[serde(alias = "expandFilesByDefault")]
     pub files_fold_default: FilesFoldMode,
+    /// Terms of Service keys the user has accepted (`cli:agy`, `api:anthropic`, ...).
+    pub accepted_tos: Vec<String>,
+    /// Direct HTTPS API keys and endpoints (standalone chat without Termux / bridge / CLIs).
+    pub direct_api: DirectApiSettings,
 }
 
 impl Default for Settings {
@@ -336,6 +417,8 @@ impl Default for Settings {
             expand_tools_by_default: false,
             expand_subagents_by_default: false,
             files_fold_default: FilesFoldMode::Collapsed,
+            accepted_tos: Vec::new(),
+            direct_api: DirectApiSettings::default(),
         }
     }
 }
@@ -410,6 +493,16 @@ impl Settings {
 
     pub fn active(&self) -> &BridgeTarget {
         self.target(&self.active_target).unwrap_or(&self.targets[0])
+    }
+
+    pub fn has_accepted_tos(&self, key: &str) -> bool {
+        self.accepted_tos.iter().any(|k| k == key)
+    }
+
+    pub fn accept_tos(&mut self, key: &str) {
+        if !self.has_accepted_tos(key) {
+            self.accepted_tos.push(key.to_owned());
+        }
     }
 
     /// Adds a peer ("PC 2", "Phone 2", ...) and returns its id.

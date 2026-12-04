@@ -1,0 +1,134 @@
+//! Terms of Service metadata and AI accuracy/safety notices for agent CLIs and direct APIs.
+//!
+//! Orbit does not bundle proprietary binaries or proxy accounts; every CLI and direct API key
+//! is governed by its respective provider's Terms of Service.
+
+use orbit_proto::Backend;
+use orbit_proto::direct_api::ApiProvider;
+
+pub const AI_WARNING_TITLE: &str = "AI accuracy & safety notice";
+pub const AI_WARNING_BODY: &str = "AI models can make mistakes, produce inaccurate or outdated information, or generate broken or unsafe code and commands. Always review AI responses before acting on them, and do not rely on them for medical, legal, financial, or safety-critical decisions.";
+pub const AI_CHAT_DISCLAIMER: &str = "AI can make mistakes. Verify important information and code.";
+
+/// What the user is consenting to before installing a CLI agent or enabling a direct API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TosSubject {
+    Cli(Backend),
+    Api(ApiProvider),
+}
+
+/// What should happen immediately after the user agrees to the Terms of Service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TosAction {
+    InstallCli { backend: Backend, update: bool },
+    EnableApi { provider: ApiProvider },
+    ReviewOnly,
+}
+
+impl TosSubject {
+    /// Stable key stored in `Settings::accepted_tos`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cli(Backend::Agy) => "cli:agy",
+            Self::Cli(Backend::Claude) => "cli:claude",
+            Self::Cli(Backend::Codex) => "cli:codex",
+            Self::Cli(Backend::Local) => "cli:local",
+            Self::Api(ApiProvider::Gemini) => "api:gemini",
+            Self::Api(ApiProvider::Anthropic) => "api:anthropic",
+            Self::Api(ApiProvider::OpenAi) => "api:openai",
+            Self::Api(ApiProvider::Custom) => "api:custom",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Cli(Backend::Agy) => "Antigravity CLI (Google)",
+            Self::Cli(Backend::Claude) => "Claude Code (Anthropic)",
+            Self::Cli(Backend::Codex) => "OpenAI Codex CLI",
+            Self::Cli(Backend::Local) => "Local LLM",
+            Self::Api(ApiProvider::Gemini) => "Google Gemini API",
+            Self::Api(ApiProvider::Anthropic) => "Anthropic API",
+            Self::Api(ApiProvider::OpenAi) => "OpenAI API",
+            Self::Api(ApiProvider::Custom) => "Custom OpenAI-Compatible API",
+        }
+    }
+
+    pub fn vendor(self) -> &'static str {
+        match self {
+            Self::Cli(Backend::Agy) | Self::Api(ApiProvider::Gemini) => "Google",
+            Self::Cli(Backend::Claude) | Self::Api(ApiProvider::Anthropic) => "Anthropic",
+            Self::Cli(Backend::Codex) | Self::Api(ApiProvider::OpenAi) => "OpenAI",
+            Self::Cli(Backend::Local) | Self::Api(ApiProvider::Custom) => "Third-party provider",
+        }
+    }
+
+    pub fn tos_url(self) -> Option<&'static str> {
+        match self {
+            Self::Cli(Backend::Agy) => Some("https://antigravity.google/terms"),
+            Self::Cli(Backend::Claude) => Some("https://www.anthropic.com/legal/consumer-terms"),
+            Self::Cli(Backend::Codex) => Some("https://openai.com/policies/terms-of-use/"),
+            Self::Cli(Backend::Local) => None,
+            Self::Api(ApiProvider::Gemini) => Some("https://ai.google.dev/gemini-api/terms"),
+            Self::Api(ApiProvider::Anthropic) => Some("https://www.anthropic.com/legal/commercial-terms"),
+            Self::Api(ApiProvider::OpenAi) => Some("https://openai.com/policies/business-terms/"),
+            Self::Api(ApiProvider::Custom) => None,
+        }
+    }
+
+    pub fn tos_label(self) -> &'static str {
+        match self {
+            Self::Cli(Backend::Agy) => "Open Google Antigravity Terms",
+            Self::Cli(Backend::Claude) => "Open Anthropic Terms of Service",
+            Self::Cli(Backend::Codex) => "Open OpenAI Terms of Use",
+            Self::Cli(Backend::Local) => "",
+            Self::Api(ApiProvider::Gemini) => "Open Gemini API Terms",
+            Self::Api(ApiProvider::Anthropic) => "Open Anthropic Commercial Terms",
+            Self::Api(ApiProvider::OpenAi) => "Open OpenAI API Terms",
+            Self::Api(ApiProvider::Custom) => "",
+        }
+    }
+
+    pub fn summary_points(self) -> &'static [&'static str] {
+        match self {
+            Self::Cli(Backend::Agy) => &[
+                "Installs Google's official Antigravity CLI locally on your device.",
+                "Your usage and account are governed by the Google Terms of Service and Antigravity Additional Terms.",
+                "Orbit is an independent open-source client and is not affiliated with Google.",
+            ],
+            Self::Cli(Backend::Claude) => &[
+                "Installs Anthropic's official Claude Code CLI locally on your device without modifying the binary.",
+                "Your usage and subscription are governed by Anthropic's Terms of Service and Usage Policy.",
+                "Orbit is an independent open-source client and is not affiliated with Anthropic.",
+            ],
+            Self::Cli(Backend::Codex) => &[
+                "Installs OpenAI's official Codex CLI locally on your device.",
+                "Your usage and account are governed by OpenAI's Terms of Use and Usage Policies.",
+                "Orbit is an independent open-source client and is not affiliated with OpenAI.",
+            ],
+            Self::Cli(Backend::Local) => &[
+                "Connects to a local model runtime you manage on your own hardware.",
+                "You are responsible for the licences and terms of any models you run.",
+            ],
+            Self::Api(ApiProvider::Gemini) => &[
+                "Sends chat messages directly from Orbit to Google's Gemini API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "API usage and billing are governed by the Gemini API Additional Terms of Service.",
+            ],
+            Self::Api(ApiProvider::Anthropic) => &[
+                "Sends chat messages directly from Orbit to Anthropic's Messages API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "API usage and billing are governed by Anthropic's Commercial Terms of Service.",
+            ],
+            Self::Api(ApiProvider::OpenAi) => &[
+                "Sends chat messages directly from Orbit to OpenAI's API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "API usage and billing are governed by OpenAI's Business / API Terms.",
+            ],
+            Self::Api(ApiProvider::Custom) => &[
+                "Sends chat messages directly from Orbit to the OpenAI-compatible endpoint you configure.",
+                "Your API key is stored locally on this device. Remote endpoints must use HTTPS.",
+                "You are responsible for complying with your chosen provider's Terms of Service and privacy policy.",
+            ],
+        }
+    }
+}
