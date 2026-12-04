@@ -1,0 +1,5 @@
+* Fix the phone bridge freezing for up to 40 s during Git sync, which made the app fail to connect
+* Cloud and config sync no longer block other connections
+* A malformed message can no longer crash the bridge
+* Faster reconnects: usage and sign-in checks are shared between connections
+* The bridge log records why connections drop and why the bridge stopped
