@@ -514,17 +514,24 @@ impl ComposerState {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
         let usage_view = describe_usage(backend, agent_full_name(backend), props.limits, props.usage, now_ms);
 
-        // .composer-wrap: padding-top 8; the menus hang from its top edge
+        // .composer-wrap: padding-top 8 (compact in landscape); the menus hang from its top edge
+        let landscape = crate::terminal::is_landscape(&ctx);
+        let pad = if landscape { S1 } else { S2 };
+        let row_gap = if landscape { S1 } else { S2 };
+        let pill_h = if landscape { 24.0 } else { PILL_H };
+        let control_h = if landscape { 34.0 } else { CONTROL_H };
+        let textarea_max_h = if landscape { 84.0 } else { TEXTAREA_MAX_H };
+        let field_pad_v = if landscape { 14.0 } else { 22.0 };
         let wrap_top = ui.cursor().top();
         let full = ui.available_rect_before_wrap();
-        ui.add_space(S2);
+        ui.add_space(if landscape { 2.0 } else { S2 });
 
         // the usage colour follows the quota smoothly (notice and pill share it)
         let usage_tone = usage_view.fraction.map(|f| {
             let f = fx::tween(&ctx, Id::unique("composer-usage-fraction"), f as f32, 0.6, Ease::STANDARD);
             usage_colour(pal, f)
         });
-        let comp_w = (full.width() - 24.0).clamp(120.0, 820.0);
+        let comp_w = (full.width() - if landscape { 16.0 } else { 24.0 }).clamp(120.0, 820.0);
 
         // 1. .usage-notice (in the wrap's flow, above the composer)
         let notice_shown = usage_view
@@ -547,7 +554,7 @@ impl ComposerState {
 
         // 2. .composer (.composer-wrap has 12px horizontal padding)
         let comp_left = full.center().x - comp_w / 2.0;
-        let inner_w = comp_w - 2.0 - 2.0 * S2;
+        let inner_w = comp_w - 2.0 - 2.0 * pad;
         let disabled_model = props.agent_unavailable;
 
         // .composer-meta-row pills
@@ -615,7 +622,7 @@ impl ComposerState {
         let measured: Vec<(f32, Option<Arc<egui::Galley>>)> = pills
             .iter()
             .map(|p| match &p.content {
-                PillContent::Icon(..) => (PILL_H, None),
+                PillContent::Icon(..) => (pill_h, None),
                 PillContent::Text { lead, text } => {
                     let g = pill_style.galley(ui, text, Color32::PLACEHOLDER);
                     let w = (2.0 + 2.0 * S2 + lead.width() + g.size().x).min(inner_w);
@@ -635,9 +642,19 @@ impl ComposerState {
             x += w + S1;
         }
         let rows = row + 1;
-        let meta_h = rows as f32 * PILL_H + (rows - 1) as f32 * S1;
-        let input_h = self.input_h.clamp(CONTROL_H, TEXTAREA_MAX_H);
-        let comp_h = 2.0 + 2.0 * S2 + meta_h + S2 + input_h;
+        let meta_h = rows as f32 * pill_h + (rows - 1) as f32 * S1;
+        let pills_row_w = if rows == 1 { (x - S1).max(0.0) } else { inner_w };
+        // While a turn runs a draft can be queued: Stop moves left to make room for Send
+        let queueing = props.is_streaming && props.can_queue && !self.draft.trim().is_empty();
+        let buttons_w = if queueing { 2.0 * control_h + row_gap } else { control_h };
+        // In landscape, place pills + input + send on the same line when the input still gets >= 200 pt.
+        let inline_row = landscape && rows == 1 && (pills_row_w + row_gap + 200.0 + row_gap + buttons_w <= inner_w);
+        let input_h = self.input_h.clamp(control_h, textarea_max_h);
+        let comp_h = if inline_row {
+            2.0 + 2.0 * pad + input_h
+        } else {
+            2.0 + 2.0 * pad + meta_h + row_gap + input_h
+        };
         let top = ui.cursor().top();
         let comp = Rect::from_min_size(pos2(comp_left, top), vec2(comp_w, comp_h));
         // The edge ring is drawn just outside `comp`: the panel must not end at its edge (it clips)
@@ -645,11 +662,17 @@ impl ComposerState {
         let painter = ui.painter();
         let focus_line = (self.focused || self.show_models || self.show_slash).then_some(pal.agent_line);
         fx::composer(painter, comp, &env, focus_line);
-        let content = comp.shrink(1.0 + S2);
+        let content = comp.shrink(1.0 + pad);
 
         // meta pills
+        let inline_pill_y = content.bottom() - (control_h + pill_h) * 0.5;
         for ((pill, (w, galley)), (px, prow)) in pills.iter().zip(&measured).zip(&slots) {
-            let rect = Rect::from_min_size(pos2(content.left() + px, content.top() + *prow as f32 * (PILL_H + S1)), vec2(*w, PILL_H));
+            let py = if inline_row {
+                inline_pill_y
+            } else {
+                content.top() + *prow as f32 * (pill_h + S1)
+            };
+            let rect = Rect::from_min_size(pos2(content.left() + px, py), vec2(*w, pill_h));
             let id = Id::unique(("composer-pill", pill.id));
             let sense = if pill.enabled { Sense::click() } else { Sense::hover() };
             let resp = ui.interact(rect, id, sense);
@@ -701,12 +724,11 @@ impl ComposerState {
         }
 
         // .composer-input-row: textarea + round send / stop
-        let row_top = content.top() + meta_h + S2;
-        let send = Rect::from_min_size(pos2(content.right() - CONTROL_H, row_top + input_h - CONTROL_H), Vec2::splat(CONTROL_H));
-        // While a turn runs a draft can be queued: Stop moves left to make room for Send
-        let queueing = props.is_streaming && props.can_queue && !self.draft.trim().is_empty();
-        let stop = if queueing { send.translate(vec2(-(CONTROL_H + S2), 0.0)) } else { send };
-        let area = Rect::from_min_max(pos2(content.left(), row_top), pos2(stop.left() - S2, row_top + input_h));
+        let row_top = if inline_row { content.top() } else { content.top() + meta_h + row_gap };
+        let area_left = if inline_row { content.left() + pills_row_w + row_gap } else { content.left() };
+        let send = Rect::from_min_size(pos2(content.right() - control_h, row_top + input_h - control_h), Vec2::splat(control_h));
+        let stop = if queueing { send.translate(vec2(-(control_h + row_gap), 0.0)) } else { send };
+        let area = Rect::from_min_max(pos2(area_left, row_top), pos2(stop.left() - row_gap, row_top + input_h));
         let placeholder = if props.disabled {
             props.disabled_reason.unwrap_or("Connect to send a prompt…").to_owned()
         } else {
@@ -717,7 +739,7 @@ impl ComposerState {
         let mounted = props.show_native_fields && field_enabled;
         let mut submit_now = false;
         let inner = input_surface(ui, pal, area, self.focused && mounted);
-        let field_h_guess = (input_h - 22.0).max(0.0);
+        let field_h_guess = (input_h - field_pad_v).max(0.0);
         let field_rect = Rect::from_min_size(pos2(inner.left(), area.center().y - field_h_guess / 2.0), vec2(inner.width(), field_h_guess));
         let opts = TextFieldOptions {
             hint: &placeholder,
@@ -725,7 +747,7 @@ impl ComposerState {
             multiline: true,
             request_focus: mounted && std::mem::take(&mut self.focus_draft),
             min_rows: 1,
-            max_rows: 6,
+            max_rows: if landscape { 4 } else { 6 },
             font_size: crate::fonts::web_size(TEXT_SM),
             text_colour: pal.text,
             hint_colour: pal.text_muted,
@@ -735,11 +757,11 @@ impl ComposerState {
         if mounted {
             // Desktop: Enter without Shift submits
             let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-            // The field is centred in the textarea (11 px padding at its tallest)
-            let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + TEXTAREA_MAX_H)));
+            // The field is centred in the textarea (11 px padding at its tallest in portrait, 7 px in landscape)
+            let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + textarea_max_h)));
             field_ui.set_clip_rect(ui.clip_rect().intersect(area));
             let out = text_field(&mut field_ui, "composer-input", &mut self.draft, &opts);
-            let want = (out.response.rect.height() + 22.0).clamp(CONTROL_H, TEXTAREA_MAX_H);
+            let want = (out.response.rect.height() + field_pad_v).clamp(control_h, textarea_max_h);
             if (want - self.input_h).abs() > 0.5 {
                 self.input_h = want;
                 ctx.request_repaint();
@@ -834,9 +856,8 @@ impl ComposerState {
 
         // Subtle notice below the composer bar: in landscape with a docked soft keyboard,
         // inform the user that a floating keyboard is preferred so the chat stays readable.
-        ui.add_space(3.0);
-        let landscape_docked_kb =
-            crate::terminal::is_landscape(ui.ctx()) && crate::platform::ime_bottom_px() > 0.0;
+        ui.add_space(if landscape { 2.0 } else { 3.0 });
+        let landscape_docked_kb = landscape && crate::platform::ime_bottom_px() > 0.0;
         let (footer_text, footer_col) = if landscape_docked_kb {
             ("Tip: a floating keyboard is preferred in landscape mode.", pal.info)
         } else {
@@ -1224,13 +1245,14 @@ fn paint_pill(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, pill: &Pill, galle
         if !pill.enabled {
             painter.multiply_opacity(DISABLED_OPACITY);
         }
-        fx::fill_rrect(&painter, rect, PILL_R, fx::Fill::Linear(120.0, &[(0.0, bg.0), (1.0, bg.1)]));
-        fx::ring(&painter, rect, PILL_R, 1.0, |_| border);
+        let pill_r = (rect.height() / 2.0).min(PILL_R);
+        fx::fill_rrect(&painter, rect, pill_r, fx::Fill::Linear(120.0, &[(0.0, bg.0), (1.0, bg.1)]));
+        fx::ring(&painter, rect, pill_r, 1.0, |_| border);
         if pill.enabled {
-            let (pr, pc) = fx::padding_box(rect, PILL_R, 1.0);
+            let (pr, pc) = fx::padding_box(rect, pill_r, 1.0);
             fx::inset_highlight(&painter, pr, pc, 1.0, Color32::from_white_alpha(36));
         }
-        fx::pill_glint(&painter, id.with("glint"), rect, PILL_R, hovered);
+        fx::pill_glint(&painter, id.with("glint"), rect, pill_r, hovered);
         let cy = rect.center().y;
         match &pill.content {
             PillContent::Icon(icon, size) => paint_icon(&painter, *icon, rect.center(), *size, fg),
@@ -1280,6 +1302,14 @@ fn input_surface(ui: &Ui, pal: &Palette, area: Rect, focused: bool) -> Rect {
 
 pub(crate) const TERMINAL_INPUT_HEIGHT: f32 = CONTROL_H + 2.0 * S2;
 
+pub(crate) fn terminal_input_height(ctx: &egui::Context) -> f32 {
+    if crate::terminal::is_landscape(ctx) {
+        34.0 + 2.0 * S1
+    } else {
+        TERMINAL_INPUT_HEIGHT
+    }
+}
+
 /// The PTY text input uses the chat composer's glass, field and send affordance.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_input(
@@ -1294,9 +1324,11 @@ pub(crate) fn terminal_input(
     let env = fx::Env { t: &tokens, frost, busy, launching: false, fx };
     fx::composer(ui.painter(), rect, &env, (was_focused && show_native_fields && connected).then_some(pal.agent_line));
 
-    let inner = rect.shrink(S2);
-    let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.top()), Vec2::splat(CONTROL_H));
-    let text_rect = Rect::from_min_max(inner.min, pos2(send_rect.left() - S2, inner.bottom()));
+    let pad = if rect.height() < 50.0 { S1 } else { S2 };
+    let inner = rect.shrink(pad);
+    let btn_h = inner.height().clamp(24.0, CONTROL_H);
+    let send_rect = Rect::from_min_size(pos2(inner.right() - btn_h, inner.top()), Vec2::splat(btn_h));
+    let text_rect = Rect::from_min_max(inner.min, pos2(send_rect.left() - pad, inner.bottom()));
     let mounted = show_native_fields && connected;
     let field_rect = input_surface(ui, pal, text_rect, was_focused && mounted);
     let mut submit = false;
@@ -1342,13 +1374,14 @@ pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, label:
         if !enabled {
             painter.multiply_opacity(DISABLED_OPACITY);
         }
+        let compact = rect.height() < 38.0;
         if stop {
             let (d, e2) = (pal.danger, pal.tone_2(Tone::Edit));
             let lerp = crate::theme::lerp;
             let stops = [(0.0, lerp(alpha(d, 0.16), alpha(d, 0.26), h)), (1.0, lerp(alpha(e2, 0.12), alpha(e2, 0.20), h))];
             fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &stops));
             fx::ring(&painter, rect, r, 1.0, |_| alpha(d, 0.4));
-            paint_icon(&painter, Icon::Stop, rect.center(), 16.0, d);
+            paint_icon(&painter, Icon::Stop, rect.center(), if compact { 14.0 } else { 16.0 }, d);
         } else {
             if enabled {
                 fx::box_shadows(&painter, rect, r, &[fx::BoxShadow::new(0.0, 4.0, 16.0, 0.0, alpha(pal.agent[1], 0.35))]);
@@ -1359,7 +1392,7 @@ pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, label:
             if enabled {
                 fx::inset_highlight(&painter, rect, r, 1.0, Color32::from_white_alpha(51));
             }
-            paint_icon(&painter, Icon::Send, rect.center(), 18.0, pal.on_fill);
+            paint_icon(&painter, Icon::Send, rect.center(), if compact { 15.0 } else { 18.0 }, pal.on_fill);
         }
     });
     resp
@@ -1474,5 +1507,59 @@ mod tests {
         let names: Vec<_> = c.filter_commands().into_iter().map(|x| x.name).collect();
         assert!(names.contains(&"/shell"));
         assert!(names.contains(&"/run"), "matches description containing 'shell'");
+    }
+
+    #[test]
+    fn composer_uses_compact_inline_layout_in_landscape() {
+        let pal = Palette::of(
+            crate::settings::ThemeMode::Dark,
+            crate::backdrop::Agent::Claude,
+            &crate::settings::CustomPalette::default(),
+        );
+        let measure = |screen: Rect| {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx, crate::settings::FontMode::Default);
+            let mut composer = ComposerState::default();
+            let props = ComposerProps {
+                disabled: false,
+                disabled_reason: None,
+                is_streaming: false,
+                can_queue: false,
+                backend: Backend::Claude,
+                agent_unavailable: false,
+                session_mode: Some("auto"),
+                session_effort: Some("medium"),
+                session_model: Some("claude-sonnet-5-5"),
+                available_models: &[],
+                usage: None,
+                limits: None,
+                show_native_fields: false,
+                frost: None,
+            };
+            let mut height = 0.0;
+            let mut term_h = 0.0;
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                term_h = terminal_input_height(ui.ctx());
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    let top = ui.cursor().top();
+                    composer.show(ui, &pal, &props);
+                    height = ui.cursor().top() - top;
+                });
+            });
+            output.textures_delta.clear();
+            (height, term_h)
+        };
+
+        let (portrait_h, portrait_term_h) = measure(Rect::from_min_size(pos2(0.0, 0.0), vec2(390.0, 844.0)));
+        let (landscape_h, landscape_term_h) = measure(Rect::from_min_size(pos2(0.0, 0.0), vec2(844.0, 390.0)));
+        assert!(
+            landscape_h + 30.0 < portrait_h,
+            "landscape composer ({landscape_h}pt) should save substantial vertical space over portrait ({portrait_h}pt)"
+        );
+        assert!(
+            landscape_term_h < portrait_term_h,
+            "landscape terminal input ({landscape_term_h}pt) should be shorter than portrait ({portrait_term_h}pt)"
+        );
     }
 }

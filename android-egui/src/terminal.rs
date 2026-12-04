@@ -25,7 +25,7 @@ use crate::editor::{EditorMode, mode_switch};
 use crate::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use prompt::*;
 
-use crate::composer::TERMINAL_INPUT_HEIGHT;
+use crate::composer::terminal_input_height;
 use crate::fonts::{self, Weight};
 use crate::fx::{self, BoxShadow, Ease, Frost, Fx};
 use crate::style::{Icon, Palette, paint_icon};
@@ -311,6 +311,11 @@ pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usi
 pub(crate) fn is_landscape(ctx: &egui::Context) -> bool {
     let r = ctx.content_rect();
     r.width() > r.height()
+}
+
+/// Vertical gap between `.tui-toolbar` and the bordered work surface (tighter in landscape).
+pub(crate) fn toolbar_gap(ctx: &egui::Context) -> f32 {
+    if is_landscape(ctx) { 6.0 } else { GAP }
 }
 
 /// `.tui-toolbar`: in landscape, a single `height`-tall row that scrolls sideways (no scrollbar),
@@ -767,12 +772,15 @@ impl TerminalSession {
         );
 
         // Reserve space for the input bar while direct keyboard mode is off.
+        let landscape = is_landscape(ui.ctx());
+        let gap = toolbar_gap(ui.ctx());
+        let input_h = terminal_input_height(ui.ctx());
         let composer = !self.direct_kbd;
-        let composer_pad_b = 4.0;
-        let composer_space = if composer { TERMINAL_INPUT_HEIGHT + GAP + composer_pad_b } else { 0.0 };
+        let composer_pad_b = if landscape { 2.0 } else { 4.0 };
+        let composer_space = if composer { input_h + gap + composer_pad_b } else { 0.0 };
         let bottom = area.bottom() - composer_space;
         let tb_bottom = tb.min_rect().bottom().max(area.min.y + tb_h);
-        let top = tb_bottom + GAP;
+        let top = tb_bottom + gap;
         let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom.max(top)));
 
         // 3. `.tui-window`
@@ -780,7 +788,7 @@ impl TerminalSession {
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
-            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - TERMINAL_INPUT_HEIGHT - composer_pad_b), vec2(w, TERMINAL_INPUT_HEIGHT));
+            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - input_h - composer_pad_b), vec2(w, input_h));
             let placeholder = if is_editor {
                 "Type text for editor (Enter to send, Kbd for direct keys)…"
             } else if is_shell {

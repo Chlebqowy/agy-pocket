@@ -37,7 +37,7 @@ Add [x] to each part of the plan when completed.
 - [x] Show subagent chats, selectable message text and collapsible tool and file lists.
 
 ## 3.1
-  Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding. Keep
+  [x] Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding. Keep
   [x] Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   [x] Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
   [x] Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.

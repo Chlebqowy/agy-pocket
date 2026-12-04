@@ -504,12 +504,15 @@ impl eframe::App for OrbitApp {
             if docked {
                 self.docked_drawer(ui, drawer_rect, safe, screen, &pal);
             }
+            let landscape = terminal::is_landscape(ui.ctx());
             let bar = self.top_bar(ui, main_screen, main_safe, &pal, docked);
-            let bottom = main_safe.bottom().min(main_screen.bottom() - 12.0);
+            let bottom_pad = if landscape { 4.0 } else { 12.0 };
+            let bottom = main_safe.bottom().min(main_screen.bottom() - bottom_pad);
             let body = if self.active_tab == ViewTab::Chat {
                 Rect::from_min_max(pos2(main_safe.left(), bar.bottom()), pos2(main_safe.right(), bottom))
             } else {
-                Rect::from_min_max(pos2(main_safe.left() + 12.0, bar.bottom() + 8.0), pos2(main_safe.right() - 12.0, bottom))
+                let top_pad = if landscape { 4.0 } else { 8.0 };
+                Rect::from_min_max(pos2(main_safe.left() + 12.0, bar.bottom() + top_pad), pos2(main_safe.right() - 12.0, bottom))
             };
             if body.is_positive() {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -534,7 +537,13 @@ impl OrbitApp {
     /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Orbit mark,
     /// title + pencil inline rename + status/agent chips, and right-aligned `.segmented-compact`.
     fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette, docked: bool) -> Rect {
-        let height = (56.0 * platform::font_scale().max(1.0)).min(78.0);
+        let landscape = terminal::is_landscape(ui.ctx());
+        let scale = platform::font_scale().max(1.0);
+        let height = if landscape {
+            (42.0 * scale).min(58.0)
+        } else {
+            (56.0 * scale).min(78.0)
+        };
         let bar = Rect::from_min_max(screen.min, pos2(screen.right(), safe.top() + height));
         let painter = ui.painter().clone();
         let fx_clock = fx::Fx::of(ui.ctx());
@@ -548,11 +557,20 @@ impl OrbitApp {
         };
         fx::topbar(&painter, bar, &env);
 
-        let inner = Rect::from_min_max(pos2(safe.left() + 8.0, safe.top() + 2.0), pos2(safe.right() - 8.0, bar.bottom() - 4.0));
+        let inner = Rect::from_min_max(
+            pos2(safe.left() + 8.0, safe.top() + 2.0),
+            pos2(safe.right() - 8.0, bar.bottom() - if landscape { 2.0 } else { 4.0 }),
+        );
         // Web breakpoints: @media (max-width: 520px) hides tab labels, (max-width: 380px) hides mark, (max-width: 440px) shrinks mark to 24px.
         let wide = safe.width() >= 520.0;
         let show_mark = safe.width() >= 380.0;
-        let mark_size = if safe.width() <= 440.0 { 24.0 } else { 28.0 };
+        let mark_size = if landscape {
+            22.0
+        } else if safe.width() <= 440.0 {
+            24.0
+        } else {
+            28.0
+        };
 
         // Right-aligned `.segmented.segmented-compact` (Chat · Files · Editor · Shell)
         let tabs: [(ViewTab, Icon, &str, &str); 4] = [
@@ -561,7 +579,7 @@ impl OrbitApp {
             (ViewTab::Editor, Icon::Code, "Editor", "File editor"),
             (ViewTab::Shell, Icon::Shell, "Shell", "Native interactive shell"),
         ];
-        let seg_h = 38.0;
+        let seg_h = if landscape { 32.0 } else { 38.0 };
         let seg_pad = 2.0;
         let seg_gap = 1.0;
         let btn_h = seg_h - seg_pad * 2.0;
@@ -635,7 +653,8 @@ impl OrbitApp {
             ui.set_clip_rect(left_rect);
             ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
             if !docked {
-                let (r, resp) = ui.allocate_exact_size(vec2(36.0, 40.0), egui::Sense::click());
+                let menu_size = if landscape { vec2(32.0, 32.0) } else { vec2(36.0, 40.0) };
+                let (r, resp) = ui.allocate_exact_size(menu_size, egui::Sense::click());
                 if resp.is_pointer_button_down_on() || resp.hovered() {
                     ui.painter().rect_filled(r, 8.0, pal.surface_raised);
                 }
@@ -657,11 +676,16 @@ impl OrbitApp {
             }
             let show_native_rename =
                 (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.composer.has_popup();
-            ui.allocate_ui_with_layout(vec2(col_w, left_rect.height()), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+            let col_layout = if landscape {
+                egui::Layout::left_to_right(egui::Align::Center)
+            } else {
+                egui::Layout::top_down(egui::Align::LEFT)
+            };
+            ui.allocate_ui_with_layout(vec2(col_w, left_rect.height()), col_layout, |ui| {
                 ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(col_w, left_rect.height())));
-                ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
+                ui.spacing_mut().item_spacing = if landscape { vec2(6.0, 0.0) } else { vec2(4.0, 3.0) };
 
-                // Row 1: `.topbar-title-row` or `.topbar-rename-form`
+                // Row 1 (or single inline row in landscape): `.topbar-title-row` or `.topbar-rename-form`
                 if self.topbar_renaming
                     && let Some(meta) = &active_meta
                 {
@@ -727,6 +751,55 @@ impl OrbitApp {
                         self.topbar_renaming = false;
                         self.topbar_rename_focus = false;
                     }
+                } else if landscape {
+                    // Single-line landscape topbar: title + pencil + status chip + agent chip.
+                    let title = active_meta.as_ref().map_or("New session", drawer::session_title);
+                    let has_session = active_meta.is_some();
+                    let agent_label = agent_short(self.settings.agent);
+                    let ag_w = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
+                        .galley(ui, agent_label, pal.ink)
+                        .size()
+                        .x
+                        + 28.0;
+                    let compact_status = col_w < 380.0;
+                    let status_reserve = if compact_status { 86.0 } else { 148.0 };
+                    let pencil_w = if has_session { 26.0 } else { 0.0 };
+                    let title_w = (col_w - pencil_w - status_reserve - ag_w - 18.0).clamp(48.0, col_w);
+
+                    let title_g = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_MD)
+                        .tracking(-0.01)
+                        .galley_ellipsized(ui, title, pal.text, title_w);
+                    let draw_w = title_g.size().x.min(title_w);
+                    let (trect, tresp) = ui.allocate_exact_size(vec2(draw_w, title_g.size().y.max(22.0)), if has_session { egui::Sense::click() } else { egui::Sense::hover() });
+                    ui.painter().with_clip_rect(trect).galley(pos2(trect.left(), trect.center().y - title_g.size().y / 2.0), title_g, pal.text);
+                    let mut start_rename = has_session && tresp.clicked();
+                    if has_session {
+                        let (pr, presp) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
+                        presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Rename session"));
+                        let active_btn = presp.hovered() || presp.is_pointer_button_down_on();
+                        if active_btn {
+                            ui.painter().rect(pr, 6.0, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                        }
+                        let icon_fg = if active_btn { pal.text } else { alpha(pal.text_secondary, 0.82) };
+                        style::paint_icon(ui.painter(), Icon::Pencil, pr.center(), 13.0, icon_fg);
+                        if presp.on_hover_text("Rename session").clicked() {
+                            start_rename = true;
+                        }
+                    }
+                    if start_rename {
+                        self.topbar_rename_draft = title.to_owned();
+                        self.topbar_renaming = true;
+                        self.topbar_rename_focus = true;
+                    }
+                    let rem_w = (left_rect.right() - ui.cursor().left()).max(0.0);
+                    let status_max = (rem_w - ag_w - 6.0).clamp(48.0, 160.0);
+                    if rem_w > ag_w + 54.0 {
+                        self.status_chip(ui, pal, compact_status, status_max);
+                    }
+                    let rem_after_status = (left_rect.right() - ui.cursor().left()).max(0.0);
+                    if rem_after_status >= 40.0 {
+                        self.agent_chip(ui, pal, ag_w.min(rem_after_status));
+                    }
                 } else {
                     let title = active_meta.as_ref().map_or("New session", drawer::session_title);
                     let has_session = active_meta.is_some();
@@ -759,10 +832,8 @@ impl OrbitApp {
                             self.topbar_rename_focus = true;
                         }
                     });
-                }
 
-                // Row 2: `.topbar-chips` strictly sharing `col_w` (hidden while inline rename input is active so nothing clips)
-                if !self.topbar_renaming {
+                    // Row 2: `.topbar-chips` strictly sharing `col_w` (hidden while inline rename input is active so nothing clips)
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                         let agent_label = agent_short(self.settings.agent);
@@ -867,8 +938,9 @@ impl OrbitApp {
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    let landscape = terminal::is_landscape(ui.ctx());
                     let top = ui.cursor().top();
-                    ui.add_space(4.0);
+                    ui.add_space(if landscape { 2.0 } else { 4.0 });
                     let pending_perm = if connected { self.chat.active_permission().cloned() } else { None };
                     let avail_w = ui.available_width();
                     let perm_outer = avail_w.min(820.0);
@@ -883,7 +955,7 @@ impl OrbitApp {
                         perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref(), perm_max_h);
                     });
                     if ui.cursor().top() > perm_before + 1.0 {
-                        ui.add_space(6.0);
+                        ui.add_space(if landscape { 4.0 } else { 6.0 });
                     }
                     let active = self.active_session.as_ref().and_then(|id| self.find_session(id));
                     let agent = self.settings.agent;
@@ -1897,16 +1969,19 @@ impl OrbitApp {
 
     /// `.workspace-bar`: full-width flush glass strip right below `.topbar` with bottom border.
     fn workspace_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let landscape = terminal::is_landscape(ui.ctx());
         let workspace = self.current_cwd();
         let display = if workspace.is_empty() { "~" } else { workspace.as_str() };
         let avail_w = ui.available_width();
-        let (bar_rect, _) = ui.allocate_exact_size(vec2(avail_w, 34.0), egui::Sense::hover());
+        let bar_h = if landscape { 26.0 } else { 34.0 };
+        let trigger_h = if landscape { 22.0 } else { 28.0 };
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(avail_w, bar_h), egui::Sense::hover());
         let p = ui.painter();
         p.rect_filled(bar_rect, 0.0, theme::fade(pal.glass, 0.82));
         p.hline(bar_rect.x_range(), bar_rect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
 
         let inner_w = (avail_w - 24.0).clamp(120.0, 820.0);
-        let trigger_rect = Rect::from_center_size(bar_rect.center(), vec2(inner_w, 28.0));
+        let trigger_rect = Rect::from_center_size(bar_rect.center(), vec2(inner_w, trigger_h));
         let resp = ui.interact(trigger_rect, egui::Id::unique("workspace-bar-trigger"), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change workspace"));
         if resp.hovered() {
@@ -1920,7 +1995,11 @@ impl OrbitApp {
 
         let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, "Change", pal.ink);
         let pill_w = act_g.size().x + 16.0;
-        let pill_h = (act_g.size().y + 6.0).max(20.0);
+        let pill_h = if landscape {
+            (act_g.size().y + 4.0).max(18.0)
+        } else {
+            (act_g.size().y + 6.0).max(20.0)
+        };
         let pill_rect = Rect::from_min_size(pos2(trigger_rect.right() - 6.0 - pill_w, cy - pill_h / 2.0), vec2(pill_w, pill_h));
         p.rect(pill_rect, pill_h / 2.0, pal.agent_soft, egui::Stroke::new(1.0, pal.agent_line), egui::StrokeKind::Inside);
         p.galley(pos2(pill_rect.center().x - act_g.size().x / 2.0, pill_rect.center().y - act_g.size().y / 2.0), act_g, pal.ink);

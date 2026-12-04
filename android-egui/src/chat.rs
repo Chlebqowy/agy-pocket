@@ -295,6 +295,7 @@ impl Chat {
         let near_end = ui.ctx().data(|data| data.get_temp::<bool>(scroll_position)).unwrap_or(true);
         let mut jump = false;
 
+        let landscape = crate::terminal::is_landscape(ui.ctx());
         let output = egui::ScrollArea::vertical()
             .id_salt(id)
             .stick_to_bottom(true)
@@ -304,12 +305,12 @@ impl Chat {
                     .inner_margin(egui::Margin {
                         left: (side_pad + 16.0).round() as i8,
                         right: (side_pad + 16.0).round() as i8,
-                        top: 12,
-                        bottom: 16,
+                        top: if landscape { 6 } else { 12 },
+                        bottom: if landscape { 8 } else { 16 },
                     })
                     .show(ui, |ui| {
                         ui.set_width((col_w - 32.0).max(120.0));
-                        ui.spacing_mut().item_spacing = vec2(8.0, 16.0);
+                        ui.spacing_mut().item_spacing = vec2(8.0, if landscape { 10.0 } else { 16.0 });
 
                         if connected {
                             match &self.history {
@@ -369,10 +370,10 @@ impl Chat {
                             step_checklist(ui, pal, &model.steps, fx_clock);
                         }
 
-                        // .message-list (gap 24pt)
+                        // .message-list (gap 24pt in portrait, 14pt in landscape)
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 24.0;
+                            ui.spacing_mut().item_spacing.y = if landscape { 14.0 } else { 24.0 };
                             self.markdown.resize_with(model.messages.len(), || None);
                             for (index, message) in model.messages.iter().enumerate() {
                                 ui.push_id(index, |ui| {
