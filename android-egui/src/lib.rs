@@ -12,6 +12,7 @@ pub mod chat_fold;
 pub mod chat_select;
 pub mod chat_subagents;
 mod composer;
+mod crash;
 pub mod connection;
 mod demo;
 mod drawer;
@@ -2034,6 +2035,9 @@ pub const APP_NAME: &str = "Orbit Native";
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("orbit-egui"));
     platform::set_android_app(&app);
+    if let Some(dir) = platform::data_dir() {
+        crash::install(&dir);
+    }
     let options = eframe::NativeOptions {
         android_app: Some(app),
         renderer: eframe::Renderer::Glow,

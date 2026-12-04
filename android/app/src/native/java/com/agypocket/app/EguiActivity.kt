@@ -74,6 +74,25 @@ class EguiActivity : GameActivity() {
         @JvmStatic external fun nativeFieldSubmit(key: Int)
         /** 1-based logical cursor line in code mode. */
         @JvmStatic external fun nativeFieldCursorLine(key: Int, line: Int)
+
+        private var recordingCrashes = false
+
+        /** Appends uncaught Java exceptions to the crash log Rust panics go to
+         *  (`android-egui/src/crash.rs`), then lets the system handle the crash as before. */
+        private fun recordCrashes(dir: File, version: String?) {
+            if (recordingCrashes) return
+            recordingCrashes = true
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                runCatching {
+                    val log = File(dir, "crash.log")
+                    if (log.length() > 100_000) log.renameTo(File(dir, "crash.log.1"))
+                    val secs = System.currentTimeMillis() / 1000
+                    log.appendText("=== app $version crash at unix time $secs ===\nthread '${thread.name}' ${error.stackTraceToString()}\n")
+                }
+                previous?.uncaughtException(thread, error)
+            }
+        }
     }
 
     private lateinit var fieldLayer: FrameLayout
@@ -104,6 +123,7 @@ class EguiActivity : GameActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        recordCrashes(filesDir, packageManager.getPackageInfo(packageName, 0).versionName)
         super.onCreate(savedInstanceState)
         reportTypography(resources.configuration)
         fieldLayer = FrameLayout(this)

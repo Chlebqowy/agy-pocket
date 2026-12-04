@@ -91,6 +91,7 @@ pub enum LinkType {
 pub enum LogView {
     Events,
     Terminal,
+    Crashes,
 }
 
 /// The open sheet: tab, drafts (web `useState` drafts) and transient inputs.
@@ -116,6 +117,8 @@ pub struct SettingsSheet {
     pub url_error: String,
     pub auth_reply: String,
     pub log_view: Option<LogView>,
+    /// The app's own crash log, read when its view opens.
+    app_crashes: String,
     /// The Termux "Restore backup" menu is open over the sheet.
     restore_menu: bool,
     scroll_to_tab: bool,
@@ -156,6 +159,7 @@ pub struct SettingsLive {
     pub auth_logs: String,
     pub logs_events: String,
     pub logs_terminal: String,
+    pub logs_crashes: String,
     pub terminal_log_enabled: bool,
     pub logs_loading: bool,
     pub termux_supported: bool,
@@ -462,6 +466,11 @@ impl SettingsLive {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned();
+                        self.logs_crashes = value
+                            .get("crashes")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
                         self.terminal_log_enabled = value
                             .get("terminalLogEnabled")
                             .and_then(Value::as_bool)
@@ -601,6 +610,7 @@ impl OrbitApp {
             url_error: String::new(),
             auth_reply: String::new(),
             log_view: None,
+            app_crashes: String::new(),
             restore_menu: false,
             scroll_to_tab: true,
             reset_scroll: true,
@@ -3018,7 +3028,7 @@ impl OrbitApp {
             hint(
                 ui,
                 pal,
-                "The event log records agent CLI checks, installs, sign-ins and crashes. The terminal log (off by default) records what the terminal editor and shell printed.",
+                "The event log records agent CLI checks, installs and sign-ins. The crash log keeps app and bridge crashes. The terminal log (off by default) records what the terminal editor and shell printed.",
             );
             let mut rec = self.settings_live.terminal_log_enabled;
             if checkbox_row(
@@ -3039,13 +3049,16 @@ impl OrbitApp {
                 for (view, label) in [
                     (LogView::Events, "Event log"),
                     (LogView::Terminal, "Terminal log"),
+                    (LogView::Crashes, "Crash log"),
                 ] {
                     let kind = if s.log_view == Some(view) {
                         Kind::Primary
                     } else {
                         Kind::Secondary
                     };
-                    if btn(ui, pal, kind, Size::Sm, None, label, connected && !busy).clicked() {
+                    // The app's own crashes are readable without a bridge.
+                    let enabled = view == LogView::Crashes || (connected && !busy);
+                    if btn(ui, pal, kind, Size::Sm, None, label, enabled).clicked() {
                         toggle = Some(view);
                     }
                 }
@@ -3060,8 +3073,17 @@ impl OrbitApp {
                     s.log_view = None;
                 } else {
                     s.log_view = Some(view);
-                    self.settings_live.logs_loading = true;
-                    self.conn.send(request::logs_read());
+                    if view == LogView::Crashes {
+                        s.app_crashes = self
+                            .store
+                            .as_deref()
+                            .map(crate::crash::read)
+                            .unwrap_or_default();
+                    }
+                    if connected {
+                        self.settings_live.logs_loading = true;
+                        self.conn.send(request::logs_read());
+                    }
                 }
             }
             if let Some(view) = s.log_view {
@@ -3074,12 +3096,24 @@ impl OrbitApp {
                         "Terminal logging is off. Turn it on above, then use a terminal tab.".into()
                     }
                     LogView::Terminal => "(empty)".into(),
+                    LogView::Crashes => {
+                        let part = |t: &str| match t.trim_end() {
+                            "" => "(none)".to_owned(),
+                            t => t.to_owned(),
+                        };
+                        let bridge = if connected {
+                            part(&l.logs_crashes)
+                        } else {
+                            "(not connected)".into()
+                        };
+                        format!("--- app ---\n{}\n\n--- bridge ---\n{bridge}", part(&s.app_crashes))
+                    }
                 };
                 if copy {
-                    let label = if view == LogView::Events {
-                        "event log"
-                    } else {
-                        "terminal log"
+                    let label = match view {
+                        LogView::Events => "event log",
+                        LogView::Terminal => "terminal log",
+                        LogView::Crashes => "crash log",
                     };
                     self.copy(&ctx, &text, label);
                 }

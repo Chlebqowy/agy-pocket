@@ -224,6 +224,24 @@ function bridgeLog(category, message, extra) {
     fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} [${category}] ${message}${tail}\n`);
   } catch {}
 }
+// Crashes also go to their own file, so routine events never rotate them away.
+const CRASH_FILE = path.join(LOG_DIR, 'crash.log');
+function crashLog(message) {
+  bridgeLog('process', message);
+  try {
+    try {
+      if (fs.statSync(CRASH_FILE).size > 200_000) fs.renameSync(CRASH_FILE, `${CRASH_FILE}.1`);
+    } catch {}
+    fs.appendFileSync(CRASH_FILE, `=== bridge ${BRIDGE_VERSION} ${new Date().toISOString()} ===\n${message}\n\n`);
+  } catch {}
+}
+function readCrashLog(maxBytes = 40_000) {
+  try {
+    return fs.readFileSync(CRASH_FILE, 'utf8').slice(-maxBytes);
+  } catch {
+    return '';
+  }
+}
 function readBridgeLog(maxBytes = 60_000) {
   const tail = (file, n) => {
     try {
@@ -6925,6 +6943,7 @@ wssAcp.on('connection', (ws, req) => {
             path: LOG_FILE,
             text: readBridgeLog(),
             terminal: readTerminalLog(),
+            crashes: readCrashLog(),
             terminalLogEnabled: terminalLogEnabled(),
             versionInfo: cachedVersionInfo,
           });
@@ -8313,14 +8332,15 @@ if (GIT_JOB) {
 for (const listener of [server, phoneLocalServer].filter(Boolean)) {
   listener.on('error', (error) => {
     console.error(`[agy-pocket] listener failed: ${error.message}`);
+    crashLog(`listener failed, exiting: ${error.stack || error}`);
     process.exit(1);
   });
 }
 // Why the bridge stopped, for restarts nobody asked for. A stray rejected promise is logged
 // instead of ending every session; an uncaught exception still exits (state may be broken).
-process.on('unhandledRejection', (err) => bridgeLog('process', `unhandled rejection: ${err?.stack || err}`));
+process.on('unhandledRejection', (err) => crashLog(`unhandled rejection: ${err?.stack || err}`));
 process.on('uncaughtException', (err) => {
-  bridgeLog('process', `uncaught exception, exiting: ${err?.stack || err}`);
+  crashLog(`uncaught exception, exiting: ${err?.stack || err}`);
   console.error(err);
   process.exit(1);
 });
