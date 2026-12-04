@@ -583,8 +583,8 @@ impl OrbitApp {
             } else {
                 style::paint_icon(ui.painter(), icon, brect.center(), 14.0, fg);
             }
-            // .seg-dot when Editor has an open file
-            if tab == ViewTab::Editor && self.editor.open_path.is_some() {
+            // .seg-dot when Editor has unsaved changes
+            if tab == ViewTab::Editor && self.editor.is_dirty() {
                 let dot_c = pos2(brect.right() - 5.0, brect.top() + 5.0);
                 ui.painter().circle_filled(dot_c, 3.0, if active { pal.on_fill } else { pal.agent[0] });
             }
