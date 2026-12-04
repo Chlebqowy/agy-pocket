@@ -1353,7 +1353,7 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 //   { pct5h, pct7d, tokens5h, tokens7d, exact, exact5h, exact7d, calibrated,
 //     resets5hAt, resets7dAt, limitHit, limitResetsAt, limitMessage, noLimits }
 // Exact numbers come from what each CLI itself reports locally:
-//   claude: stream-json `rate_limit_event` (utilization 0..1, resetsAt epoch s)
+//   claude: stream-json `rate_limit_event` + OAuth /api/oauth/usage poll (both windows)
 //           Never fabricated from transcripts when missing -> null (UI shows N/A).
 //   codex:  ~/.codex/sessions rollout `token_count.rate_limits` (used_percent)
 //           null when unavailable -> UI shows N/A.
@@ -1582,7 +1582,53 @@ function scanCodexRateLimits() {
 }
 
 let lastLimitsSnapshot = null;
-async function scanUsageLimits() {
+/**
+ * Claude's stream only sends `rate_limit_event` for the window nearest its limit (usually
+ * five_hour), so seven_day was never seen. Poll the OAuth usage endpoint the CLI's /usage
+ * uses, with the CLI's own login, at most every 5 min (or on a forced refresh).
+ */
+let claudeUsageFetchedAt = 0;
+let claudeUsageInflight = null;
+function fetchClaudeOAuthUsage(force = false) {
+  if (claudeUsageInflight) return claudeUsageInflight;
+  if (!force && Date.now() - claudeUsageFetchedAt < 5 * 60_000) return Promise.resolve();
+  claudeUsageFetchedAt = Date.now();
+  let token;
+  try {
+    const cfgDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    token = JSON.parse(fs.readFileSync(path.join(cfgDir, '.credentials.json'), 'utf8'))?.claudeAiOauth?.accessToken;
+  } catch {}
+  if (!token) return Promise.resolve();
+  claudeUsageInflight = new Promise((resolve) => {
+    const req = https.get('https://api.anthropic.com/api/oauth/usage', {
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20' },
+      timeout: 15_000,
+    }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => {
+        try {
+          if (res.statusCode === 200) {
+            const d = JSON.parse(body);
+            for (const kind of ['five_hour', 'seven_day']) {
+              const w = d?.[kind];
+              if (!w) continue;
+              const u = Number.isFinite(w.utilization_precise) ? w.utilization_precise : w.utilization;
+              noteRateWindow('claude', kind, Number.isFinite(u) ? u / 100 : NaN, Date.parse(w.resets_at));
+            }
+          }
+        } catch {}
+        resolve();
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve());
+  }).finally(() => { claudeUsageInflight = null; });
+  return claudeUsageInflight;
+}
+
+async function scanUsageLimits(force = false) {
   const now = Date.now();
   const cutoff5h = now - 5 * 3600 * 1000;
   const cutoff7d = now - 7 * 86400 * 1000;
@@ -1591,6 +1637,7 @@ async function scanUsageLimits() {
   const agyTok = scanAgyTranscripts(cutoff5h, cutoff7d);
   const claudeTok = scanClaudeTranscripts(cutoff5h, cutoff7d);
   scanCodexRateLimits();
+  await fetchClaudeOAuthUsage(force);
 
   const build = (backend, estimate) => {
     const w = rateWindows[backend] || {};
@@ -4616,6 +4663,37 @@ function syncAllConfigured(overrides = {}) {
   }
 }
 
+// The sync runs git synchronously, often for ~10 s on a phone. In the bridge's own process that
+// froze every socket and made client handshakes time out, so it runs in a child (--sync-once).
+let syncChild = null;
+
+function syncAllInBackground(overrides = {}) {
+  syncChild ??= new Promise((resolve) => {
+    const failed = (why) => ({ ok: false, summary: 'Sync failed', details: why, conversations: listCloudConversations() });
+    execFile(
+      process.execPath,
+      [fileURLToPath(import.meta.url), '--host', '127.0.0.1', '--sync-once', JSON.stringify(overrides)],
+      { env: { ...process.env, AGY_POCKET_WORKSPACE: config.workspaceRoot }, maxBuffer: 32 << 20, timeout: 10 * 60_000 },
+      (error, stdout, stderr) => {
+        syncChild = null;
+        try {
+          // The report is the last line; anything the sync logged comes before it.
+          resolve(JSON.parse(stdout.trim().split('\n').pop()));
+        } catch {
+          const why = String(stderr || error?.message || 'no report').trim().slice(-2000);
+          bridgeLog('sync', `background sync failed: ${why}`);
+          resolve(failed(why));
+        }
+      },
+    );
+  });
+  return syncChild;
+}
+
+function broadcastSyncReport(rep) {
+  if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+}
+
 function autoSaveSessionToCloud(sessionId) {
   const d = getEffectiveSyncDefaults();
   const locs = getConfiguredCloudLocations(d);
@@ -4663,8 +4741,7 @@ function autoSaveSessionToCloud(sessionId) {
   if (turnAutoSyncTimer) clearTimeout(turnAutoSyncTimer);
   turnAutoSyncTimer = setTimeout(() => {
     turnAutoSyncTimer = null;
-    const rep = syncAllConfigured();
-    if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+    syncAllInBackground().then(broadcastSyncReport);
   }, 25_000);
 }
 
@@ -7221,8 +7298,8 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'sync:all': {
-          const rep = syncAllConfigured();
-          if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+          const rep = await syncAllInBackground();
+          broadcastSyncReport(rep);
           reply({ type: 'sync:all_result', ...rep });
           break;
         }
@@ -8070,6 +8147,13 @@ wssTui.on('connection', (ws, req) => {
   });
 });
 
+const syncOnceAt = process.argv.indexOf('--sync-once');
+if (syncOnceAt !== -1) {
+  const report = syncAllConfigured(JSON.parse(process.argv[syncOnceAt + 1] || '{}'));
+  process.stdout.write(`\n${JSON.stringify(report)}\n`, () => process.exit(0));
+  await new Promise(() => {}); // never reach the listeners below
+}
+
 for (const listener of [server, phoneLocalServer].filter(Boolean)) {
   listener.on('error', (error) => {
     console.error(`[agy-pocket] listener failed: ${error.message}`);
@@ -8125,15 +8209,14 @@ server.listen(config.port, config.host, () => {
   }, 15_000).unref();
 
   // Automatic background Git sync (startup ~2.5s + every 5 minutes)
-  setTimeout(() => {
-    const rep = syncAllConfigured();
+  setTimeout(async () => {
+    const rep = await syncAllInBackground();
     if (rep.summary) {
       console.log(`[agy-pocket] startup sync: ${rep.summary}`);
       acp.broadcast({ type: 'sync:auto_report', ...rep });
     }
   }, 2500).unref();
   setInterval(() => {
-    const rep = syncAllConfigured();
-    if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
+    syncAllInBackground().then(broadcastSyncReport);
   }, 5 * 60_000).unref();
 });
