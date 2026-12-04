@@ -694,7 +694,7 @@ impl TerminalSession {
                         if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).on_hover_text("Close the file").clicked() {
                             action = Some(TerminalAction::CloseEditor);
                         }
-                        if let Some(mode) = mode_switch(ui, pal, EditorMode::Terminal) {
+                        if let Some(mode) = mode_switch(ui, pal, EditorMode::Terminal, crate::editor::is_previewable(file)) {
                             action = Some(TerminalAction::SwitchEditor(mode));
                         }
                         let base = leaf(file);

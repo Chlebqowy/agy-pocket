@@ -1,18 +1,21 @@
-//! Native visual, hex and terminal editors, with file browsing in the Files tab.
+//! Native visual, preview, hex and terminal editors, with file browsing in the Files tab.
 //!
 //! The Files tab renders its own browser view in `file_manager.rs`.
-//! - Visual mode: Close, `Visual | Terminal` toggle, dirty dot, Find bar (prev/next + match count),
+//! - Visual mode: Close, `Vis | View | Hex | Term` toggle, dirty dot, Find bar (prev/next + match count),
 //!   Undo/Redo history, Wrap, Highlight preview (via `syntect`), Reload, Save (`file:write`), status bar.
+//! - Preview mode: rendered preview for supported files (currently Markdown via [`crate::markdown`]).
 //! - Terminal mode: opens the same file in [`crate::terminal::TerminalSession`] (`cmd=editor`), and
 //!   reloads content when switching back to Visual mode.
 //! - Hex mode: the visual editor over the file's bytes written as hex text; Save parses it back.
 
 use crate::OrbitApp;
+use crate::chat_select::{ChatSelection, MessageKey};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
 #[path = "file_manager.rs"]
 mod file_manager;
+use crate::markdown;
 use crate::settings_ui::SettingsTab;
 use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
@@ -40,15 +43,43 @@ const MAX_FONT_SIZE: f32 = 24.0;
 pub enum EditorMode {
     #[default]
     Visual,
+    Preview,
     Terminal,
     Hex,
 }
 
-/// The compact `Vis | Hex | Term` control of every editor toolbar; returns a newly picked mode.
-pub(crate) fn mode_switch(ui: &mut egui::Ui, pal: &Palette, active: EditorMode) -> Option<EditorMode> {
-    const MODES: [EditorMode; 3] = [EditorMode::Visual, EditorMode::Hex, EditorMode::Terminal];
-    let index = MODES.iter().position(|m| *m == active).unwrap_or(0);
-    terminal::segmented(ui, pal, &["Vis", "Hex", "Term"], index).map(|i| MODES[i])
+/// Supported rich-preview formats (currently Markdown; extensible for `.svg`, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKind {
+    Markdown,
+}
+
+/// Returns the preview kind if the editor can render a rich preview for `path`.
+pub(crate) fn preview_kind(path: &str) -> Option<PreviewKind> {
+    let clean = path.split('#').next().unwrap_or(path);
+    let ext = clean.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "markdown" | "mdx" | "mkd" => Some(PreviewKind::Markdown),
+        _ => None,
+    }
+}
+
+/// Whether `path` supports the editor's Preview mode.
+pub(crate) fn is_previewable(path: &str) -> bool {
+    preview_kind(path).is_some()
+}
+
+/// The compact `Vis | [View |] Hex | Term` control of every editor toolbar; returns a newly picked mode.
+pub(crate) fn mode_switch(ui: &mut egui::Ui, pal: &Palette, active: EditorMode, can_preview: bool) -> Option<EditorMode> {
+    if can_preview {
+        const MODES: [EditorMode; 4] = [EditorMode::Visual, EditorMode::Preview, EditorMode::Hex, EditorMode::Terminal];
+        let index = MODES.iter().position(|m| *m == active).unwrap_or(0);
+        terminal::segmented(ui, pal, &["Vis", "View", "Hex", "Term"], index).map(|i| MODES[i])
+    } else {
+        const MODES: [EditorMode; 3] = [EditorMode::Visual, EditorMode::Hex, EditorMode::Terminal];
+        let index = MODES.iter().position(|m| *m == active).unwrap_or(0);
+        terminal::segmented(ui, pal, &["Vis", "Hex", "Term"], index).map(|i| MODES[i])
+    }
 }
 
 /// Bytes as the text hex mode edits: `48 65 6C …`, eight to a line.
@@ -151,8 +182,18 @@ pub struct EditorState {
     /// Visual editor font size in points (default 13.0, zoomable 8.0..=24.0).
     pub font_size: f32,
 
+    // Rich preview (Markdown, etc.)
+    md_cache: Option<PreviewCache>,
+    preview_selection: ChatSelection,
+
     // Terminal editor PTY
     pub term: TerminalSession,
+}
+
+struct PreviewCache {
+    text: String,
+    theme_key: (bool, Color32, Color32, Color32),
+    blocks: Vec<markdown::Block>,
 }
 
 impl Default for EditorState {
@@ -193,6 +234,8 @@ impl Default for EditorState {
             wrap: false,
             preview_highlight: false,
             font_size: DEFAULT_FONT_SIZE,
+            md_cache: None,
+            preview_selection: ChatSelection::default(),
             term: TerminalSession::default(),
         }
     }
@@ -245,6 +288,12 @@ impl EditorState {
         self.saving = false;
         self.find_open = false;
         self.preview_highlight = false;
+        self.md_cache = None;
+        self.preview_selection.clear();
+    }
+
+    pub(crate) fn clear_preview_selection(&mut self) {
+        self.preview_selection.clear();
     }
 
     /// demo: an open file without asking a bridge.
@@ -712,8 +761,20 @@ impl OrbitApp {
         }
     }
 
-    /// A pick in the mode control: refused while there are unsaved changes.
+    /// A pick in the mode control: switching between Visual and Preview preserves the live draft;
+    /// switching to/from Hex or Terminal is refused while there are unsaved changes.
     pub(crate) fn request_editor_mode(&mut self, mode: EditorMode) {
+        let live_toggle = matches!(
+            (self.editor.mode, mode),
+            (EditorMode::Visual, EditorMode::Preview) | (EditorMode::Preview, EditorMode::Visual)
+        );
+        if live_toggle && !self.editor.unreadable && !self.editor.loading_file {
+            self.editor.mode = mode;
+            if mode != EditorMode::Preview {
+                self.editor.preview_selection.clear();
+            }
+            return;
+        }
         if self.editor.is_dirty() || self.editor.saving {
             self.toast("Save the current file before switching editors");
         } else {
@@ -812,8 +873,13 @@ impl OrbitApp {
         let connected = self.conn.status() == Status::Connected;
         if let Some(open_path) = self.editor.open_path.clone() {
             match self.editor.mode {
-                EditorMode::Visual | EditorMode::Hex => self.editor_visual_view(ui, pal, &open_path, connected, show_native_fields),
-                EditorMode::Terminal => self.editor_terminal_view(ui, pal, &open_path, connected, show_native_fields),
+                EditorMode::Visual | EditorMode::Preview | EditorMode::Hex => {
+                    self.editor_visual_view(ui, pal, &open_path, connected, show_native_fields);
+                }
+                EditorMode::Terminal => {
+                    self.editor.preview_selection.clear();
+                    self.editor_terminal_view(ui, pal, &open_path, connected, show_native_fields);
+                }
             }
         } else {
             ui.add_space(terminal::KEY_H + terminal::GAP);
@@ -857,6 +923,8 @@ impl OrbitApp {
     fn editor_visual_view(&mut self, ui: &mut egui::Ui, pal: &Palette, file_path: &str, connected: bool, show_native_fields: bool) {
         let file_name = leaf_name(file_path).to_owned();
         let hex = self.editor.mode == EditorMode::Hex;
+        let preview = self.editor.mode == EditorMode::Preview;
+        let can_preview = is_previewable(file_path);
         let dirty = self.editor.is_dirty();
         let loading = self.editor.loading_file;
         // Nothing to edit, and typing then saving would overwrite the file.
@@ -873,7 +941,7 @@ impl OrbitApp {
         if self.editor.active_line == 0 || self.editor.active_line > total_lines {
             self.editor.active_line = 1;
         }
-        if !locked {
+        if !locked && !preview {
             ui.input(|i| {
                 let z = i.zoom_delta();
                 if (z - 1.0).abs() > 0.01 {
@@ -911,49 +979,51 @@ impl OrbitApp {
                 if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).clicked() {
                     want_close = true;
                 }
-                want_mode = mode_switch(ui, pal, self.editor.mode);
+                want_mode = mode_switch(ui, pal, self.editor.mode, can_preview);
                 let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
                 TuiKey::new(&badge, KeyLook::Tone(Tone::Edit)).static_label().max_width(190.0).show(ui, pal).on_hover_text(file_path);
                 let toggle = |active| if active { KeyLook::Agent } else { KeyLook::Tone(Tone::Read) };
-                if TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
-                    self.editor.find_open = !self.editor.find_open;
-                }
-                if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_undo()).show(ui, pal).clicked() {
-                    self.editor.undo();
-                }
-                if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_redo()).show(ui, pal).clicked() {
-                    self.editor.redo();
-                }
-                if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
-                    self.editor.indent_line(self.editor.active_line, false);
-                }
-                if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
-                    self.editor.indent_line(self.editor.active_line, true);
-                }
-                if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
-                    self.editor.duplicate_line(self.editor.active_line);
-                }
-                if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
-                    self.editor.wrap = !self.editor.wrap;
-                }
-                if !hex && TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
-                    .on_hover_text("Toggle syntax-highlighted code preview / native editor")
-                    .clicked()
-                {
-                    self.editor.preview_highlight = !self.editor.preview_highlight;
-                }
-                // Editor font zoom controls (A− / size% / A+)
-                if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out editor text").clicked() {
-                    self.editor.zoom_by(-1.0);
-                }
-                if (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
-                    let pct = format!("{}%", ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                    if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset editor zoom to 100%").clicked() {
-                        self.editor.reset_zoom();
+                if !preview {
+                    if TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
+                        self.editor.find_open = !self.editor.find_open;
                     }
-                }
-                if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in editor text").clicked() {
-                    self.editor.zoom_by(1.0);
+                    if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_undo()).show(ui, pal).clicked() {
+                        self.editor.undo();
+                    }
+                    if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_redo()).show(ui, pal).clicked() {
+                        self.editor.redo();
+                    }
+                    if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
+                        self.editor.indent_line(self.editor.active_line, false);
+                    }
+                    if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
+                        self.editor.indent_line(self.editor.active_line, true);
+                    }
+                    if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
+                        self.editor.duplicate_line(self.editor.active_line);
+                    }
+                    if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
+                        self.editor.wrap = !self.editor.wrap;
+                    }
+                    if !hex && TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
+                        .on_hover_text("Toggle syntax-highlighted code preview / native editor")
+                        .clicked()
+                    {
+                        self.editor.preview_highlight = !self.editor.preview_highlight;
+                    }
+                    // Editor font zoom controls (A− / size% / A+)
+                    if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out editor text").clicked() {
+                        self.editor.zoom_by(-1.0);
+                    }
+                    if (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
+                        let pct = format!("{}%", ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
+                        if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset editor zoom to 100%").clicked() {
+                            self.editor.reset_zoom();
+                        }
+                    }
+                    if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in editor text").clicked() {
+                        self.editor.zoom_by(1.0);
+                    }
                 }
                 if TuiKey::new("Reload", KeyLook::Tone(Tone::Edit)).enabled(!loading && connected).show(ui, pal).clicked() {
                     want_reload = true;
@@ -965,12 +1035,12 @@ impl OrbitApp {
         ui.add_space(terminal::GAP);
 
         // 2. Find & Go-to-line bar (.ve-findbar)
-        let goto_line = if self.editor.find_open {
+        let goto_line = if !preview && self.editor.find_open {
             parse_goto_line(&self.editor.find_query, total_lines)
         } else {
             None
         };
-        let matches = if self.editor.find_open && goto_line.is_none() && !self.editor.find_query.trim().is_empty() {
+        let matches = if !preview && self.editor.find_open && goto_line.is_none() && !self.editor.find_query.trim().is_empty() {
             find_matches(&self.editor.draft, &self.editor.find_query)
         } else {
             Vec::new()
@@ -983,7 +1053,7 @@ impl OrbitApp {
         } else if let Some(&(ln, _, _)) = matches.get(self.editor.match_idx) {
             self.editor.active_line = ln;
         }
-        if self.editor.find_open {
+        if !preview && self.editor.find_open {
             egui::Frame::new()
                 .fill(pal.glass_strong)
                 .stroke(Stroke::new(1.0, pal.border_strong))
@@ -1087,6 +1157,47 @@ impl OrbitApp {
                             ui.label(RichText::new(format!("Loading {file_name}…")).size(13.0).color(pal.text_muted));
                         });
                     });
+                } else if preview && !self.editor.unreadable {
+                    let theme_key = (pal.light, pal.text, pal.agent[0], pal.agent[1]);
+                    let stale = self.editor.md_cache.as_ref().is_none_or(|c| c.text != self.editor.draft || c.theme_key != theme_key);
+                    if stale {
+                        self.editor.md_cache = Some(PreviewCache {
+                            text: self.editor.draft.clone(),
+                            theme_key,
+                            blocks: markdown::parse(&self.editor.draft, true, pal),
+                        });
+                    }
+                    self.editor.preview_selection.begin_frame(surface);
+                    let avail_w = ui.available_width();
+                    let col_w = avail_w.min(780.0);
+                    let side_pad = ((avail_w - col_w) / 2.0).max(0.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("editor-preview-scroll")
+                        .max_height(inner_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin {
+                                    left: (side_pad + 14.0).round() as i8,
+                                    right: (side_pad + 14.0).round() as i8,
+                                    top: 12,
+                                    bottom: 16,
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width((col_w - 28.0).max(120.0));
+                                    if let Some(cache) = &self.editor.md_cache {
+                                        if cache.blocks.is_empty() {
+                                            ui.label(RichText::new("Empty document").size(13.0).color(pal.text_muted));
+                                        } else {
+                                            markdown::show(ui, pal, &cache.blocks, MessageKey::Sent(0), &mut self.editor.preview_selection);
+                                        }
+                                    }
+                                });
+                        });
+                    let sel_out = self.editor.preview_selection.finish_frame(ui.ctx(), pal, show_native_fields);
+                    if sel_out.copied {
+                        self.toast("Copied");
+                    }
                 } else if self.editor.preview_highlight {
                     let query = if self.editor.find_open && goto_line.is_none() { self.editor.find_query.as_str() } else { "" };
                     let job = build_highlighted_code(file_path, &self.editor.draft, is_light, query, font_size);
@@ -1188,41 +1299,46 @@ impl OrbitApp {
                     // Filetype pill (agent-tinted soft badge)
                     status_pill(ui, &filetype, pal.soft(), pal.ink, Some(fade(pal.agent[1], 0.32)), false);
 
-                    // Line counter pill
-                    let ln_text = format!("Ln {}/{}", self.editor.active_line, total_lines);
-                    status_pill(ui, &ln_text, fade(pal.surface, 0.72), pal.text_secondary, Some(pal.border), true);
-
-                    // Matching bracket pill
-                    if let Some((ch, match_ln)) = bracket_info {
-                        let br_col = pal.tone(Tone::Search);
-                        status_pill(ui, &format!("{ch}→L{match_ln}"), fade(br_col, 0.14), br_col, Some(fade(br_col, 0.34)), true);
-                    }
-
-                    // Interactive Wrap pill
-                    let wrap_col = pal.tone(Tone::Read);
-                    let (wrap_bg, wrap_fg, wrap_bd) = if self.editor.wrap {
-                        (fade(wrap_col, 0.18), wrap_col, Some(fade(wrap_col, 0.40)))
+                    if preview {
+                        let pv_col = pal.tone(Tone::Read);
+                        status_pill(ui, "Preview", fade(pv_col, 0.16), pv_col, Some(fade(pv_col, 0.36)), false);
                     } else {
-                        (fade(pal.surface, 0.55), pal.text_muted, Some(pal.border))
-                    };
-                    if status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap").clicked() {
-                        self.editor.wrap = !self.editor.wrap;
-                    }
+                        // Line counter pill
+                        let ln_text = format!("Ln {}/{}", self.editor.active_line, total_lines);
+                        status_pill(ui, &ln_text, fade(pal.surface, 0.72), pal.text_secondary, Some(pal.border), true);
 
-                    // Interactive Zoom pill when zoomed (tap to reset to 100%)
-                    if zoomed
-                        && status_pill_button(
-                            ui,
-                            &format!("{zoom_pct}%"),
-                            pal.soft(),
-                            pal.ink,
-                            Some(fade(pal.agent[0], 0.42)),
-                            true,
-                            "Reset editor zoom to 100%",
-                        )
-                        .clicked()
-                    {
-                        self.editor.reset_zoom();
+                        // Matching bracket pill
+                        if let Some((ch, match_ln)) = bracket_info {
+                            let br_col = pal.tone(Tone::Search);
+                            status_pill(ui, &format!("{ch}→L{match_ln}"), fade(br_col, 0.14), br_col, Some(fade(br_col, 0.34)), true);
+                        }
+
+                        // Interactive Wrap pill
+                        let wrap_col = pal.tone(Tone::Read);
+                        let (wrap_bg, wrap_fg, wrap_bd) = if self.editor.wrap {
+                            (fade(wrap_col, 0.18), wrap_col, Some(fade(wrap_col, 0.40)))
+                        } else {
+                            (fade(pal.surface, 0.55), pal.text_muted, Some(pal.border))
+                        };
+                        if status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap").clicked() {
+                            self.editor.wrap = !self.editor.wrap;
+                        }
+
+                        // Interactive Zoom pill when zoomed (tap to reset to 100%)
+                        if zoomed
+                            && status_pill_button(
+                                ui,
+                                &format!("{zoom_pct}%"),
+                                pal.soft(),
+                                pal.ink,
+                                Some(fade(pal.agent[0], 0.42)),
+                                true,
+                                "Reset editor zoom to 100%",
+                            )
+                            .clicked()
+                        {
+                            self.editor.reset_zoom();
+                        }
                     }
 
                     // Live status dot + Saved/Modified/Saving pill
@@ -1477,5 +1593,16 @@ mod tests {
         assert!((ed.font_size - 12.0).abs() < 0.01);
         ed.reset_zoom();
         assert_eq!(ed.font_size, DEFAULT_FONT_SIZE);
+    }
+
+    #[test]
+    fn markdown_files_are_previewable_and_others_are_not() {
+        assert_eq!(preview_kind("README.md"), Some(PreviewKind::Markdown));
+        assert_eq!(preview_kind("/tmp/docs/GUIDE.MD#section"), Some(PreviewKind::Markdown));
+        assert_eq!(preview_kind("notes.markdown"), Some(PreviewKind::Markdown));
+        assert!(is_previewable("PLAN.md"));
+        assert!(!is_previewable("src/main.rs"));
+        assert!(!is_previewable("notes.txt"));
+        assert!(!is_previewable("README"));
     }
 }

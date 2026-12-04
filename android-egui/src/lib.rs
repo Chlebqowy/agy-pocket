@@ -980,6 +980,9 @@ impl OrbitApp {
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             self.keep_running_notice(ui, pal);
+            if self.active_tab != ViewTab::Editor {
+                self.editor.clear_preview_selection();
+            }
             match self.active_tab {
                 ViewTab::Chat => {
                     let fold = chat_fold::FoldDefaults {
@@ -1064,21 +1067,29 @@ impl OrbitApp {
         }
     }
 
-    fn handle_open_file(&mut self, req: chat::FileOpenRequest, _ctx: &egui::Context) {
+    pub(crate) fn open_external_file(&mut self, path: &str) {
         let cwd = self.current_cwd();
+        let target = self.settings.active();
+        let base = target.url.trim_end_matches('/');
+        let url = format!("{base}/api/file?path={}&cwd={}", pct_encode(path), pct_encode(&cwd));
+        let name = path.split('#').next().unwrap_or(path).rsplit(['/', '\\']).next().unwrap_or("file.txt");
+        if platform::open_remote_file(&url, name, target.token.trim(), target.fingerprint.as_deref().unwrap_or_default()) {
+            self.toast(format!("Opening {name}…"));
+        } else if self.conn.status() == Status::Connected {
+            self.conn.send(request::file_open(path, (!cwd.is_empty()).then_some(cwd.as_str())));
+            self.toast(format!("Opening {name}…"));
+        } else {
+            self.toast("Connect to the bridge before opening this file");
+        }
+    }
+
+    fn handle_open_file(&mut self, req: chat::FileOpenRequest, _ctx: &egui::Context) {
         match req.mode {
             chat::FileOpenMode::Default => {
-                let target = self.settings.active();
-                let base = target.url.trim_end_matches('/');
-                let url = format!("{base}/api/file?path={}&cwd={}", pct_encode(&req.path), pct_encode(&cwd));
-                let name = req.path.split('#').next().unwrap_or(&req.path).rsplit(['/', '\\']).next().unwrap_or("file.txt");
-                if platform::open_remote_file(&url, name, target.token.trim(), target.fingerprint.as_deref().unwrap_or_default()) {
-                    self.toast(format!("Opening {name}…"));
-                } else if self.conn.status() == Status::Connected {
-                    self.conn.send(request::file_open(&req.path, (!cwd.is_empty()).then_some(cwd.as_str())));
-                    self.toast(format!("Opening {name}…"));
+                if editor::is_previewable(&req.path) {
+                    self.open_editor_tab(&req.path, editor::EditorMode::Preview);
                 } else {
-                    self.toast("Connect to the bridge before opening this file");
+                    self.open_external_file(&req.path);
                 }
             }
             chat::FileOpenMode::Visual => self.open_editor_tab(&req.path, editor::EditorMode::Visual),

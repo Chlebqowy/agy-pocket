@@ -1,7 +1,6 @@
 //! Files tab for browsing bridge directories, opening files and linking them in chat.
 
-use super::{CreateKind, EditorMode, has_syntax_highlighting, leaf_name};
-use crate::chat::{FileOpenMode, FileOpenRequest};
+use super::{CreateKind, EditorMode, has_syntax_highlighting, is_previewable, leaf_name};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
@@ -51,6 +50,7 @@ impl OrbitApp {
 
         let mut go_dir: Option<String> = None;
         let mut open_file: Option<String> = None;
+        let mut preview_file: Option<String> = None;
         let mut external_file: Option<String> = None;
         let mut link_file: Option<String> = None;
         let mut trash_file: Option<String> = None;
@@ -106,7 +106,11 @@ impl OrbitApp {
                         .on_hover_text(path)
                         .clicked()
                     {
-                        open_file = Some(path.clone());
+                        if is_previewable(path) {
+                            preview_file = Some(path.clone());
+                        } else {
+                            open_file = Some(path.clone());
+                        }
                     }
                 }
             },
@@ -305,7 +309,9 @@ impl OrbitApp {
                                         if entry_row(ui, pal, &f.path, &f.name, false, selected)
                                             .clicked()
                                         {
-                                            if has_syntax_highlighting(&f.path) {
+                                            if is_previewable(&f.path) {
+                                                preview_file = Some(f.path.clone());
+                                            } else if has_syntax_highlighting(&f.path) {
                                                 open_file = Some(f.path.clone());
                                             } else {
                                                 external_file = Some(f.path.clone());
@@ -361,8 +367,10 @@ impl OrbitApp {
             }
         } else if let Some(path) = external_file {
             self.editor.confirm_trash = None;
-            let mode = FileOpenMode::Default;
-            self.handle_open_file(FileOpenRequest { path, mode }, ui.ctx());
+            self.open_external_file(&path);
+        } else if let Some(path) = preview_file {
+            self.editor.confirm_trash = None;
+            self.open_editor_tab(&path, EditorMode::Preview);
         } else if let Some(path) = link_file {
             self.editor.confirm_trash = None;
             let reference = format!("File: {}", serde_json::Value::String(path));
