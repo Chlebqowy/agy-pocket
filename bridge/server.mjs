@@ -1357,7 +1357,7 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 //           Never fabricated from transcripts when missing -> null (UI shows N/A).
 //   codex:  ~/.codex/sessions rollout `token_count.rate_limits` (used_percent)
 //           null when unavailable -> UI shows N/A.
-//   agy:    no quota API -> weighted local transcript estimate (exact: false),
+//   agy:    `agy usage --json` (exact); falls back to a weighted transcript estimate (exact: false),
 //           auto-calibrated whenever an actual limit error is observed.
 // ---------------------------------------------------------------------------
 const rateWindows = { agy: {}, claude: {}, codex: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt, at} }
@@ -1628,6 +1628,37 @@ function fetchClaudeOAuthUsage(force = false) {
   return claudeUsageInflight;
 }
 
+/** Exact agy quota from `agy usage --json` (remaining_fraction per 5h / weekly bucket). */
+let agyUsageFetchedAt = 0;
+let agyUsageInflight = null;
+function fetchAgyUsage(force = false) {
+  if (agyUsageInflight) return agyUsageInflight;
+  if (!agyAvailable || (!force && Date.now() - agyUsageFetchedAt < 5 * 60_000)) return Promise.resolve();
+  agyUsageFetchedAt = Date.now();
+  agyUsageInflight = new Promise((resolve) => {
+    execFile(config.agyBin, ['usage', '--json'], { timeout: 40_000, env: agentEnv(), windowsHide: true, shell: process.platform === 'win32' }, (_err, stdout) => {
+      try {
+        const line = String(stdout || '').split('\n').find((l) => l.trim().startsWith('{'));
+        const groups = JSON.parse(line)?.command?.data?.groups || [];
+        // Several model groups have their own quota; show the most-used one per window.
+        const best = {};
+        for (const g of groups) {
+          for (const b of g?.buckets || []) {
+            const kind = b.window === '5h' ? 'five_hour' : b.window === 'weekly' ? 'seven_day' : null;
+            if (!kind || !Number.isFinite(b.remaining_fraction)) continue;
+            const used = 1 - b.remaining_fraction;
+            const reset = Date.parse(b.reset_time);
+            if (!best[kind] || used > best[kind].used) best[kind] = { used, reset: reset > 0 ? reset : NaN };
+          }
+        }
+        for (const [kind, v] of Object.entries(best)) noteRateWindow('agy', kind, v.used, v.reset);
+      } catch {}
+      resolve();
+    });
+  }).finally(() => { agyUsageInflight = null; });
+  return agyUsageInflight;
+}
+
 async function scanUsageLimits(force = false) {
   const now = Date.now();
   const cutoff5h = now - 5 * 3600 * 1000;
@@ -1640,7 +1671,10 @@ async function scanUsageLimits(force = false) {
   // N/A or a lapsed window -> refresh now (throttled to 1/min) instead of waiting 5 min.
   const cw = rateWindows.claude;
   const claudeStale = ['five_hour', 'seven_day'].some((k) => !cw[k] || !Number.isFinite(cw[k].pct) || (Number.isFinite(cw[k].resetsAt) && cw[k].resetsAt <= now));
-  await fetchClaudeOAuthUsage(force || (claudeStale && now - claudeUsageFetchedAt > 60_000));
+  const claudeP = fetchClaudeOAuthUsage(force || (claudeStale && now - claudeUsageFetchedAt > 60_000));
+  const aw = rateWindows.agy;
+  const agyStale = ['five_hour', 'seven_day'].some((k) => !aw[k] || !Number.isFinite(aw[k].pct) || (Number.isFinite(aw[k].resetsAt) && aw[k].resetsAt <= now));
+  await Promise.all([claudeP, fetchAgyUsage(force || (agyStale && now - agyUsageFetchedAt > 60_000))]);
 
   const build = (backend, estimate) => {
     const w = rateWindows[backend] || {};
