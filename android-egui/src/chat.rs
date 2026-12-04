@@ -1154,87 +1154,111 @@ fn trim_tail_chars(text: &str, max_chars: usize) -> String {
 }
 
 /// `.file-row`: badge + name/diff + path on left, Visual | Terminal buttons on right.
+/// Scrolls horizontally inside the pill when the filename/path and actions exceed available width.
 fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Option<FileOpenRequest> {
     let mut req = None;
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let avail_w = ui.available_width();
+        let avail_w = ui.available_width().max(1.0);
         let row_h = 44.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
 
-        let vis_w = 58.0;
-        let tui_w = 76.0;
-        let tui_rect = Rect::from_min_max(pos2(rect.right() - tui_w, rect.top()), rect.max);
-        let vis_rect = Rect::from_min_max(pos2(tui_rect.left() - vis_w, rect.top()), pos2(tui_rect.left(), rect.bottom()));
-        let open_rect = Rect::from_min_max(rect.min, pos2(vis_rect.left(), rect.bottom()));
-
-        let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
-        let vis_resp = ui.interact(vis_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
-        let tui_resp = ui.interact(tui_rect, ui.scope_id().with(("file-tui", &f.path)), Sense::click());
-
-        let p = ui.painter();
-        if open_resp.hovered() {
-            p.rect_filled(open_rect, 0.0, pal.surface_raised);
-        }
-
-        // .file-badge
+        // Pre-measure text so the row can expand beyond `avail_w` inside a horizontal ScrollArea.
         let (badge_bg, badge_fg) = match f.action {
             "Written" => (pal.success_tint, pal.success),
             "Edited" | "Changed" => (pal.warning_tint, pal.warning),
             _ => (pal.info_tint, pal.info),
         };
-        let bg = TextStyle::web(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);
-        let bw = bg.size().x + 14.0;
-        let bh = bg.size().y + 4.0;
-        let brect = Rect::from_min_size(pos2(open_rect.left() + 10.0, open_rect.center().y - bh / 2.0), vec2(bw, bh));
-        p.rect_filled(brect, bh / 2.0, badge_bg);
-        p.galley(brect.center() - bg.size() / 2.0, bg, badge_fg);
-
-        // .file-meta: name + diffs on top line, path on bottom line
-        let meta_left = brect.right() + 8.0;
-        let meta_right = (open_rect.right() - 8.0).max(meta_left + 16.0);
-        let meta_clip = Rect::from_min_max(pos2(meta_left, open_rect.top()), pos2(meta_right, open_rect.bottom()));
+        let badge_g = TextStyle::web(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);
+        let bw = badge_g.size().x + 14.0;
+        let bh = badge_g.size().y + 4.0;
 
         let name_g = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &f.name, pal.text);
+        let added_g = (f.added > 0).then(|| TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("+{}", f.added), pal.success));
+        let removed_g = (f.removed > 0).then(|| TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("-{}", f.removed), pal.danger));
         let path_g = TextStyle::web(Family::Mono, Weight::W400, 11.0).galley(ui, &f.path, pal.text_muted);
-        let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
 
-        let cp = p.with_clip_rect(p.clip_rect().intersect(meta_clip));
-        cp.galley(pos2(meta_left, top_y), name_g.clone(), pal.text);
-        let mut dx = meta_left + name_g.size().x + 6.0;
-        if f.added > 0 {
-            let ag = TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("+{}", f.added), pal.success);
-            cp.galley(pos2(dx, top_y + (name_g.size().y - ag.size().y) / 2.0), ag.clone(), pal.success);
-            dx += ag.size().x + 5.0;
+        let mut top_w = name_g.size().x;
+        if let Some(ag) = &added_g {
+            top_w += 6.0 + ag.size().x;
         }
-        if f.removed > 0 {
-            let dg = TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("-{}", f.removed), pal.danger);
-            cp.galley(pos2(dx, top_y + (name_g.size().y - dg.size().y) / 2.0), dg, pal.danger);
+        if let Some(dg) = &removed_g {
+            top_w += if added_g.is_some() { 5.0 } else { 6.0 } + dg.size().x;
         }
-        cp.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, pal.text_muted);
+        let meta_w = top_w.max(path_g.size().x);
 
-        // Visual button (.file-micro-btn.file-visual-btn)
-        let vis_bg = if vis_resp.hovered() { pal.surface_hover } else { theme::mix(pal.agent[1], 0.14, pal.surface) };
-        p.rect_filled(vis_rect, 0.0, vis_bg);
-        p.vline(vis_rect.left(), vis_rect.y_range(), Stroke::new(1.0, pal.line()));
-        let vg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Visual", pal.ink);
-        p.galley(vis_rect.center() - vg.size() / 2.0, vg, pal.ink);
+        let vis_w = 58.0;
+        let tui_w = 76.0;
+        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + vis_w + tui_w);
 
-        // Terminal editor button
-        let tui_bg = if tui_resp.hovered() { pal.surface_hover } else { pal.surface_raised };
-        p.rect_filled(tui_rect, CornerRadius { nw: 0, sw: 0, ne: (RADIUS_SM - 1.0) as u8, se: (RADIUS_SM - 1.0) as u8 }, tui_bg);
-        p.vline(tui_rect.left(), tui_rect.y_range(), Stroke::new(1.0, pal.border));
-        let tg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Terminal", pal.text_secondary);
-        p.galley(tui_rect.center() - tg.size() / 2.0, tg, pal.text_secondary);
+        let (viewport, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
+        egui::ScrollArea::horizontal()
+            .id_salt(("file-row-scroll", &f.path))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, true])
+            .show(&mut child, |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
 
-        if open_resp.clicked() {
-            req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
-        } else if vis_resp.clicked() {
-            req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
-        } else if tui_resp.clicked() {
-            req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
-        }
+                let tui_rect = Rect::from_min_max(pos2(rect.right() - tui_w, rect.top()), rect.max);
+                let vis_rect = Rect::from_min_max(pos2(tui_rect.left() - vis_w, rect.top()), pos2(tui_rect.left(), rect.bottom()));
+                let open_rect = Rect::from_min_max(rect.min, pos2(vis_rect.left(), rect.bottom()));
+
+                let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
+                let vis_resp = ui.interact(vis_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
+                let tui_resp = ui.interact(tui_rect, ui.scope_id().with(("file-tui", &f.path)), Sense::click());
+
+                let p = ui.painter();
+                let inner_r = (RADIUS_SM - 1.0) as u8;
+                if open_resp.hovered() {
+                    p.rect_filled(open_rect, CornerRadius { nw: inner_r, sw: inner_r, ne: 0, se: 0 }, pal.surface_raised);
+                }
+
+                // .file-badge
+                let brect = Rect::from_min_size(pos2(open_rect.left() + 10.0, open_rect.center().y - bh / 2.0), vec2(bw, bh));
+                p.rect_filled(brect, bh / 2.0, badge_bg);
+                p.galley(brect.center() - badge_g.size() / 2.0, badge_g, badge_fg);
+
+                // .file-meta: name + diffs on top line, path on bottom line
+                let meta_left = brect.right() + 8.0;
+                let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
+
+                p.galley(pos2(meta_left, top_y), name_g.clone(), pal.text);
+                let mut dx = meta_left + name_g.size().x + 6.0;
+                if let Some(ag) = added_g {
+                    let aw = ag.size().x;
+                    let ah = ag.size().y;
+                    p.galley(pos2(dx, top_y + (name_g.size().y - ah) / 2.0), ag, pal.success);
+                    dx += aw + 5.0;
+                }
+                if let Some(dg) = removed_g {
+                    let dh = dg.size().y;
+                    p.galley(pos2(dx, top_y + (name_g.size().y - dh) / 2.0), dg, pal.danger);
+                }
+                p.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, pal.text_muted);
+
+                // Visual button (.file-micro-btn.file-visual-btn)
+                let vis_bg = if vis_resp.hovered() { pal.surface_hover } else { theme::mix(pal.agent[1], 0.14, pal.surface) };
+                p.rect_filled(vis_rect, 0.0, vis_bg);
+                p.vline(vis_rect.left(), vis_rect.y_range(), Stroke::new(1.0, pal.line()));
+                let vg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Visual", pal.ink);
+                p.galley(vis_rect.center() - vg.size() / 2.0, vg, pal.ink);
+
+                // Terminal editor button
+                let tui_bg = if tui_resp.hovered() { pal.surface_hover } else { pal.surface_raised };
+                p.rect_filled(tui_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, tui_bg);
+                p.vline(tui_rect.left(), tui_rect.y_range(), Stroke::new(1.0, pal.border));
+                let tg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Terminal", pal.text_secondary);
+                p.galley(tui_rect.center() - tg.size() / 2.0, tg, pal.text_secondary);
+
+                if open_resp.clicked() {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
+                } else if vis_resp.clicked() {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
+                } else if tui_resp.clicked() {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
+                }
+            });
     });
 
     let rect = inner.response.rect;

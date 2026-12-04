@@ -14,16 +14,16 @@ Add [x] to each part of the plan when completed.
 - [x] Verified the native APK on the Nothing test phone and prepared the ARM64 and x86_64 build for upload.
 
 ## 2.2.1
-  Make the cursor glow actually follow the cursor instead of being centered but don't push it away from that cursor
-  Make app id more unique
-  Prepare for F-Droid
-  Fix custom prompt seperators, make there be multiple    
-  Add spacing for find dialog
-  Add bridge guide in settings and make it easier to prioretise bridge so that google play approval is realistic if I decide to pay.
-  Make sure the app is completely legal, particularly with ais, even with consumer accounts
-  Support latest claude code, patch if impossible
-  Fix composer not shrinking with deleted lines or enter
-  Fix $shell being invalid (login instead of bash) and ripgrep giving enoent when installed, (make shell just an override for the agent commands, not global, so it doesn't break anything)
+  [x] Make the cursor glow actually follow the cursor instead of being centered but don't push it away from that cursor
+  [x] Make app id more unique
+  [x] Prepare for F-Droid
+  [x] Fix custom prompt seperators, make there be multiple    
+  [x] Add spacing for find dialog
+  [x] Add bridge guide in settings and make it easier to prioretise bridge so that google play approval is realistic if I decide to pay.
+  [x] Make sure the app is completely legal, particularly with ais, even with consumer accounts
+  [x] Support latest claude code, patch if impossible
+  [x] Fix composer not shrinking with deleted lines or enter
+  [x] Fix $shell being invalid (login instead of bash) and ripgrep giving enoent when installed, (make shell just an override for the agent commands, not global, so it doesn't break anything)
 ## 2.3
 - [x] Open files from the Files tab in the device's default app.
 - [x] Queue messages during a turn and list files changed by shell commands.
@@ -45,7 +45,7 @@ Add [x] to each part of the plan when completed.
   Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add a file that informs the agents of all their capabilities and inform them in the system prompt
-  Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally
+  [x] Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally
   Make it so that you can 
 ## 3.2
   Add usage limit info
