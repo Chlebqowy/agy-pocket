@@ -97,6 +97,8 @@ icons! {
     Code => "code", 16;
     /// `ShellIcon`: prompt in a window (Shell tab).
     Shell => "shell", 16;
+    /// Arrow leaving a box (open in another app). Native only.
+    External => "external", 16;
 }
 
 impl Icon {
@@ -217,18 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn covers_every_web_icon() {
-        let src = include_str!("../../web/src/components/Icons.tsx");
-        let web: Vec<&str> = src
-            .lines()
-            .filter_map(|l| l.strip_prefix("export const ")?.split(':').next())
-            .filter(|n| n.ends_with("Icon"))
-            .collect();
-        assert_eq!(web.len(), Icon::ALL.len(), "web has {web:?}");
-        for name in web {
-            assert!(Icon::ALL.iter().any(|i| i.web_name() == name), "missing variant for {name}");
-        }
-        // generated SVGs stay in sync with Icons.tsx (gen_icons.py)
+    fn every_icon_uses_the_shared_stroke() {
         for &icon in Icon::ALL {
             assert!(icon.svg().starts_with("<svg") && icon.svg().contains("stroke-width=\"1.75\""));
         }

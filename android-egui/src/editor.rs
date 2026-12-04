@@ -500,6 +500,11 @@ fn theme_set() -> &'static ThemeSet {
     TS.get_or_init(ThemeSet::load_defaults)
 }
 
+/// Whether the editor has syntax highlighting for this file (plain text doesn't count).
+pub(crate) fn has_syntax_highlighting(path: &str) -> bool {
+    detect_filetype(path) != "Plain Text"
+}
+
 pub fn detect_filetype(path: &str) -> String {
     let ss = syntax_set();
     let ext = path.rsplit('.').next().unwrap_or("");
@@ -1314,6 +1319,9 @@ mod tests {
         assert_eq!((hits[0].0, hits[0].1), (1, 7));
         assert_eq!((hits[1].0, hits[1].1), (2, 7));
         assert_eq!(detect_filetype("/tmp/main.rs"), "Rust");
+        assert!(has_syntax_highlighting("/tmp/main.rs"));
+        assert!(!has_syntax_highlighting("/tmp/photo.png"));
+        assert!(!has_syntax_highlighting("/tmp/notes.txt"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Files tab for browsing bridge directories, opening files and linking them in chat.
 
-use super::{CreateKind, EditorMode, leaf_name};
+use super::{CreateKind, EditorMode, has_syntax_highlighting, leaf_name};
 use crate::chat::{FileOpenMode, FileOpenRequest};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
@@ -10,7 +10,7 @@ use crate::terminal::{self, KeyLook, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{RADIUS_SM, Tone};
 use crate::{OrbitApp, ViewTab};
-use egui::{CornerRadius, Rect, RichText, Sense, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, RichText, Sense, pos2, vec2};
 use orbit_proto::request;
 
 impl OrbitApp {
@@ -277,6 +277,7 @@ impl OrbitApp {
                         for f in &self.editor.files {
                             ui.push_id(&f.path, |ui| {
                                 ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
                                     let selected =
                                         self.editor.selected_file.as_deref() == Some(&f.path);
                                     if selected {
@@ -296,49 +297,43 @@ impl OrbitApp {
                                     let confirming =
                                         self.editor.confirm_trash.as_deref() == Some(&f.path);
                                     let pending = self.editor.trash_req.is_some();
-                                    let open = TuiKey::new("Open", KeyLook::Tone(Tone::Read));
-                                    let link = TuiKey::new("Link", KeyLook::Tone(Tone::Read));
-                                    let trash = TuiKey::new(
-                                        if confirming { "Confirm" } else { "Trash" },
-                                        if confirming {
-                                            KeyLook::Agent
-                                        } else {
-                                            KeyLook::Tone(Tone::Edit)
-                                        },
-                                    )
-                                    .enabled(!pending);
+                                    // Four action buttons and the gaps before each.
                                     let entry_width = ui.available_width()
-                                        - open.width(ui)
-                                        - link.width(ui)
-                                        - trash.width(ui)
-                                        - 3.0 * ui.spacing().item_spacing.x;
+                                        - 4.0 * (ACTION_W + ui.spacing().item_spacing.x);
                                     ui.allocate_ui(vec2(entry_width, 44.0), |ui| {
                                         ui.set_width(entry_width);
                                         if entry_row(ui, pal, &f.path, &f.name, false, selected)
                                             .clicked()
                                         {
-                                            open_file = Some(f.path.clone());
+                                            if has_syntax_highlighting(&f.path) {
+                                                open_file = Some(f.path.clone());
+                                            } else {
+                                                external_file = Some(f.path.clone());
+                                            }
                                         }
                                     });
-                                    if open
-                                        .show(ui, pal)
-                                        .on_hover_text(format!("Open {} in default app", f.name))
-                                        .clicked()
-                                    {
+                                    let plain = pal.text_secondary;
+                                    let tip = format!("Open {} in default app", f.name);
+                                    if action_button(ui, pal, Icon::External, &tip, plain, true) {
                                         external_file = Some(f.path.clone());
                                     }
-                                    if link
-                                        .show(ui, pal)
-                                        .on_hover_text(format!("Link {} to chat", f.name))
-                                        .clicked()
-                                    {
+                                    let tip = format!("Link {} to chat", f.name);
+                                    if action_button(ui, pal, Icon::Send, &tip, plain, true) {
                                         link_file = Some(f.path.clone());
                                     }
-                                    if trash
-                                        .show(ui, pal)
-                                        .on_hover_text("Move to .orbit-trash")
-                                        .clicked()
-                                    {
+                                    let tip = format!("Edit {}", f.name);
+                                    if action_button(ui, pal, Icon::Pencil, &tip, plain, true) {
+                                        open_file = Some(f.path.clone());
+                                    }
+                                    // First tap arms (red check), second tap moves to Trash.
+                                    let (icon, tint, tip) = if confirming {
+                                        let tip = format!("Confirm moving {} to Trash", f.name);
+                                        (Icon::Check, pal.danger, tip)
+                                    } else {
+                                        let tip = format!("Move {} to .orbit-trash", f.name);
+                                        (Icon::Trash, plain, tip)
+                                    };
+                                    if action_button(ui, pal, icon, &tip, tint, !pending) {
                                         if confirming {
                                             trash_file = Some(f.path.clone());
                                         } else {
@@ -410,6 +405,30 @@ impl OrbitApp {
             });
         }
     }
+}
+
+/// Width of one file action (icon only, full row height as the touch target).
+const ACTION_W: f32 = 34.0;
+
+/// A bare icon action on a file row; `label` is its tooltip and accessible name.
+fn action_button(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    icon: Icon,
+    label: &str,
+    tint: Color32,
+    enabled: bool,
+) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ACTION_W, 44.0), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface_hover);
+    }
+    let tint = if enabled { tint } else { tint.gamma_multiply(0.42) };
+    style::paint_icon(ui.painter(), icon, rect.center(), 17.0, tint);
+    resp.on_hover_text(label).clicked()
 }
 
 fn entry_row(
