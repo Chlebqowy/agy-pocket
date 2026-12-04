@@ -7,6 +7,9 @@
 /// `BRIDGE_COMPAT` in `bridge/server.mjs`.
 pub const BRIDGE_COMPAT: u32 = 1;
 /// Compatibility between the PC and the phone bridge side (shown as `P1`). Raise it when a change breaks that.
+///
+/// **Changing it?** Acrux (the PC app, `acrux` repo) has the same number: `PEER_COMPAT` in its
+/// `src/lib.rs`. Raise both in the same piece of work. Never change one side only.
 pub const PEER_COMPAT: u32 = 1;
 
 /// The shown form of a manifest version.

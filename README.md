@@ -86,7 +86,7 @@ Compatibility has its own two numbers, separate from the version. Each goes up o
 | Number | Raise it when | Defined in |
 |---|---|---|
 | `B` | The app and bridge compatibility breaks | `BRIDGE_COMPAT` in `android-egui/src/version.rs` and `bridge/server.mjs` |
-| `P` | The PC/phone bridge compatibility breaks | `PEER_COMPAT` in `android-egui/src/version.rs` |
+| `P` | The PC/phone bridge compatibility breaks | `PEER_COMPAT` in `android-egui/src/version.rs` **and** in `src/lib.rs` of the Acrux repo (always the same number) |
 
 ## Bridge
 The app can connect to a PC. You can either connect with the unreleased Sol app, with claude rc or like this
