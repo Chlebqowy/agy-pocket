@@ -18,7 +18,7 @@ impl OrbitApp {
                 ui,
                 pal,
                 Tone::Exec,
-                Icon::Link,
+                Icon::Bolt,
                 "Direct APIs (no CLI or bridge)",
                 Some("Chat directly over HTTPS with your own API keys"),
             );

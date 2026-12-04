@@ -787,7 +787,7 @@ impl OrbitApp {
         if self.conn.status() != Status::Connected && self.settings.direct_api.is_ready(self.settings.agent) {
             let text = if compact { "API ✓" } else { "Direct API" };
             let fg = pal.success;
-            let chip = Chip { icon: Some(Icon::Link), dot: None, text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
+            let chip = Chip { icon: Some(Icon::Bolt), dot: None, text, fg, bg: alpha(fg, 0.14), border: alpha(fg, 0.3), max_width };
             if chip.show(ui).on_hover_text("Direct HTTPS API active (tap for Accounts)").clicked() {
                 self.open_settings(SettingsTab::Accounts);
             }
@@ -2079,7 +2079,7 @@ impl OrbitApp {
                                 } else {
                                     bridge_settings = button(ui, ButtonKind::Ghost, Some(Icon::Settings), "Bridge settings", pal, true).clicked();
                                 }
-                                open_api_settings = button(ui, ButtonKind::Ghost, Some(Icon::Link), "Use Direct API key", pal, true).clicked();
+                                open_api_settings = button(ui, ButtonKind::Ghost, Some(Icon::Bolt), "Use Direct API key", pal, true).clicked();
                             });
                             if open_api_settings {
                                 self.open_settings(settings_ui::SettingsTab::Accounts);

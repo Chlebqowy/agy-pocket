@@ -1334,11 +1334,12 @@ mod tests {
         };
         let ctx = egui::Context::default();
         let connection = Connection::default();
-        chat.sync(&connection, Some(&session), &[history(1, "stale")], &ctx);
+        chat.sync(&connection, Some(&session), None, &[history(1, "stale")], &ctx);
         assert!(!chat.has_messages());
         chat.sync(
             &connection,
             Some(&session),
+            None,
             &[delta(&session.id, "before "), history(2, "before "), delta("claude-other", "foreign"), delta(&session.id, "after")],
             &ctx,
         );
@@ -1346,7 +1347,7 @@ mod tests {
         assert!(model.streaming);
         assert_eq!(model.messages.len(), 2);
         assert_eq!(model.messages[1].text, "before after");
-        chat.sync(&connection, None, &[], &ctx);
+        chat.sync(&connection, None, None, &[], &ctx);
         assert!(!chat.has_messages());
     }
 
