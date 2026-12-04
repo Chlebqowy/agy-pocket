@@ -372,7 +372,7 @@ fn build(state: &str, now: f64) -> Snapshot {
 fn version_info(target: TargetKind) -> Value {
     let mut v = json!({
         "appVersion": env!("CARGO_PKG_VERSION"), "appBuildTag": concat!(env!("CARGO_PKG_VERSION"), "-demo"),
-        "bridgeVersion": "2.1.0", "bridgeBuildTag": "2.1.0-demo",
+        "bridgeVersion": "2.1.0", "bridgeCompat": crate::version::BRIDGE_COMPAT, "bridgeBuildTag": "2.1.0-demo",
         "hostKind": "termux", "nodeVersion": "v22.14.0", "termuxVersion": "0.118.1", "termuxSetupVersion": "2.1.0",
         "agents": {
             "agy": {"installed": true, "version": "2.4.1"},

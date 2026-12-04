@@ -7,3 +7,4 @@ Include support for aarch64 and x86_64
 Commit regularly with every feature, add yourself to your commits
 Make sure everything you do is completely legal and follows the ToS of the agents
 Versions are A.B.C+D, not SemVer (see "Version numbers" in README.md): the biggest change in a release picks the part. When bumping, update android-egui/Cargo.toml (and Cargo.lock), bridge/package.json (and package-lock.json), the native versionName and versionCode (A*1000000+B*10000+C*100+D) in android/app/build.gradle.kts, a fastlane changelog named after the versionCode, and docs/fdroid
+When a change breaks compatibility, raise the matching `B` or `P` number (README "Version numbers")

@@ -3173,7 +3173,8 @@ impl OrbitApp {
                     None => format!("{app_v}-native"),
                 })
                 .or_else(|| Some(format!("{app_v}-native")));
-            rows.push(("Orbit app".into(), format!("v{app_v}"), app_tag));
+            let app_compat = format!("B{} P{}", crate::version::BRIDGE_COMPAT, crate::version::PEER_COMPAT);
+            rows.push(("Orbit app".into(), format!("v{app_v} · {app_compat}"), app_tag));
             let bridge_v = st("bridgeVersion").or_else(|| {
                 self.conn
                     .hello
@@ -3182,9 +3183,14 @@ impl OrbitApp {
                     .filter(|s| !s.is_empty())
             });
             let bridge_tag = st("bridgeBuildTag").filter(|t| Some(t) != bridge_v.as_ref());
+            // Older bridges don't report a compatibility number.
+            let bridge_compat = v
+                .get("bridgeCompat")
+                .and_then(Value::as_u64)
+                .map_or(String::new(), |c| format!(" · B{c}"));
             rows.push((
                 "Bridge".into(),
-                bridge_v.map_or("Offline".into(), |b| format!("v{}", crate::version::display(&b))),
+                bridge_v.map_or("Offline".into(), |b| format!("v{}{bridge_compat}", crate::version::display(&b))),
                 bridge_tag,
             ));
             let host = if termux_host {
