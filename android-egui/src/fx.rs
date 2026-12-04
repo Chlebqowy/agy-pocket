@@ -1776,8 +1776,8 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
 pub(crate) fn work_surface(painter: &Painter, rect: Rect, pal: &Palette, frost: Option<Frost>, fx: Fx) {
     let (colour, _) = crate::theme::work_area_colors(pal);
-    let surface = if frost.is_some() && fx.full() { alpha(colour, 0.88) } else { colour };
-    glass(painter, rect, crate::theme::RADIUS_SM, &Glass {
+    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.78 });
+    glass(painter, rect, crate::theme::RADIUS_MD, &Glass {
         border: Some((1.0, pal.border)),
         frost,
         ..Glass::new(Fill::Solid(surface))
