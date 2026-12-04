@@ -1,0 +1,5 @@
+* Open files in Orbit's editor with orbit-edit from Orbit Shell or Termux.
+* Open binary files safely in the editor's hex mode.
+* Tap file rows to edit supported text files or open other files in their default apps.
+* View app and bridge crash logs in Diagnostics.
+* See bridge and PC link compatibility numbers in About.
