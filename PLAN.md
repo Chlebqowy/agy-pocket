@@ -42,7 +42,7 @@ Add [x] to each part of the plan when completed.
   Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
   Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.
   Don't make term editor a seperate button in agents dir
-  Make vis/term switcher smaller
+  [x] Make vis/term switcher smaller
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add a file that informs the agents of all their capabilities and inform them in the system prompt
   [x] Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally

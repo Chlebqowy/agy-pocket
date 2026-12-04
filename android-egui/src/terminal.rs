@@ -263,17 +263,19 @@ impl<'a> TuiKey<'a> {
     }
 }
 
-/// `.segmented` (in `.tui-toolbar`): pill track (120deg `--surface-raised` -> agent-2 10 %
-/// over `--surface`, 1 px `--border`, padding 3, gap 2) with equal-width `.seg-btn`s (36 px,
-/// padding 0 12, sans 12/600 `--text-muted`, hover `--text`); `.seg-active` = `--fill-grad`,
-/// `--on-fill`, `0 2px 10px` agent-2 35 %. Returns the clicked index (other than `active`).
+/// Compact `.segmented` (in `.tui-toolbar`): pill track (120deg `--surface-raised` -> agent-2 10 %
+/// over `--surface`, 1 px `--border`, padding 3, gap 2) with content-sized `.seg-btn`s (sans
+/// 11/600 `--text-muted`, hover `--text`); `.seg-active` = `--fill-grad`, `--on-fill`,
+/// `0 2px 10px` agent-2 35 %. Returns the clicked index (other than `active`).
 pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usize) -> Option<usize> {
-    let font = fonts::sans(Weight::W600, theme::TEXT_XS);
+    let font = fonts::sans(Weight::W600, 11.0);
     let galleys: Vec<Arc<egui::Galley>> =
         labels.iter().map(|l| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), Color32::WHITE))).collect();
-    let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 12.0;
-    let n = labels.len() as f32;
-    let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0).max(0.0) * 2.0, SEG_H);
+    let widths: Vec<f32> = galleys.iter().map(|g| (g.size().x.ceil() + 12.0).max(32.0)).collect();
+    let gap = 2.0;
+    let pad = 3.0;
+    let total_w = 2.0 * pad + widths.iter().sum::<f32>() + (labels.len().saturating_sub(1) as f32) * gap;
+    let size = vec2(total_w, SEG_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
     let radius = theme::RADIUS_PILL;
@@ -281,8 +283,10 @@ pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usi
     theme::gradient_rect(&painter, rect, radius, &track);
     painter.rect_stroke(rect, radius, Stroke::new(1.0, pal.border), StrokeKind::Inside);
     let mut clicked = None;
-    for (i, g) in galleys.into_iter().enumerate() {
-        let b = Rect::from_min_size(pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0), vec2(btn_w, SEG_H - 8.0));
+    let mut x = rect.left() + pad;
+    for (i, (g, btn_w)) in galleys.into_iter().zip(widths).enumerate() {
+        let b = Rect::from_min_size(pos2(x, rect.top() + pad), vec2(btn_w, SEG_H - 2.0 * pad));
+        x += btn_w + gap;
         let resp = ui.interact(b, ui.scope_id().with(("seg", labels[i])), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == active, labels[i]));
         let fg = if i == active {

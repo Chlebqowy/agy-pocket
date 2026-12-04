@@ -44,11 +44,11 @@ pub enum EditorMode {
     Hex,
 }
 
-/// The `Visual | Hex | Terminal` control of every editor toolbar; returns a newly picked mode.
+/// The compact `Vis | Hex | Term` control of every editor toolbar; returns a newly picked mode.
 pub(crate) fn mode_switch(ui: &mut egui::Ui, pal: &Palette, active: EditorMode) -> Option<EditorMode> {
     const MODES: [EditorMode; 3] = [EditorMode::Visual, EditorMode::Hex, EditorMode::Terminal];
     let index = MODES.iter().position(|m| *m == active).unwrap_or(0);
-    terminal::segmented(ui, pal, &["Visual", "Hex", "Terminal"], index).map(|i| MODES[i])
+    terminal::segmented(ui, pal, &["Vis", "Hex", "Term"], index).map(|i| MODES[i])
 }
 
 /// Bytes as the text hex mode edits: `48 65 6C …`, eight to a line.
