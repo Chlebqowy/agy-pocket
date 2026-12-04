@@ -115,7 +115,7 @@ mod desktop {
     pub fn open_url(ctx: &egui::Context, url: &str) {
         ctx.open_url(egui::OpenUrl::new_tab(url));
     }
-    pub fn open_remote_file(_url: &str, _file_name: &str, _token: &str) -> bool {
+    pub fn open_remote_file(_url: &str, _file_name: &str, _token: &str, _fingerprint: &str) -> bool {
         false
     }
     pub fn hide_keyboard() -> bool {
@@ -257,17 +257,18 @@ mod android {
         });
     }
 
-    pub fn open_remote_file(url: &str, file_name: &str, token: &str) -> bool {
+    pub fn open_remote_file(url: &str, file_name: &str, token: &str, fingerprint: &str) -> bool {
         with_activity("openRemoteFile", |env, activity| {
             let url = env.new_string(url)?;
             let name = env.new_string(file_name)?;
             let mime = env.new_string("")?;
             let token = env.new_string(token)?;
+            let fingerprint = env.new_string(fingerprint)?;
             env.call_method(
                 activity,
                 "openRemoteFile",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
-                &[JValue::Object(&url), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&token)],
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+                &[JValue::Object(&url), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&token), JValue::Object(&fingerprint)],
             )?
             .z()
         })

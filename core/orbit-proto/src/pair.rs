@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::mpsc as events;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::{Message, http::Uri};
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::Uri};
 
 pub enum PairEvent {
     Code(String),
@@ -19,17 +19,21 @@ pub struct PairClient {
 }
 
 impl PairClient {
-    pub fn start(base: &str, invite: &str, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+    pub fn start(base: &str, invite: &str, fingerprint: &str, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
         if invite.len() != 64 || !invite.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid Deck invitation.".into());
         }
+        if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("The Deck invitation is missing a valid certificate fingerprint.".into());
+        }
+        let fingerprint = fingerprint.to_owned();
         let base: Uri = base.parse().map_err(|_| "Invalid Deck address.")?;
-        if base.scheme_str() != Some("ws") || base.authority().is_none_or(|a| a.as_str().contains('@'))
+        if base.scheme_str() != Some("wss") || base.authority().is_none_or(|a| a.as_str().contains('@'))
             || !matches!(base.path(), "" | "/") || base.query().is_some()
         {
             return Err("A Deck link must point directly to its host and port.".into());
         }
-        let url = format!("ws://{}/pair?invite={invite}", base.authority().unwrap());
+        let url = format!("wss://{}/pair?invite={invite}", base.authority().unwrap());
         let (confirm, input) = mpsc::channel(1);
         let (output, events) = events::channel();
         std::thread::Builder::new().name("orbit-pair".into()).spawn(move || {
@@ -45,7 +49,7 @@ impl PairClient {
                 }
             };
             let result = runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(100), exchange(url, input, &emit)).await
+                tokio::time::timeout(Duration::from_secs(100), exchange(url, &fingerprint, input, &emit)).await
             });
             match result {
                 Ok(Ok(())) => {}
@@ -67,13 +71,15 @@ impl PairClient {
 
 async fn exchange(
     url: String,
+    fingerprint: &str,
     mut input: mpsc::Receiver<()>,
     emit: &impl Fn(PairEvent),
 ) -> Result<(), String> {
-    let (mut socket, _) = tokio::select! {
-        result = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async(url)) => {
+    let request = url.into_client_request().map_err(|_| "Invalid Deck invitation.")?;
+    let mut socket = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(10), crate::tls::connect(request, Some(fingerprint))) => {
             result.map_err(|_| "Deck did not respond.")?
-                .map_err(|_| "Could not open the Deck invitation. Check the URL and start Deck with sharing enabled.")?
+                .map_err(|err| format!("Could not open the encrypted Deck invitation: {err}"))?
         }
         _ = input.recv() => return Ok(()),
     };

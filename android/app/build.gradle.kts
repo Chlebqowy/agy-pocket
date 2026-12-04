@@ -83,7 +83,7 @@ val bridgeFiles = listOf(
 )
 val bundleBridge by tasks.registering {
     val src = rootProject.file("../bridge")
-    inputs.files(bridgeFiles.map { src.resolve(it) })
+    inputs.files(bridgeFiles.map { src.resolve(it) } + src.resolve("tls-identity.mjs"))
     outputs.dir(orbitBridgeAssets)
     doLast {
         val out = orbitBridgeAssets.resolve("bridge")
@@ -91,7 +91,18 @@ val bundleBridge by tasks.registering {
         out.mkdirs()
         val digest = MessageDigest.getInstance("SHA-256")
         for (name in bridgeFiles) {
-            val text = src.resolve(name).readText().replace("\r\n", "\n")
+            val source = src.resolve(name).readText().replace("\r\n", "\n")
+            // Older bridges update server.mjs but ignore unknown files. Embed the identity
+            // helper in the Android payload so those installations can update in place.
+            val text = if (name == "server.mjs") {
+                val helper = src.resolve("tls-identity.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function bridgeTlsIdentity", "function bridgeTlsIdentity")
+                val identityImport = "import { bridgeTlsIdentity } from './tls-identity.mjs';"
+                check(source.contains(identityImport))
+                source.replace(identityImport, "import forge from 'node-forge';\n$helper")
+            } else source
             out.resolve(name).writeText(text)
             digest.update(name.toByteArray())
             digest.update(text.toByteArray())

@@ -18,6 +18,7 @@ pub mod pty;
 pub mod request;
 pub mod sync;
 pub mod types;
+mod tls;
 
 pub use chat::{ChatMessage, ChatModel, Role, ToolCallItem, ToolStatus};
 pub use client::{BridgeClient, ClientEvent, ConnState, Target};

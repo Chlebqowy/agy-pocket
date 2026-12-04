@@ -96,10 +96,14 @@ cd bridge
 npm install --omit=dev
 token="$(openssl rand -hex 32)"
 printf 'Pairing token: %s\n' "$token"
-AGY_POCKET_TOKEN="$token" node server.mjs --lan --port 8787
+AGY_POCKET_TOKEN="$token" node server.mjs --lan --port 8787 --print-pairing
 ```
 
-For this standalone bridge, add the printed URL and token as a PC peer in Orbit. For an active Orbit Deck chat, run the separate Deck `start-pc.ps1`, paste the printed invitation under **Settings → Bridges** in Orbit Native, and confirm the matching code on both devices. Use the Tailscale address for encrypted traffic between devices.
+For the standalone bridge, paste the complete printed invitation in **Settings → Bridges** in Orbit Native. The invitation includes the HTTPS address, certificate fingerprint, and bearer token. For an active Orbit Deck chat, run the separate Deck `start-pc.ps1`, paste its invitation, and confirm the matching code on both devices.
+
+Termux phone-to-phone sharing uses HTTPS on port `8788` by default. Open **Settings → Bridges**, enable LAN hosting, and share the new invitation. Its local connection stays on `127.0.0.1:8787`. Re-pair older HTTP peers and any peer whose host certificate changes.
+
+For the legacy WebView, configure the Pocket bridge with `AGY_POCKET_TLS_CERT` and `AGY_POCKET_TLS_KEY` pointing to PEM files for a certificate trusted by Android. Use an HTTPS address that matches the certificate and the bearer token. Orbit Native can use the generated certificate directly through its fingerprint-bearing link.
 
 
 ## Themes & Customisation

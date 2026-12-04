@@ -1067,7 +1067,7 @@ impl OrbitApp {
             .iter()
             .any(|p| lower.starts_with(p) && url.len() > p.len());
         if !ok {
-            s.url_error = "Enter a full URL starting with http:// or https:// (e.g. http://100.64.0.12:8787).".into();
+            s.url_error = "Enter a full URL starting with http:// or https:// (e.g. https://100.64.0.12:8787).".into();
             s.tab = SettingsTab::Bridges; // the error shows under Bridge URL
             s.scroll_to_tab = true;
             return;
@@ -1514,7 +1514,7 @@ impl OrbitApp {
                                     let mut target = BridgeTarget::pc();
                                     target.url = p.url.clone().unwrap_or_default();
                                     let repaint = ctx.clone();
-                                    match PairClient::start(&target.ws_target().base_url, p.invite.as_deref().unwrap_or_default(), move || repaint.request_repaint()) {
+                                    match PairClient::start(&target.ws_target().base_url, p.invite.as_deref().unwrap_or_default(), p.fingerprint.as_deref().unwrap_or_default(), move || repaint.request_repaint()) {
                                         Ok(client) => {
                                             s.deck_pair = Some(DeckPair { client, target: p, code: None, confirmed: false });
                                             s.pair.clear();
@@ -1617,7 +1617,7 @@ impl OrbitApp {
                 let h = if phone {
                     "http://127.0.0.1:8787"
                 } else {
-                    "http://100.64.0.12:8787"
+                    "https://100.64.0.12:8787"
                 };
                 if deck_paired {
                     hint(ui, pal, &s.targets[idx].url);
@@ -1833,6 +1833,7 @@ impl OrbitApp {
                     let id = if let Some(id) = matching {
                         if let Some(t) = draft.target_mut(&id) {
                             t.token = paired.token.take().unwrap_or_default();
+                            t.fingerprint = paired.fingerprint.take();
                         }
                         id
                     } else {
@@ -3299,9 +3300,10 @@ fn add_draft_peer(s: &mut SettingsSheet, kind: TargetKind, init: Option<settings
         }),
         url: init
             .url
-            .unwrap_or_else(|| "http://192.168.1.100:8787".into()),
+            .unwrap_or_else(|| "https://192.168.1.100:8787".into()),
         hide_url: false,
         deck_paired: false,
+        fingerprint: init.fingerprint,
         token: init.token.unwrap_or_default(),
         default_workspace: if kind == TargetKind::Phone {
             "/data/data/com.termux/files/home".into()

@@ -18,7 +18,7 @@ fn main() {
         Some("codex") => Backend::Codex,
         _ => Backend::Claude,
     };
-    let target = Target { base_url: url, token };
+    let target = Target { base_url: url, token, fingerprint: std::env::var("ORBIT_BRIDGE_FINGERPRINT").ok() };
     let client = BridgeClient::connect(target, || {});
     let mut chat: Option<ChatModel> = None;
     let (mut asked_new, mut finished) = (false, false);

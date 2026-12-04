@@ -20,11 +20,12 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub struct Target {
     pub base_url: String,
     pub token: Option<String>,
+    pub fingerprint: Option<String>,
 }
 
 impl Target {
     pub fn new(base_url: impl Into<String>) -> Self {
-        Self { base_url: base_url.into(), token: None }
+        Self { base_url: base_url.into(), token: None, fingerprint: None }
     }
 
     fn ws_url(&self) -> String {
@@ -195,7 +196,7 @@ async fn run(
     }
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws = crate::tls::Socket;
 
 async fn connect(target: &Target) -> Result<Ws, String> {
     let mut req = target.ws_url().into_client_request().map_err(|e| e.to_string())?;
@@ -203,10 +204,9 @@ async fn connect(target: &Target) -> Result<Ws, String> {
         let value = format!("Bearer {t}").parse().map_err(|e: tokio_tungstenite::tungstenite::http::header::InvalidHeaderValue| e.to_string())?;
         req.headers_mut().insert("Authorization", value);
     }
-    let connecting = tokio_tungstenite::connect_async(req);
+    let connecting = crate::tls::connect(req, target.fingerprint.as_deref());
     match tokio::time::timeout(Duration::from_secs(10), connecting).await {
-        Ok(Ok((ws, _))) => Ok(ws),
-        Ok(Err(e)) => Err(e.to_string()),
+        Ok(result) => result,
         Err(_) => Err("timed out".to_owned()),
     }
 }
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn token_stays_out_of_the_url() {
-        let t = Target { base_url: "ws://10.0.0.2:8787/".into(), token: Some("abc".into()) };
+        let t = Target { base_url: "ws://10.0.0.2:8787/".into(), token: Some("abc".into()), fingerprint: None };
         assert_eq!(t.ws_url(), "ws://10.0.0.2:8787/ws");
     }
 }

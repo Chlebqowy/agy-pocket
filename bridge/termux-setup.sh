@@ -78,7 +78,7 @@ termux-reload-settings || true
 DEST="$HOME/.agy-pocket/bridge"
 mkdir -p "$DEST"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for f in package.json server.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh termux-setup.sh bridge-version.txt; do
+for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh termux-setup.sh bridge-version.txt; do
   if [ -f "$SCRIPT_DIR/$f" ] && [ "$SCRIPT_DIR/$f" != "$DEST/$f" ]; then
     cp "$SCRIPT_DIR/$f" "$DEST/$f"
   fi
@@ -92,7 +92,7 @@ if [ ! -d "$DEST/node_modules/ws" ] || [ "$PKG_SUM" != "$(cat "$DEST/.package.su
 fi
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot
-# Supports: --restart, --lan (listen on 0.0.0.0 for Phone<->Phone or PC<->Phone), --token <tok>, --port <p>
+# Supports: --restart, --lan (HTTPS sharing), --local (stop sharing), --token <tok>, --port <p>
 LAUNCHER="$HOME/.agy-pocket/start-bridge.sh"
 cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
@@ -106,19 +106,45 @@ ARGSFILE="$HOME/.agy-pocket/bridge.args"
 
 RESTART=0
 LAN=0
+MODE_SPECIFIED=0
 KEEP_ALIVE=0
-PORT=8787
+PORT=""
 TOKEN=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --restart) RESTART=1 ;;
-    --lan) LAN=1; RESTART=1 ;;
+    --lan) LAN=1; MODE_SPECIFIED=1; RESTART=1 ;;
+    --local) LAN=0; MODE_SPECIFIED=1; RESTART=1 ;;
     --keep-alive) KEEP_ALIVE=1 ;;
-    --port) shift; PORT="${1:-8787}" ;;
+    --port) shift; PORT="${1:-}" ;;
     --token) shift; TOKEN="${1:-}" ;;
   esac
   shift || true
 done
+
+# A managed restart keeps the previous sharing mode. Migrate the former LAN port
+# because 8787 now belongs to the same-device HTTP listener.
+if [ "$RESTART" -eq 1 ] && [ "$MODE_SPECIFIED" -eq 0 ] && [ -f "$ARGSFILE" ]; then
+  mapfile -t previous < "$ARGSFILE"
+  for ((i = 0; i < ${#previous[@]}; i++)); do
+    case "${previous[i]}" in
+      --lan) LAN=1 ;;
+      --port) [ -n "$PORT" ] || PORT="${previous[i+1]:-}"; i=$((i + 1)) ;;
+      --token) [ -n "$TOKEN" ] || TOKEN="${previous[i+1]:-}"; i=$((i + 1)) ;;
+    esac
+  done
+  if [ "$LAN" -eq 1 ] && [ "$PORT" = 8787 ]; then PORT=8788; fi
+fi
+
+if [ "$LAN" -eq 1 ]; then
+  PORT="${PORT:-8788}"
+  if [ "$PORT" = 8787 ]; then
+    echo 'Port 8787 is reserved for this phone. Use port 8788 for LAN sharing.' >&2
+    exit 1
+  fi
+else
+  PORT="${PORT:-8787}"
+fi
 
 # Without a wake lock Android suspends the bridge and its agents once the screen is off.
 termux-wake-lock >/dev/null 2>&1 || true
@@ -196,7 +222,7 @@ if [ "$LAN" -eq 1 ]; then
     (umask 077; printf '%s\n' "$TOKEN" > "$TOKENFILE") || exit 1
     chmod 600 "$TOKENFILE" || exit 1
   fi
-  echo "Starting Orbit Termux bridge on LAN (0.0.0.0:$PORT)"
+  echo "Starting Orbit Termux bridge on HTTPS port $PORT"
   echo "Token: $TOKEN"
   ARGS=(--lan --port "$PORT" --token "$TOKEN")
 else

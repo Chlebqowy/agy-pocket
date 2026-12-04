@@ -9,6 +9,7 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +18,7 @@ import crypto from 'node:crypto';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { bridgeTlsIdentity } from './tls-identity.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // From package.json next to this file, so the version reported in `hello` can't drift from the release.
@@ -93,11 +95,16 @@ function changedFilesSince(cwd, since, commands) {
   return changed;
 }
 
+const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
+const PHONE_LOCAL_PORT = 8787;
+const PHONE_LAN_PORT = 8788;
+
 // CLI / env configuration
 function parseArgs(argv) {
   const args = {
     host: process.env.AGY_POCKET_HOST || '127.0.0.1',
-    port: Number(process.env.AGY_POCKET_PORT || 8787),
+    port: process.env.AGY_POCKET_PORT ? Number(process.env.AGY_POCKET_PORT) : undefined,
+    printPairing: false,
     token: process.env.AGY_POCKET_TOKEN || '',
     agyBin: process.env.AGY_BIN || 'agy',
     claudeBin: process.env.CLAUDE_BIN || 'claude',
@@ -113,7 +120,9 @@ function parseArgs(argv) {
     else if (a === '--agy' && argv[i + 1]) args.agyBin = argv[++i];
     else if (a === '--workspace' && argv[i + 1]) args.workspaceRoot = argv[++i];
     else if (a === '--lan') args.host = '0.0.0.0';
+    else if (a === '--print-pairing') args.printPairing = true;
   }
+  args.port ??= isTermuxEnv && !isLoopback(args.host) ? PHONE_LAN_PORT : PHONE_LOCAL_PORT;
   return args;
 }
 
@@ -128,9 +137,23 @@ function isLoopback(address) {
   );
 }
 
-if (!isLoopback(config.host) && !config.token.trim()) {
+const useTls = !isLoopback(config.host);
+if (useTls && !config.token.trim()) {
   console.error('A non-loopback Orbit bridge requires --token or AGY_POCKET_TOKEN.');
   process.exit(1);
+}
+
+if (isTermuxEnv && useTls && config.port === PHONE_LOCAL_PORT) {
+  console.error(`Use a LAN port other than ${PHONE_LOCAL_PORT}, which is reserved for this phone.`);
+  process.exit(1);
+}
+let tlsIdentity;
+if (useTls) {
+  try { tlsIdentity = bridgeTlsIdentity(); }
+  catch (error) {
+    console.error(`Could not initialize bridge TLS: ${error.message}`);
+    process.exit(1);
+  }
 }
 
 const allowedWebOrigins = new Set([
@@ -532,8 +555,6 @@ const LOCAL_DEFAULT_MODELS = [
   { id: 'gemma4:12b', name: 'Gemma 4 12B (Ollama)' },
   { id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' },
 ];
-
-const isTermuxEnv = Boolean(process.env.TERMUX_VERSION || (process.env.PREFIX || '').includes('com.termux'));
 
 /** Extra env for agent CLIs on Termux. Claude Code needs $SHELL to be bash or zsh, but Termux
  * sessions started by another app have none or `$PREFIX/bin/login`; the override applies only to
@@ -4327,7 +4348,9 @@ const acp = new AcpManager(config.agyBin);
 
 // Auth helper
 function isAuthorized(req) {
-  if (!config.token) return isLocalRequest(req);
+  if (!config.token || (useTls && isTermuxEnv && !req.socket.encrypted && req.socket.localPort === PHONE_LOCAL_PORT)) {
+    return isLocalRequest(req);
+  }
   const auth = req.headers.authorization || '';
   if (auth === `Bearer ${config.token}`) return true;
   try {
@@ -6050,21 +6073,31 @@ function getClaudeRcStatus(ws, local = false) {
   };
 }
 
-function getPairingInfo(includeToken = false) {
+function getPairingInfo(includeToken = false, {
+  host = config.host,
+  port = config.port,
+  identity = tlsIdentity,
+  token = config.token,
+  preferredIp,
+} = {}) {
   const ips = getLocalLanIps();
-  const isLan = config.host === '0.0.0.0' || config.host === '::';
-  const primaryHost = isLan && ips.length > 0 ? ips[0] : config.host === '0.0.0.0' ? '127.0.0.1' : config.host;
-  const primaryUrl = `http://${primaryHost}:${config.port}`;
+  const isLan = Boolean(identity);
+  const wildcard = host === '0.0.0.0' || host === '::';
+  const primaryHost = preferredIp || (wildcard ? ips[0] || '127.0.0.1' : host);
+  const authority = net.isIPv6(primaryHost) ? `[${primaryHost}]` : primaryHost;
+  const primaryUrl = `${isLan ? 'https' : 'http'}://${authority}:${port}`;
   const kind = isTermuxEnv ? 'phone' : 'pc';
   const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
   const qs = new URLSearchParams({ url: primaryUrl, kind, label });
-  if (includeToken && config.token) qs.set('token', config.token);
+  if (includeToken && token) qs.set('token', token);
+  if (identity) qs.set('fingerprint', identity.fingerprint);
   return {
-    host: config.host,
-    port: config.port,
+    host,
+    port,
     isLan,
     ips,
-    token: includeToken ? config.token : '',
+    token: includeToken ? token : '',
+    fingerprint: identity?.fingerprint,
     kind,
     label,
     primaryUrl,
@@ -6072,7 +6105,7 @@ function getPairingInfo(includeToken = false) {
   };
 }
 
-const server = http.createServer((req, res) => {
+function handleHttp(req, res) {
   if (!isAllowedBrowser(req) || (!config.token && !isLocalRequest(req))) {
     res.writeHead(403);
     res.end();
@@ -6186,13 +6219,16 @@ const server = http.createServer((req, res) => {
 
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Orbit bridge is running. Connect with the Orbit Android app or Orbit Deck.');
-});
+}
+
+const server = useTls ? https.createServer({ ...tlsIdentity, minVersion: 'TLSv1.2' }, handleHttp) : http.createServer(handleHttp);
+const phoneLocalServer = useTls && isTermuxEnv ? http.createServer(handleHttp) : null;
 
 // WebSocket servers: /ws (ACP structured) and /ws/tui (Raw TUI PTY)
 const wssAcp = new WebSocketServer({ noServer: true });
 const wssTui = new WebSocketServer({ noServer: true });
 
-server.on('upgrade', (req, socket, head) => {
+function handleUpgrade(req, socket, head) {
   if (!isAllowedBrowser(req) || !isAuthorized(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
@@ -6208,7 +6244,9 @@ server.on('upgrade', (req, socket, head) => {
   } else {
     socket.destroy();
   }
-});
+}
+server.on('upgrade', handleUpgrade);
+phoneLocalServer?.on('upgrade', handleUpgrade);
 
 let cachedEditorInfo = null;
 let cachedEditorAt = 0;
@@ -7065,6 +7103,7 @@ wssAcp.on('connection', (ws, req) => {
           const allowed = new Set([
             'package.json',
             'server.mjs',
+            'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',
             'install-agy.sh',
@@ -7609,25 +7648,11 @@ wssAcp.on('connection', (ws, req) => {
               fs.writeFileSync(tokenFile, tok, { mode: 0o600 });
             } catch {}
           }
-          const ips = getLocalLanIps();
-          const hostIp = ips[0] || '127.0.0.1';
-          const url = `http://${hostIp}:${config.port}`;
-          const kind = isTermuxEnv ? 'phone' : 'pc';
-          const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
-          const qs = new URLSearchParams({ url, token: tok, kind, label });
+          const port = useTls ? config.port : PHONE_LAN_PORT;
+          const identity = tlsIdentity || bridgeTlsIdentity();
           reply({
             type: 'bridge:lan_enabling',
-            pairing: {
-              host: '0.0.0.0',
-              port: config.port,
-              isLan: true,
-              ips,
-              token: tok,
-              kind,
-              label,
-              primaryUrl: url,
-              pairingUri: `orbit://pair?${qs.toString()}`,
-            },
+            pairing: getPairingInfo(true, { host: '0.0.0.0', port, identity, token: tok }),
           });
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
           setTimeout(() => {
@@ -7636,7 +7661,7 @@ wssAcp.on('connection', (ws, req) => {
             server.close(() => {});
             const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
             if (process.platform !== 'win32' && fs.existsSync(startScript)) {
-              const child = spawn(bashBin, [startScript, '--lan', '--port', String(config.port), '--token', tok], {
+              const child = spawn(bashBin, [startScript, '--lan', '--port', String(port), '--token', tok], {
                 detached: true,
                 stdio: 'ignore',
               });
@@ -7646,7 +7671,7 @@ wssAcp.on('connection', (ws, req) => {
                 process.argv[1],
                 '--lan',
                 '--port',
-                String(config.port),
+                String(port),
                 '--token',
                 tok,
                 '--workspace',
@@ -8045,11 +8070,24 @@ wssTui.on('connection', (ws, req) => {
   });
 });
 
+for (const listener of [server, phoneLocalServer].filter(Boolean)) {
+  listener.on('error', (error) => {
+    console.error(`[agy-pocket] listener failed: ${error.message}`);
+    process.exit(1);
+  });
+}
+phoneLocalServer?.listen(PHONE_LOCAL_PORT, '127.0.0.1');
 server.listen(config.port, config.host, () => {
   if (isTermuxEnv) startCodexProxy();
   runningBuildTag();
   detectClaudeHelpFlags();
-  console.log(`[agy-pocket] bridge listening on http://${config.host}:${config.port}`);
+  console.log(`[agy-pocket] bridge listening on ${useTls ? 'https' : 'http'}://${config.host}:${config.port}`);
+  if (useTls && config.printPairing) {
+    const addresses = config.host === '0.0.0.0' || config.host === '::' ? getLocalLanIps() : [config.host];
+    for (const preferredIp of addresses) {
+      console.log(getPairingInfo(true, { preferredIp }).pairingUri);
+    }
+  }
   console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
   console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
   if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);

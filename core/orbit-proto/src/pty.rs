@@ -154,8 +154,8 @@ async fn run_pty(
             req.headers_mut().insert("Authorization", val);
         }
     }
-    let ws = match tokio_tungstenite::connect_async(req).await {
-        Ok((ws, _)) => ws,
+    let ws = match crate::tls::connect(req, spec.target.fingerprint.as_deref()).await {
+        Ok(ws) => ws,
         Err(e) => {
             emit(PtyEvent::Closed { error: Some(e.to_string()) });
             return;
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn builds_pty_urls() {
         let spec = PtySpec {
-            target: Target { base_url: "ws://127.0.0.1:8787/".into(), token: Some("abc 123".into()) },
+            target: Target { base_url: "ws://127.0.0.1:8787/".into(), token: Some("abc 123".into()), fingerprint: None },
             cols: 90,
             rows: 30,
             backend: Backend::Claude,

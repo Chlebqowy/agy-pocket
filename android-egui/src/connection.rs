@@ -336,7 +336,11 @@ impl Connection {
             return None;
         }
         let raw = self.last_error.clone()?;
-        let text = if raw.contains("401") || raw.contains("403") {
+        let text = if raw.contains("require HTTPS") || raw.contains("only allowed on loopback") {
+            "This remote bridge needs an HTTPS link. Import a fresh invitation from its launcher.".into()
+        } else if raw.contains("ApplicationVerificationFailure") {
+            "The bridge certificate does not match the saved invitation. Get a fresh invitation directly from the host.".into()
+        } else if raw.contains("401") || raw.contains("403") {
             format!("The bridge at {} refused the auth token. Check the token in Bridges.", self.url)
         } else {
             let which = if self.kind == Some(TargetKind::Phone) { "the Termux bridge" } else { "the PC bridge (start-pc.ps1)" };

@@ -24,7 +24,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 }
 $BridgeDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-if (-not (Test-Path "$BridgeDir\node_modules")) {
+if (-not (Test-Path -LiteralPath (Join-Path $BridgeDir 'node_modules/node-forge/package.json'))) {
   Write-Host "Installing bridge dependencies..."
   Push-Location $BridgeDir
   try {
@@ -40,26 +40,13 @@ if ([string]::IsNullOrWhiteSpace($Token)) {
   $Token = [System.BitConverter]::ToString($bytes).Replace("-", "").ToLower()
 }
 
-$ips = Get-NetIPAddress -AddressFamily IPv4 |
-  Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
-  Select-Object -ExpandProperty IPAddress
-
-Write-Host ""
-Write-Host "=== agy-pocket PC bridge ===" -ForegroundColor Cyan
-Write-Host "Port:      $Port"
-Write-Host "Workspace: $Workspace"
-Write-Host "Token:     $Token" -ForegroundColor Yellow
-Write-Host "Connect from your phone using one of:"
-foreach ($ip in $ips) {
-  Write-Host "  http://${ip}:${Port}" -ForegroundColor Green
-}
-Write-Host ""
+Write-Host 'Orbit Pocket PC bridge | Paste an HTTPS invitation under Settings > Bridges.'
 
 Push-Location $BridgeDir
 $previousToken = $env:AGY_POCKET_TOKEN
 try {
   $env:AGY_POCKET_TOKEN = $Token
-  node server.mjs --lan --port $Port --workspace $Workspace
+  node server.mjs --lan --port $Port --workspace $Workspace --print-pairing
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   $env:AGY_POCKET_TOKEN = $previousToken

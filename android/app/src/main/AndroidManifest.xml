@@ -14,7 +14,8 @@
         android:label="Orbit"
         android:supportsRtl="true"
         android:theme="@style/Theme.AgyPocket"
-        android:usesCleartextTraffic="true">
+        android:networkSecurityConfig="@xml/bridge_network_security"
+        android:usesCleartextTraffic="false">
 
         <provider
             android:name="androidx.core.content.FileProvider"

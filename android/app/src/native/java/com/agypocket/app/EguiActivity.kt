@@ -40,7 +40,6 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import com.google.androidgamesdk.GameActivity
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 
 /**
@@ -215,10 +214,10 @@ class EguiActivity : GameActivity() {
 
     /** Rust (PLAN A8): download a file from the bridge and open it in the default Android app. */
     @Suppress("unused") // called through JNI
-    fun openRemoteFile(downloadUrl: String, fileName: String, mimeType: String, authToken: String): Boolean {
+    fun openRemoteFile(downloadUrl: String, fileName: String, mimeType: String, authToken: String, fingerprint: String): Boolean {
         Thread {
             try {
-                val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                val conn = openBridgeDownload(URL(downloadUrl), fingerprint).apply {
                     connectTimeout = 8000
                     readTimeout = 20000
                     if (authToken.isNotBlank()) {
