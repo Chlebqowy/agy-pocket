@@ -78,7 +78,7 @@ termux-reload-settings || true
 DEST="$HOME/.agy-pocket/bridge"
 mkdir -p "$DEST"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh termux-setup.sh bridge-version.txt; do
+for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh termux-setup.sh ORBIT_CAPABILITIES.md bridge-version.txt; do
   if [ -f "$SCRIPT_DIR/$f" ] && [ "$SCRIPT_DIR/$f" != "$DEST/$f" ]; then
     cp "$SCRIPT_DIR/$f" "$DEST/$f"
   fi

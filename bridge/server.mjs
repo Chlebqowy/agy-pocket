@@ -33,8 +33,21 @@ const BRIDGE_VERSION = (() => {
     return '0';
   }
 })();
+const ORBIT_CAPABILITIES_PATH = path.join(os.homedir(), '.agy-pocket', 'ORBIT_CAPABILITIES.md');
+try {
+  const src = path.join(__dirname, 'ORBIT_CAPABILITIES.md');
+  if (fs.existsSync(src)) {
+    const content = fs.readFileSync(src, 'utf8');
+    let existing = null;
+    try { existing = fs.readFileSync(ORBIT_CAPABILITIES_PATH, 'utf8'); } catch {}
+    if (existing !== content) {
+      fs.mkdirSync(path.dirname(ORBIT_CAPABILITIES_PATH), { recursive: true });
+      fs.writeFileSync(ORBIT_CAPABILITIES_PATH, content, 'utf8');
+    }
+  }
+} catch {}
 const ORBIT_RUNTIME_NOTE =
-  '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Keep mobile replies concise when helpful.';
+  `[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). For full Orbit capabilities (file links, Markdown preview, editor/shell integration, environment), read ${ORBIT_CAPABILITIES_PATH}. Keep mobile replies concise when helpful.`;
 
 // ---- files changed by agent commands ----
 // File tools name the file they touch; shell commands don't. After a turn that ran commands,
@@ -7377,6 +7390,7 @@ wssAcp.on('connection', (ws, req) => {
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',
+            'ORBIT_CAPABILITIES.md',
             'install-agy.sh',
             'install-claude.sh',
             'install-codex.sh',

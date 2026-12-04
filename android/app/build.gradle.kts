@@ -80,6 +80,7 @@ val copyOrbitFonts by tasks.registering(Copy::class) {
 val bridgeFiles = listOf(
     "package.json", "server.mjs", "pty-helper.py", "termux-setup.sh",
     "install-agy.sh", "install-claude.sh", "install-codex.sh",
+    "ORBIT_CAPABILITIES.md",
 )
 val bundleBridge by tasks.registering {
     val src = rootProject.file("../bridge")
