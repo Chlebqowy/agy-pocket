@@ -359,6 +359,11 @@ impl eframe::App for OrbitApp {
         let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
         // Drain the hidden PTY as well so output stays bounded by its scrollback.
         self.shells.poll(&pal);
+        if let Some(path) = self.shells.take_open_file() {
+            platform::hide_keyboard();
+            self.open_editor_tab(&path, editor::EditorMode::Visual);
+            ctx.request_repaint();
+        }
         if self.active_tab != ViewTab::Shell || !self.show_agent_tui || self.settings.agent == Backend::Local {
             self.agent_term.poll(&pal);
         }

@@ -8072,6 +8072,25 @@ _orbit_shell_prompt() {
     return "$status"
 }
 
+# Open a file in Orbit's editor: the app reads this OSC from the terminal output.
+orbit-edit() {
+    if (( $# != 1 )) || [[ -z $1 ]]; then
+        echo 'usage: orbit-edit <file>' >&2
+        return 2
+    fi
+    local file=$1
+    [[ $file == /* ]] || file=\${PWD%/}/$file
+    if [[ ! -f $file ]]; then
+        printf 'orbit-edit: not a file: %q\\n' "$1" >&2
+        return 1
+    fi
+    if [[ $file == *[[:cntrl:]]* ]]; then
+        echo 'orbit-edit: file name contains control characters' >&2
+        return 1
+    fi
+    printf '\\e]7777;orbit-edit;%s\\a' "$file"
+}
+
 _orbit_shell_started() { printf '\\e]133;C\\a'; }
 _orbit_shell_ready() { printf '\\e]133;A\\a'; }
 

@@ -402,6 +402,8 @@ struct TerminalEvents {
     running: bool,
     reply_colors: Option<(Color32, Color32)>,
     replies: String,
+    /// File the shell's `orbit-edit` asked to open.
+    open_file: Option<String>,
 }
 
 impl vt100::Callbacks for TerminalEvents {
@@ -409,6 +411,8 @@ impl vt100::Callbacks for TerminalEvents {
         match params {
             [b"133", b"C", ..] => self.running = true,
             [b"133", b"A" | b"D", ..] => self.running = false,
+            // The parser splits at `;`, which file names may contain.
+            [b"7777", b"orbit-edit", path @ ..] => self.open_file = String::from_utf8(path.join(&b';')).ok(),
             [number @ (b"10" | b"11"), b"?"] => {
                 if let Some((bg, fg)) = self.reply_colors {
                     let (number, color) = if *number == b"10" { (10, fg) } else { (11, bg) };
@@ -542,6 +546,10 @@ impl TerminalSession {
                     self.has_output |= !bytes.is_empty();
                     self.parser.callbacks_mut().reply_colors = (!replay).then(|| theme::work_area_colors(pal));
                     self.parser.process(&bytes);
+                    // Replayed history must not reopen files.
+                    if replay {
+                        self.parser.callbacks_mut().open_file = None;
+                    }
                     let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
                     client.send_input(&replies);
                 }
@@ -560,6 +568,10 @@ impl TerminalSession {
                 }
             }
         }
+    }
+
+    pub(crate) fn take_open_file(&mut self) -> Option<String> {
+        self.parser.callbacks_mut().open_file.take()
     }
 
     pub fn send(&mut self, data: &str) {

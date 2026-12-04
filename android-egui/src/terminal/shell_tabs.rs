@@ -56,6 +56,12 @@ impl ShellTabs {
         }
     }
 
+    /// The latest `orbit-edit` request of any shell tab. The agent TUI is not asked: only
+    /// the user's shells may switch the app to the editor.
+    pub(crate) fn take_open_file(&mut self) -> Option<String> {
+        self.tabs.iter_mut().filter_map(|tab| tab.terminal.take_open_file()).last()
+    }
+
     pub(crate) fn disconnect(&mut self) {
         for tab in &mut self.tabs {
             tab.terminal.disconnect();
