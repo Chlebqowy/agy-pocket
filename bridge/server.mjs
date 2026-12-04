@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -7322,7 +7323,13 @@ wssAcp.on('connection', (ws, req) => {
             reply({ type: 'bridge:error', message: `File too large for visual editor (${Math.round(st.size / 1024)} KB, max 2 MB)` });
             break;
           }
-          const content = fs.readFileSync(full, 'utf8');
+          // Binary data crashes the app's text field, and saving a lossy decode would corrupt the file.
+          const bytes = fs.readFileSync(full);
+          if (bytes.includes(0) || !isUtf8(bytes)) {
+            reply({ type: 'bridge:error', message: 'Not a UTF-8 text file, so the editor cannot open it.' });
+            break;
+          }
+          const content = bytes.toString('utf8');
           reply({ type: 'file:content', path: full, content, size: st.size, mtimeMs: st.mtimeMs });
           break;
         }

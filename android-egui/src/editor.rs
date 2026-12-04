@@ -77,6 +77,8 @@ pub struct EditorState {
     pub loading_file: bool,
     pub saving: bool,
     pub file_error: Option<String>,
+    /// The last read failed: there is no text to show or edit.
+    unreadable: bool,
     read_req: Option<u64>,
     write_req: Option<u64>,
 
@@ -122,6 +124,7 @@ impl Default for EditorState {
             loading_file: false,
             saving: false,
             file_error: None,
+            unreadable: false,
             read_req: None,
             write_req: None,
             history: Vec::new(),
@@ -174,6 +177,7 @@ impl EditorState {
         self.history.clear();
         self.history_idx = 0;
         self.file_error = None;
+        self.unreadable = false;
         self.loading_file = false;
         self.saving = false;
         self.find_open = false;
@@ -382,13 +386,18 @@ impl EditorState {
                                         self.selected_file = Some(p.to_owned());
                                     }
                                 }
-                                let content = value.get("content").and_then(Value::as_str).unwrap_or("").to_owned();
+                                let content = value.get("content").and_then(Value::as_str).unwrap_or("");
+                                // Older bridges send binary files as text; a NUL crashes the native text field.
+                                let binary = content.contains('\0');
+                                let content = if binary { String::new() } else { content.to_owned() };
                                 self.saved_content = content.clone();
                                 self.draft = content;
                                 self.reset_history(&self.saved_content.clone());
-                                self.file_error = None;
+                                self.unreadable = binary;
+                                self.file_error = binary.then(|| "Not a text file, so the editor cannot open it.".into());
                             }
                             ServerEvent::Error { message } => {
+                                self.unreadable = true;
                                 self.file_error = Some(if message.is_empty() { "Could not read file".into() } else { message.clone() });
                             }
                             _ => {}
@@ -746,6 +755,8 @@ impl OrbitApp {
         let file_name = leaf_name(file_path).to_owned();
         let dirty = self.editor.is_dirty();
         let loading = self.editor.loading_file;
+        // Nothing to edit, and typing then saving would overwrite the file.
+        let locked = loading || self.editor.unreadable;
         let saving = self.editor.saving;
 
         let mut want_close = false;
@@ -758,7 +769,7 @@ impl OrbitApp {
         if self.editor.active_line == 0 || self.editor.active_line > total_lines {
             self.editor.active_line = 1;
         }
-        if !self.editor.loading_file {
+        if !locked {
             ui.input(|i| {
                 let z = i.zoom_delta();
                 if (z - 1.0).abs() > 0.01 {
@@ -809,19 +820,19 @@ impl OrbitApp {
                 if TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
                     self.editor.find_open = !self.editor.find_open;
                 }
-                if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!loading && self.editor.can_undo()).show(ui, pal).clicked() {
+                if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_undo()).show(ui, pal).clicked() {
                     self.editor.undo();
                 }
-                if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!loading && self.editor.can_redo()).show(ui, pal).clicked() {
+                if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_redo()).show(ui, pal).clicked() {
                     self.editor.redo();
                 }
-                if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!loading).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
+                if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
                     self.editor.indent_line(self.editor.active_line, false);
                 }
-                if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!loading).show(ui, pal).on_hover_text("Dedent active line").clicked() {
+                if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
                     self.editor.indent_line(self.editor.active_line, true);
                 }
-                if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!loading).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
+                if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
                     self.editor.duplicate_line(self.editor.active_line);
                 }
                 if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
@@ -1003,7 +1014,7 @@ impl OrbitApp {
                             });
                         });
                     });
-                } else if show_native_fields {
+                } else if show_native_fields && !self.editor.unreadable {
                     let opts = TextFieldOptions {
                         hint: "Empty file",
                         kind: FieldKind::Code,
