@@ -7321,7 +7321,8 @@ wssAcp.on('connection', (ws, req) => {
             break;
           }
           if (st.size > 2 * 1024 * 1024) {
-            reply({ type: 'bridge:error', message: `File too large for visual editor (${Math.round(st.size / 1024)} KB, max 2 MB)` });
+            const kind = msg.type === 'file:read_bytes' ? 'hex' : 'visual';
+            reply({ type: 'bridge:error', message: `File too large for ${kind} editor (${Math.round(st.size / 1024)} KB, max 2 MB)` });
             break;
           }
           // Binary data crashes the app's text field, and saving a lossy decode would corrupt the file.

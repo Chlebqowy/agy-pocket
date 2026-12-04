@@ -15,12 +15,15 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
 #[path = "file_manager.rs"]
 mod file_manager;
+#[path = "hex_editor.rs"]
+mod hex_editor;
 use crate::markdown;
 use crate::settings_ui::SettingsTab;
-use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box};
+use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{self, RADIUS_SM, Tone, fade};
+use crate::theme::{self, RADIUS_MD, RADIUS_SM, TEXT_SM, TEXT_XS, Tone, fade};
+use hex_editor::HexEditorState;
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
 use orbit_proto::pty::{decode_base64, encode_base64};
 use orbit_proto::{ClientEvent, PtyKind, ServerEvent, request};
@@ -31,9 +34,8 @@ use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 
 const MAX_HISTORY: usize = 100;
-/// Three characters per byte: larger files would swamp the text field.
-const MAX_HEX_BYTES: usize = 256 * 1024;
-const HEX_BYTES_PER_LINE: usize = 8;
+/// Matches the bridge's 2 MB read limit; virtualized row rendering keeps large files smooth.
+const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HIGHLIGHT_LINES: usize = 4000;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
 const MIN_FONT_SIZE: f32 = 8.0;
@@ -82,26 +84,6 @@ pub(crate) fn mode_switch(ui: &mut egui::Ui, pal: &Palette, active: EditorMode, 
     }
 }
 
-/// Bytes as the text hex mode edits: `48 65 6C …`, eight to a line.
-fn to_hex_text(bytes: &[u8]) -> String {
-    let line = |chunk: &[u8]| chunk.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
-    bytes.chunks(HEX_BYTES_PER_LINE).map(line).collect::<Vec<_>>().join("\n")
-}
-
-/// The reverse of [`to_hex_text`]; spacing is free, but every byte needs its two digits.
-fn parse_hex_text(text: &str) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    for word in text.split_whitespace() {
-        if word.len() % 2 != 0 || !word.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
-        }
-        for i in (0..word.len()).step_by(2) {
-            bytes.push(u8::from_str_radix(&word[i..i + 2], 16).ok()?);
-        }
-    }
-    Some(bytes)
-}
-
 /// Hex mode's file type label: the extension as written, or "Binary" without one.
 fn hex_filetype(path: &str) -> String {
     std::path::Path::new(leaf_name(path)).extension().map_or_else(|| "Binary".into(), |e| e.to_string_lossy().into_owned())
@@ -112,17 +94,64 @@ fn is_not_text_error(message: &str) -> bool {
     message.contains("UTF-8") || message.starts_with("Not a text file")
 }
 
-/// The load/save error card with Retry (returns true when tapped) and any extra buttons.
+/// Whether a read failed because the file exceeds the editor's size limit.
+fn is_too_large_error(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("too large")
+}
+
+/// Orbit `.banner` error/warning card matching the bridge connection-lost banner (`offline_banner`).
 fn error_banner(ui: &mut egui::Ui, pal: &Palette, err: &str, connected: bool, extra: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut retry = false;
-    card(ui, pal, Some(pal.danger), |ui| {
-        ui.label(RichText::new("Could not load/save file").size(13.0).strong().color(pal.danger));
-        ui.label(RichText::new(err).size(12.0).color(pal.text_secondary));
-        ui.horizontal_wrapped(|ui| {
-            retry = button(ui, ButtonKind::Secondary, None, "Retry", pal, connected).clicked();
-            extra(ui);
+    let is_notice = is_not_text_error(err) || is_too_large_error(err);
+    let (accent, tint, title) = if is_notice {
+        (pal.warning, pal.warning_tint, "Cannot open in this mode")
+    } else {
+        (pal.danger, pal.danger_tint, "Could not load/save file")
+    };
+    let banner_bg = theme::mix(accent, 0.14, pal.glass);
+    let banner_border = theme::mix(accent, 0.40, pal.border);
+    let inner_w = (ui.available_width() - 32.0).max(140.0);
+    egui::Frame::new()
+        .fill(banner_bg)
+        .stroke(Stroke::new(1.0, banner_border))
+        .corner_radius(CornerRadius::same(RADIUS_MD as u8))
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let (ir, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                ui.painter().rect_filled(ir, RADIUS_SM, tint);
+                style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 16.0, accent);
+
+                let copy_w = (inner_w - 44.0).max(100.0);
+                ui.vertical(|ui| {
+                    ui.set_width(copy_w);
+                    ui.set_max_width(copy_w);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(
+                        TextStyle::web(Family::Display, Weight::W700, TEXT_SM)
+                            .rich(title)
+                            .color(pal.text),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            TextStyle::web(Family::Sans, Weight::W400, TEXT_XS)
+                                .line_height(1.45)
+                                .rich(err)
+                                .color(pal.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                retry = button(ui, ButtonKind::Secondary, None, "Retry", pal, connected).clicked();
+                extra(ui);
+            });
         });
-    });
     retry
 }
 
@@ -186,6 +215,9 @@ pub struct EditorState {
     md_cache: Option<PreviewCache>,
     preview_selection: ChatSelection,
 
+    // Virtualized hex + ASCII editor
+    hex: HexEditorState,
+
     // Terminal editor PTY
     pub term: TerminalSession,
 }
@@ -236,6 +268,7 @@ impl Default for EditorState {
             font_size: DEFAULT_FONT_SIZE,
             md_cache: None,
             preview_selection: ChatSelection::default(),
+            hex: HexEditorState::default(),
             term: TerminalSession::default(),
         }
     }
@@ -265,7 +298,12 @@ impl EditorState {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.open_path.is_some() && self.draft != self.saved_content
+        self.open_path.is_some()
+            && if self.mode == EditorMode::Hex {
+                self.hex.is_dirty()
+            } else {
+                self.draft != self.saved_content
+            }
     }
 
     pub fn close_file(&mut self) {
@@ -290,6 +328,7 @@ impl EditorState {
         self.preview_highlight = false;
         self.md_cache = None;
         self.preview_selection.clear();
+        self.hex.clear();
     }
 
     pub(crate) fn clear_preview_selection(&mut self) {
@@ -407,22 +446,26 @@ impl EditorState {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.history_idx > 0
+        if self.mode == EditorMode::Hex { self.hex.can_undo() } else { self.history_idx > 0 }
     }
 
     pub fn can_redo(&self) -> bool {
-        self.history_idx + 1 < self.history.len()
+        if self.mode == EditorMode::Hex { self.hex.can_redo() } else { self.history_idx + 1 < self.history.len() }
     }
 
     pub fn undo(&mut self) {
-        if self.history_idx > 0 {
+        if self.mode == EditorMode::Hex {
+            self.hex.undo();
+        } else if self.history_idx > 0 {
             self.history_idx -= 1;
             self.draft = self.history[self.history_idx].clone();
         }
     }
 
     pub fn redo(&mut self) {
-        if self.history_idx + 1 < self.history.len() {
+        if self.mode == EditorMode::Hex {
+            self.hex.redo();
+        } else if self.history_idx + 1 < self.history.len() {
             self.history_idx += 1;
             self.draft = self.history[self.history_idx].clone();
         }
@@ -500,9 +543,11 @@ impl EditorState {
                                 let (content, refused) = if self.mode == EditorMode::Hex {
                                     let bytes = decode_base64(value.get("contentBase64").and_then(Value::as_str).unwrap_or(""));
                                     if bytes.len() > MAX_HEX_BYTES {
-                                        (String::new(), Some(format!("Too large for hex mode (max {} KB).", MAX_HEX_BYTES / 1024)))
+                                        self.hex.clear();
+                                        (String::new(), Some(format!("Too large for hex editor (max {} MB).", MAX_HEX_BYTES / (1024 * 1024))))
                                     } else {
-                                        (to_hex_text(&bytes), None)
+                                        self.hex.load(bytes);
+                                        (String::new(), None)
                                     }
                                 } else {
                                     let content = value.get("content").and_then(Value::as_str).unwrap_or("");
@@ -537,7 +582,11 @@ impl EditorState {
                         self.saving = false;
                         match event {
                             ServerEvent::Other { value, .. } => {
-                                self.saved_content = self.draft.clone();
+                                if self.mode == EditorMode::Hex {
+                                    self.hex.mark_saved();
+                                } else {
+                                    self.saved_content = self.draft.clone();
+                                }
                                 self.file_error = None;
                                 let p = value
                                     .get("path")
@@ -807,11 +856,7 @@ impl OrbitApp {
         let cwd = self.current_cwd();
         let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
         let write = if self.editor.mode == EditorMode::Hex {
-            let Some(bytes) = parse_hex_text(&self.editor.draft) else {
-                self.editor.file_error = Some("Not saved: every byte needs two hex digits (0-9, A-F).".into());
-                return;
-            };
-            request::file_write_bytes(&path, cwd, &encode_base64(&bytes))
+            request::file_write_bytes(&path, cwd, &encode_base64(&self.editor.hex.bytes))
         } else {
             request::file_write(&path, cwd, &self.editor.draft)
         };
@@ -984,7 +1029,7 @@ impl OrbitApp {
                 TuiKey::new(&badge, KeyLook::Tone(Tone::Edit)).static_label().max_width(190.0).show(ui, pal).on_hover_text(file_path);
                 let toggle = |active| if active { KeyLook::Agent } else { KeyLook::Tone(Tone::Read) };
                 if !preview {
-                    if TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
+                    if !hex && TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
                         self.editor.find_open = !self.editor.find_open;
                     }
                     if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_undo()).show(ui, pal).clicked() {
@@ -993,23 +1038,25 @@ impl OrbitApp {
                     if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_redo()).show(ui, pal).clicked() {
                         self.editor.redo();
                     }
-                    if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
-                        self.editor.indent_line(self.editor.active_line, false);
-                    }
-                    if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
-                        self.editor.indent_line(self.editor.active_line, true);
-                    }
-                    if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
-                        self.editor.duplicate_line(self.editor.active_line);
-                    }
-                    if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
-                        self.editor.wrap = !self.editor.wrap;
-                    }
-                    if !hex && TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
-                        .on_hover_text("Toggle syntax-highlighted code preview / native editor")
-                        .clicked()
-                    {
-                        self.editor.preview_highlight = !self.editor.preview_highlight;
+                    if !hex {
+                        if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
+                            self.editor.indent_line(self.editor.active_line, false);
+                        }
+                        if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
+                            self.editor.indent_line(self.editor.active_line, true);
+                        }
+                        if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
+                            self.editor.duplicate_line(self.editor.active_line);
+                        }
+                        if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
+                            self.editor.wrap = !self.editor.wrap;
+                        }
+                        if TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
+                            .on_hover_text("Toggle syntax-highlighted code preview / native editor")
+                            .clicked()
+                        {
+                            self.editor.preview_highlight = !self.editor.preview_highlight;
+                        }
                     }
                     // Editor font zoom controls (A− / size% / A+)
                     if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out editor text").clicked() {
@@ -1120,11 +1167,11 @@ impl OrbitApp {
             ui.add_space(terminal::GAP);
         }
 
-        // 3. Error banner
+        // 3. Error / warning banner (styled like the bridge connection-lost banner)
         if let Some(err) = self.editor.file_error.clone() {
             let retry = error_banner(ui, pal, &err, connected, |ui| {
                 let free = connected && !dirty && !saving;
-                if is_not_text_error(&err) && button(ui, ButtonKind::Primary, None, "Open in hex editor", pal, free).clicked() {
+                if !hex && is_not_text_error(&err) && button(ui, ButtonKind::Primary, None, "Open in hex editor", pal, free).clicked() {
                     want_mode = Some(EditorMode::Hex);
                 }
                 if button(ui, ButtonKind::Ghost, None, "Open in terminal editor", pal, free).clicked() {
@@ -1132,6 +1179,7 @@ impl OrbitApp {
                 }
             });
             want_reload |= retry;
+            ui.add_space(terminal::GAP);
         }
 
         // 4. Main editor surface (.visual-editor-surface with line numbers + focused-line orbital prompt aura)
@@ -1198,6 +1246,8 @@ impl OrbitApp {
                     if sel_out.copied {
                         self.toast("Copied");
                     }
+                } else if hex && !self.editor.unreadable {
+                    self.editor.hex.show(ui, pal, inner_h, font_size, show_native_fields, locked);
                 } else if self.editor.preview_highlight {
                     let query = if self.editor.find_open && goto_line.is_none() { self.editor.find_query.as_str() } else { "" };
                     let job = build_highlighted_code(file_path, &self.editor.draft, is_light, query, font_size);
@@ -1302,6 +1352,27 @@ impl OrbitApp {
                     if preview {
                         let pv_col = pal.tone(Tone::Read);
                         status_pill(ui, "Preview", fade(pv_col, 0.16), pv_col, Some(fade(pv_col, 0.36)), false);
+                    } else if hex {
+                        let len_text = format!("{} B", self.editor.hex.bytes.len());
+                        status_pill(ui, &len_text, fade(pal.surface, 0.72), pal.text_secondary, Some(pal.border), true);
+                        if !self.editor.hex.bytes.is_empty() {
+                            let off_text = format!("Offset 0x{:04X}", self.editor.hex.cursor);
+                            status_pill(ui, &off_text, fade(pal.surface, 0.72), pal.text_secondary, Some(pal.border), true);
+                        }
+                        if zoomed
+                            && status_pill_button(
+                                ui,
+                                &format!("{zoom_pct}%"),
+                                pal.soft(),
+                                pal.ink,
+                                Some(fade(pal.agent[0], 0.42)),
+                                true,
+                                "Reset editor zoom to 100%",
+                            )
+                            .clicked()
+                        {
+                            self.editor.reset_zoom();
+                        }
                     } else {
                         // Line counter pill
                         let ln_text = format!("Ln {}/{}", self.editor.active_line, total_lines);
@@ -1513,16 +1584,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hex_text_round_trips() {
-        let bytes: Vec<u8> = (0..20).collect();
-        let text = to_hex_text(&bytes);
-        assert_eq!(text.lines().count(), 3);
-        assert_eq!(parse_hex_text(&text), Some(bytes));
-        assert_eq!(parse_hex_text("ff00  0A"), Some(vec![255, 0, 10]));
-        assert_eq!(parse_hex_text("F"), None);
-        assert_eq!(parse_hex_text("+1"), None);
+    fn hex_filetype_and_error_helpers() {
         assert_eq!(hex_filetype("/a.b/photo.png"), "png");
         assert_eq!(hex_filetype("/a.b/.profile"), "Binary");
+        assert!(is_too_large_error("File too large for hex editor (3000 KB, max 2 MB)"));
+        assert!(is_not_text_error("Not a UTF-8 text file, so the editor cannot open it."));
     }
 
     #[test]
