@@ -38,13 +38,13 @@ Add [x] to each part of the plan when completed.
 
 ## 3.1
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding. Keep
-  Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
+  [x] Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   [x] Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
   [x] Add preview mode to the editor, currently only for md (using the markdown.rs already present for agent text), maybe .svg in the future, make those files automatically previewable from the main screen.
-  Don't make term editor a seperate button in agents dir
+  [x] Don't make term editor a seperate button in agents dir
   [x] Make vis/term switcher smaller
-  Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
-  Add a file that informs the agents of all their capabilities and inform them in the system prompt
+  [x] Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
+  [x] Add a file that informs the agents of all their capabilities and inform them in the system prompt
   [x] Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally
   Make it so that you can 
 ## 3.2

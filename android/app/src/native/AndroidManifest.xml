@@ -16,10 +16,56 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="orbit_egui" />
+        </activity>
+
+        <!-- Customisable launcher icons per agent colour; Claude (ember orange) is the default. -->
+        <activity-alias
+            android:name=".LauncherClaude"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_egui"
+            android:label="Orbit"
+            android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherAgy"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Orbit"
+            android:targetActivity=".EguiActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherCodex"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_codex"
+            android:label="Orbit"
+            android:targetActivity=".EguiActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherLocal"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_local"
+            android:label="Orbit"
+            android:targetActivity=".EguiActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

@@ -23,7 +23,7 @@ use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Motion};
 use crate::settings::{
-    self, BridgeTarget, CustomPalette, FilesFoldMode, FontMode, Settings, TargetKind, ThemeMode,
+    self, BridgeTarget, CustomPalette, FilesFoldMode, FontMode, LauncherIcon, Settings, TargetKind, ThemeMode,
 };
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
@@ -2367,6 +2367,29 @@ impl OrbitApp {
                     ui,
                     pal,
                     &format!("When off, every agent uses this theme's base palette: {base}."),
+                );
+            });
+            field(ui, pal, &[("App icon", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for icon in LauncherIcon::ALL {
+                        let active = self.settings.launcher_icon == icon;
+                        if peer_pill(ui, pal, icon.label(), Some(Icon::agent(icon.backend())), active).clicked() && !active {
+                            self.settings.launcher_icon = icon;
+                            changed = true;
+                            if platform::set_launcher_icon(icon.id()) {
+                                self.toast("App icon updated — launcher may take a moment");
+                            }
+                        }
+                    }
+                });
+                hint(
+                    ui,
+                    pal,
+                    if platform::can_change_launcher_icon() {
+                        "Pick an Orbit launcher icon in any agent's colour (Claude orange is the default)."
+                    } else {
+                        "Custom launcher icons apply on Android."
+                    },
                 );
             });
             field(ui, pal, &[("Font", false)], |ui| {

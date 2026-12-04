@@ -1,5 +1,6 @@
 package com.agypocket.app
 
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -556,6 +557,8 @@ class EguiActivity : GameActivity() {
         background = null
         setPadding(0, 0, 0, 0)
         gravity = Gravity.TOP or Gravity.START
+        // Keep the regular Orbit composer visible in landscape instead of Android's fullscreen extract UI.
+        imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -624,7 +627,8 @@ class EguiActivity : GameActivity() {
                 field.isSingleLine = !multiline
                 // setSingleLine replaces the transformation, so the dots go back on after it
                 field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
-                field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+                val baseIme = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+                field.imeOptions = baseIme or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
                 field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
             }
             if (field is OrbitCodeEditText) {
@@ -740,6 +744,38 @@ class EguiActivity : GameActivity() {
     /** Rust: decrypt an API key read from settings.json (legacy plaintext passes through). */
     @Suppress("unused") // called through JNI
     fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
+
+    /** Rust: switch the Android launcher icon alias (`claude`, `agy`, `codex`, `local`). */
+    @Suppress("unused") // called through JNI
+    fun setLauncherIcon(iconId: String): Boolean {
+        val aliases = mapOf(
+            "claude" to "com.agypocket.app.LauncherClaude",
+            "agy" to "com.agypocket.app.LauncherAgy",
+            "codex" to "com.agypocket.app.LauncherCodex",
+            "local" to "com.agypocket.app.LauncherLocal",
+        )
+        val target = aliases[iconId] ?: aliases.getValue("claude")
+        return try {
+            val pm = packageManager
+            // Enable the chosen alias first so there is always an active launcher entry.
+            pm.setComponentEnabledSetting(
+                ComponentName(packageName, target),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+            for (cls in aliases.values) {
+                if (cls == target) continue
+                pm.setComponentEnabledSetting(
+                    ComponentName(packageName, cls),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     /**
      * GameActivity always draws edge-to-edge (the backdrop fills the screen, under the system

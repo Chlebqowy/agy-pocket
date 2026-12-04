@@ -832,15 +832,23 @@ impl ComposerState {
             }
         }
 
-        // Subtle AI accuracy notice below the composer bar
+        // Subtle notice below the composer bar: in landscape with a docked soft keyboard,
+        // inform the user that a floating keyboard is preferred so the chat stays readable.
         ui.add_space(3.0);
+        let landscape_docked_kb =
+            crate::terminal::is_landscape(ui.ctx()) && crate::platform::ime_bottom_px() > 0.0;
+        let (footer_text, footer_col) = if landscape_docked_kb {
+            ("Tip: a floating keyboard is preferred in landscape mode.", pal.info)
+        } else {
+            (crate::tos::AI_CHAT_DISCLAIMER, pal.text_muted)
+        };
         let disc_g = TextStyle::web(Family::Sans, Weight::W400, 10.5)
-            .galley_wrapped(ui, crate::tos::AI_CHAT_DISCLAIMER, pal.text_muted, comp_w);
+            .galley_wrapped(ui, footer_text, footer_col, comp_w);
         let (disc_r, _) = ui.allocate_exact_size(vec2(full.width(), disc_g.size().y + 2.0), Sense::hover());
         ui.painter().galley(
             pos2(disc_r.center().x - disc_g.size().x / 2.0, disc_r.top()),
             disc_g,
-            pal.text_muted,
+            footer_col,
         );
 
         actions

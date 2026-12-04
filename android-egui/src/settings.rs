@@ -159,6 +159,52 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum LauncherIcon {
+    #[default]
+    Claude,
+    Agy,
+    Codex,
+    Local,
+}
+
+impl LauncherIcon {
+    pub const ALL: [LauncherIcon; 4] = [
+        LauncherIcon::Claude,
+        LauncherIcon::Agy,
+        LauncherIcon::Codex,
+        LauncherIcon::Local,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+            Self::Codex => "codex",
+            Self::Local => "local",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Agy => "agy",
+            Self::Codex => "Codex",
+            Self::Local => "Local",
+        }
+    }
+
+    pub fn backend(self) -> Backend {
+        match self {
+            Self::Claude => Backend::Claude,
+            Self::Agy => Backend::Agy,
+            Self::Codex => Backend::Codex,
+            Self::Local => Backend::Local,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ThemeMode {
     #[default]
     Dark,
@@ -376,6 +422,7 @@ pub struct Settings {
     pub follow_agent: bool,
     pub theme: ThemeMode,
     pub font: FontMode,
+    pub launcher_icon: LauncherIcon,
     pub custom_palette: CustomPalette,
     pub recent_cwds: Vec<String>,
     pub recent_files: Vec<String>,
@@ -415,6 +462,7 @@ impl Default for Settings {
             follow_agent: true,
             theme: ThemeMode::Dark,
             font: FontMode::Default,
+            launcher_icon: LauncherIcon::default(),
             custom_palette: CustomPalette::default(),
             recent_cwds: Vec::new(),
             recent_files: Vec::new(),

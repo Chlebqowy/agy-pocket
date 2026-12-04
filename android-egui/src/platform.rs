@@ -116,6 +116,12 @@ mod desktop {
     pub fn can_start_termux() -> bool {
         false
     }
+    pub fn set_launcher_icon(_icon_id: &str) -> bool {
+        false
+    }
+    pub fn can_change_launcher_icon() -> bool {
+        false
+    }
     pub fn copy_to_clipboard(ctx: &egui::Context, text: &str) {
         ctx.copy_text(text.to_owned());
     }
@@ -283,6 +289,18 @@ mod android {
 
     pub fn can_start_termux() -> bool {
         true
+    }
+
+    pub fn can_change_launcher_icon() -> bool {
+        true
+    }
+
+    pub fn set_launcher_icon(icon_id: &str) -> bool {
+        with_activity("setLauncherIcon", |env, activity| {
+            let id = env.new_string(icon_id)?;
+            env.call_method(activity, "setLauncherIcon", "(Ljava/lang/String;)Z", &[JValue::Object(&id)])?.z()
+        })
+        .unwrap_or(false)
     }
 
     pub fn copy_to_clipboard(_ctx: &egui::Context, text: &str) {
