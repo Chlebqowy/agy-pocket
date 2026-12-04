@@ -127,6 +127,9 @@ function parseArgs(argv) {
 }
 
 const config = parseArgs(process.argv);
+// `server.mjs --git-job <name>`: run one git job (see runGitJob) and exit instead of serving.
+const gitJobArg = process.argv.indexOf('--git-job');
+const GIT_JOB = gitJobArg === -1 ? '' : process.argv[gitJobArg + 1] || '';
 delete process.env.AGY_POCKET_TOKEN;
 
 function isLoopback(address) {
@@ -381,7 +384,7 @@ function buildClaudeError(statusObj) {
   };
 }
 
-const agyAvailable = checkAgyAvailable(config.agyBin);
+const agyAvailable = !GIT_JOB && checkAgyAvailable(config.agyBin);
 
 /// Current Claude models (the official model table, Nov 2026). Explicit IDs are passed straight
 // to the API, so they work on every Claude Code build, including the Termux 2.1.112 pin whose
@@ -4705,31 +4708,62 @@ function syncAllConfigured(overrides = {}) {
   }
 }
 
-// The sync runs git synchronously, often for ~10 s on a phone. In the bridge's own process that
-// froze every socket and made client handshakes time out, so it runs in a child (--sync-once).
-let syncChild = null;
+// Git jobs talk to remotes with synchronous git, often for 10+ s on a phone. Run in the bridge's own
+// process, that froze every socket and client handshakes timed out, so each job runs in a child
+// (`server.mjs --git-job <name>`, input as JSON on stdin, report as the last line of stdout).
+// Jobs run one at a time, so two never work in the same repo at once.
+const GIT_JOBS = {
+  syncAll: syncAllConfigured,
+  setup: syncSetupRepo,
+  peerBranch: syncPeerBranch,
+  cloudInit: initCloudRepo,
+  cloud: syncCloudConversations,
+  cloudSave: saveCloudConversation,
+};
+let gitJobTail = Promise.resolve();
+let syncAllJob = null;
 
-function syncAllInBackground(overrides = {}) {
-  syncChild ??= new Promise((resolve) => {
-    const failed = (why) => ({ ok: false, summary: 'Sync failed', details: why, conversations: listCloudConversations() });
-    execFile(
+function runGitJob(name, input = {}) {
+  const run = () => new Promise((resolve) => {
+    const started = Date.now();
+    let settled = false;
+    const failed = (why) => {
+      if (settled) return;
+      settled = true;
+      bridgeLog('git-job', `${name} failed after ${Date.now() - started} ms: ${why}`);
+      resolve({ ok: false, summary: 'Sync failed', details: why, log: why, conversations: listCloudConversations() });
+    };
+    const child = spawn(
       process.execPath,
-      [fileURLToPath(import.meta.url), '--host', '127.0.0.1', '--sync-once', JSON.stringify(overrides)],
-      { env: { ...process.env, AGY_POCKET_WORKSPACE: config.workspaceRoot }, maxBuffer: 32 << 20, timeout: 10 * 60_000 },
-      (error, stdout, stderr) => {
-        syncChild = null;
-        try {
-          // The report is the last line; anything the sync logged comes before it.
-          resolve(JSON.parse(stdout.trim().split('\n').pop()));
-        } catch {
-          const why = String(stderr || error?.message || 'no report').trim().slice(-2000);
-          bridgeLog('sync', `background sync failed: ${why}`);
-          resolve(failed(why));
-        }
-      },
+      [fileURLToPath(import.meta.url), '--host', '127.0.0.1', '--git-job', name],
+      { env: { ...process.env, AGY_POCKET_WORKSPACE: config.workspaceRoot }, timeout: 10 * 60_000 },
     );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+    child.stdin.on('error', () => {}); // a child that died early; reported by 'close'
+    child.stdin.end(JSON.stringify(input));
+    child.on('error', (err) => failed(err.message));
+    child.on('close', (code, signal) => {
+      let report;
+      // Anything the job logged comes before the report.
+      try { report = JSON.parse(stdout.trim().split('\n').pop()); } catch {}
+      if (!report) return failed(String(stderr || `exited with ${signal || code}`).trim().slice(-2000));
+      settled = true;
+      bridgeLog('git-job', `${name} ${report.ok === false ? 'failed' : 'done'} in ${Date.now() - started} ms`);
+      resolve(report);
+    });
   });
-  return syncChild;
+  const job = gitJobTail.then(run);
+  gitJobTail = job;
+  return job;
+}
+
+/** The configured auto-sync; a request while one is queued or running joins it. */
+function syncAllInBackground(overrides = {}) {
+  syncAllJob ??= runGitJob('syncAll', overrides).finally(() => { syncAllJob = null; });
+  return syncAllJob;
 }
 
 function broadcastSyncReport(rep) {
@@ -6347,8 +6381,33 @@ const phoneLocalServer = useTls && isTermuxEnv ? http.createServer(handleHttp) :
 const wssAcp = new WebSocketServer({ noServer: true });
 const wssTui = new WebSocketServer({ noServer: true });
 
+// Connection diagnostics in bridge.log, so a dropped or refused client shows why and when.
+const peerOf = (req) => `${req.socket.remoteAddress || '?'} ${(req.url || '/').split('?')[0]}`;
+
+function watchSocket(ws, req) {
+  const opened = Date.now();
+  // Without an 'error' listener, a bad frame from any client throws and takes the bridge down.
+  ws.on('error', (err) => bridgeLog('ws', `error from ${peerOf(req)}: ${err.message}`));
+  ws.on('close', (code, reason) => {
+    bridgeLog('ws', `closed ${peerOf(req)} code ${code}${reason?.length ? ` (${reason})` : ''} after ${Date.now() - opened} ms`);
+  });
+}
+
+function logListenerErrors(listener) {
+  listener.on('clientError', (err, socket) => {
+    bridgeLog('http', `client error from ${socket.remoteAddress || '?'}: ${err.code || err.message}`);
+    socket.destroy();
+  });
+  // A failed TLS handshake (LAN mode): wrong or stale pinned certificate, plain HTTP, a dropped link.
+  listener.on('tlsClientError', (err, socket) => {
+    bridgeLog('tls', `handshake failed from ${socket.remoteAddress || '?'}: ${err.code || err.message}`);
+  });
+}
+
 function handleUpgrade(req, socket, head) {
+  socket.on('error', (err) => bridgeLog('ws', `upgrade socket error from ${peerOf(req)}: ${err.code || err.message}`));
   if (!isAllowedBrowser(req) || !isAuthorized(req)) {
+    bridgeLog('ws', `refused ${peerOf(req)}: ${isAllowedBrowser(req) ? 'bad or missing token' : `origin ${req.headers.origin}`}`);
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
@@ -6357,15 +6416,16 @@ function handleUpgrade(req, socket, head) {
   try { u = new URL(req.url || '/', 'http://localhost'); }
   catch { socket.destroy(); return; }
   if (u.pathname === '/ws') {
-    wssAcp.handleUpgrade(req, socket, head, (ws) => wssAcp.emit('connection', ws, req));
+    wssAcp.handleUpgrade(req, socket, head, (ws) => { watchSocket(ws, req); wssAcp.emit('connection', ws, req); });
   } else if (u.pathname === '/ws/tui') {
-    wssTui.handleUpgrade(req, socket, head, (ws) => wssTui.emit('connection', ws, req));
+    wssTui.handleUpgrade(req, socket, head, (ws) => { watchSocket(ws, req); wssTui.emit('connection', ws, req); });
   } else {
     socket.destroy();
   }
 }
 server.on('upgrade', handleUpgrade);
 phoneLocalServer?.on('upgrade', handleUpgrade);
+for (const listener of [server, phoneLocalServer].filter(Boolean)) logListenerErrors(listener);
 
 let cachedEditorInfo = null;
 let cachedEditorAt = 0;
@@ -6375,9 +6435,8 @@ function detectEditors(force = false) {
   if (!force && cachedEditorInfo && now - cachedEditorAt < 60_000) {
     return cachedEditorInfo;
   }
-  const candidates = ['micro', 'nano', 'nvim', 'vim', 'vi', 'hx', 'emacs'];
   if (process.platform === 'win32') {
-    const detected = candidates.filter((c) => checkCliStatus(c, ['--version']).available);
+    const detected = EDITOR_CANDIDATES.filter((c) => checkCliStatus(c, ['--version']).available);
     const envEd = (process.env.VISUAL || process.env.EDITOR || '').trim();
     const resolved = envEd || detected[0] || 'micro';
     const source = process.env.VISUAL ? '$VISUAL' : process.env.EDITOR ? '$EDITOR' : 'fallback';
@@ -6385,23 +6444,30 @@ function detectEditors(force = false) {
     cachedEditorAt = now;
     return cachedEditorInfo;
   }
-  const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
-  const probeScript = [
+  const res = spawnSync(editorBash(), ['-c', editorProbeScript()], editorProbeOptions());
+  return cacheEditorProbe(res.stdout);
+}
+
+const editorBash = () => (process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash');
+
+function editorProbeScript() {
+  return [
     '[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true',
     '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
     'printf "VISUAL=%s\\n" "${VISUAL:-}"',
     'printf "EDITOR=%s\\n" "${EDITOR:-}"',
     'printf "GIT=%s\\n" "$(git config --global core.editor 2>/dev/null || true)"',
     'FOUND=""',
-    `for c in ${candidates.join(' ')}; do if command -v "$c" >/dev/null 2>&1; then FOUND="$FOUND $c"; fi; done`,
+    `for c in ${EDITOR_CANDIDATES.join(' ')}; do if command -v "$c" >/dev/null 2>&1; then FOUND="$FOUND $c"; fi; done`,
     'printf "FOUND=%s\\n" "$FOUND"',
   ].join('; ');
-  const res = spawnSync(bashBin, ['-c', probeScript], {
-    encoding: 'utf8',
-    timeout: 4000,
-    env: { ...process.env, TERM: 'xterm-256color' },
-  });
-  const out = String(res.stdout || '');
+}
+
+const EDITOR_CANDIDATES = ['micro', 'nano', 'nvim', 'vim', 'vi', 'hx', 'emacs'];
+const editorProbeOptions = () => ({ encoding: 'utf8', timeout: 4000, env: { ...process.env, TERM: 'xterm-256color' } });
+
+function cacheEditorProbe(stdout) {
+  const out = String(stdout || '');
   const getField = (k) => {
     const m = out.match(new RegExp(`^${k}=(.*)$`, 'm'));
     return m ? m[1].trim() : '';
@@ -6429,7 +6495,27 @@ function detectEditors(force = false) {
     source = 'auto-install';
   }
   cachedEditorInfo = { resolved, source, detected };
-  cachedEditorAt = now;
+  cachedEditorAt = Date.now();
+  return cachedEditorInfo;
+}
+
+// The probe sources ~/.bashrc, which can take seconds on a phone. The hello must not wait for it:
+// it sends the last answer and refreshes it in the background (warmed when the bridge starts).
+let editorRefresh = null;
+function refreshEditorInfo() {
+  if (process.platform === 'win32') return Promise.resolve(detectEditors());
+  editorRefresh ??= new Promise((resolve) => {
+    execFile(editorBash(), ['-c', editorProbeScript()], editorProbeOptions(), (_err, stdout) => {
+      editorRefresh = null;
+      resolve(cacheEditorProbe(stdout));
+    });
+  });
+  return editorRefresh;
+}
+
+function editorInfoForHello() {
+  if (process.platform === 'win32' || !cachedEditorInfo) return detectEditors();
+  if (Date.now() - cachedEditorAt >= 60_000) refreshEditorInfo();
   return cachedEditorInfo;
 }
 
@@ -6685,7 +6771,7 @@ wssAcp.on('connection', (ws, req) => {
     authStatus: checkAuthStatus(),
     pairing: local ? getPairingInfo(true) : undefined,
     claudeRc: getClaudeRcStatus(ws, local),
-    editorInfo: detectEditors(),
+    editorInfo: editorInfoForHello(),
     syncDefaults: getEffectiveSyncDefaults(),
     agyAvailable: currentAvailable,
     claudeAvailable,
@@ -7296,7 +7382,7 @@ wssAcp.on('connection', (ws, req) => {
         case 'sync:pull':
         case 'sync:push': {
           const action = msg.type.split(':')[1];
-          const res = syncSetupRepo({
+          const res = await runGitJob('setup', {
             action,
             repoUrl: msg.repoUrl,
             branch: msg.branch,
@@ -7310,7 +7396,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'sync:merge_branch': {
-          const res = syncPeerBranch({
+          const res = await runGitJob('peerBranch', {
             repoUrl: msg.repoUrl || '',
             baseAgent: msg.baseAgent || 'claude',
             baseBranch: msg.baseBranch || msg.branch || 'main',
@@ -7346,7 +7432,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'cloud:init': {
-          const res = initCloudRepo({
+          const res = await runGitJob('cloudInit', {
             locationId: msg.locationId || msg.id || 'primary',
             name: msg.name || '',
             repoUrl: msg.repoUrl || '',
@@ -7359,7 +7445,7 @@ wssAcp.on('connection', (ws, req) => {
         case 'cloud:status':
         case 'cloud:sync': {
           const action = msg.type.split(':')[1];
-          const res = syncCloudConversations({
+          const res = await runGitJob('cloud', {
             action,
             repoUrl: msg.repoUrl || '',
             branch: msg.branch || 'main',
@@ -7375,7 +7461,8 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'cloud:save': {
-          const res = saveCloudConversation({
+          // Only a push needs git; a plain save writes one file here.
+          const res = await (msg.autoPush ? (opts) => runGitJob('cloudSave', opts) : saveCloudConversation)({
             id: msg.id || msg.sessionId,
             title: msg.title,
             backend: msg.backend || 'agy',
@@ -8189,9 +8276,15 @@ wssTui.on('connection', (ws, req) => {
   });
 });
 
-const syncOnceAt = process.argv.indexOf('--sync-once');
-if (syncOnceAt !== -1) {
-  const report = syncAllConfigured(JSON.parse(process.argv[syncOnceAt + 1] || '{}'));
+if (GIT_JOB) {
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  const job = Object.hasOwn(GIT_JOBS, GIT_JOB) ? GIT_JOBS[GIT_JOB] : null;
+  if (!job) {
+    console.error(`unknown git job '${GIT_JOB}'`);
+    process.exit(2);
+  }
+  const report = job(JSON.parse(input || '{}'));
   process.stdout.write(`\n${JSON.stringify(report)}\n`, () => process.exit(0));
   await new Promise(() => {}); // never reach the listeners below
 }
@@ -8202,10 +8295,34 @@ for (const listener of [server, phoneLocalServer].filter(Boolean)) {
     process.exit(1);
   });
 }
+// Why the bridge stopped, for restarts nobody asked for. A stray rejected promise is logged
+// instead of ending every session; an uncaught exception still exits (state may be broken).
+process.on('unhandledRejection', (err) => bridgeLog('process', `unhandled rejection: ${err?.stack || err}`));
+process.on('uncaughtException', (err) => {
+  bridgeLog('process', `uncaught exception, exiting: ${err?.stack || err}`);
+  console.error(err);
+  process.exit(1);
+});
+for (const sig of ['SIGTERM', 'SIGINT']) { // not SIGHUP: nohup ignores it on Termux
+  process.on(sig, () => {
+    bridgeLog('process', `received ${sig}, exiting`);
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  });
+}
+process.on('exit', (code) => bridgeLog('process', `exit ${code} (pid ${process.pid})`));
+// A blocked event loop stalls every socket; clients give up connecting after 10 s.
+let loopTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  if (now - loopTick > 3000) bridgeLog('process', `event loop blocked for ${now - loopTick - 1000} ms`);
+  loopTick = now;
+}, 1000).unref();
+bridgeLog('process', `starting bridge ${BRIDGE_VERSION} pid ${process.pid} on ${config.host}:${config.port}${phoneLocalServer ? ` + 127.0.0.1:${PHONE_LOCAL_PORT}` : ''}`);
 phoneLocalServer?.listen(PHONE_LOCAL_PORT, '127.0.0.1');
 server.listen(config.port, config.host, () => {
   if (isTermuxEnv) startCodexProxy();
   runningBuildTag();
+  refreshEditorInfo();
   detectClaudeHelpFlags();
   console.log(`[agy-pocket] bridge listening on ${useTls ? 'https' : 'http'}://${config.host}:${config.port}`);
   if (useTls && config.printPairing) {

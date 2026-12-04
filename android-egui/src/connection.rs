@@ -163,6 +163,12 @@ impl Connection {
                             self.drop_notice.connected();
                         }
                         ConnState::Disconnected { error } => {
+                            // Logcat keeps the time; the bridge logs its side in ~/.agy-pocket/logs/bridge.log.
+                            if matches!(self.state, Some(ConnState::Connected)) {
+                                log::warn!("bridge connection dropped: {error}");
+                            } else if self.last_error.as_ref() != Some(error) {
+                                log::warn!("bridge connect failed: {error}");
+                            }
                             if self.local_termux && matches!(self.state, Some(ConnState::Connected)) {
                                 self.drop_notice.dropped();
                             }
