@@ -6406,7 +6406,7 @@ function handleHttp(req, res) {
   }
 
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Orbit bridge is running. Connect with the Orbit Android app or Orbit Deck.');
+  res.end('Orbit bridge is running. Connect with the Orbit Android app or Meissa.');
 }
 
 const server = useTls ? https.createServer({ ...tlsIdentity, minVersion: 'TLSv1.2' }, handleHttp) : http.createServer(handleHttp);

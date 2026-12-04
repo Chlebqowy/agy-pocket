@@ -1512,7 +1512,7 @@ impl OrbitApp {
                         hint(
                             ui,
                             pal,
-                            "Paste the link printed by Deck or a pairing link from another phone.",
+                            "Paste the link printed by Meissa or a pairing link from another phone.",
                         );
                         let mut apply = false;
                         inline_form(ui, |ui, w| {
@@ -1648,7 +1648,7 @@ impl OrbitApp {
                 };
                 if deck_paired {
                     hint(ui, pal, &s.targets[idx].url);
-                    hint(ui, pal, "Paste a new Deck invitation to pair again.");
+                    hint(ui, pal, "Paste a new Meissa invitation to pair again.");
                 } else if input(
                     ui,
                     pal,
@@ -1882,7 +1882,7 @@ impl OrbitApp {
                         self.settings_live.reset_for_target();
                         self.mark_dirty();
                         self.save_if_due(ctx, true);
-                        self.toast("Paired with Orbit Deck");
+                        self.toast("Paired with Meissa");
                         s.closing = true;
                     }
                 }
@@ -1896,9 +1896,9 @@ impl OrbitApp {
             field_label(ui, pal, "Confirm on both devices");
             if let Some(code) = &pair.code {
                 field_label(ui, pal, code);
-                hint(ui, pal, if pair.confirmed { "Waiting for Deck to confirm." } else { "Check that Deck shows the same code." });
+                hint(ui, pal, if pair.confirmed { "Waiting for Meissa to confirm." } else { "Check that Meissa shows the same code." });
             } else {
-                hint(ui, pal, "Connecting to Deck…");
+                hint(ui, pal, "Connecting to Meissa…");
             }
             actions(ui, |ui| {
                 if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Confirm", pair.code.is_some() && !pair.confirmed).clicked()

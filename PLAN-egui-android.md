@@ -26,7 +26,7 @@ unchecked item: nothing else is needed.
 Replace the Android app's WebView UI (`web/`, React) with a native Rust UI drawn by **egui on
 the GPU**, so colour changes (agent switch, Phone/PC shift) and animations cost nothing extra
 (no CSS restyle/repaint; measured 100–150 ms per colour change in the WebView). Share as much
-code as possible with **Sol** (`~/Projects/sol`, the egui desktop app that replaces Orbit Deck).
+code as possible with **Sol** (`~/Projects/sol`, the egui desktop app; Meissa is its terminal sibling).
 A thin Kotlin layer stays for Android-only things (Termux RUN_COMMAND, file intents, pickers).
 Done = the APK opens straight into the egui UI with chat-tab parity, at 60 fps on the test
 phone, and the web UI is no longer needed for chat. **It must look almost identical to the

@@ -6,7 +6,7 @@ Website and APK download: **https://chlebqowy.github.io/orbit/**
 > This project is **mostly vibe-coded** with AI coding agents, even where individual git commits do not have agents explicitly marked in the commit trailers.
 > Not all of the code has been read by a human but the app is actively used and tested
 
-A mobile-first Android client (native Rust/egui + legacy WebView) and lightweight zero-native-dep bridge for **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **PC-only Local LLMs** (`Ollama` / `coder`). Also pairs with **Orbit Deck** (companion desktop TUI — *not publicly released yet*).
+A mobile-first Android client (native Rust/egui + legacy WebView) and lightweight zero-native-dep bridge for **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **PC-only Local LLMs** (`Ollama` / `coder`). Also pairs with **Meissa** (companion terminal app — *not publicly released yet*).
 
 ## Screenshots
 
@@ -106,7 +106,7 @@ printf 'Pairing token: %s\n' "$token"
 AGY_POCKET_TOKEN="$token" node server.mjs --lan --port 8787 --print-pairing
 ```
 
-For the standalone bridge, paste the complete printed invitation in **Settings → Bridges** in Orbit Native. The invitation includes the HTTPS address, certificate fingerprint, and bearer token. For an active Orbit Deck chat, run the separate Deck `start-pc.ps1`, paste its invitation, and confirm the matching code on both devices.
+For the standalone bridge, paste the complete printed invitation in **Settings → Bridges** in Orbit Native. The invitation includes the HTTPS address, certificate fingerprint, and bearer token. For an active Meissa chat, run Meissa, paste its invitation, and confirm the matching code on both devices.
 
 Termux phone-to-phone sharing uses HTTPS on port `8788` by default. Open **Settings → Bridges**, enable LAN hosting, and share the new invitation. Its local connection stays on `127.0.0.1:8787`. Re-pair older HTTP peers and any peer whose host certificate changes.
 
