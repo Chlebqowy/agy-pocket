@@ -1,0 +1,3 @@
+* Encrypt Direct API keys on Android with AndroidKeyStore (AES-256-GCM) and disable Android Auto Backup so keys and tokens never leave the device.
+* Add "Test & fetch models" in Settings -> Accounts -> Direct APIs to verify keys/endpoints and populate the chat model picker automatically from provider /models endpoints.
+* Show a one-time safety warning modal before switching a session into Auto (bypass approvals) mode.
