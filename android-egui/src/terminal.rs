@@ -305,31 +305,59 @@ pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usi
     clicked
 }
 
-/// `.tui-toolbar`: a row `height` tall that scrolls sideways (no scrollbar), gap 8; `right`
-/// (`right_w` wide) gets `margin-left: auto` when everything fits.
+/// Whether the current viewport is in landscape orientation (`width > height`).
+/// On Android, `content_rect()` is edge-to-edge (IME is tracked separately), so this stays
+/// stable even when the soft keyboard is open.
+pub(crate) fn is_landscape(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    r.width() > r.height()
+}
+
+/// `.tui-toolbar`: in landscape, a single `height`-tall row that scrolls sideways (no scrollbar),
+/// with `right` (`right_w` wide) pushed to the right when everything fits. In portrait, wraps
+/// quick shortcut pills onto multiple lines so they are all reachable without sideways scrolling.
 pub(crate) fn toolbar<R>(ui: &mut Ui, id: &str, height: f32, right_w: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui) -> R) -> R {
     let vw = ui.available_width();
-    let (outer, _) = ui.allocate_exact_size(vec2(vw, height), Sense::hover());
-    let mut child = ui.new_child(UiBuilder::new().max_rect(outer).layout(Layout::left_to_right(Align::Center)));
-    egui::ScrollArea::horizontal()
-        .id_salt((id, "tui-toolbar"))
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(&mut child, |ui| {
-            ui.set_min_height(height);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                let x0 = ui.cursor().min.x;
+    if is_landscape(ui.ctx()) {
+        let (outer, _) = ui.allocate_exact_size(vec2(vw, height), Sense::hover());
+        let mut child = ui.new_child(UiBuilder::new().max_rect(outer).layout(Layout::left_to_right(Align::Center)));
+        egui::ScrollArea::horizontal()
+            .id_salt((id, "tui-toolbar"))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(&mut child, |ui| {
+                ui.set_min_height(height);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                    let x0 = ui.cursor().min.x;
+                    left(ui);
+                    let used = ui.cursor().min.x - x0;
+                    let pad = vw - used - right_w;
+                    if pad > 0.0 {
+                        ui.add_space(pad);
+                    }
+                    right(ui)
+                })
+                .inner
+            })
+            .inner
+    } else {
+        ui.scope(|ui| {
+            ui.set_width(vw);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 left(ui);
-                let used = ui.cursor().min.x - x0;
-                let pad = vw - used - right_w;
-                if pad > 0.0 {
-                    ui.add_space(pad);
+                if right_w > 0.0 {
+                    let pad = ui.available_width() - right_w - ui.spacing().item_spacing.x;
+                    if pad > 1.0 {
+                        ui.add_space(pad);
+                    }
                 }
                 right(ui)
             })
             .inner
         })
         .inner
+    }
 }
 
 /// `.tui-empty-hint` text colour.
@@ -635,10 +663,10 @@ impl TerminalSession {
         let is_editor = matches!(kind, PtyKind::Editor { .. });
         let is_shell = kind.is_shell();
 
-        // 1. `.tui-toolbar`
+        // 1. `.tui-toolbar` (single scrolled row in landscape, wrapped multi-line in portrait)
         let tb_h = if is_editor { SEG_H } else { KEY_H };
-        let tb_rect = Rect::from_min_size(area.min, vec2(area.width(), tb_h));
-        let mut tb = ui.new_child(UiBuilder::new().max_rect(tb_rect).id_salt((id_prefix, "toolbar")));
+        let tb_bounds = Rect::from_min_max(area.min, pos2(area.right(), area.bottom()));
+        let mut tb = ui.new_child(UiBuilder::new().max_rect(tb_bounds).id_salt((id_prefix, "toolbar")));
         let restart_key = TuiKey::new("Restart", KeyLook::Tone(Tone::Edit));
         let restart_w = restart_key.width(&tb);
         let keys = if is_editor {
@@ -743,7 +771,8 @@ impl TerminalSession {
         let composer_pad_b = 4.0;
         let composer_space = if composer { TERMINAL_INPUT_HEIGHT + GAP + composer_pad_b } else { 0.0 };
         let bottom = area.bottom() - composer_space;
-        let top = tb_rect.bottom() + GAP;
+        let tb_bottom = tb.min_rect().bottom().max(area.min.y + tb_h);
+        let top = tb_bottom + GAP;
         let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom.max(top)));
 
         // 3. `.tui-window`
@@ -1393,5 +1422,49 @@ mod tests {
         assert_eq!(s.font_size, 8.0);
         s.reset_zoom();
         assert_eq!(s.font_size, FONT_SIZE);
+    }
+
+    #[test]
+    fn toolbar_wraps_in_portrait_and_scrolls_in_landscape() {
+        let pal = Palette::of(
+            crate::settings::ThemeMode::Dark,
+            crate::backdrop::Agent::Claude,
+            &crate::settings::CustomPalette::default(),
+        );
+        let measure_height = |screen: egui::Rect| -> f32 {
+            let ctx = egui::Context::default();
+            fonts::install(&ctx, crate::settings::FontMode::Default);
+            let mut h = 0.0;
+            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let top = ui.cursor().top();
+                    let restart = TuiKey::new("Restart", KeyLook::Tone(Tone::Edit));
+                    let rw = restart.width(ui);
+                    toolbar(
+                        ui,
+                        "test-tb",
+                        KEY_H,
+                        rw,
+                        |ui| {
+                            for k in SHELL_KEYS {
+                                TuiKey::new(k.label, k.group.look()).show(ui, &pal);
+                            }
+                        },
+                        |ui| {
+                            restart.show(ui, &pal);
+                        },
+                    );
+                    h = ui.cursor().top() - top;
+                });
+            });
+            output.textures_delta.clear();
+            h
+        };
+
+        let portrait_h = measure_height(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 780.0)));
+        let landscape_h = measure_height(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 360.0)));
+        assert!(portrait_h > KEY_H * 1.5, "portrait toolbar should wrap to multiple rows, got {portrait_h}");
+        assert!(landscape_h <= KEY_H + 8.0, "landscape toolbar should stay a single scrolled row, got {landscape_h}");
     }
 }
