@@ -1,0 +1,3 @@
+* Terms of Service consent modal and AI accuracy & safety warning before installing agent CLIs or enabling Direct APIs, plus a subtle AI accuracy reminder in chat.
+* Direct HTTPS API linking in Settings -> Accounts for Anthropic, OpenAI, Google Gemini, and custom OpenAI-compatible endpoints (chat standalone without Termux or a PC bridge).
+* Local Direct API chat sessions persisted on-device with streaming, thinking blocks, stop/cancel, rename, delete, and model switching.
