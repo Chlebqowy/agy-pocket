@@ -1093,7 +1093,6 @@ impl OrbitApp {
                 }
             }
             chat::FileOpenMode::Visual => self.open_editor_tab(&req.path, editor::EditorMode::Visual),
-            chat::FileOpenMode::Terminal => self.open_editor_tab(&req.path, editor::EditorMode::Terminal),
         }
     }
 

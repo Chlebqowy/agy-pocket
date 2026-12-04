@@ -32,7 +32,6 @@ enum HistoryState {
 pub enum FileOpenMode {
     Default,
     Visual,
-    Terminal,
 }
 
 #[derive(Debug, Clone)]
@@ -1153,8 +1152,8 @@ fn trim_tail_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// `.file-row`: badge + name/diff + path on left, Visual | Terminal buttons on right.
-/// Scrolls horizontally inside the pill when the filename/path and actions exceed available width.
+/// `.file-row`: badge + name/diff + path on left, Edit button on right.
+/// Scrolls horizontally inside the pill when the filename/path and action exceed available width.
 fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Option<FileOpenRequest> {
     let mut req = None;
     let slot = ui.painter().add(Shape::Noop);
@@ -1187,9 +1186,8 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
         }
         let meta_w = top_w.max(path_g.size().x);
 
-        let vis_w = 58.0;
-        let tui_w = 76.0;
-        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + vis_w + tui_w);
+        let edit_w = 54.0;
+        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + edit_w);
 
         let (viewport, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
@@ -1200,13 +1198,11 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
             .show(&mut child, |ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
 
-                let tui_rect = Rect::from_min_max(pos2(rect.right() - tui_w, rect.top()), rect.max);
-                let vis_rect = Rect::from_min_max(pos2(tui_rect.left() - vis_w, rect.top()), pos2(tui_rect.left(), rect.bottom()));
-                let open_rect = Rect::from_min_max(rect.min, pos2(vis_rect.left(), rect.bottom()));
+                let edit_rect = Rect::from_min_max(pos2(rect.right() - edit_w, rect.top()), rect.max);
+                let open_rect = Rect::from_min_max(rect.min, pos2(edit_rect.left(), rect.bottom()));
 
                 let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
-                let vis_resp = ui.interact(vis_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
-                let tui_resp = ui.interact(tui_rect, ui.scope_id().with(("file-tui", &f.path)), Sense::click());
+                let edit_resp = ui.interact(edit_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
 
                 let p = ui.painter();
                 let inner_r = (RADIUS_SM - 1.0) as u8;
@@ -1237,26 +1233,17 @@ fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Opt
                 }
                 p.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, pal.text_muted);
 
-                // Visual button (.file-micro-btn.file-visual-btn)
-                let vis_bg = if vis_resp.hovered() { pal.surface_hover } else { theme::mix(pal.agent[1], 0.14, pal.surface) };
-                p.rect_filled(vis_rect, 0.0, vis_bg);
-                p.vline(vis_rect.left(), vis_rect.y_range(), Stroke::new(1.0, pal.line()));
-                let vg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Visual", pal.ink);
-                p.galley(vis_rect.center() - vg.size() / 2.0, vg, pal.ink);
-
-                // Terminal editor button
-                let tui_bg = if tui_resp.hovered() { pal.surface_hover } else { pal.surface_raised };
-                p.rect_filled(tui_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, tui_bg);
-                p.vline(tui_rect.left(), tui_rect.y_range(), Stroke::new(1.0, pal.border));
-                let tg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Terminal", pal.text_secondary);
-                p.galley(tui_rect.center() - tg.size() / 2.0, tg, pal.text_secondary);
+                // Edit button (opens Editor; users can switch Vis/View/Hex/Term inside the editor)
+                let edit_bg = if edit_resp.hovered() { pal.surface_hover } else { theme::mix(pal.agent[1], 0.14, pal.surface) };
+                p.rect_filled(edit_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, edit_bg);
+                p.vline(edit_rect.left(), edit_rect.y_range(), Stroke::new(1.0, pal.line()));
+                let eg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Edit", pal.ink);
+                p.galley(edit_rect.center() - eg.size() / 2.0, eg, pal.ink);
 
                 if open_resp.clicked() {
                     req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
-                } else if vis_resp.clicked() {
+                } else if edit_resp.clicked() {
                     req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
-                } else if tui_resp.clicked() {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
                 }
             });
     });
