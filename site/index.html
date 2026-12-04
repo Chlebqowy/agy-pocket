@@ -104,6 +104,23 @@
     ol.steps li::marker { color: var(--text-muted); font-weight: 600; }
     ol.steps b { color: var(--text); font-weight: 600; }
     main > .card + .card { margin-top: var(--space-3); }
+    /* Screenshots (tools/site-shots.sh): a 3x2 grid, a swipeable strip on narrow screens. */
+    .shots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-4) var(--space-3); }
+    .shots figure { margin: 0; }
+    .shots img {
+      display: block; width: 100%; height: auto; border-radius: var(--radius-card);
+      border: 1px solid var(--border-strong); background: var(--bg-1);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35), 0 0 0 4px color-mix(in srgb, var(--bg) 55%, transparent);
+    }
+    .shots figcaption { margin-top: var(--space-2); text-align: center; color: var(--text-secondary); font-size: 14px; }
+    .shots figcaption b { color: var(--text); font-weight: 600; }
+    @media (max-width: 600px) {
+      .shots {
+        display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: var(--space-3);
+        margin: 0 calc(-1 * var(--space-5)); padding: 0 var(--space-5) var(--space-3); scroll-padding: 0 var(--space-5);
+      }
+      .shots li { flex: 0 0 68%; scroll-snap-align: start; }
+    }
     p.note { color: var(--text-muted); font-size: 14px; margin: var(--space-3) 0 0; }
     footer { margin-top: var(--space-7); padding-top: var(--space-4); border-top: 1px solid var(--border); color: var(--text-muted); font-size: 13px; }
     footer p { margin: 0 0 var(--space-2); }
@@ -132,6 +149,16 @@
       </div>
       <p class="meta">Android 8 or newer · arm64 and x86_64 · free and open source (MIT)</p>
     </header>
+
+    <h2>A look inside</h2>
+    <ul class="shots">
+      <li><figure><img src="shots/chat.webp" width="824" height="1830" alt="Chat tab: a question about SQLite, the agent's answer with a highlighted Rust code block, collapsed thinking, tool calls and a sub-agent, and the message box with mode, effort, model and usage chips."><figcaption><b>Chat</b> with code and tools</figcaption></figure></li>
+      <li><figure><img src="shots/approve.webp" width="824" height="1830" alt="An approval card asking to run cargo test, with Allow once, Always allow and Deny buttons."><figcaption><b>Approve</b> each action</figcaption></figure></li>
+      <li><figure><img src="shots/sessions.webp" width="824" height="1830" alt="The side drawer: Phone, PC and Link targets, the agy, Claude and Codex agents, and a list of saved sessions." loading="lazy"><figcaption><b>Sessions</b>, agents and machines</figcaption></figure></li>
+      <li><figure><img src="shots/files.webp" width="824" height="1830" alt="Files tab: a project folder with folders and files, each with open, insert, edit and delete buttons." loading="lazy"><figcaption><b>Files</b> on the bridge</figcaption></figure></li>
+      <li><figure><img src="shots/editor.webp" width="824" height="1830" alt="Editor tab: a Rust file with line numbers and a toolbar with undo, find, indent and wrap." loading="lazy"><figcaption><b>Editor</b> with find and undo</figcaption></figure></li>
+      <li><figure><img src="shots/shell.webp" width="824" height="1830" alt="Shell tab: a terminal with a styled prompt and touch keys such as Ctrl, Esc, arrows and Tab." loading="lazy"><figcaption><b>Shell</b> with touch keys</figcaption></figure></li>
+    </ul>
 
     <h2>What it does</h2>
     <div class="card">
