@@ -306,9 +306,7 @@ impl ChatModel {
                 let m = self.streaming_assistant();
                 let mut resolved_parent = parent_id.clone();
                 let mut synthetic_parent_id: Option<String> = None;
-                if resolved_parent.is_none()
-                    && let Some(sub_uuid) = uuid_colon_prefix(id)
-                {
+                if let Some(sub_uuid) = resolved_parent.is_none().then(|| uuid_colon_prefix(id)).flatten() {
                     let syn_id = format!("subagent:{}", sub_uuid.to_ascii_lowercase());
                     if !m.tool_calls.iter().any(|t| t.id == syn_id) {
                         m.tool_calls.push(ToolCallItem {
