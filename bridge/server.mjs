@@ -1637,7 +1637,10 @@ async function scanUsageLimits(force = false) {
   const agyTok = scanAgyTranscripts(cutoff5h, cutoff7d);
   const claudeTok = scanClaudeTranscripts(cutoff5h, cutoff7d);
   scanCodexRateLimits();
-  await fetchClaudeOAuthUsage(force);
+  // N/A or a lapsed window -> refresh now (throttled to 1/min) instead of waiting 5 min.
+  const cw = rateWindows.claude;
+  const claudeStale = ['five_hour', 'seven_day'].some((k) => !cw[k] || !Number.isFinite(cw[k].pct) || (Number.isFinite(cw[k].resetsAt) && cw[k].resetsAt <= now));
+  await fetchClaudeOAuthUsage(force || (claudeStale && now - claudeUsageFetchedAt > 60_000));
 
   const build = (backend, estimate) => {
     const w = rateWindows[backend] || {};
@@ -1646,8 +1649,13 @@ async function scanUsageLimits(force = false) {
     const freshPct = (x, maxAge) =>
       x && Number.isFinite(x.pct) && (x.resetsAt ? x.resetsAt > now : (Number.isFinite(x.at) && now - x.at <= maxAge));
     const freshReset = (x) => (x && Number.isFinite(x.resetsAt) && x.resetsAt > now ? x.resetsAt : null);
-    const f5 = freshPct(w.five_hour, maxAge5h) ? w.five_hour : null;
-    const f7 = freshPct(w.seven_day, maxAge7d) ? w.seven_day : null;
+    // Codex only logs limits when it runs, and its logs are the source of truth for this
+    // machine: a window whose reset has passed with no newer reading has simply reset to 0%.
+    const lapsed = (x) => backend === 'codex' && x && Number.isFinite(x.resetsAt) && x.resetsAt <= now ? { pct: 0, resetsAt: null, at: now } : x;
+    const w5 = lapsed(w.five_hour);
+    const w7 = lapsed(w.seven_day);
+    const f5 = freshPct(w5, maxAge5h) ? w5 : null;
+    const f7 = freshPct(w7, maxAge7d) ? w7 : null;
     let lim = limitState[backend];
     let cleared = false;
     if (lim && lim.resetsAt && lim.resetsAt <= now) { lim = limitState[backend] = null; cleared = true; }
