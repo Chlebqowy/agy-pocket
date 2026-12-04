@@ -261,6 +261,19 @@ pub fn decode_base64(input: &str) -> Vec<u8> {
     out
 }
 
+/// Standard padded Base64.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { TABLE[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +301,15 @@ mod tests {
         let extra = PtySpec { kind: PtyKind::ExtraShell { id: "client-2".into() }, ..spec }.ws_url();
         assert!(extra.contains("cmd=shell&shellId=client-2"));
         assert!(extra.contains("fresh=1"));
+    }
+
+    #[test]
+    fn base64_round_trips_binary() {
+        assert_eq!(encode_base64(b"Hi"), "SGk=");
+        for len in 0..7 {
+            let bytes: Vec<u8> = (0..len).map(|i| 255 - i * 40).collect();
+            assert_eq!(decode_base64(&encode_base64(&bytes)), bytes);
+        }
     }
 
     #[test]

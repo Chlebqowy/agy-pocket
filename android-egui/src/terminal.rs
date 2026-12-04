@@ -21,6 +21,7 @@
 mod prompt;
 pub(crate) mod shell_tabs;
 
+use crate::editor::{EditorMode, mode_switch};
 use crate::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use prompt::*;
 
@@ -364,7 +365,8 @@ struct BindKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalAction {
     SwitchShellView,
-    SwitchToVisual,
+    /// The editor mode control picked another editor.
+    SwitchEditor(EditorMode),
     CloseEditor,
     /// The editor badge: "Tap to change preferred terminal editor in Settings".
     OpenEditorSettings,
@@ -660,8 +662,8 @@ impl TerminalSession {
                         if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).on_hover_text("Close the file").clicked() {
                             action = Some(TerminalAction::CloseEditor);
                         }
-                        if segmented(ui, pal, &["Visual", "Terminal"], 1) == Some(0) {
-                            action = Some(TerminalAction::SwitchToVisual);
+                        if let Some(mode) = mode_switch(ui, pal, EditorMode::Terminal) {
+                            action = Some(TerminalAction::SwitchEditor(mode));
                         }
                         let base = leaf(file);
                         let name = self.editor_name();

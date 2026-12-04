@@ -95,6 +95,16 @@ pub fn file_write(path: &str, cwd: Option<&str>, content: &str) -> Value {
     obj("file:write", json!({"path": path, "cwd": cwd, "content": content}))
 }
 
+/// Hex mode. Reply: `file:content` with `contentBase64`.
+pub fn file_read_bytes(path: &str, cwd: Option<&str>) -> Value {
+    obj("file:read_bytes", json!({"path": path, "cwd": cwd}))
+}
+
+/// Hex mode. Reply: `file:saved`.
+pub fn file_write_bytes(path: &str, cwd: Option<&str>, content_base64: &str) -> Value {
+    obj("file:write_bytes", json!({"path": path, "cwd": cwd, "contentBase64": content_base64}))
+}
+
 /// Answer a permission request. `rpc_id` exactly as received.
 pub fn permission(rpc_id: &Value, option_id: &str) -> Value {
     obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id}))

@@ -1,10 +1,11 @@
-//! Native visual and terminal editors, with file browsing in the Files tab.
+//! Native visual, hex and terminal editors, with file browsing in the Files tab.
 //!
 //! The Files tab renders its own browser view in `file_manager.rs`.
 //! - Visual mode: Close, `Visual | Terminal` toggle, dirty dot, Find bar (prev/next + match count),
 //!   Undo/Redo history, Wrap, Highlight preview (via `syntect`), Reload, Save (`file:write`), status bar.
 //! - Terminal mode: opens the same file in [`crate::terminal::TerminalSession`] (`cmd=editor`), and
 //!   reloads content when switching back to Visual mode.
+//! - Hex mode: the visual editor over the file's bytes written as hex text; Save parses it back.
 
 use crate::OrbitApp;
 use crate::connection::Status;
@@ -18,6 +19,7 @@ use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, RADIUS_SM, Tone, fade};
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
+use orbit_proto::pty::{decode_base64, encode_base64};
 use orbit_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -26,6 +28,9 @@ use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 
 const MAX_HISTORY: usize = 100;
+/// Three characters per byte: larger files would swamp the text field.
+const MAX_HEX_BYTES: usize = 256 * 1024;
+const HEX_BYTES_PER_LINE: usize = 8;
 const MAX_HIGHLIGHT_LINES: usize = 4000;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
 const MIN_FONT_SIZE: f32 = 8.0;
@@ -36,6 +41,58 @@ pub enum EditorMode {
     #[default]
     Visual,
     Terminal,
+    Hex,
+}
+
+/// The `Visual | Hex | Terminal` control of every editor toolbar; returns a newly picked mode.
+pub(crate) fn mode_switch(ui: &mut egui::Ui, pal: &Palette, active: EditorMode) -> Option<EditorMode> {
+    const MODES: [EditorMode; 3] = [EditorMode::Visual, EditorMode::Hex, EditorMode::Terminal];
+    let index = MODES.iter().position(|m| *m == active).unwrap_or(0);
+    terminal::segmented(ui, pal, &["Visual", "Hex", "Terminal"], index).map(|i| MODES[i])
+}
+
+/// Bytes as the text hex mode edits: `48 65 6C …`, eight to a line.
+fn to_hex_text(bytes: &[u8]) -> String {
+    let line = |chunk: &[u8]| chunk.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+    bytes.chunks(HEX_BYTES_PER_LINE).map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The reverse of [`to_hex_text`]; spacing is free, but every byte needs its two digits.
+fn parse_hex_text(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for word in text.split_whitespace() {
+        if word.len() % 2 != 0 || !word.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        for i in (0..word.len()).step_by(2) {
+            bytes.push(u8::from_str_radix(&word[i..i + 2], 16).ok()?);
+        }
+    }
+    Some(bytes)
+}
+
+/// Hex mode's file type label: the extension as written, or "Binary" without one.
+fn hex_filetype(path: &str) -> String {
+    std::path::Path::new(leaf_name(path)).extension().map_or_else(|| "Binary".into(), |e| e.to_string_lossy().into_owned())
+}
+
+/// Whether a read failed because the file is not text, so hex mode can open it.
+fn is_not_text_error(message: &str) -> bool {
+    message.contains("UTF-8") || message.starts_with("Not a text file")
+}
+
+/// The load/save error card with Retry (returns true when tapped) and any extra buttons.
+fn error_banner(ui: &mut egui::Ui, pal: &Palette, err: &str, connected: bool, extra: impl FnOnce(&mut egui::Ui)) -> bool {
+    let mut retry = false;
+    card(ui, pal, Some(pal.danger), |ui| {
+        ui.label(RichText::new("Could not load/save file").size(13.0).strong().color(pal.danger));
+        ui.label(RichText::new(err).size(12.0).color(pal.text_secondary));
+        ui.horizontal_wrapped(|ui| {
+            retry = button(ui, ButtonKind::Secondary, None, "Retry", pal, connected).clicked();
+            extra(ui);
+        });
+    });
+    retry
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +227,12 @@ impl EditorState {
 
     pub fn close_file(&mut self) {
         self.open_path = None;
+        self.clear_document();
+        self.term.disconnect();
+    }
+
+    /// Drop the loaded content and any request in flight, keeping the open path.
+    fn clear_document(&mut self) {
         self.read_req = None;
         self.write_req = None;
         self.saved_content.clear();
@@ -182,7 +245,6 @@ impl EditorState {
         self.saving = false;
         self.find_open = false;
         self.preview_highlight = false;
-        self.term.disconnect();
     }
 
     /// demo: an open file without asking a bridge.
@@ -386,19 +448,37 @@ impl EditorState {
                                         self.selected_file = Some(p.to_owned());
                                     }
                                 }
-                                let content = value.get("content").and_then(Value::as_str).unwrap_or("");
-                                // Older bridges send binary files as text; a NUL crashes the native text field.
-                                let binary = content.contains('\0');
-                                let content = if binary { String::new() } else { content.to_owned() };
+                                let (content, refused) = if self.mode == EditorMode::Hex {
+                                    let bytes = decode_base64(value.get("contentBase64").and_then(Value::as_str).unwrap_or(""));
+                                    if bytes.len() > MAX_HEX_BYTES {
+                                        (String::new(), Some(format!("Too large for hex mode (max {} KB).", MAX_HEX_BYTES / 1024)))
+                                    } else {
+                                        (to_hex_text(&bytes), None)
+                                    }
+                                } else {
+                                    let content = value.get("content").and_then(Value::as_str).unwrap_or("");
+                                    // Older bridges send binary files as text; a NUL crashes the native text field.
+                                    if content.contains('\0') {
+                                        (String::new(), Some("Not a text file, so the editor cannot open it.".into()))
+                                    } else {
+                                        (content.to_owned(), None)
+                                    }
+                                };
                                 self.saved_content = content.clone();
                                 self.draft = content;
                                 self.reset_history(&self.saved_content.clone());
-                                self.unreadable = binary;
-                                self.file_error = binary.then(|| "Not a text file, so the editor cannot open it.".into());
+                                self.unreadable = refused.is_some();
+                                self.file_error = refused;
                             }
                             ServerEvent::Error { message } => {
                                 self.unreadable = true;
-                                self.file_error = Some(if message.is_empty() { "Could not read file".into() } else { message.clone() });
+                                self.file_error = Some(if message.is_empty() {
+                                    "Could not read file".into()
+                                } else if message.starts_with("Unknown message type") {
+                                    "Update the bridge to use hex mode.".into()
+                                } else {
+                                    message.clone()
+                                });
                             }
                             _ => {}
                         }
@@ -618,8 +698,26 @@ impl OrbitApp {
         self.editor.mode = mode;
         self.editor.file_error = None;
         self.record_recent_file(clean);
-        if mode == EditorMode::Visual {
+        self.set_editor_mode(mode);
+    }
+
+    /// Switch how the open file is edited, loading it afresh. Callers check for unsaved changes.
+    fn set_editor_mode(&mut self, mode: EditorMode) {
+        self.editor.clear_document();
+        self.editor.mode = mode;
+        if mode != EditorMode::Terminal {
+            // Nothing to edit (or save over the file) until the read succeeds.
+            self.editor.unreadable = true;
             self.reload_editor_file();
+        }
+    }
+
+    /// A pick in the mode control: refused while there are unsaved changes.
+    pub(crate) fn request_editor_mode(&mut self, mode: EditorMode) {
+        if self.editor.is_dirty() || self.editor.saving {
+            self.toast("Save the current file before switching editors");
+        } else {
+            self.set_editor_mode(mode);
         }
     }
 
@@ -635,7 +733,9 @@ impl OrbitApp {
         let cwd = self.current_cwd();
         self.editor.loading_file = true;
         self.editor.file_error = None;
-        self.editor.read_req = self.conn.send(request::file_read(&path, (!cwd.is_empty()).then_some(cwd.as_str())));
+        let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
+        let read = if self.editor.mode == EditorMode::Hex { request::file_read_bytes } else { request::file_read };
+        self.editor.read_req = self.conn.send(read(&path, cwd));
     }
 
     pub(crate) fn save_editor_file(&mut self) {
@@ -644,13 +744,19 @@ impl OrbitApp {
             return;
         }
         let cwd = self.current_cwd();
+        let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
+        let write = if self.editor.mode == EditorMode::Hex {
+            let Some(bytes) = parse_hex_text(&self.editor.draft) else {
+                self.editor.file_error = Some("Not saved: every byte needs two hex digits (0-9, A-F).".into());
+                return;
+            };
+            request::file_write_bytes(&path, cwd, &encode_base64(&bytes))
+        } else {
+            request::file_write(&path, cwd, &self.editor.draft)
+        };
         self.editor.saving = true;
         self.editor.file_error = None;
-        self.editor.write_req = self.conn.send(request::file_write(
-            &path,
-            (!cwd.is_empty()).then_some(cwd.as_str()),
-            &self.editor.draft,
-        ));
+        self.editor.write_req = self.conn.send(write);
     }
 
     pub(crate) fn record_recent_file(&mut self, path: &str) {
@@ -706,7 +812,7 @@ impl OrbitApp {
         let connected = self.conn.status() == Status::Connected;
         if let Some(open_path) = self.editor.open_path.clone() {
             match self.editor.mode {
-                EditorMode::Visual => self.editor_visual_view(ui, pal, &open_path, connected, show_native_fields),
+                EditorMode::Visual | EditorMode::Hex => self.editor_visual_view(ui, pal, &open_path, connected, show_native_fields),
                 EditorMode::Terminal => self.editor_terminal_view(ui, pal, &open_path, connected, show_native_fields),
             }
         } else {
@@ -742,10 +848,7 @@ impl OrbitApp {
         }
         match act {
             Some(TerminalAction::CloseEditor) => self.editor.close_file(),
-            Some(TerminalAction::SwitchToVisual) => {
-                self.editor.mode = EditorMode::Visual;
-                self.reload_editor_file();
-            }
+            Some(TerminalAction::SwitchEditor(mode)) => self.set_editor_mode(mode),
             Some(TerminalAction::OpenEditorSettings) => self.open_settings(SettingsTab::Editor),
             _ => {}
         }
@@ -753,6 +856,7 @@ impl OrbitApp {
 
     fn editor_visual_view(&mut self, ui: &mut egui::Ui, pal: &Palette, file_path: &str, connected: bool, show_native_fields: bool) {
         let file_name = leaf_name(file_path).to_owned();
+        let hex = self.editor.mode == EditorMode::Hex;
         let dirty = self.editor.is_dirty();
         let loading = self.editor.loading_file;
         // Nothing to edit, and typing then saving would overwrite the file.
@@ -760,7 +864,7 @@ impl OrbitApp {
         let saving = self.editor.saving;
 
         let mut want_close = false;
-        let mut want_terminal = false;
+        let mut want_mode = None;
         let mut want_reload = false;
         let mut want_save = false;
 
@@ -807,13 +911,7 @@ impl OrbitApp {
                 if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).clicked() {
                     want_close = true;
                 }
-                if terminal::segmented(ui, pal, &["Visual", "Terminal"], 0) == Some(1) {
-                    if dirty || saving {
-                        self.toast("Save the current file before switching to the terminal editor");
-                    } else {
-                        want_terminal = true;
-                    }
-                }
+                want_mode = mode_switch(ui, pal, self.editor.mode);
                 let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
                 TuiKey::new(&badge, KeyLook::Tone(Tone::Edit)).static_label().max_width(190.0).show(ui, pal).on_hover_text(file_path);
                 let toggle = |active| if active { KeyLook::Agent } else { KeyLook::Tone(Tone::Read) };
@@ -838,7 +936,7 @@ impl OrbitApp {
                 if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
                     self.editor.wrap = !self.editor.wrap;
                 }
-                if TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
+                if !hex && TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
                     .on_hover_text("Toggle syntax-highlighted code preview / native editor")
                     .clicked()
                 {
@@ -954,18 +1052,16 @@ impl OrbitApp {
 
         // 3. Error banner
         if let Some(err) = self.editor.file_error.clone() {
-            card(ui, pal, Some(pal.danger), |ui| {
-                ui.label(RichText::new("Could not load/save file").size(13.0).strong().color(pal.danger));
-                ui.label(RichText::new(err).size(12.0).color(pal.text_secondary));
-                ui.horizontal(|ui| {
-                    if button(ui, ButtonKind::Secondary, None, "Retry", pal, connected).clicked() {
-                        want_reload = true;
-                    }
-                    if button(ui, ButtonKind::Ghost, None, "Open in terminal editor", pal, connected && !dirty && !saving).clicked() {
-                        want_terminal = true;
-                    }
-                });
+            let retry = error_banner(ui, pal, &err, connected, |ui| {
+                let free = connected && !dirty && !saving;
+                if is_not_text_error(&err) && button(ui, ButtonKind::Primary, None, "Open in hex editor", pal, free).clicked() {
+                    want_mode = Some(EditorMode::Hex);
+                }
+                if button(ui, ButtonKind::Ghost, None, "Open in terminal editor", pal, free).clicked() {
+                    want_mode = Some(EditorMode::Terminal);
+                }
             });
+            want_reload |= retry;
         }
 
         // 4. Main editor surface (.visual-editor-surface with line numbers + focused-line orbital prompt aura)
@@ -1066,7 +1162,7 @@ impl OrbitApp {
 
         // 5. Floating glass status bar footer (reuses Orbit's glass + ribbons + sheen + edge_ring effect)
         ui.add_space(footer_gap);
-        let filetype = detect_filetype(file_path);
+        let filetype = if hex { hex_filetype(file_path) } else { detect_filetype(file_path) };
         let bracket_info = matching_bracket_line(&self.editor.draft, self.editor.active_line);
         let zoomed = (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25;
         let zoom_pct = ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32;
@@ -1148,8 +1244,8 @@ impl OrbitApp {
 
         if want_close {
             self.editor.close_file();
-        } else if want_terminal {
-            self.editor.mode = EditorMode::Terminal;
+        } else if let Some(mode) = want_mode {
+            self.request_editor_mode(mode);
         } else if want_reload {
             self.reload_editor_file();
         } else if want_save && dirty {
@@ -1299,6 +1395,19 @@ pub fn matching_bracket_line(text: &str, line_1based: usize) -> Option<(char, us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_text_round_trips() {
+        let bytes: Vec<u8> = (0..20).collect();
+        let text = to_hex_text(&bytes);
+        assert_eq!(text.lines().count(), 3);
+        assert_eq!(parse_hex_text(&text), Some(bytes));
+        assert_eq!(parse_hex_text("ff00  0A"), Some(vec![255, 0, 10]));
+        assert_eq!(parse_hex_text("F"), None);
+        assert_eq!(parse_hex_text("+1"), None);
+        assert_eq!(hex_filetype("/a.b/photo.png"), "png");
+        assert_eq!(hex_filetype("/a.b/.profile"), "Binary");
+    }
 
     #[test]
     fn undo_redo_tracks_edits_cleanly() {

@@ -29,6 +29,7 @@ drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 | `session:set_mode` / `set_model` / `set_effort` | `sessionId, modeId / modelId / effort, backend?` | `session:mode_updated` ... | `sessions:list` |
 | `session:set_cwd` | `sessionId?, cwd, createNew?, backend?` | `session:cwd_updated {session, cwd}` | `sessions:list` |
 | `fs:list_dirs` | `path?, baseCwd?, includeFiles?` | `fs:dirs {cwd, parent, home?, dirs:[{name,path}], files?, error?}` | - |
+| `file:read_bytes` / `file:write_bytes` | `path`, `cwd` (+ `contentBase64` to write) | `file:content {path, contentBase64}` / `file:saved` | Hex mode; same size limits as `file:read` / `file:write`. |
 | `file:trash` | `path` (absolute bridge file path) | `file:trashed {path, trashPath}` | Moves to a unique subdirectory of `~/.orbit-trash`. |
 | `versions:refresh` / `usage:refresh` | - | `bridge:versions` / `usage:limits` | same |
 

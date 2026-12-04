@@ -7308,6 +7308,7 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'file:opened', path: full });
           break;
         }
+        case 'file:read_bytes': // hex mode: any file, as base64
         case 'file:read': {
           const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
           if (!full || !fs.existsSync(full)) {
@@ -7325,6 +7326,10 @@ wssAcp.on('connection', (ws, req) => {
           }
           // Binary data crashes the app's text field, and saving a lossy decode would corrupt the file.
           const bytes = fs.readFileSync(full);
+          if (msg.type === 'file:read_bytes') {
+            reply({ type: 'file:content', path: full, contentBase64: bytes.toString('base64'), size: st.size, mtimeMs: st.mtimeMs });
+            break;
+          }
           if (bytes.includes(0) || !isUtf8(bytes)) {
             reply({ type: 'bridge:error', message: 'Not a UTF-8 text file, so the editor cannot open it.' });
             break;
@@ -7333,19 +7338,27 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'file:content', path: full, content, size: st.size, mtimeMs: st.mtimeMs });
           break;
         }
+        case 'file:write_bytes':
         case 'file:write': {
           const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
           if (!full) {
             reply({ type: 'bridge:error', message: `Invalid file path: ${msg.path}` });
             break;
           }
-          const text = typeof msg.content === 'string' ? msg.content : '';
-          if (Buffer.byteLength(text, 'utf8') > 4 * 1024 * 1024) {
+          // A missing payload must not truncate the file in the binary case.
+          if (msg.type === 'file:write_bytes' && typeof msg.contentBase64 !== 'string') {
+            reply({ type: 'bridge:error', message: 'Missing file content.' });
+            break;
+          }
+          const data = msg.type === 'file:write_bytes'
+            ? Buffer.from(msg.contentBase64, 'base64')
+            : Buffer.from(typeof msg.content === 'string' ? msg.content : '', 'utf8');
+          if (data.length > 4 * 1024 * 1024) {
             reply({ type: 'bridge:error', message: 'File content exceeds 4 MB safety limit.' });
             break;
           }
           fs.mkdirSync(path.dirname(full), { recursive: true });
-          fs.writeFileSync(full, text, 'utf8');
+          fs.writeFileSync(full, data);
           const st = fs.statSync(full);
           reply({ type: 'file:saved', path: full, bytes: st.size, mtimeMs: st.mtimeMs });
           break;
