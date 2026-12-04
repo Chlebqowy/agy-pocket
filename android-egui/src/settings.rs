@@ -279,6 +279,14 @@ impl Default for CustomPalette {
     }
 }
 
+/// One model discovered via a provider's `/models` endpoint.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CachedModel {
+    pub id: String,
+    pub name: String,
+}
+
 /// Configuration for one direct HTTPS API provider (no bridge or CLI needed).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -287,6 +295,7 @@ pub struct DirectApiEntry {
     pub api_key: String,
     pub base_url: String,
     pub model: String,
+    pub cached_models: Vec<CachedModel>,
 }
 
 impl DirectApiEntry {
@@ -430,15 +439,29 @@ impl Settings {
     pub fn load(dir: &Path) -> Self {
         let parsed = std::fs::read_to_string(dir.join(Self::FILE)).ok().and_then(|s| serde_json::from_str::<Settings>(&s).ok());
         let mut s = parsed.unwrap_or_default();
+        for p in ApiProvider::ALL {
+            let entry = s.direct_api.entry_mut(p);
+            if !entry.api_key.is_empty() {
+                entry.api_key = crate::platform::decrypt_secret(&entry.api_key);
+            }
+        }
         s.repair();
         s
     }
 
     /// Writes `settings.json` (to a temp file first, so a crash never leaves half a file).
+    /// Direct API keys are encrypted with `AndroidKeyStore` on Android before writing.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
+        let mut to_save = self.clone();
+        for p in ApiProvider::ALL {
+            let entry = to_save.direct_api.entry_mut(p);
+            if !entry.api_key.is_empty() {
+                entry.api_key = crate::platform::encrypt_secret(&entry.api_key);
+            }
+        }
         let tmp: PathBuf = dir.join(format!("{}.tmp", Self::FILE));
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let json = serde_json::to_string_pretty(&to_save).map_err(std::io::Error::other)?;
         std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, dir.join(Self::FILE))
     }

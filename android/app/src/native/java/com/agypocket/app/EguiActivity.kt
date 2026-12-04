@@ -733,6 +733,14 @@ class EguiActivity : GameActivity() {
         textOverlay?.remove()
     }
 
+    /** Rust: encrypt an API key with AndroidKeyStore AES-256-GCM before saving settings.json. */
+    @Suppress("unused") // called through JNI
+    fun encryptSecret(plain: String): String = KeystoreCrypto.encrypt(plain)
+
+    /** Rust: decrypt an API key read from settings.json (legacy plaintext passes through). */
+    @Suppress("unused") // called through JNI
+    fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
+
     /**
      * GameActivity always draws edge-to-edge (the backdrop fills the screen, under the system
      * bars). The UI itself keeps out of the system bars, display cutout and soft keyboard.

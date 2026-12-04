@@ -2,8 +2,9 @@
 //! without Termux, a PC bridge, or vendor CLIs.
 
 use super::*;
+use crate::settings::CachedModel;
 use crate::tos::{TosAction, TosSubject};
-use orbit_proto::direct_api::ApiProvider;
+use orbit_proto::direct_api::{ApiProvider, DirectApiProbe};
 
 impl OrbitApp {
     pub(super) fn direct_api_section(
@@ -49,10 +50,51 @@ impl OrbitApp {
             });
 
             let provider = s.direct_api_tab;
+            let ctx = ui.ctx().clone();
+            // Poll any in-flight model/key probe
+            if let Some((probe_prov, probe)) = s.api_probe.as_ref()
+                && let Some(res) = probe.poll()
+            {
+                let probe_prov = *probe_prov;
+                s.api_probe = None;
+                match res {
+                    Ok(models) => {
+                        let count = models.len();
+                        let cached: Vec<CachedModel> = models
+                            .into_iter()
+                            .map(|m| CachedModel { id: m.id, name: m.name })
+                            .collect();
+                        let first_id = cached.first().map(|m| m.id.clone());
+                        let draft = s.direct_api.entry_mut(probe_prov);
+                        if draft.model.trim().is_empty()
+                            && let Some(id) = first_id
+                        {
+                            draft.model = id;
+                        }
+                        draft.cached_models = cached.clone();
+                        self.settings.direct_api.entry_mut(probe_prov).cached_models = cached;
+                        self.mark_dirty();
+                        s.api_probe_status = Some((probe_prov, Ok(count)));
+                        self.toast(format!("Connected · {count} models loaded"));
+                    }
+                    Err(err) => {
+                        s.api_probe_status = Some((probe_prov, Err(err.clone())));
+                        self.toast(err);
+                    }
+                }
+            }
+            let probing = s.api_probe.as_ref().is_some_and(|(p, _)| *p == provider);
+            let probe_status = s
+                .api_probe_status
+                .as_ref()
+                .filter(|(p, _)| *p == provider)
+                .map(|(_, r)| r.clone());
+
             let live_ready = self.settings.direct_api.entry(provider).is_ready(provider);
             let mut action_enable = false;
             let mut action_disable = false;
             let mut action_review = false;
+            let mut action_probe = false;
             let mut validation_err: Option<String> = None;
 
             pbox(ui, pal, |ui| {
@@ -155,6 +197,7 @@ impl OrbitApp {
                 let model_ok = !model_val.is_empty();
                 let can_enable = key_ok && url_ok && model_ok;
 
+                let can_probe = key_ok && url_ok && !probing;
                 actions(ui, |ui| {
                     let save_label = if live_ready {
                         "Save API settings"
@@ -169,6 +212,14 @@ impl OrbitApp {
                             action_enable = true;
                         }
                     }
+                    let probe_label = if probing { "Testing…" } else { "Test & fetch models" };
+                    if btn(ui, pal, Kind::Secondary, Size::Sm, Some(Icon::Refresh), probe_label, can_probe).clicked() {
+                        if let Err(e) = validate_api_url(&url_val) {
+                            validation_err = Some(e);
+                        } else {
+                            action_probe = true;
+                        }
+                    }
                     if live_ready
                         && btn(ui, pal, Kind::Secondary, Size::Sm, None, "Disable", true).clicked()
                     {
@@ -178,10 +229,55 @@ impl OrbitApp {
                         action_review = true;
                     }
                 });
+
+                if let Some(status) = &probe_status {
+                    match status {
+                        Ok(n) => line(
+                            ui,
+                            ts(Family::Sans, Weight::W500, 11.5),
+                            &format!("Connected · {n} models available in the chat model picker"),
+                            pal.success,
+                        ),
+                        Err(err) => line(
+                            ui,
+                            ts(Family::Sans, Weight::W500, 11.5),
+                            err,
+                            pal.danger,
+                        ),
+                    };
+                }
+
+                // Quick-pick pills for the first few fetched models
+                if !draft.cached_models.is_empty() {
+                    let picked: Vec<(String, String)> = draft
+                        .cached_models
+                        .iter()
+                        .take(8)
+                        .map(|m| (m.id.clone(), m.name.clone()))
+                        .collect();
+                    let cur = draft.effective_model(provider);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for (id, label) in picked {
+                            let selected = cur == id;
+                            let k = if selected { Kind::Primary } else { Kind::Ghost };
+                            if btn(ui, pal, k, Size::Sm, None, &label, true).clicked() {
+                                draft.model = id;
+                            }
+                        }
+                    });
+                }
             });
 
             if let Some(err) = validation_err {
                 self.toast(err);
+            } else if action_probe {
+                let draft = s.direct_api.entry(provider);
+                let key = draft.api_key.clone();
+                let url = draft.effective_base_url(provider);
+                let wake = ctx.clone();
+                s.api_probe_status = None;
+                s.api_probe = Some((provider, DirectApiProbe::start(provider, key, url, move || wake.request_repaint())));
             } else if action_enable {
                 self.request_tos_or_run(
                     s,

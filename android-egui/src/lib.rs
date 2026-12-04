@@ -141,6 +141,8 @@ pub struct OrbitApp {
     drawer: drawer::DrawerState,
     backdrop: Backdrop,
     sheet: Option<SettingsSheet>,
+    /// One-time confirmation modal before switching into `auto` (bypass permissions) mode.
+    auto_mode_prompt: Option<bool>,
     settings_live: SettingsLive,
     termux_status_queried: bool,
     bridge_update_pushed: bool,
@@ -227,6 +229,7 @@ impl OrbitApp {
             drawer: drawer::DrawerState::default(),
             backdrop,
             sheet: None,
+            auto_mode_prompt: None,
             settings_live: SettingsLive::default(),
             termux_status_queried: false,
             bridge_update_pushed: false,
@@ -468,6 +471,8 @@ impl eframe::App for OrbitApp {
                 self.composer.close_popups();
             } else if self.workspace.open {
                 self.workspace.close();
+            } else if self.auto_mode_prompt.take().is_some() {
+                // Dismiss the one-time auto mode safety warning.
             } else if self.close_tos_modal() {
                 // The TOS modal over Settings closes before the sheet.
             } else if self.close_restore_menu() {
@@ -518,6 +523,7 @@ impl eframe::App for OrbitApp {
         } else if !self.workspace_modal(&ctx, main_screen, main_safe, &pal) && !docked {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
+        self.auto_mode_modal(&ctx, screen, &pal);
         self.paint_toast(&ctx, safe, &pal);
         text_field::end_frame(&ctx);
         self.save_if_due(&ctx, false);
@@ -840,7 +846,7 @@ impl OrbitApp {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
         let drawer_mounted = !docked && self.drawer_mounted(ui.ctx());
-        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open;
+        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open && self.auto_mode_prompt.is_none();
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
@@ -902,8 +908,21 @@ impl OrbitApp {
                     };
                     let available_models = if direct_ready {
                         let provider = orbit_proto::direct_api::ApiProvider::from_backend(agent);
-                        let mut list = provider.preset_models();
-                        let cur = self.settings.direct_api.entry(provider).effective_model(provider);
+                        let entry = self.settings.direct_api.entry(provider);
+                        let mut list: Vec<orbit_proto::types::ModelInfo> = if !entry.cached_models.is_empty() {
+                            entry
+                                .cached_models
+                                .iter()
+                                .map(|m| orbit_proto::types::ModelInfo {
+                                    id: m.id.clone(),
+                                    name: m.name.clone(),
+                                    ..Default::default()
+                                })
+                                .collect()
+                        } else {
+                            provider.preset_models()
+                        };
+                        let cur = entry.effective_model(provider);
                         if !cur.is_empty() && !list.iter().any(|m| m.id == cur) {
                             list.insert(
                                 0,
@@ -1286,6 +1305,14 @@ impl OrbitApp {
     }
 
     fn change_mode(&mut self, mode: &str) {
+        if mode == "auto" && !self.settings.has_accepted_tos(tos::AUTO_MODE_TOS_KEY) {
+            self.auto_mode_prompt = Some(false);
+            return;
+        }
+        self.apply_mode(mode);
+    }
+
+    pub(crate) fn apply_mode(&mut self, mode: &str) {
         self.composer.mode_pref = mode.to_owned();
         if let Some(sid) = self.active_session.clone()
             && self.conn.status() == Status::Connected

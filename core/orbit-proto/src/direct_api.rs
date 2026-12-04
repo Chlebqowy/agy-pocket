@@ -216,6 +216,293 @@ impl Drop for DirectApiStream {
     }
 }
 
+/// Non-blocking probe that verifies an API key/endpoint and fetches its available models.
+pub struct DirectApiProbe {
+    rx: Receiver<Result<Vec<ModelInfo>, String>>,
+}
+
+impl DirectApiProbe {
+    pub fn start<F>(provider: ApiProvider, api_key: String, base_url: String, wake: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("orbit-direct-api-probe".into())
+            .spawn(move || {
+                let res = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt.block_on(run_models_probe(provider, &api_key, &base_url)),
+                    Err(e) => Err(format!("Failed to start runtime: {e}")),
+                };
+                let _ = tx.send(res);
+                wake();
+            })
+            .expect("spawn orbit-direct-api-probe thread");
+        Self { rx }
+    }
+
+    pub fn poll(&self) -> Option<Result<Vec<ModelInfo>, String>> {
+        self.rx.try_recv().ok()
+    }
+}
+
+fn build_models_url_and_headers(
+    provider: ApiProvider,
+    api_key: &str,
+    base_url: &str,
+) -> Result<(String, Vec<(String, String)>), String> {
+    let base = if base_url.trim().is_empty() {
+        provider.default_base_url()
+    } else {
+        base_url.trim()
+    }
+    .trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Enter a Base URL first.".into());
+    }
+    let key = api_key.trim();
+    if key.is_empty() && provider != ApiProvider::Custom {
+        return Err(format!("Enter your {} key first.", provider.label()));
+    }
+    match provider {
+        ApiProvider::Anthropic => {
+            let root = base.strip_suffix("/v1/messages").or_else(|| base.strip_suffix("/v1")).unwrap_or(base);
+            Ok((
+                format!("{root}/v1/models?limit=100"),
+                vec![
+                    ("x-api-key".into(), key.to_owned()),
+                    ("anthropic-version".into(), "2023-06-01".into()),
+                ],
+            ))
+        }
+        ApiProvider::OpenAi | ApiProvider::Custom => {
+            let root = base.strip_suffix("/chat/completions").unwrap_or(base);
+            let mut headers = Vec::new();
+            if !key.is_empty() {
+                headers.push(("Authorization".into(), format!("Bearer {key}")));
+            }
+            Ok((format!("{root}/models"), headers))
+        }
+        ApiProvider::Gemini => Ok((
+            format!("{base}/v1beta/models?pageSize=100"),
+            vec![("x-goog-api-key".into(), key.to_owned())],
+        )),
+    }
+}
+
+async fn run_models_probe(
+    provider: ApiProvider,
+    api_key: &str,
+    base_url: &str,
+) -> Result<Vec<ModelInfo>, String> {
+    let (url, headers) = build_models_url_and_headers(provider, api_key, base_url)?;
+    let parsed = parse_url(&url)?;
+    let tcp = TcpStream::connect((parsed.host.as_str(), parsed.port))
+        .await
+        .map_err(|e| format!("Could not connect to {}: {e}", parsed.host))?;
+
+    let (status, body) = if parsed.https {
+        let cfg = tls::client_config(None).map_err(|e| format!("TLS setup failed: {e}"))?;
+        let connector = TlsConnector::from(cfg);
+        let server_name = ServerName::try_from(parsed.host.clone())
+            .map_err(|_| format!("Invalid host name: {}", parsed.host))?;
+        let tls_stream = connector
+            .connect(server_name, tcp)
+            .await
+            .map_err(|e| format!("TLS handshake failed: {e}"))?;
+        execute_get(tls_stream, &parsed, &headers).await?
+    } else {
+        if !tcp.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+            return Err("Plaintext HTTP is only allowed on loopback.".into());
+        }
+        execute_get(tcp, &parsed, &headers).await?
+    };
+
+    if !(200..300).contains(&status) {
+        return Err(extract_api_error(status, &body));
+    }
+    parse_models_json(provider, &body)
+}
+
+async fn execute_get<S>(
+    mut stream: S,
+    parsed: &ParsedUrl,
+    headers: &[(String, String)],
+) -> Result<(u16, String), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
+        parsed.host.clone()
+    } else {
+        format!("{}:{}", parsed.host, parsed.port)
+    };
+    let mut head = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n",
+        parsed.path_and_query, host_header
+    );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .map_err(|e| format!("Failed sending request: {e}"))?;
+    stream
+        .flush()
+        .await
+        .map_err(|e| format!("Failed flushing request: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader
+        .read_line(&mut status_line)
+        .await
+        .map_err(|e| format!("Failed reading response status: {e}"))?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| format!("Malformed HTTP status: {}", status_line.trim()))?;
+
+    let mut chunked = false;
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .await
+            .map_err(|e| format!("Failed reading headers: {e}"))?;
+        if n == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
+        }
+    }
+
+    let body = read_body_limited(&mut reader, chunked, 512 * 1024).await;
+    Ok((status, body))
+}
+
+async fn read_body_limited<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    chunked: bool,
+    limit: usize,
+) -> String {
+    let mut out = Vec::new();
+    if chunked {
+        while out.len() < limit {
+            let mut size_line = String::new();
+            if reader.read_line(&mut size_line).await.unwrap_or(0) == 0 {
+                break;
+            }
+            let hex = size_line.trim().split(';').next().unwrap_or("").trim();
+            let Ok(size) = usize::from_str_radix(hex, 16) else { break };
+            if size == 0 {
+                break;
+            }
+            let mut chunk = vec![0u8; size.min(limit.saturating_sub(out.len()))];
+            if reader.read_exact(&mut chunk).await.is_err() {
+                break;
+            }
+            out.extend_from_slice(&chunk);
+            if size > chunk.len() {
+                break;
+            }
+            let mut crlf = [0u8; 2];
+            let _ = reader.read_exact(&mut crlf).await;
+        }
+    } else {
+        let mut buf = [0u8; 4096];
+        while out.len() < limit {
+            let n = reader.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            let take = n.min(limit - out.len());
+            out.extend_from_slice(&buf[..take]);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_models_json(provider: ApiProvider, body: &str) -> Result<Vec<ModelInfo>, String> {
+    let v: Value = serde_json::from_str(body).map_err(|_| "Provider returned invalid JSON.".to_owned())?;
+    let mut out = Vec::new();
+    match provider {
+        ApiProvider::Anthropic => {
+            if let Some(arr) = v.get("data").and_then(Value::as_array) {
+                for item in arr {
+                    let Some(id) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let name = item
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    out.push(ModelInfo {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        ApiProvider::OpenAi | ApiProvider::Custom => {
+            if let Some(arr) = v.get("data").and_then(Value::as_array) {
+                for item in arr {
+                    let Some(id) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    out.push(ModelInfo {
+                        id: id.to_owned(),
+                        name: id.to_owned(),
+                        ..Default::default()
+                    });
+                }
+            }
+            out.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        ApiProvider::Gemini => {
+            if let Some(arr) = v.get("models").and_then(Value::as_array) {
+                for item in arr {
+                    let supports_gen = item
+                        .get("supportedGenerationMethods")
+                        .and_then(Value::as_array)
+                        .is_none_or(|m| m.iter().any(|v| v.as_str() == Some("generateContent")));
+                    if !supports_gen {
+                        continue;
+                    }
+                    let Some(raw) = item.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let id = raw.strip_prefix("models/").unwrap_or(raw);
+                    let name = item
+                        .get("displayName")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    out.push(ModelInfo {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct ParsedUrl {
     https: bool,
@@ -803,5 +1090,34 @@ mod tests {
         assert!(matches!(&evs[1], ApiEvent::AgentChunk(t) if t == "Hi"));
         assert_eq!(g_usage.input_tokens, 7);
         assert_eq!(g_usage.output_tokens, 2);
+    }
+
+    #[test]
+    fn parse_models_json_handles_all_providers() {
+        let a = parse_models_json(
+            ApiProvider::Anthropic,
+            r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].id, "claude-sonnet-4-6");
+        assert_eq!(a[0].name, "Claude Sonnet 4.6");
+
+        let o = parse_models_json(
+            ApiProvider::OpenAi,
+            r#"{"data":[{"id":"gpt-4.1"},{"id":"gpt-4.1-mini"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.len(), 2);
+        assert_eq!(o[0].id, "gpt-4.1");
+
+        let g = parse_models_json(
+            ApiProvider::Gemini,
+            r#"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].id, "gemini-2.5-flash");
+        assert_eq!(g[0].name, "Gemini 2.5 Flash");
     }
 }

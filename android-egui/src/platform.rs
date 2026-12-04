@@ -141,6 +141,12 @@ mod desktop {
     pub fn bundled_bridge_json() -> Option<String> {
         None
     }
+    pub fn encrypt_secret(plain: &str) -> String {
+        plain.to_owned()
+    }
+    pub fn decrypt_secret(value: &str) -> String {
+        value.to_owned()
+    }
 }
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
@@ -215,6 +221,37 @@ mod android {
 
     pub fn bundled_bridge_json() -> Option<String> {
         call_string("getBundledBridgeJson")
+    }
+
+    fn call_string_transform(name: &str, input: &str) -> Option<String> {
+        with_activity(name, |env, activity| {
+            let arg = env.new_string(input)?;
+            let obj = env.call_method(
+                activity,
+                name,
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&arg)],
+            )?.l()?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            let s: String = env.get_string(&JString::from(obj))?.into();
+            Ok(s)
+        })
+    }
+
+    pub fn encrypt_secret(plain: &str) -> String {
+        if plain.is_empty() {
+            return String::new();
+        }
+        call_string_transform("encryptSecret", plain).unwrap_or_else(|| plain.to_owned())
+    }
+
+    pub fn decrypt_secret(value: &str) -> String {
+        if value.is_empty() {
+            return String::new();
+        }
+        call_string_transform("decryptSecret", value).unwrap_or_else(|| value.to_owned())
     }
 
     /// Starts (or restarts) the Termux bridge through RUN_COMMAND. False if it couldn't be sent.

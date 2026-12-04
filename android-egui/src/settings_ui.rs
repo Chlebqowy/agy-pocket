@@ -128,6 +128,9 @@ pub struct SettingsSheet {
     /// Drafts for Direct API providers (Settings > Accounts).
     pub direct_api: settings::DirectApiSettings,
     direct_api_tab: orbit_proto::direct_api::ApiProvider,
+    /// In-flight "Test & fetch models" probe for Direct APIs.
+    api_probe: Option<(orbit_proto::direct_api::ApiProvider, orbit_proto::direct_api::DirectApiProbe)>,
+    api_probe_status: Option<(orbit_proto::direct_api::ApiProvider, Result<usize, String>)>,
     scroll_to_tab: bool,
     reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
@@ -622,6 +625,8 @@ impl OrbitApp {
             tos_modal: None,
             direct_api: s.direct_api.clone(),
             direct_api_tab: orbit_proto::direct_api::ApiProvider::from_backend(s.agent),
+            api_probe: None,
+            api_probe_status: None,
             scroll_to_tab: true,
             reset_scroll: true,
             fields_live: false,

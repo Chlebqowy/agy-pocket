@@ -222,4 +222,112 @@ impl OrbitApp {
             s.tos_modal = Some(pending);
         }
     }
+
+    /// One-time safety warning modal shown the first time the user switches into `auto` mode.
+    pub(crate) fn auto_mode_modal(&mut self, ctx: &egui::Context, screen: Rect, pal: &Palette) {
+        let Some(mut agreed) = self.auto_mode_prompt else {
+            return;
+        };
+        let fx_clock = fx::Fx::of(ctx);
+        let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
+        let env = fx::Env {
+            t: &fx_tokens,
+            frost: self.backdrop.frost(),
+            busy: false,
+            launching: false,
+            fx: fx_clock,
+        };
+        let width = (screen.width() - 28.0).min(MODAL_W);
+        let h_mem = Id::unique("auto-mode-modal-height");
+        let prev_h: Option<f32> = ctx.data(|d| d.get_temp(h_mem));
+        let mut cancel = false;
+        let mut confirm = false;
+
+        let modal = egui::Modal::new(Id::unique("auto-mode-safety-modal"))
+            .backdrop_color(pal.scrim)
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                let top_left = ui.cursor().min;
+                if let Some(h) = prev_h {
+                    let rect = Rect::from_min_size(top_left, vec2(width, h));
+                    fx::floating(ui.painter(), rect, Floating::WorkspacePopover, &env);
+                }
+                let inner = Rect::from_min_size(
+                    top_left + vec2(MODAL_PAD, MODAL_PAD),
+                    vec2(width - MODAL_PAD * 2.0, 10_000.0),
+                );
+                let body = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                    ui.set_width(inner.width());
+                    ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+
+                    section_head(
+                        ui,
+                        pal,
+                        Tone::Exec,
+                        Icon::Alert,
+                        crate::tos::AUTO_MODE_TITLE,
+                        Some(crate::tos::AUTO_MODE_SUBTITLE),
+                    );
+
+                    col(ui, 4.0, |ui| {
+                        for point in crate::tos::AUTO_MODE_POINTS {
+                            hint(ui, pal, &format!("• {point}"));
+                        }
+                    });
+
+                    let warn_w = ui.available_width();
+                    egui::Frame::NONE
+                        .fill(fade(pal.warning, 0.10))
+                        .stroke(Stroke::new(1.0, fade(pal.warning, 0.45)))
+                        .corner_radius(10.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            ui.set_width((warn_w - 20.0).max(80.0));
+                            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                            ui.horizontal(|ui| {
+                                let (ir, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                                paint_icon(ui.painter(), Icon::Alert, ir.center(), 15.0, pal.warning);
+                                line(ui, ts(Family::Sans, Weight::W600, 12.5), AI_WARNING_TITLE, pal.warning);
+                            });
+                            let st = ts(Family::Sans, Weight::W400, 11.5);
+                            let g = st.galley_wrapped(ui, AI_WARNING_BODY, pal.text_secondary, ui.available_width());
+                            let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                            ui.painter().galley(r.min, g, pal.text_secondary);
+                        });
+
+                    checkbox_row(
+                        ui,
+                        pal,
+                        &mut agreed,
+                        "I understand that Auto mode runs tools and commands without confirmation.",
+                        true,
+                        true,
+                    );
+
+                    actions(ui, |ui| {
+                        if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Cancel", true).clicked() {
+                            cancel = true;
+                        }
+                        if btn(ui, pal, Kind::Primary, Size::Sm, None, "Enable auto mode", agreed).clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+                let total_h = body.response.rect.height() + MODAL_PAD * 2.0;
+                ctx.data_mut(|d| d.insert_temp(h_mem, total_h));
+                ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
+            });
+
+        if cancel || modal.should_close() {
+            self.auto_mode_prompt = None;
+        } else if confirm {
+            self.auto_mode_prompt = None;
+            self.settings.accept_tos(crate::tos::AUTO_MODE_TOS_KEY);
+            self.mark_dirty();
+            self.apply_mode("auto");
+        } else {
+            self.auto_mode_prompt = Some(agreed);
+        }
+    }
 }
