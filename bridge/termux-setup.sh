@@ -237,6 +237,30 @@ keep_termux_service
 EOF
 chmod +x "$LAUNCHER"
 
+# `orbit-edit <file>` in the Termux app: bring Orbit up with the file in its editor.
+# (Orbit's own Shell tab defines a function of the same name that needs no app launch.)
+cat > "$PREFIX/bin/orbit-edit" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo 'usage: orbit-edit <file>' >&2
+  exit 2
+fi
+file=$1
+[[ $file == /* ]] || file=${PWD%/}/$file
+if [ ! -f "$file" ]; then
+  printf 'orbit-edit: not a file: %q\n' "$1" >&2
+  exit 1
+fi
+out=$(am start --user 0 -n io.github.chlebqowy.orbit/com.agypocket.app.EguiActivity \
+  -a io.github.chlebqowy.orbit.EDIT --es path "$file" 2>&1)
+status=$?
+if [ "$status" -ne 0 ] || [[ $out == *Error* ]]; then
+  printf 'orbit-edit: could not open Orbit\n%s\n' "$out" >&2
+  exit 1
+fi
+EOF
+chmod +x "$PREFIX/bin/orbit-edit"
+
 # 5. Optional Termux:Boot auto-start
 mkdir -p "$HOME/.termux/boot"
 ln -sf "$LAUNCHER" "$HOME/.termux/boot/agy-pocket-bridge.sh"

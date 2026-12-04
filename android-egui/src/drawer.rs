@@ -733,6 +733,11 @@ impl OrbitApp {
         self.apply_drawer_actions(actions, ctx);
     }
 
+    /// Makes `target` the active bridge and connects to it.
+    pub(crate) fn switch_target(&mut self, target: BridgeTarget, ctx: &egui::Context) {
+        self.apply_drawer_actions(DrawerActions { target: Some(target), ..Default::default() }, ctx);
+    }
+
     fn apply_drawer_actions(&mut self, a: DrawerActions, ctx: &egui::Context) {
         if let Some(target) = a.target {
             self.settings.active_target = target.id.clone();

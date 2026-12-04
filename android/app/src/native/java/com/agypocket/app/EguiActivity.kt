@@ -62,6 +62,10 @@ class EguiActivity : GameActivity() {
             System.loadLibrary("orbit_egui")
         }
 
+        private const val ACTION_EDIT = "io.github.chlebqowy.orbit.EDIT"
+
+        @JvmStatic external fun nativeOpenFile(path: String)
+
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
         @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
         @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
@@ -126,12 +130,27 @@ class EguiActivity : GameActivity() {
         recordCrashes(filesDir, packageManager.getPackageInfo(packageName, 0).versionName)
         super.onCreate(savedInstanceState)
         reportTypography(resources.configuration)
+        // Not on recreation or from Recents: those redeliver an old request.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            openRequestedFile(intent)
+        }
         fieldLayer = FrameLayout(this)
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Orbit Native is its own app (io.github.chlebqowy.orbit): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openRequestedFile(intent)
+    }
+
+    /** `orbit-edit` in the Termux app (`bridge/termux-setup.sh`) starts us with a file to edit. */
+    private fun openRequestedFile(intent: Intent) {
+        if (intent.action != ACTION_EDIT) return
+        intent.getStringExtra("path")?.takeIf { it.startsWith("/") }?.let { nativeOpenFile(it) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

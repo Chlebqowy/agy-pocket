@@ -17,6 +17,7 @@ pub mod connection;
 mod demo;
 mod drawer;
 mod editor;
+mod external_open;
 mod guide;
 mod keep_running;
 pub mod fonts;
@@ -125,6 +126,8 @@ pub struct OrbitApp {
     composer_only_height: f32,
     permissions: permissions::PermissionState,
     shells: terminal::shell_tabs::ShellTabs,
+    /// A file from another app, waiting for the phone bridge (`external_open.rs`).
+    external_open: Option<String>,
     agent_term: terminal::TerminalSession,
     show_agent_tui: bool,
     editor: editor::EditorState,
@@ -208,6 +211,7 @@ impl OrbitApp {
             composer_only_height: 144.0,
             permissions: permissions::PermissionState::default(),
             shells: terminal::shell_tabs::ShellTabs::new(),
+            external_open: None,
             agent_term: terminal::TerminalSession::new(),
             show_agent_tui: false,
             editor: editor::EditorState::default(),
@@ -328,6 +332,7 @@ impl eframe::App for OrbitApp {
             }
         }
         let events = self.conn.poll(&ctx);
+        self.poll_external_open(&ctx);
         self.handle_session_result();
         self.handle_composer_events(&events);
         self.handle_editor_events(&events);

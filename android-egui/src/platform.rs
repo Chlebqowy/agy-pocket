@@ -35,6 +35,13 @@ static INSETS: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32
 /// To wake the UI when something arrives from Kotlin (nothing may be animating: Fast mode).
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
+static EXTERNAL_OPEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The file another app last asked to edit, once.
+pub fn take_external_open() -> Option<String> {
+    EXTERNAL_OPEN.lock().ok()?.take()
+}
+
 /// Called once the egui context exists.
 pub fn attach(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
@@ -415,6 +422,15 @@ mod android {
     extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint, ime_bottom: jint) {
         IME_BOTTOM.store(ime_bottom.max(0), std::sync::atomic::Ordering::Relaxed);
         set_insets([left, top, right, bottom]);
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOpenFile(mut env: JNIEnv, _class: JClass, path: jni::objects::JString) {
+        let Ok(path) = env.get_string(&path).map(String::from) else { return };
+        if let Ok(mut pending) = super::EXTERNAL_OPEN.lock() {
+            *pending = Some(path);
+        }
+        super::wake();
     }
 
     #[unsafe(no_mangle)]
