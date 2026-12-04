@@ -56,4 +56,5 @@ Add [x] to each part of the plan when completed.
   Try to set up tts if fine enough TTS can run locally, make it opt-in, same with STT. Add cool tts animation. 
   Carplay / whatever (purely audio and still visuals for road safety, also make it basic)
   Maybe iOS port but only with APIs and PC
-  Cloud hosting maybe            
+  Cloud hosting maybe      
+  Add a way to spawn subagent types as main      
