@@ -6731,6 +6731,27 @@ function refreshAgentStatus(force = false) {
   });
 }
 
+/** One run of `fn` shared by every caller, its result reused for `ttlMs`. */
+function sharedRecent(fn, ttlMs) {
+  let running = null;
+  let value;
+  let at = 0;
+  return () => {
+    if (running) return running;
+    if (at && Date.now() - at < ttlMs) return Promise.resolve(value);
+    running = fn()
+      .then((v) => { value = v; at = Date.now(); return v; })
+      .finally(() => { running = null; });
+    return running;
+  };
+}
+
+// Each new socket used to re-read every recent transcript (~0.3 s of blocking work on a phone)
+// and start `claude auth status` (proot on Termux) and `codex login status`; a reconnect burst
+// queued them up and new connections waited many seconds for their hello.
+const usageLimitsForNewClient = sharedRecent(() => scanUsageLimits(false), 10_000);
+const authStatusForNewClient = sharedRecent(refreshAuthStatus, 60_000);
+
 wssAcp.on('connection', (ws, req) => {
   const local = isLocalRequest(req);
   const sendRcStatus = () => {
@@ -6817,7 +6838,7 @@ wssAcp.on('connection', (ws, req) => {
       })
       .catch(() => {});
   }
-  scanUsageLimits(false)
+  usageLimitsForNewClient()
     .then((limits) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'usage:limits', limits }));
     })
@@ -6828,7 +6849,7 @@ wssAcp.on('connection', (ws, req) => {
     })
     .catch(() => {});
   refreshAgentStatus(false).catch(() => {});
-  refreshAuthStatus()
+  authStatusForNewClient()
     .then((authStatus) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'auth:status', authStatus }));
     })
