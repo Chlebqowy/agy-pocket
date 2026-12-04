@@ -841,8 +841,7 @@ impl TerminalSession {
         let shell_prompt = is_shell && !screen.alternate_screen();
         let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
         if self.has_output && !screen.alternate_screen() {
-            let active_rows = (screen.scrollback() == 0)
-                .then(|| get_prompt_line(screen, cur_r, shell_prompt));
+            let active_rows = active_prompt_line(screen, shell_prompt);
             if shell_prompt {
                 for rows in past_prompt_lines(screen) {
                     if Some(rows) != active_rows {
@@ -1271,6 +1270,19 @@ mod tests {
         assert_eq!(s2.cursor_position().0, 1);
         let b2 = prompt_band_rect(host, win, get_prompt_line(s2, 1, true), 20.0);
         assert!((b2.height() - 44.0).abs() < 0.5, "2-line prompt height {}", b2.height());
+    }
+
+    #[test]
+    fn current_prompt_stays_active_while_scrolled_back() {
+        let mut parser = vt100::Parser::new(6, 30, 32);
+        parser.process(&b"output\r\n".repeat(12));
+        // Clear the view, leaving the current two-line prompt near the top with room below.
+        parser.process("\x1b[H\x1b[2J╭─ agy ~/app\r\n╰─❯ ".as_bytes());
+        assert_eq!(active_prompt_line(parser.screen(), true), Some((0, 1)));
+        parser.screen_mut().set_scrollback(3);
+        assert_eq!(active_prompt_line(parser.screen(), true), Some((3, 4)));
+        parser.screen_mut().set_scrollback(6);
+        assert_eq!(active_prompt_line(parser.screen(), true), None);
     }
 
     #[test]

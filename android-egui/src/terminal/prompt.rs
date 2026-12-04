@@ -67,6 +67,13 @@ pub(super) fn get_prompt_line(screen: &vt100::Screen, row: u16, shell: bool) -> 
     (start, logical_line_end(screen, row))
 }
 
+/// The prompt line holding the cursor, in visible rows. Scrolling back moves it down the view;
+/// `None` once it has left the bottom.
+pub(super) fn active_prompt_line(screen: &vt100::Screen, shell: bool) -> Option<(u16, u16)> {
+    let row = usize::from(screen.cursor_position().0) + screen.scrollback();
+    (row < usize::from(screen.size().0)).then(|| get_prompt_line(screen, row as u16, shell))
+}
+
 pub(super) fn prompt_band_rect(host: Rect, win: Rect, (start, end): (u16, u16), cell_h: f32) -> Rect {
     Rect::from_min_max(
         pos2(host.left() - 4.0, host.top() + f32::from(start) * cell_h - 2.0),
