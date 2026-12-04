@@ -87,6 +87,8 @@ pub struct Hello {
     pub auth_status: HashMap<Backend, bool>,
     /// Detected app/bridge/Termux/CLI version snapshot (`versionInfo`).
     pub version_info: Option<Value>,
+    /// PC link compatibility reported by Acrux (`peerCompat`).
+    pub peer_compat: Option<u32>,
     /// Reachable pairing metadata (`pairing`: `pairingUri`, `primaryUrl`, `isLan`, `token`).
     pub pairing: Option<Value>,
     /// What the bridge has stored for cloud/setup sync (`syncDefaults`).
@@ -210,6 +212,7 @@ impl ServerEvent {
                     available,
                     auth_status,
                     version_info: v.get("versionInfo").filter(|x| !x.is_null()).cloned(),
+                    peer_compat: v.get("peerCompat").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()),
                     pairing: v.get("pairing").filter(|x| !x.is_null()).cloned(),
                     sync_defaults: v.get("syncDefaults").and_then(|d| serde_json::from_value(d.clone()).ok()),
                 }))
@@ -300,7 +303,7 @@ mod tests {
     #[test]
     fn parses_hello() {
         let e = ServerEvent::parse(&json!({
-            "type": "bridge:hello", "version": "1.2.0", "platform": "android",
+            "type": "bridge:hello", "version": "1.2.0", "platform": "android", "peerCompat": 2,
             "claudeAvailable": true, "codexAvailable": false,
             "sessions": [{"id": "claude-1", "title": "A"}],
             "pendingPermissions": [{"rpcId": "r", "sessionId": "claude-1"}],
@@ -309,6 +312,7 @@ mod tests {
         }))
         .unwrap();
         let ServerEvent::Hello(h) = e else { panic!() };
+        assert_eq!(h.peer_compat, Some(2));
         assert_eq!(h.sessions.len(), 1);
         assert_eq!(h.pending_permissions.len(), 1);
         assert_eq!(h.limits[&Backend::Claude].pct5h, Some(0.5));

@@ -3121,9 +3121,7 @@ impl OrbitApp {
             }
         });
 
-        let Some(v) = self.settings_live.version_info.clone() else {
-            return;
-        };
+        let v = self.settings_live.version_info.clone();
         let (fps, worst) = self.frame_stats();
         let mut refresh = false;
         // .version-footer
@@ -3158,14 +3156,13 @@ impl OrbitApp {
             );
 
             let st = |k: &str| {
-                v.get(k)
+                v.as_ref()
+                    .and_then(|v| v.get(k))
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
             };
-            let termux_host =
-                st("termuxVersion").is_some() || st("hostKind").as_deref() == Some("termux");
-            let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
+            let mut rows: Vec<VersionRow> = Vec::new();
             let app_v = crate::version::display(env!("CARGO_PKG_VERSION"));
             let app_tag = crate::platform::app_build_tag()
                 .map(|t| match t.split_once('-') {
@@ -3173,8 +3170,7 @@ impl OrbitApp {
                     None => format!("{app_v}-native"),
                 })
                 .or_else(|| Some(format!("{app_v}-native")));
-            let app_compat = format!("B{} P{}", crate::version::BRIDGE_COMPAT, crate::version::PEER_COMPAT);
-            rows.push(("Orbit app".into(), format!("v{app_v} · {app_compat}"), app_tag));
+            rows.push(VersionRow::plain("Orbit app", format!("v{app_v}"), app_tag));
             let bridge_v = st("bridgeVersion").or_else(|| {
                 self.conn
                     .hello
@@ -3183,103 +3179,126 @@ impl OrbitApp {
                     .filter(|s| !s.is_empty())
             });
             let bridge_tag = st("bridgeBuildTag").filter(|t| Some(t) != bridge_v.as_ref());
-            // Older bridges don't report a compatibility number.
-            let bridge_compat = v
-                .get("bridgeCompat")
-                .and_then(Value::as_u64)
-                .map_or(String::new(), |c| format!(" · B{c}"));
-            rows.push((
-                "Bridge".into(),
-                bridge_v.map_or("Offline".into(), |b| format!("v{}{bridge_compat}", crate::version::display(&b))),
+            rows.push(VersionRow::plain(
+                "Bridge",
+                bridge_v.map_or("Offline".into(), |b| format!("v{}", crate::version::display(&b))),
                 bridge_tag,
             ));
-            let host = if termux_host {
-                [
-                    st("termuxVersion").map_or("Termux".into(), |t| format!("Termux {t}")),
-                    st("termuxSetupVersion")
-                        .map(|s| format!("setup {s}"))
-                        .unwrap_or_default(),
-                ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-            } else {
-                [
-                    st("termuxSetupVersion")
-                        .or(st("hostKind"))
-                        .unwrap_or_else(|| "PC".into()),
-                    st("nodeVersion")
-                        .map(|n| format!("Node {}", n.trim_start_matches('v')))
-                        .unwrap_or_default(),
-                ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-            };
-            rows.push((
-                if termux_host {
-                    "Termux setup"
+            if let Some(v) = &v {
+                let termux_host = crate::version::is_termux_host(v);
+                let host = if termux_host {
+                    [
+                        st("termuxVersion").map_or("Termux".into(), |t| format!("Termux {t}")),
+                        st("termuxSetupVersion")
+                            .map(|s| format!("setup {s}"))
+                            .unwrap_or_default(),
+                    ]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
                 } else {
-                    "Host runtime"
+                    [
+                        st("termuxSetupVersion")
+                            .or(st("hostKind"))
+                            .unwrap_or_else(|| "PC".into()),
+                        st("nodeVersion")
+                            .map(|n| format!("Node {}", n.trim_start_matches('v')))
+                            .unwrap_or_default(),
+                    ]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                };
+                rows.push(VersionRow::plain(
+                    if termux_host {
+                        "Termux setup"
+                    } else {
+                        "Host runtime"
+                    },
+                    host,
+                    None,
+                ));
+                if let Some(m) = v
+                    .get("editors")
+                    .and_then(|e| e.get("micro"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    rows.push(VersionRow::plain("Micro editor", m.to_owned(), None));
                 }
-                .into(),
-                host,
-                None,
-            ));
-            if let Some(m) = v
-                .get("editors")
-                .and_then(|e| e.get("micro"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                rows.push(("Micro editor".into(), m.to_owned(), None));
             }
             if fps > 0.0 {
-                rows.push((
-                    "Renderer".into(),
+                rows.push(VersionRow::plain(
+                    "Renderer",
                     format!("{fps:.0} fps · worst {worst:.0} ms"),
                     None,
                 ));
             }
             version_grid(ui, pal, &rows);
 
-            let g = TextStyle::new(Family::Sans, Weight::W700, 11.0)
-                .tracking(0.05)
-                .galley(ui, "AGENTS", pal.text_muted);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.5), Sense::hover());
-            ui.painter().galley(
-                pos2(r.left(), r.center().y - g.size().y / 2.0),
-                g,
-                pal.text_muted,
-            );
-            let agents = [
-                (Backend::Agy, "Antigravity (agy)"),
-                (Backend::Claude, "Claude Code"),
-                (Backend::Codex, "Codex"),
-                (Backend::Local, "Local LLM"),
-            ];
-            let cw = (ui.available_width() - 8.0) / 2.0;
-            for pair in agents.chunks(2) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                    for (b, name) in pair {
-                        let info = v.get("agents").and_then(|a| a.get(b.as_str()));
-                        let installed = info
-                            .and_then(|i| i.get("installed"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let ver = info
-                            .and_then(|i| i.get("version"))
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("Installed");
-                        version_agent_pill(ui, pal, cw, name, installed, ver);
-                    }
-                });
-                ui.add_space(0.0);
+            if let Some(v) = &v {
+                version_subhead(ui, pal, "AGENTS");
+                let agents = [
+                    (Backend::Agy, "Antigravity (agy)"),
+                    (Backend::Claude, "Claude Code"),
+                    (Backend::Codex, "Codex"),
+                    (Backend::Local, "Local LLM"),
+                ];
+                let cw = (ui.available_width() - 8.0) / 2.0;
+                for pair in agents.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                        for (b, name) in pair {
+                            let info = v.get("agents").and_then(|a| a.get(b.as_str()));
+                            let installed = info
+                                .and_then(|i| i.get("installed"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let ver = info
+                                .and_then(|i| i.get("version"))
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Installed");
+                            version_agent_pill(ui, pal, cw, name, installed, ver);
+                        }
+                    });
+                    ui.add_space(0.0);
+                }
             }
+
+            version_subhead(ui, pal, "COMPATIBILITY");
+            let remote = if connected {
+                crate::version::detect_remote(v.as_ref(), self.conn.hello.as_ref())
+            } else {
+                None
+            };
+            let compat_rows: Vec<VersionRow> = crate::version::CompatKind::ALL
+                .into_iter()
+                .map(|kind| {
+                    let app = kind.app_compat();
+                    let active = remote.filter(|r| r.kind == kind);
+                    let (value, warn) = match active {
+                        Some(r) => {
+                            let mismatch = crate::version::mismatch(r).is_some();
+                            let value = match r.reported {
+                                Some(n) => format!("App {app} · {} {n}", kind.remote_label()),
+                                None => format!("App {app} · {} unreported", kind.remote_label()),
+                            };
+                            (value, mismatch)
+                        }
+                        None => (format!("App {app}"), false),
+                    };
+                    VersionRow {
+                        label: kind.label().into(),
+                        value,
+                        tag: warn.then(|| "Mismatch".into()),
+                        tag_warn: warn,
+                    }
+                })
+                .collect();
+            version_grid(ui, pal, &compat_rows);
         });
         if refresh {
             if self.conn.is_demo() {
@@ -4645,20 +4664,46 @@ fn sync_target_row(
     changed
 }
 
+struct VersionRow {
+    label: String,
+    value: String,
+    tag: Option<String>,
+    tag_warn: bool,
+}
+
+impl VersionRow {
+    fn plain(label: impl Into<String>, value: String, tag: Option<String>) -> Self {
+        Self { label: label.into(), value, tag, tag_warn: false }
+    }
+}
+
+fn version_subhead(ui: &mut Ui, pal: &Palette, title: &str) {
+    let g = TextStyle::new(Family::Sans, Weight::W700, 11.0)
+        .tracking(0.05)
+        .galley(ui, title, pal.text_muted);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.5), Sense::hover());
+    ui.painter().galley(
+        pos2(r.left(), r.center().y - g.size().y / 2.0),
+        g,
+        pal.text_muted,
+    );
+}
+
 /// `.version-core-grid` of `.version-kv` rows (value mono 600 + optional `.version-tag`).
-fn version_grid(ui: &mut Ui, pal: &Palette, rows: &[(String, String, Option<String>)]) {
+fn version_grid(ui: &mut Ui, pal: &Palette, rows: &[VersionRow]) {
     boxed(ui, pal, (12, 12), 6.0, |ui| {
-        for (k, v, tag) in rows {
-            let kg =
-                TextStyle::new(Family::Sans, Weight::W500, 12.0).galley(ui, k, pal.text_secondary);
-            let tg = tag.as_ref().map(|tag| {
-                TextStyle::new(Family::Sans, Weight::W600, 10.0).galley(ui, tag, pal.ink)
+        for row in rows {
+            let kg = TextStyle::new(Family::Sans, Weight::W500, 12.0)
+                .galley(ui, &row.label, pal.text_secondary);
+            let tag_fg = if row.tag_warn { pal.warning } else { pal.ink };
+            let tg = row.tag.as_ref().map(|tag| {
+                TextStyle::new(Family::Sans, Weight::W600, 10.0).galley(ui, tag, tag_fg)
             });
             let tag_width = tg.as_ref().map_or(0.0, |g| g.size().x + 20.0);
             let width = ui.available_width();
             let value_width = (width - kg.size().x - tag_width - 8.0).max(1.0);
             let vg = TextStyle::new(Family::Mono, Weight::W600, 12.0)
-                .galley_wrapped(ui, v, pal.text, value_width);
+                .galley_wrapped(ui, &row.value, pal.text, value_width);
             let (r, _) = ui.allocate_exact_size(vec2(width, vg.size().y.max(18.0)), Sense::hover());
             ui.painter().galley(
                 pos2(r.left(), r.center().y - kg.size().y / 2.0),
@@ -4671,15 +4716,20 @@ fn version_grid(ui: &mut Ui, pal: &Palette, rows: &[(String, String, Option<Stri
                     pos2(x - tg.size().x - 14.0, r.center().y - 8.5),
                     vec2(tg.size().x + 14.0, 17.0),
                 );
+                let (bg, border) = if row.tag_warn {
+                    (fade(pal.warning, 0.16), fade(pal.warning, 0.45))
+                } else {
+                    (pal.agent_soft, pal.agent_line)
+                };
                 ui.painter().rect(
                     tr,
                     8.5,
-                    pal.agent_soft,
-                    Stroke::new(1.0, pal.agent_line),
+                    bg,
+                    Stroke::new(1.0, border),
                     egui::StrokeKind::Inside,
                 );
                 ui.painter()
-                    .galley(tr.center() - tg.size() / 2.0, tg, pal.ink);
+                    .galley(tr.center() - tg.size() / 2.0, tg, tag_fg);
                 x = tr.left() - 6.0;
             }
             ui.painter().galley(

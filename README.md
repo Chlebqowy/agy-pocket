@@ -81,12 +81,13 @@ Orbit doesn't use SemVer. A version is `A.B.C+D`, and the number that changes te
 
 The biggest change in a release decides which part goes up, and the parts after it reset to zero. `A.B` is always written; a zero `C` or `D` is left out: `3.0`, `2.4`, `2.4+1`, `2.4.1`, `2.4.1+3`. Releases up to 2.2.1 were numbered before this scheme.
 
-Compatibility has its own two numbers, separate from the version. Each goes up only when that compatibility breaks. They are shown in Settings → About.
+Compatibility has its own three numbers, separate from the version. Each goes up only when that compatibility breaks. They are shown under **Compatibility** at the bottom of Settings → About, and Orbit warns in the main view if the connected bridge or Acrux reports a different number.
 
-| Number | Raise it when | Defined in |
+| Compatibility | Raise it when | Defined in |
 |---|---|---|
-| `B` | The app and bridge compatibility breaks | `BRIDGE_COMPAT` in `android-egui/src/version.rs` and `bridge/server.mjs` |
-| `P` | The PC/phone bridge compatibility breaks | `PEER_COMPAT` in `android-egui/src/version.rs` **and** in `src/lib.rs` of the Acrux repo (always the same number) |
+| Termux bridge | The app and Termux bridge compatibility breaks | `TERMUX_BRIDGE_COMPAT` in `android-egui/src/version.rs` and `bridge/server.mjs` |
+| Regular bridge | The app and regular (PC / standalone) bridge compatibility breaks | `BRIDGE_COMPAT` in `android-egui/src/version.rs` and `bridge/server.mjs` |
+| PC link (Acrux) | The PC/phone link compatibility breaks | `PEER_COMPAT` in `android-egui/src/version.rs` **and** in `src/lib.rs` of the Acrux repo (always the same number) |
 
 ## Bridge
 The app can connect to a PC. You can either connect with the unreleased Sol app, with claude rc or like this

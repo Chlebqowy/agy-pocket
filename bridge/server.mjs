@@ -22,9 +22,12 @@ import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// App <-> bridge compatibility, shown as `B1`. Raise it together with BRIDGE_COMPAT in
+// App <-> regular (PC/standalone) bridge compatibility. Raise together with BRIDGE_COMPAT in
 // android-egui/src/version.rs when a change breaks it.
 const BRIDGE_COMPAT = 1;
+// App <-> Termux bridge compatibility. Raise together with TERMUX_BRIDGE_COMPAT in
+// android-egui/src/version.rs when a change breaks it.
+const TERMUX_BRIDGE_COMPAT = 1;
 // From package.json next to this file, so the version reported in `hello` can't drift from the release.
 const BRIDGE_VERSION = (() => {
   try {
@@ -6622,6 +6625,7 @@ function getBaselineVersionInfo(availHints = {}) {
   return {
     bridgeVersion: BRIDGE_VERSION,
     bridgeCompat: BRIDGE_COMPAT,
+    termuxBridgeCompat: TERMUX_BRIDGE_COMPAT,
     bridgeBuildTag: runningBuildTag(),
     hostKind: isTermuxEnv ? 'termux' : 'pc',
     nodeVersion: process.version,
@@ -6695,6 +6699,7 @@ function collectVersionInfo(force = false) {
     cachedVersionInfo = {
       bridgeVersion: BRIDGE_VERSION,
       bridgeCompat: BRIDGE_COMPAT,
+      termuxBridgeCompat: TERMUX_BRIDGE_COMPAT,
       bridgeBuildTag: runningBuildTag(),
       hostKind: isTermuxEnv ? 'termux' : 'pc',
       nodeVersion: process.version,

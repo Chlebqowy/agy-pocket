@@ -11,6 +11,7 @@ mod chat;
 pub mod chat_fold;
 pub mod chat_select;
 pub mod chat_subagents;
+mod compat_notice;
 mod composer;
 mod crash;
 pub mod connection;
@@ -141,6 +142,7 @@ pub struct OrbitApp {
     settings_live: SettingsLive,
     termux_status_queried: bool,
     bridge_update_pushed: bool,
+    compat_notice: compat_notice::CompatNotice,
     last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
@@ -225,6 +227,7 @@ impl OrbitApp {
             settings_live: SettingsLive::default(),
             termux_status_queried: false,
             bridge_update_pushed: false,
+            compat_notice: compat_notice::CompatNotice::default(),
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
@@ -268,6 +271,44 @@ impl OrbitApp {
 
     fn toast(&mut self, text: impl Into<String>) {
         self.toast = Some(Toast { text: text.into(), until: Instant::now() + Duration::from_millis(2600) });
+    }
+
+    /// Runs `/update-bridge`: pushes APK-bundled bridge files on this phone if present, otherwise
+    /// asks the connected bridge to re-run `termux-setup.sh` and restart.
+    pub(crate) fn run_update_bridge(&mut self) {
+        if self.conn.status() != Status::Connected {
+            self.toast("Connect to the Phone bridge first");
+            return;
+        }
+        if self.settings.active().is_this_phone() && self.push_bundled_bridge() {
+            return;
+        }
+        self.conn.send(request::bridge_run_setup());
+        self.toast("Running termux-setup.sh & restarting bridge…");
+    }
+
+    /// Sends the APK-bundled bridge files to the local Termux bridge if available.
+    pub(crate) fn push_bundled_bridge(&mut self) -> bool {
+        let Some(app_tag) = platform::app_build_tag() else {
+            return false;
+        };
+        let Some(json) = platform::bundled_bridge_json() else {
+            return false;
+        };
+        let Ok(files) = serde_json::from_str::<serde_json::Value>(&json) else {
+            return false;
+        };
+        if !files.as_object().is_some_and(|m| !m.is_empty()) {
+            return false;
+        }
+        self.bridge_update_pushed = true;
+        self.conn.send(serde_json::json!({
+            "type": "bridge:update_files",
+            "files": files,
+            "buildTag": app_tag,
+        }));
+        self.toast("Updating Termux bridge…");
+        true
     }
 
     fn termux_permission(&mut self) -> bool {
@@ -404,17 +445,8 @@ impl eframe::App for OrbitApp {
                 && let Some(app_tag) = platform::app_build_tag()
                 && let Some(v) = self.settings_live.version_info.as_ref()
                 && v.get("bridgeBuildTag").and_then(|t| t.as_str()).unwrap_or("") != app_tag
-                && let Some(json) = platform::bundled_bridge_json()
-                && let Ok(files) = serde_json::from_str::<serde_json::Value>(&json)
-                && files.as_object().is_some_and(|m| !m.is_empty())
             {
-                self.bridge_update_pushed = true;
-                self.conn.send(serde_json::json!({
-                    "type": "bridge:update_files",
-                    "files": files,
-                    "buildTag": app_tag,
-                }));
-                self.toast("Updating Termux bridge…");
+                self.push_bundled_bridge();
             }
             if self.settings_live.termux_applied && !self.settings_live.termux_busy && !self.settings_live.termux_sync_paused {
                 let cur = (
@@ -891,6 +923,7 @@ impl OrbitApp {
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             self.keep_running_notice(ui, pal);
+            self.compat_mismatch_notice(ui, pal);
             match self.active_tab {
                 ViewTab::Chat => {
                     let fold = chat_fold::FoldDefaults {
@@ -1416,12 +1449,7 @@ impl OrbitApp {
                 }
             }
             "/update-bridge" | "/termux-setup" => {
-                if self.conn.status() == Status::Connected {
-                    self.conn.send(request::bridge_run_setup());
-                    self.toast("Running termux-setup.sh & restarting bridge…");
-                } else {
-                    self.toast("Connect to the Phone bridge first");
-                }
+                self.run_update_bridge();
             }
             "/theme" => {
                 self.settings.theme = self.settings.theme.next();

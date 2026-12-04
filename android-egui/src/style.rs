@@ -372,6 +372,58 @@ pub fn apply_visuals(ctx: &egui::Context, pal: &Palette, light: bool) {
     ctx.data_mut(|d| d.insert_temp(palette_id(), *pal));
 }
 
+/// Warning-tinted glass notice card displayed above the main tabs (keep-running & compat notices).
+pub(crate) fn warning_notice_card(
+    ui: &mut Ui,
+    pal: &Palette,
+    title: &str,
+    body: &str,
+    actions: impl FnOnce(&mut Ui),
+) {
+    let width = (ui.available_width() - 24.0).clamp(180.0, 820.0);
+    let side = ((ui.available_width() - width) * 0.5).max(12.0).round() as i8;
+    egui::Frame::new()
+        .inner_margin(egui::Margin { left: side, right: side, top: 8, bottom: 0 })
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .fill(crate::theme::mix(pal.warning, 0.14, pal.glass))
+                .stroke(Stroke::new(1.0, crate::theme::mix(pal.warning, 0.40, pal.border)))
+                .corner_radius(crate::theme::RADIUS_MD as u8)
+                .inner_margin(egui::Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.set_width((width - 32.0).max(140.0));
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    ui.horizontal(|ui| {
+                        let (icon, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        paint_icon(ui.painter(), Icon::Alert, icon.center(), 16.0, pal.warning);
+                        ui.label(
+                            crate::fonts::TextStyle::web(
+                                crate::fonts::Family::Display,
+                                crate::fonts::Weight::W700,
+                                crate::theme::TEXT_SM,
+                            )
+                            .rich(title)
+                            .color(pal.text),
+                        );
+                    });
+                    ui.label(
+                        crate::fonts::TextStyle::web(
+                            crate::fonts::Family::Sans,
+                            crate::fonts::Weight::W400,
+                            crate::theme::TEXT_XS,
+                        )
+                        .line_height(1.45)
+                        .rich(body)
+                        .color(pal.text_secondary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        actions(ui);
+                    });
+                });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
