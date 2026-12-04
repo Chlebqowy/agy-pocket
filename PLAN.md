@@ -32,7 +32,11 @@ Add [x] to each part of the plan when completed.
 - [x] Pick the Termux backup in a separate Restore backup menu.
 - [x] Let the Custom theme edit each agent's full colour scheme.
 
-## 2.4
+## 3.0
+- [x] Require approval for Deck pairing, use HTTPS with certificate pinning on the LAN, and harden bridge access.
+- [x] Show subagent chats, selectable message text and collapsible tool and file lists.
+
+## 3.1
   Optimise vertical space when in landscape mode - put stuff in the same line, reduce padding, 
   Make landscape mode keyboard be able to use the regular composer, inform that floating keyboard is preferred
   Make quick shortcuts split into multiple lines in portrait mode (still scrolled in landscape)
@@ -42,14 +46,14 @@ Add [x] to each part of the plan when completed.
   Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   Add a file that informs the agents of their capabilities and inform them in the system prompt
   Make file pills scrollable horizontally
-# 2.5
+## 3.2
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
   Add replace and micro commands for editor
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   Add a way to link certain lines of code to the agent from the editor    
-# 3.0 
+## 4.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
   Add agent pipelines, gate that behind premium if it's legal (might be a bit weird legally as it doesn't move user -> agent)
   Add terminal composer syntax highlighting and completion

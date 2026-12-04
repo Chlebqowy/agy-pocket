@@ -1,0 +1,8 @@
+* LAN links now use HTTPS with a pinned certificate: re-pair your peers
+* Join an Orbit Deck chat with a confirmation code
+* Follow subagent chats
+* Select and copy message text
+* Collapse tool and file lists
+* More honest usage estimates
+* Open files, queue messages, edit custom theme colours
+* Fixes for approval cards, agy auto mode and Codex on Termux
