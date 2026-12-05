@@ -84,7 +84,7 @@ val bridgeFiles = listOf(
 )
 val bundleBridge by tasks.registering {
     val src = rootProject.file("../bridge")
-    inputs.files(bridgeFiles.map { src.resolve(it) } + src.resolve("tls-identity.mjs"))
+    inputs.files(bridgeFiles.map { src.resolve(it) } + listOf("tls-identity.mjs", "storage.mjs").map { src.resolve(it) })
     outputs.dir(orbitBridgeAssets)
     doLast {
         val out = orbitBridgeAssets.resolve("bridge")
@@ -93,8 +93,8 @@ val bundleBridge by tasks.registering {
         val digest = MessageDigest.getInstance("SHA-256")
         for (name in bridgeFiles) {
             val source = src.resolve(name).readText().replace("\r\n", "\n")
-            // Older bridges update server.mjs but ignore unknown files. Embed the identity
-            // helper in the Android payload so those installations can update in place.
+            // Older bridges update server.mjs but ignore new files. Embed the helpers so
+            // those installations can update in place.
             val text = if (name == "server.mjs") {
                 val helper = src.resolve("tls-identity.mjs").readText().lineSequence()
                     .filterNot { it.startsWith("import ") }
@@ -102,7 +102,14 @@ val bundleBridge by tasks.registering {
                     .replace("export function bridgeTlsIdentity", "function bridgeTlsIdentity")
                 val identityImport = "import { bridgeTlsIdentity } from './tls-identity.mjs';"
                 check(source.contains(identityImport))
+                val storageImport = "import { migrateStorage } from './storage.mjs';"
+                check(source.contains(storageImport))
+                val storage = src.resolve("storage.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function ", "function ")
                 source.replace(identityImport, "import forge from 'node-forge';\n$helper")
+                    .replace(storageImport, storage)
             } else source
             out.resolve(name).writeText(text)
             digest.update(name.toByteArray())

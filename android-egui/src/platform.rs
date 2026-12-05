@@ -82,11 +82,40 @@ pub fn data_dir() -> Option<std::path::PathBuf> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        use std::path::PathBuf;
+
+        #[cfg(windows)]
         let base = std::env::var_os("APPDATA")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(Into::into))
-            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
-        Some(base.join("orbit-native"))
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("AppData/Roaming")))?;
+        #[cfg(target_os = "macos")]
+        let base = PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support");
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        let target = base.join("orbit-native");
+        #[cfg(not(windows))]
+        if let Some(home) = std::env::var_os("HOME") {
+            let legacy = PathBuf::from(home).join(".config/orbit-native");
+            if legacy != target && legacy.is_dir() {
+                if !target.exists() {
+                    let result = std::fs::create_dir_all(&base)
+                        .and_then(|()| std::fs::rename(&legacy, &target));
+                    if let Err(error) = result {
+                        eprintln!("Could not move Orbit settings: {error}");
+                        if !target.exists() {
+                            return Some(legacy);
+                        }
+                    }
+                } else {
+                    eprintln!("Orbit settings also exist at {}", legacy.display());
+                }
+            }
+        }
+        Some(target)
     }
 }
 

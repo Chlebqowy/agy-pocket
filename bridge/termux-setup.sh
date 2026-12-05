@@ -99,10 +99,15 @@ cat > "$LAUNCHER" <<'EOF'
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
 # $SHELL is left alone here: the bridge sets bash for the agent commands it starts.
-PIDFILE="$HOME/.agy-pocket/bridge.pid"
-LOGFILE="$HOME/.agy-pocket/bridge.log"
-TOKENFILE="$HOME/.agy-pocket/lan.token"
-ARGSFILE="$HOME/.agy-pocket/bridge.args"
+LEGACY="$HOME/.agy-pocket"
+case "${XDG_STATE_HOME:-}" in
+  /*) STATE="$XDG_STATE_HOME/agy-pocket" ;;
+  *) STATE="$HOME/.local/state/agy-pocket" ;;
+esac
+PIDFILE="$LEGACY/bridge.pid"
+LOGFILE="$STATE/bridge.log"
+TOKENFILE="$STATE/lan.token"
+ARGSFILE="$LEGACY/bridge.args"
 
 RESTART=0
 LAN=0
@@ -212,6 +217,18 @@ elif bridge_alive; then
   exit 0
 fi
 
+# Move launcher-owned data after stopping any older process that writes it.
+(umask 077; mkdir -p "$STATE") || exit 1
+for name in lan.token bridge.log bridge.log.old; do
+  [ -e "$LEGACY/$name" ] || continue
+  target="$STATE/$name"
+  if [ -e "$target" ]; then
+    backup="$(mktemp -d "$STATE/legacy-backup-XXXXXXXX")" || exit 1
+    target="$backup/$name"
+  fi
+  mv -- "$LEGACY/$name" "$target" || exit 1
+done
+
 if [ "$LAN" -eq 1 ]; then
   if [ -z "${TOKEN//[[:space:]]/}" ] && [ -f "$TOKENFILE" ]; then
     TOKEN="$(cat "$TOKENFILE")"
@@ -297,6 +314,10 @@ for _ in {1..10}; do
   fi
   sleep 1
 done
-echo "The bridge did not become ready. Recent output from $HOME/.agy-pocket/bridge.log:" >&2
-tail -n 20 "$HOME/.agy-pocket/bridge.log" >&2
+case "${XDG_STATE_HOME:-}" in
+  /*) STATE="$XDG_STATE_HOME/agy-pocket" ;;
+  *) STATE="$HOME/.local/state/agy-pocket" ;;
+esac
+echo "The bridge did not become ready. Recent output from $STATE/bridge.log:" >&2
+tail -n 20 "$STATE/bridge.log" >&2
 exit 1

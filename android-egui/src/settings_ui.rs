@@ -2640,7 +2640,7 @@ impl OrbitApp {
                         ui,
                         pal,
                         &[(
-                            "Local folder override (optional — defaults to ~/.orbit-cloud)",
+                            "Local folder override (optional)",
                             false,
                         )],
                         |ui| {
@@ -2651,7 +2651,7 @@ impl OrbitApp {
                                 live,
                                 format!("cloud-path-{lid}"),
                                 lp,
-                                "~/.orbit-cloud",
+                                "Default cloud folder",
                                 FieldKind::Url,
                                 true,
                             );

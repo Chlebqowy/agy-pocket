@@ -39,4 +39,4 @@ Orbit intercepts the following commands before they reach the agent:
 
 - The bridge runs either locally on the user's **Android phone (Termux)** or on a **PC** (Windows/Linux/macOS), optionally over an encrypted HTTPS/WSS LAN link.
 - On **Termux**, agent commands run with `$PREFIX/bin/bash` and `USE_BUILTIN_RIPGREP=0` (using Termux's `rg`).
-- **Cloud & Config Sync**: Conversations can be saved to Git-backed Cloud locations (`~/.orbit-cloud`), and agent configurations can sync across devices via Settings -> Sync.
+- **Cloud & Config Sync**: Conversations can be saved to Git-backed Cloud locations, and agent configurations can sync across devices via Settings -> Sync.

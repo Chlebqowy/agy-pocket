@@ -20,6 +20,9 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
+import { migrateStorage } from './storage.mjs';
+
+const storage = migrateStorage();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // App <-> bridge compatibility, shown as `B1`. Raise it together with BRIDGE_COMPAT in
@@ -33,7 +36,7 @@ const BRIDGE_VERSION = (() => {
     return '0';
   }
 })();
-const ORBIT_CAPABILITIES_PATH = path.join(os.homedir(), '.agy-pocket', 'ORBIT_CAPABILITIES.md');
+const ORBIT_CAPABILITIES_PATH = storage.files['ORBIT_CAPABILITIES.md'];
 try {
   const src = path.join(__dirname, 'ORBIT_CAPABILITIES.md');
   if (fs.existsSync(src)) {
@@ -169,7 +172,7 @@ if (isTermuxEnv && useTls && config.port === PHONE_LOCAL_PORT) {
 }
 let tlsIdentity;
 if (useTls) {
-  try { tlsIdentity = bridgeTlsIdentity(); }
+  try { tlsIdentity = bridgeTlsIdentity(storage.files['tls-identity.json']); }
   catch (error) {
     console.error(`Could not initialize bridge TLS: ${error.message}`);
     process.exit(1);
@@ -225,11 +228,11 @@ function checkAgyAvailable(bin) {
 }
 
 // ---------------------------------------------------------------------------
-// Diagnostics log (~/.agy-pocket/logs/bridge.log, rotated at ~1 MB). Settings ->
+// Diagnostics log (logs/bridge.log in user state, rotated at ~1 MB). Settings ->
 // Diagnostics can read it back so users can share what happened (e.g. why an agent
 // CLI was reported as missing).
 // ---------------------------------------------------------------------------
-const LOG_DIR = path.join(os.homedir(), '.agy-pocket', 'logs');
+const LOG_DIR = storage.files['logs'];
 const LOG_FILE = path.join(LOG_DIR, 'bridge.log');
 function bridgeLog(category, message, extra) {
   try {
@@ -268,8 +271,8 @@ function readBridgeLog(maxBytes = 60_000) {
       return '';
     }
   };
-  // The Termux launcher also captures this run's stdout/stderr in ~/.agy-pocket/bridge.log.
-  const stdoutLog = tail(path.join(os.homedir(), '.agy-pocket', 'bridge.log'), 12_000);
+  // The Termux launcher also captures stdout/stderr separately in user state.
+  const stdoutLog = tail(path.join(storage.state, 'bridge.log'), 12_000);
   const events = tail(LOG_FILE, maxBytes);
   return stdoutLog ? `${events}\n--- bridge stdout (current run) ---\n${stdoutLog}` : events;
 }
@@ -1181,7 +1184,7 @@ const CAP_MIN_5H = 500_000;
 const CAP_MAX_5H = 500_000_000;
 const CAP_MIN_7D = 2_000_000;
 const CAP_MAX_7D = 2_000_000_000;
-const USAGE_STATE_PATH = path.join(os.homedir(), '.agy-pocket', 'usage-limits.json');
+const USAGE_STATE_PATH = storage.files['usage-limits.json'];
 
 /** Relative compute/quota weight for a model ID (1.0 = Pro / Sonnet baseline). */
 function modelQuotaWeight(model) {
@@ -2807,7 +2810,7 @@ class AcpManager {
     this.pending = new Map(); // id -> { resolve, reject, timer }
     this.pendingPermissions = new Map(); // rpcId -> { sessionId, params, createdAt }
     this.sessions = new Map(); // sessionId -> { id, title, cwd, mode, model, createdAt, updatedAt, events[] }
-    this.sessionsFile = path.join(os.homedir(), '.agy-pocket', 'sessions.json');
+    this.sessionsFile = storage.files['sessions.json'];
     this._saveTimer = null;
     this.initialized = false;
     this.agentInfo = null;
@@ -2909,7 +2912,7 @@ class AcpManager {
 
   _classifyAgyError(message, stderrText = '') {
     const combined = `${message}\n${stderrText}`.toLowerCase();
-    let hint = 'Check ~/.agy-pocket/bridge.log in Termux or run `agy acp --help` manually to inspect.';
+    let hint = 'Check the Orbit bridge log in Termux or run `agy acp --help` manually to inspect.';
     if (isTermuxEnv && process.arch !== 'arm64') {
       hint = termuxAgyArchitectureHint;
     } else if (combined.includes('enoent') || combined.includes('not found')) {
@@ -4598,7 +4601,7 @@ function listDirectories(rawPath, baseCwd, includeFiles = false) {
 }
 
 function getOrbitConfigPath() {
-  return path.join(os.homedir(), '.config', 'agy-pocket', 'config.json');
+  return path.join(storage.config, 'config.json');
 }
 
 function readOrbitConfig() {
@@ -4626,11 +4629,11 @@ function writeOrbitConfig(patch) {
 }
 
 function getEffectiveSyncDefaults() {
-  const cfg = readOrbitConfig();
   const home = os.homedir();
+  const cfg = readOrbitConfig();
   let cloudRepoUrl = String(cfg.cloudRepoUrl || '').trim();
-  if (!cloudRepoUrl && fs.existsSync(path.join(home, '.orbit-cloud', '.git'))) {
-    cloudRepoUrl = (runGit(['remote', 'get-url', 'origin'], path.join(home, '.orbit-cloud')).stdout || '').trim();
+  if (!cloudRepoUrl && fs.existsSync(path.join(storage.cloud, '.git'))) {
+    cloudRepoUrl = (runGit(['remote', 'get-url', 'origin'], storage.cloud).stdout || '').trim();
   }
   let setupRepoUrl = String(cfg.setupRepoUrl || '').trim();
   if (!setupRepoUrl && fs.existsSync(path.join(home, '.claude', '.git'))) {
@@ -4936,7 +4939,7 @@ function autoSaveSessionToCloud(sessionId) {
 }
 
 function getChezmoiThemePath() {
-  return path.join(os.homedir(), '.config', 'agy-pocket', 'theme.css');
+  return path.join(storage.config, 'theme.css');
 }
 
 function hasChezmoiTheme() {
@@ -4951,8 +4954,18 @@ function hasChezmoiTheme() {
   }
 }
 
-const CLOUD_ROOT = path.join(os.homedir(), '.orbit-cloud');
-const CLOUD_LOCATIONS_ROOT = path.join(os.homedir(), '.orbit-cloud-locations');
+const CLOUD_ROOT = storage.cloud;
+const CLOUD_LOCATIONS_ROOT = storage.locations;
+
+function relocatedCloudPath(folder) {
+  for (const [legacy, current] of [['.orbit-cloud', CLOUD_ROOT], ['.orbit-cloud-locations', CLOUD_LOCATIONS_ROOT]]) {
+    const relative = path.relative(path.join(os.homedir(), legacy), folder);
+    if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`)) {
+      return path.join(current, relative);
+    }
+  }
+  return folder;
+}
 
 function safeCloudId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `conv-${Date.now()}`;
@@ -4964,7 +4977,7 @@ function resolveCloudLocation(opt = {}) {
   const name = String(opt.name || opt.locationName || (id === 'primary' ? 'Primary' : rawId)).trim() || 'Primary';
   const customLocal = String(opt.localPath || '').trim();
   const rootDir = customLocal
-    ? resolveUserDirPath(customLocal, os.homedir())
+    ? relocatedCloudPath(resolveUserDirPath(customLocal, os.homedir()))
     : id === 'primary'
       ? CLOUD_ROOT
       : path.join(CLOUD_LOCATIONS_ROOT, id);
@@ -7169,7 +7182,7 @@ wssAcp.on('connection', (ws, req) => {
             const bashBin = process.env.PREFIX
               ? path.join(process.env.PREFIX, 'bin', 'bash')
               : 'bash';
-            const setupLog = path.join(os.homedir(), '.agy-pocket', 'setup.log');
+            const setupLog = storage.files['setup.log'];
             let outFd = 'ignore';
             try {
               fs.mkdirSync(path.dirname(setupLog), { recursive: true });
@@ -7484,7 +7497,7 @@ wssAcp.on('connection', (ws, req) => {
             reply({ type: 'bridge:error', message: 'Missing files map in bridge:update_files' });
             break;
           }
-          const stagingDir = path.join(os.homedir(), '.agy-pocket', 'bridge-update');
+          const stagingDir = storage.files['bridge-update'];
           fs.mkdirSync(stagingDir, { recursive: true });
           let written = 0;
           for (const [name, b64] of Object.entries(filesObj)) {
@@ -8003,7 +8016,7 @@ wssAcp.on('connection', (ws, req) => {
             reply({ type: 'bridge:error', message: 'LAN hosting can only be enabled from the local Android Termux connection.' });
             break;
           }
-          const tokenFile = path.join(os.homedir(), '.agy-pocket', 'lan.token');
+          const tokenFile = path.join(storage.state, 'lan.token');
           let tok = config.token;
           if (!tok) {
             try {
@@ -8018,7 +8031,7 @@ wssAcp.on('connection', (ws, req) => {
             } catch {}
           }
           const port = useTls ? config.port : PHONE_LAN_PORT;
-          const identity = tlsIdentity || bridgeTlsIdentity();
+          const identity = tlsIdentity || bridgeTlsIdentity(storage.files['tls-identity.json']);
           reply({
             type: 'bridge:lan_enabling',
             pairing: getPairingInfo(true, { host: '0.0.0.0', port, identity, token: tok }),
@@ -8258,8 +8271,8 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
       ? bashBin
       : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : bashBin);
     if (path.basename(shellBin) === 'bash') {
-      const state = path.join(os.homedir(), '.agy-pocket');
-      const rcfile = path.join(state, 'orbit-shell.rc');
+      const rcfile = storage.files['orbit-shell.rc'];
+      const state = path.dirname(rcfile);
       const tmp = `${rcfile}.${process.pid}.tmp`;
       try {
         fs.mkdirSync(state, { recursive: true });

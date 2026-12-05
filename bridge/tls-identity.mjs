@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import forge from 'node-forge';
 
@@ -25,10 +24,9 @@ function generateIdentity() {
   return { key, cert: forge.pki.certificateToPem(certificate) };
 }
 
-function localIdentity() {
-  const dir = path.join(os.homedir(), '.agy-pocket');
+function localIdentity(file) {
+  const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, 'tls-identity.json');
   if (!fs.existsSync(file)) {
     const staging = path.join(dir, `.tls-${crypto.randomUUID()}.tmp`);
     try {
@@ -45,13 +43,13 @@ function localIdentity() {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-export function bridgeTlsIdentity() {
+export function bridgeTlsIdentity(identityFile) {
   const certFile = process.env.AGY_POCKET_TLS_CERT;
   const keyFile = process.env.AGY_POCKET_TLS_KEY;
   if (Boolean(certFile) !== Boolean(keyFile)) throw new Error('Set both AGY_POCKET_TLS_CERT and AGY_POCKET_TLS_KEY.');
   const identity = certFile
     ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) }
-    : localIdentity();
+    : localIdentity(identityFile);
   const certificate = new crypto.X509Certificate(identity.cert);
   if (!certificate.checkPrivateKey(crypto.createPrivateKey(identity.key))) {
     throw new Error('The bridge certificate does not match its private key.');
