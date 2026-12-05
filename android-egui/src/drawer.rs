@@ -25,7 +25,7 @@ use egui::{
     Color32, Galley, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
     vec2,
 };
-use orbit_proto::sync::{CloudConversation, CloudConversationMeta, CloudMessage};
+use orbit_proto::sync::{CloudConversation, CloudConversationMeta, CloudMessage, CloudToolCall};
 use orbit_proto::{
     AcpUpdate, Backend, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, request,
 };
@@ -434,7 +434,9 @@ impl OrbitApp {
                 let messages: Vec<CloudMessage> = model
                     .messages
                     .iter()
-                    .filter(|m| !m.text.is_empty() || !m.thinking.is_empty())
+                    .filter(|m| {
+                        !m.text.is_empty() || !m.thinking.is_empty() || !m.tool_calls.is_empty()
+                    })
                     .map(|m| CloudMessage {
                         role: match m.role {
                             Role::User => "user",
@@ -445,6 +447,20 @@ impl OrbitApp {
                         backend: (m.role != Role::User).then_some(backend),
                         text: m.text.clone(),
                         thinking: (!m.thinking.is_empty()).then(|| m.thinking.clone()),
+                        tool_calls: m
+                            .tool_calls
+                            .iter()
+                            .map(|t| CloudToolCall {
+                                id: t.id.clone(),
+                                title: t.title.clone(),
+                                kind: t.kind.clone(),
+                                status: t.status.as_str().into(),
+                                input: t.input.clone().filter(|s| !s.is_empty()),
+                                output: t.output.clone().filter(|s| !s.is_empty()),
+                                parent_id: t.parent_id.clone(),
+                                agent_text: t.agent_text.clone().filter(|s| !s.is_empty()),
+                            })
+                            .collect(),
                         timestamp: now,
                     })
                     .collect();
@@ -616,9 +632,29 @@ impl OrbitApp {
                 if let Some(t) = m.thinking.as_ref().filter(|t| !t.is_empty()) {
                     updates.push(AcpUpdate::ThoughtChunk { text: t.clone() });
                 }
-                updates.push(AcpUpdate::AgentChunk {
-                    text: m.text.clone(),
-                });
+                for tc in &m.tool_calls {
+                    updates.push(AcpUpdate::ToolCall {
+                        id: tc.id.clone(),
+                        create: true,
+                        title: (!tc.title.is_empty()).then(|| tc.title.clone()),
+                        kind: tc.kind.clone(),
+                        status: Some(tc.status.clone()),
+                        raw_input: tc.input.as_ref().map(|s| serde_json::Value::String(s.clone())),
+                        raw_output: tc.output.as_ref().map(|s| serde_json::Value::String(s.clone())),
+                        parent_id: tc.parent_id.clone(),
+                    });
+                    if let Some(agent_text) = tc.agent_text.as_ref().filter(|s| !s.is_empty()) {
+                        updates.push(AcpUpdate::SubagentMessage {
+                            parent_id: tc.id.clone(),
+                            text: agent_text.clone(),
+                        });
+                    }
+                }
+                if !m.text.is_empty() || (m.thinking.is_none() && m.tool_calls.is_empty()) {
+                    updates.push(AcpUpdate::AgentChunk {
+                        text: m.text.clone(),
+                    });
+                }
             }
         }
         self.active_session = None;

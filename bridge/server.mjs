@@ -4805,6 +4805,49 @@ function broadcastSyncReport(rep) {
   if (rep.summary) acp.broadcast({ type: 'sync:auto_report', ...rep });
 }
 
+function cloudDisplayValue(v) {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'string') return v.length > 0 ? v : undefined;
+  try {
+    const s = JSON.stringify(v, null, 2);
+    return s && s.length > 0 ? s : undefined;
+  } catch {
+    return String(v);
+  }
+}
+
+function normalizeCloudToolStatus(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (s === 'pending') return 'pending';
+  if (s === 'completed' || s === 'done' || s === 'success') return 'completed';
+  if (s === 'failed' || s === 'error' || s === 'cancelled' || s === 'denied') return 'failed';
+  if (s === 'in_progress' || s === 'running') return 'in_progress';
+  return 'completed';
+}
+
+function sanitizeCloudToolCalls(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out = [];
+  for (const tc of raw) {
+    if (!tc || typeof tc !== 'object') continue;
+    const id = String(tc.id || '').trim();
+    const title = String(tc.title || 'Tool call');
+    if (!id && !title) continue;
+    const item = {
+      id: id || `tool-${out.length + 1}`,
+      title,
+      ...(tc.kind ? { kind: String(tc.kind) } : {}),
+      status: normalizeCloudToolStatus(tc.status),
+      ...(tc.input !== undefined && tc.input !== null && String(tc.input) !== '' ? { input: String(tc.input) } : {}),
+      ...(tc.output !== undefined && tc.output !== null && String(tc.output) !== '' ? { output: String(tc.output) } : {}),
+      ...(tc.parentId ? { parentId: String(tc.parentId) } : {}),
+      ...(tc.agentText ? { agentText: String(tc.agentText) } : {}),
+    };
+    out.push(item);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function autoSaveSessionToCloud(sessionId) {
   const d = getEffectiveSyncDefaults();
   const locs = getConfiguredCloudLocations(d);
@@ -4812,27 +4855,63 @@ function autoSaveSessionToCloud(sessionId) {
   if (!activeLoc || (!d.autoSyncCloud && !activeLoc.autoSync) || !activeLoc.repoUrl) return;
   const s = acp.sessions.get(sessionId);
   if (!s || !Array.isArray(s.events) || s.events.length === 0) return;
-  // Convert recorded ACP events to clean CloudMessage[] schema
+  // Convert recorded ACP events to clean CloudMessage[] schema (including used tools)
   const messages = [];
+  const ensureAssistant = (ts) => {
+    const last = messages[messages.length - 1];
+    if (last && last.role === 'assistant') return last;
+    const next = { role: 'assistant', backend: s.backend || 'agy', text: '', timestamp: ts || Date.now() };
+    messages.push(next);
+    return next;
+  };
   for (const ev of s.events) {
     const u = ev?.update;
     if (!u) continue;
     const kind = u.sessionUpdate || u.type;
-    if (kind === 'user_message') {
+    if (kind === 'user_message' || kind === 'user_message_chunk') {
       const txt = u.content?.text ?? u.text ?? '';
       if (txt) messages.push({ role: 'user', text: txt, timestamp: ev.ts || Date.now() });
     } else if (kind === 'agent_message_chunk') {
       const chunk = u.content?.text ?? u.text ?? '';
       if (!chunk) continue;
-      const last = messages[messages.length - 1];
-      if (last && last.role === 'assistant') last.text += chunk;
-      else messages.push({ role: 'assistant', backend: s.backend || 'agy', text: chunk, timestamp: ev.ts || Date.now() });
+      ensureAssistant(ev.ts).text += chunk;
     } else if (kind === 'agent_thought_chunk') {
       const chunk = u.content?.text ?? u.text ?? '';
       if (!chunk) continue;
-      const last = messages[messages.length - 1];
-      if (last && last.role === 'assistant') last.thinking = (last.thinking || '') + chunk;
-      else messages.push({ role: 'assistant', backend: s.backend || 'agy', text: '', thinking: chunk, timestamp: ev.ts || Date.now() });
+      const msg = ensureAssistant(ev.ts);
+      msg.thinking = (msg.thinking || '') + chunk;
+    } else if (kind === 'tool_call' || kind === 'tool_call_update') {
+      const msg = ensureAssistant(ev.ts);
+      if (!msg.toolCalls) msg.toolCalls = [];
+      const id = String(u.toolCallId || '');
+      let existing = id ? msg.toolCalls.find((t) => t.id === id) : null;
+      if (!existing) {
+        existing = {
+          id: id || `tool-${msg.toolCalls.length + 1}`,
+          title: 'Tool call',
+          status: 'in_progress',
+        };
+        msg.toolCalls.push(existing);
+      }
+      if (u.title) existing.title = String(u.title);
+      if (u.kind) existing.kind = String(u.kind);
+      if (u.parentToolCallId) existing.parentId = String(u.parentToolCallId);
+      if (u.status) existing.status = normalizeCloudToolStatus(u.status);
+      const inp = cloudDisplayValue(u.rawInput);
+      if (inp !== undefined) existing.input = inp;
+      const out = cloudDisplayValue(u.rawOutput);
+      if (out !== undefined) existing.output = out;
+    } else if (kind === 'subagent_message') {
+      const parentId = String(u.parentToolCallId || '');
+      const txt = u.content?.text ?? u.text ?? '';
+      if (!parentId || !txt) continue;
+      for (let i = messages.length - 1; i >= Math.max(0, messages.length - 4); i--) {
+        const tc = messages[i]?.toolCalls?.find((t) => t.id === parentId);
+        if (tc) {
+          tc.agentText = tc.agentText ? `${tc.agentText}\n\n${txt}` : txt;
+          break;
+        }
+      }
     }
   }
   if (messages.length === 0) return;
@@ -5156,13 +5235,17 @@ function saveCloudConversation({
     createdAt,
     updatedAt: now,
     messages: Array.isArray(messages)
-      ? messages.slice(-500).map((m) => ({
-          role: m.role || 'assistant',
-          backend: m.backend,
-          text: String(m.text || ''),
-          thinking: m.thinking ? String(m.thinking) : undefined,
-          timestamp: Number(m.timestamp || now),
-        }))
+      ? messages.slice(-500).map((m) => {
+          const toolCalls = sanitizeCloudToolCalls(m.toolCalls);
+          return {
+            role: m.role || 'assistant',
+            backend: m.backend,
+            text: String(m.text || ''),
+            thinking: m.thinking ? String(m.thinking) : undefined,
+            ...(toolCalls ? { toolCalls } : {}),
+            timestamp: Number(m.timestamp || now),
+          };
+        })
       : [],
   };
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2));

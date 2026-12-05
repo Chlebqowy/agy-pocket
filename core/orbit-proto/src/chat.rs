@@ -30,6 +30,16 @@ impl ToolStatus {
         }
     }
 
+    /// Canonical wire string for persistence (matches [`Self::parse`]).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolStatus::Pending => "pending",
+            ToolStatus::InProgress => "in_progress",
+            ToolStatus::Completed => "completed",
+            ToolStatus::Failed => "failed",
+        }
+    }
+
     /// Whether the tool call or sub-agent is still running or queued to run.
     pub fn is_active(self) -> bool {
         matches!(self, ToolStatus::Pending | ToolStatus::InProgress)

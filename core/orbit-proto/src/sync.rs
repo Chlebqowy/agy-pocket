@@ -180,9 +180,33 @@ pub struct CloudConversationMeta {
     pub message_count: u32,
 }
 
+fn default_tool_status() -> String {
+    "completed".into()
+}
+
+/// One tool/skill/sub-agent call used inside a saved assistant message (`CloudMessage.toolCalls`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CloudToolCall {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default = "default_tool_status")]
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_text: Option<String>,
+}
+
 /// One message of a saved conversation (`role` user|assistant|system).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct CloudMessage {
     pub role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,6 +214,8 @@ pub struct CloudMessage {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<CloudToolCall>,
     pub timestamp: u64,
 }
 
@@ -408,12 +434,16 @@ mod tests {
         assert_eq!((r.action.as_str(), r.conversations.len()), ("sync", 1));
 
         let conv = json!({"version": 1, "id": "c1", "title": "T", "backend": "agy", "cwd": "", "sourceHost": "h", "locationId": "primary", "locationName": "Primary", "createdAt": 1, "updatedAt": 2,
-            "messages": [{"role": "user", "text": "hi", "timestamp": 5}, {"role": "assistant", "backend": "agy", "text": "yo", "thinking": "hm", "timestamp": 6}]});
+            "messages": [{"role": "user", "text": "hi", "timestamp": 5}, {"role": "assistant", "backend": "agy", "text": "yo", "thinking": "hm", "toolCalls": [{"id": "t1", "title": "Read a.rs", "kind": "read", "status": "completed", "input": "{\"file_path\":\"a.rs\"}"}], "timestamp": 6}]});
         let ServerEvent::CloudSaved(s) = ev(json!({"type": "cloud:saved", "ok": true, "conversation": conv.clone(), "conversations": [], "log": "Saved cloud conversation c1 (Primary)"})) else { panic!() };
         assert_eq!(s.conversation.messages[1].thinking.as_deref(), Some("hm"));
+        assert_eq!(s.conversation.messages[1].tool_calls.len(), 1);
+        assert_eq!(s.conversation.messages[1].tool_calls[0].title, "Read a.rs");
         let ServerEvent::CloudLoaded(c) = ev(json!({"type": "cloud:loaded", "ok": true, "conversation": conv})) else { panic!() };
         assert_eq!(c.messages[0].role, "user");
+        assert!(c.messages[0].tool_calls.is_empty());
         assert_eq!(c.messages[1].backend, Some(Backend::Agy));
+        assert_eq!(c.messages[1].tool_calls[0].status, "completed");
     }
 
     #[test]
