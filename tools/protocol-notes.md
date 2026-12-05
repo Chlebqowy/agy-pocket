@@ -52,9 +52,11 @@ cmd:exec, sync:*, cloud:*, auth:*, claude:rc_*, pairing) live at S:4628-5470.
   `acp:update {sessionId, update}`, `acp:prompt_finished {sessionId, stopReason}`.
 - Queue (`bridge:hello.promptQueue`): a `session:prompt` during a turn is queued, and
   `acp:queue {sessionId, queued:[text]}` carries the whole queue on every change (also sent after
-  `session:history`). Claude takes the message in after its current tool step, inside the same
-  turn; other agents start it when the turn ends. Either way `acp:prompt_started` marks the moment
-  it joins the transcript. `session:cancel` drops the queue.
+  `session:history`). Queued prompts are saved per session in `sessions.json` (`queued:[text]`);
+  after a restart, `session:history` replays `acp:queue` and auto-drains the saved queue once the
+  session reconnects while idle. Claude takes the message in after its current tool step, inside
+  the same turn; other agents start it when the turn ends. Either way `acp:prompt_started` marks
+  the moment it joins the transcript. `session:cancel` drops the queue.
 - `acp:update.update.sessionUpdate`:
   - `user_message {content.text}`: history replay only.
   - `agent_message_chunk` / `agent_thought_chunk {content.text}`: append-only text.

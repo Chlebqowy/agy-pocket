@@ -408,6 +408,26 @@ mod tests {
     }
 
     #[test]
+    fn restored_queue_after_history_replays_into_transcript() {
+        let id = || "claude-1".to_owned();
+        let mut c = ChatModel::new("claude-1");
+        c.apply(&ServerEvent::History {
+            session_id: id(),
+            updates: vec![AcpUpdate::UserMessage { text: "before close".into() }],
+            streaming: Some(false),
+        });
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["one".into(), "two".into()] });
+        assert!(!c.streaming);
+        assert_eq!(c.queued.len(), 2);
+        assert_eq!(c.queued[0].text, "one");
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["two".into()] });
+        c.apply(&ServerEvent::PromptStarted { session_id: id(), text: "one".into() });
+        assert!(c.streaming);
+        assert_eq!(c.queued.len(), 1);
+        assert_eq!(c.messages[1].text, "one");
+    }
+
+    #[test]
     fn queued_messages_wait_then_join_the_transcript() {
         let id = || "claude-1".to_owned();
         let mut c = ChatModel::new("claude-1");

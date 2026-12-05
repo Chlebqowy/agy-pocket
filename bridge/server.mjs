@@ -2823,6 +2823,7 @@ class AcpManager {
     this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
     this.turnStarts = new Map(); // sessionId -> when the running turn started (ms)
     this.queues = new Map(); // session -> prompts sent while its turn was running
+    this._resumingQueues = new WeakSet(); // prevents duplicate resume triggers for restored queues
     this._loadSessions();
   }
 
@@ -2847,7 +2848,7 @@ class AcpManager {
         if (!s || !s.id) continue;
         const backend = ['claude', 'codex', 'local'].includes(s.backend) ? s.backend : 'agy';
         const usesStandardModes = backend === 'agy' || backend === 'claude';
-        this.sessions.set(s.id, {
+        const session = {
           id: String(s.id),
           backend,
           claudeSessionId: s.claudeSessionId || null,
@@ -2870,7 +2871,24 @@ class AcpManager {
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
           _needsAgyLoad: backend === 'agy',
-        });
+        };
+        this.sessions.set(session.id, session);
+        const queued = Array.isArray(s.queued)
+          ? s.queued.filter((t) => typeof t === 'string' && t.trim())
+          : [];
+        if (queued.length) {
+          this.queues.set(
+            session,
+            queued.map((text) => ({
+              id: crypto.randomUUID(),
+              text,
+              resolve: () => {},
+              reject: () => {},
+              steered: false,
+              restored: true,
+            })),
+          );
+        }
       }
       if (this.sessions.size > 0) {
         console.log(`[agy-pocket] restored ${this.sessions.size} saved session(s) from ${this.sessionsFile}`);
@@ -2890,10 +2908,17 @@ class AcpManager {
       const ordered = Array.from(this.sessions.values())
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .slice(0, 100)
-        .map(({ _needsAgyLoad, _orbitContextSent, ...s }) => ({
-          ...s,
-          events: Array.isArray(s.events) ? s.events.slice(-200) : [],
-        }));
+        .map((session) => {
+          const { _needsAgyLoad, _orbitContextSent, ...s } = session;
+          const queued = this.queuedTexts(session);
+          const out = {
+            ...s,
+            events: Array.isArray(s.events) ? s.events.slice(-200) : [],
+          };
+          if (queued.length) out.queued = queued;
+          else delete out.queued;
+          return out;
+        });
       const tmp = `${this.sessionsFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, savedAt: Date.now(), sessions: ordered }, null, 2), 'utf8');
       fs.renameSync(tmp, this.sessionsFile);
@@ -3701,7 +3726,13 @@ class AcpManager {
     if (!session) {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
     }
-    return this.activeTurns.has(session) ? this._enqueue(session, text) : this._runPrompt(session, text);
+    if (this.activeTurns.has(session)) return this._enqueue(session, text);
+    if (this.queuedTexts(session).length) {
+      const pending = this._enqueue(session, text);
+      this._drainQueue(session);
+      return pending;
+    }
+    return this._runPrompt(session, text);
   }
 
   /**
@@ -3713,7 +3744,7 @@ class AcpManager {
     this.queues.set(session, queue);
     const client = this.claudeClients.get(session.id);
     return new Promise((resolve, reject) => {
-      const item = { id: crypto.randomUUID(), text, resolve, reject, steered: false };
+      const item = { id: crypto.randomUUID(), text, resolve, reject, steered: false, restored: false };
       const canSteer = session.backend === 'claude' && client?.alive && client.pendingTurn
         && !client.restartAfterTurn && client.replays && queue.every((q) => q.steered);
       if (canSteer) {
@@ -3721,6 +3752,7 @@ class AcpManager {
         item.steered = true;
       }
       queue.push(item);
+      this._saveSessionsNow();
       this._broadcastQueue(session);
     });
   }
@@ -3733,12 +3765,25 @@ class AcpManager {
     this.broadcast({ type: 'acp:queue', sessionId: session.id, queued: this.queuedTexts(session) });
   }
 
+  /** Auto-sends persisted queued prompts once a restored session reconnects while idle. */
+  resumeQueued(session) {
+    if (!session || this.activeTurns.has(session) || !this.queuedTexts(session).length) return;
+    if (this._resumingQueues.has(session)) return;
+    this._resumingQueues.add(session);
+    setImmediate(() => {
+      this._resumingQueues.delete(session);
+      if (!this.sessions.has(session.id) || this.activeTurns.has(session)) return;
+      this._drainQueue(session);
+    });
+  }
+
   /** Claude took in a queued message: it joins the transcript here. */
   _deliverQueued(session, id) {
     const queue = this.queues.get(session) || [];
     const index = queue.findIndex((q) => q.id === id);
     if (index < 0) return;
     const [item] = queue.splice(index, 1);
+    if (!queue.length) this.queues.delete(session);
     this._recordUserMessage(session, item.text);
     this._broadcastQueue(session);
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text: item.text });
@@ -3746,10 +3791,18 @@ class AcpManager {
   }
 
   _drainQueue(session) {
-    const item = this.queues.get(session)?.shift();
+    const queue = this.queues.get(session);
+    const item = queue?.shift();
     if (!item) return;
+    if (!queue.length) this.queues.delete(session);
+    this._saveSessionsNow();
     this._broadcastQueue(session);
-    this._runPrompt(session, item.text).then(item.resolve, item.reject);
+    this._runPrompt(session, item.text).then(item.resolve, (err) => {
+      if (item.restored) {
+        this.broadcast({ type: 'bridge:error', message: err?.message || String(err) });
+      }
+      item.reject(err);
+    });
   }
 
   /** Drops what is still queued (Stop). Returns whether Claude already holds any of it. */
@@ -3757,6 +3810,7 @@ class AcpManager {
     const queue = this.queues.get(session);
     if (!queue?.length) return false;
     this.queues.delete(session);
+    this._saveSessionsNow();
     this._broadcastQueue(session);
     for (const q of queue) q.resolve({ stopReason: 'cancelled' });
     return queue.some((q) => q.steered);
@@ -3785,8 +3839,11 @@ class AcpManager {
 
     const backendId = session.backend || 'agy';
     this.activeTurns.set(session, (this.activeTurns.get(session) || 0) + 1);
+    let drainAfter = false;
     try {
-      return await this._dispatchPrompt(session, text);
+      const res = await this._dispatchPrompt(session, text);
+      drainAfter = res?.stopReason !== 'error' && res?.stopReason !== 'cancelled';
+      return res;
     } catch (err) {
       const msg = err?.message || String(err);
       if (noteLimitError(backendId, msg)) {
@@ -3804,7 +3861,7 @@ ${msg}`);
       else {
         this.activeTurns.delete(session);
         this.turnStarts.delete(session.id);
-        this._drainQueue(session);
+        if (drainAfter) this._drainQueue(session);
       }
       if (backendId === 'codex') broadcastUsageLimits();
     }
@@ -7115,7 +7172,10 @@ wssAcp.on('connection', (ws, req) => {
         case 'session:history': {
           const s = acp.sessions.get(msg.sessionId);
           reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [], streaming: Boolean(s && acp.activeTurns.has(s)) });
-          if (s && acp.queuedTexts(s).length) ws.send(JSON.stringify({ type: 'acp:queue', sessionId: s.id, queued: acp.queuedTexts(s) }));
+          if (s && acp.queuedTexts(s).length) {
+            ws.send(JSON.stringify({ type: 'acp:queue', sessionId: s.id, queued: acp.queuedTexts(s) }));
+            if (!acp.activeTurns.has(s)) acp.resumeQueued(s);
+          }
           break;
         }
         case 'usage:refresh': {
@@ -7133,6 +7193,7 @@ wssAcp.on('connection', (ws, req) => {
           acp.broadcast({ type: 'bridge:restarting' });
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
           setTimeout(() => {
+            acp._saveSessionsNow();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -7176,6 +7237,7 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'bridge:setup_started', script: setupScript });
           acp.broadcast({ type: 'bridge:restarting', reason: 'termux-setup' });
           setTimeout(() => {
+            acp._saveSessionsNow();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -8038,6 +8100,7 @@ wssAcp.on('connection', (ws, req) => {
           });
           const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
           setTimeout(() => {
+            acp._saveSessionsNow();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -8501,6 +8564,7 @@ process.on('uncaughtException', (err) => {
 });
 for (const sig of ['SIGTERM', 'SIGINT']) { // not SIGHUP: nohup ignores it on Termux
   process.on(sig, () => {
+    acp._saveSessionsNow();
     bridgeLog('process', `received ${sig}, exiting`);
     process.exit(sig === 'SIGINT' ? 130 : 143);
   });

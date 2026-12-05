@@ -169,7 +169,7 @@ impl Chat {
     }
 
     pub(crate) fn has_messages(&self) -> bool {
-        self.model.as_ref().is_some_and(|model| !model.messages.is_empty())
+        self.model.as_ref().is_some_and(|model| !model.messages.is_empty() || !model.queued.is_empty())
     }
 
     pub(crate) fn needs_feedback(&self) -> bool {
