@@ -1774,9 +1774,10 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 }
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
+/// The wash alphas match Acrux's `fx::work_surface`; change both together.
 pub(crate) fn work_surface(painter: &Painter, rect: Rect, pal: &Palette, frost: Option<Frost>, fx: Fx) {
     let (colour, _) = crate::theme::work_area_colors(pal);
-    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.78 });
+    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
     glass(painter, rect, crate::theme::RADIUS_MD, &Glass {
         border: Some((1.0, pal.border)),
         frost,
