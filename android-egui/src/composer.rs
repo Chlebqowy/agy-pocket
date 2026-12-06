@@ -95,7 +95,7 @@ pub fn agent_mode(backend: Backend, mode: &str) -> AgentMode {
 
 pub fn default_efforts_for(backend: Backend) -> Option<&'static [&'static str]> {
     match backend {
-        Backend::Agy | Backend::Claude => Some(&["low", "medium", "high", "max"]),
+        Backend::Agy | Backend::Claude => Some(&["low", "medium", "high", "xhigh", "max"]),
         Backend::Codex => Some(&["low", "medium", "high"]),
         Backend::Local => None,
     }
@@ -107,8 +107,8 @@ pub fn fallback_models_for(backend: Backend) -> &'static [FallbackModel] {
             FallbackModel { id: "gemini-4-neon", label: "Gemini 4 Neon", mode: None, via: None },
             FallbackModel { id: "gemini-3-pro", label: "Gemini 3 Pro", mode: None, via: None },
             FallbackModel { id: "gemini-3-flash", label: "Gemini 3 Flash", mode: None, via: None },
-            FallbackModel { id: "claude-opus", label: "Claude Opus", mode: None, via: None },
-            FallbackModel { id: "claude-sonnet", label: "Claude Sonnet", mode: None, via: None },
+            FallbackModel { id: "claude-opus-5-5", label: "Claude Opus 5.5", mode: None, via: None },
+            FallbackModel { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", mode: None, via: None },
         ],
         Backend::Claude => &[
             FallbackModel { id: "claude-sonnet-5-5", label: "Sonnet (latest)", mode: None, via: None },
@@ -116,6 +116,16 @@ pub fn fallback_models_for(backend: Backend) -> &'static [FallbackModel] {
             FallbackModel { id: "claude-haiku-5-5", label: "Haiku (latest)", mode: None, via: None },
             FallbackModel { id: "claude-fable-5-2", label: "Fable (latest)", mode: None, via: None },
             FallbackModel { id: "claude-mythos-5-2", label: "Mythos (latest, verified organizations only)", mode: None, via: None },
+            // Older models that are still available (the bridge's CLAUDE_OLDER_MODELS)
+            FallbackModel { id: "claude-fable-5-1", label: "Fable 5.1", mode: None, via: None },
+            FallbackModel { id: "claude-fable-5", label: "Fable 5", mode: None, via: None },
+            FallbackModel { id: "claude-opus-5", label: "Opus 5", mode: None, via: None },
+            FallbackModel { id: "claude-sonnet-5", label: "Sonnet 5", mode: None, via: None },
+            FallbackModel { id: "claude-opus-4-8", label: "Opus 4.8", mode: None, via: None },
+            FallbackModel { id: "claude-opus-4-7", label: "Opus 4.7", mode: None, via: None },
+            FallbackModel { id: "claude-opus-4-6", label: "Opus 4.6", mode: None, via: None },
+            FallbackModel { id: "claude-sonnet-4-6", label: "Sonnet 4.6", mode: None, via: None },
+            FallbackModel { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", mode: None, via: None },
         ],
         Backend::Codex => &[
             FallbackModel { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", mode: None, via: None },
@@ -1480,6 +1490,25 @@ mod tests {
         assert_eq!(default_model_for(Backend::Agy, None), "gemini-4-neon");
         assert_eq!(default_model_for(Backend::Codex, None), "gpt-6.2-sol");
         assert_eq!(default_model_for(Backend::Claude, None), "claude-sonnet-5-5");
+        let claude = fallback_models_for(Backend::Claude);
+        for expected in [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-mythos-5-2",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001",
+        ] {
+            assert!(claude.iter().any(|m| m.id == expected), "missing Claude model {expected}");
+        }
         let codex = fallback_models_for(Backend::Codex);
         for legacy in ["o4-mini", "o3", "gpt-5-codex"] {
             assert!(!codex.iter().any(|m| m.id == legacy), "legacy {legacy} should be removed");

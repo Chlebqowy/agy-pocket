@@ -427,22 +427,59 @@ const agyAvailable = !GIT_JOB && checkAgyAvailable(config.agyBin);
 /// Current Claude models (the official model table, Nov 2026). Explicit IDs are passed straight
 // to the API, so they work on every Claude Code build, including the Termux 2.1.112 pin whose
 // own aliases still point at older versions. Update this list when a new generation ships.
+const CLAUDE_EFFORTS_5 = ['low', 'medium', 'high', 'xhigh', 'max'];
+const CLAUDE_EFFORTS_46 = ['low', 'medium', 'high', 'max'];
 const CLAUDE_CURRENT_MODELS = [
-  { id: 'claude-sonnet-5-5', family: 'Sonnet', version: '5.5' },
-  { id: 'claude-opus-5-5', family: 'Opus', version: '5.5' },
-  { id: 'claude-haiku-5-5', family: 'Haiku', version: '5.5' },
+  { id: 'claude-sonnet-5-5', family: 'Sonnet', version: '5.5', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-opus-5-5', family: 'Opus', version: '5.5', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-haiku-5-5', family: 'Haiku', version: '5.5', efforts: CLAUDE_EFFORTS_5 },
   // Usable, but billed from usage credits rather than the plan's included usage.
-  { id: 'claude-fable-5-2', family: 'Fable', version: '5.2', note: 'requires usage credits' },
+  { id: 'claude-fable-5-2', family: 'Fable', version: '5.2', note: 'requires usage credits', efforts: CLAUDE_EFFORTS_5 },
   // Only for organizations Anthropic has verified; other accounts get an error from the API.
-  { id: 'claude-mythos-5-2', family: 'Mythos', version: '5.2', note: 'verified organizations only', restricted: true },
+  { id: 'claude-mythos-5-2', family: 'Mythos', version: '5.2', note: 'verified organizations only', restricted: true, efforts: CLAUDE_EFFORTS_5 },
+];
+/// Older models that are still available, newest first (what Claude Code 2.1.337 lists). Shown
+// on every build, so phones with an older Claude Code still offer them all.
+const CLAUDE_OLDER_MODELS = [
+  { id: 'claude-fable-5-1', family: 'Fable', version: '5.1', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-fable-5', family: 'Fable', version: '5', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-opus-5', family: 'Opus', version: '5', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-sonnet-5', family: 'Sonnet', version: '5', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-opus-4-8', family: 'Opus', version: '4.8', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-opus-4-7', family: 'Opus', version: '4.7', efforts: CLAUDE_EFFORTS_5 },
+  { id: 'claude-opus-4-6', family: 'Opus', version: '4.6', efforts: CLAUDE_EFFORTS_46 },
+  { id: 'claude-sonnet-4-6', family: 'Sonnet', version: '4.6', efforts: CLAUDE_EFFORTS_46 },
+  { id: 'claude-haiku-4-5-20251001', family: 'Haiku', version: '4.5' },
 ];
 const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-5-5';
-const CLAUDE_DEFAULT_MODELS = CLAUDE_CURRENT_MODELS.map((m) => ({
-  id: m.id,
-  name: m.note ? `${m.family} (latest, ${m.note})` : `${m.family} (latest)`,
-  description: m.note ? `${m.family} ${m.version} · ${m.note}` : `${m.family} ${m.version}`,
-  restricted: Boolean(m.restricted),
-}));
+const CLAUDE_DEFAULT_MODELS = [
+  ...CLAUDE_CURRENT_MODELS.map((m) => ({
+    id: m.id,
+    name: m.note ? `${m.family} (latest, ${m.note})` : `${m.family} (latest)`,
+    description: m.note ? `${m.family} ${m.version} · ${m.note}` : `${m.family} ${m.version}`,
+    restricted: Boolean(m.restricted),
+    efforts: m.efforts,
+  })),
+  ...CLAUDE_OLDER_MODELS.map((m) => ({
+    id: m.id,
+    name: `${m.family} ${m.version}`,
+    description: `${m.family} ${m.version}`,
+    restricted: false,
+    efforts: m.efforts,
+  })),
+];
+
+/**
+ * Bare family aliases (`opus`, `claude-opus`, ...) resolve to whatever the installed Claude Code
+ * build knows, which on older builds (the Termux pin) is an older version such as Opus 4.8.
+ * Send the current explicit ID instead. Other IDs pass through unchanged.
+ */
+function resolveClaudeModel(model) {
+  const m = typeof model === 'string' ? model.trim() : '';
+  const family = m.toLowerCase().replace(/^claude-/, '');
+  const latest = CLAUDE_CURRENT_MODELS.find((c) => c.family.toLowerCase() === family);
+  return latest ? latest.id : m;
+}
 
 let liveClaudeModels = []; // reported by the installed Claude Code (initialize request)
 let liveClaudeModelsAt = 0;
@@ -483,16 +520,31 @@ async function refreshClaudeApiModels() {
 function claudeModelList() {
   const out = [];
   const seen = new Set();
+  const liveEfforts = new Map();
+  for (const m of liveClaudeModels) {
+    if (!Array.isArray(m.efforts)) continue;
+    if (m.resolvedModel) liveEfforts.set(String(m.resolvedModel).toLowerCase(), m.efforts);
+    liveEfforts.set(String(m.id || '').toLowerCase(), m.efforts);
+  }
   const add = (m) => {
     const key = String(m.id || '').toLowerCase();
     if (!key || seen.has(key)) return;
     seen.add(key);
-    out.push(m);
+    const efforts = liveEfforts.get(key) || m.efforts;
+    out.push(efforts ? { ...m, efforts } : m);
   };
   CLAUDE_DEFAULT_MODELS.forEach(add);
   apiClaudeModels.forEach(add);
   for (const m of liveClaudeModels) {
-    // Bare aliases resolve to whatever this Claude Code build knows; say so in the label
+    // Family aliases (`opus`, ...) are sent as the "(latest)" IDs above (resolveClaudeModel).
+    // If a newer Claude Code resolves a family alias to an unseen model ID, still expose that ID.
+    if (resolveClaudeModel(m.id) !== m.id) {
+      if (m.resolvedModel && !seen.has(String(m.resolvedModel).toLowerCase())) {
+        add({ id: m.resolvedModel, name: m.name || m.resolvedModel, description: m.description || '', efforts: m.efforts });
+      }
+      continue;
+    }
+    // Other bare aliases resolve to whatever this Claude Code build knows; say so in the label
     const alias = /^[a-z]+$/.test(m.id) && m.id !== 'default';
     add(alias ? { ...m, name: `${m.name || m.id} (Claude Code alias)` } : m);
   }
@@ -550,6 +602,7 @@ function refreshClaudeModels(force = false) {
                 .filter((m) => m && typeof m.value === 'string')
                 .map((m) => ({
                   id: m.value,
+                  resolvedModel: typeof m.resolvedModel === 'string' ? m.resolvedModel : undefined,
                   name: m.displayName || m.value,
                   description: m.description || '',
                   efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : undefined,
@@ -2869,10 +2922,16 @@ class AcpManager {
           availableModes: usesStandardModes
             ? STANDARD_ORBIT_MODES
             : Array.isArray(s.availableModes) ? s.availableModes : [],
-          model: backend === 'codex' ? normalizeCodexModel(s.model) : (s.model || ''),
+          model: backend === 'codex'
+            ? normalizeCodexModel(s.model)
+            : backend === 'claude'
+              ? (resolveClaudeModel(s.model) || CLAUDE_DEFAULT_MODEL)
+              : (s.model || ''),
           availableModels: backend === 'codex'
             ? CODEX_DEFAULT_MODELS
-            : Array.isArray(s.availableModels) ? s.availableModels : [],
+            : backend === 'claude'
+              ? claudeModelList()
+              : Array.isArray(s.availableModels) ? s.availableModels : [],
           usage: s.usage || null,
           totals: s.totals && typeof s.totals === 'object' ? s.totals : null,
           createdAt: Number(s.createdAt) || Date.now(),
@@ -3238,7 +3297,7 @@ class AcpManager {
         mode: normalizeOrbitMode(mode),
         effort: effort || 'medium',
         availableModes: STANDARD_ORBIT_MODES,
-        model: model || CLAUDE_DEFAULT_MODEL,
+        model: resolveClaudeModel(model) || CLAUDE_DEFAULT_MODEL,
         availableModels: claudeModelList(),
         usage: null,
         createdAt: Date.now(),
@@ -3374,7 +3433,7 @@ class AcpManager {
       args.push('--resume', session.claudeSessionId);
     }
     if (session.model) {
-      args.push('--model', session.model);
+      args.push('--model', resolveClaudeModel(session.model));
     }
     if (session.effort && session.effort !== 'medium') {
       args.push('--effort', session.effort);
@@ -4375,6 +4434,7 @@ ${msg}`);
     const s = this.sessions.get(sessionId);
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude' || effectiveBackend === 'codex' || effectiveBackend === 'local') {
+      if (effectiveBackend === 'claude') modelId = resolveClaudeModel(modelId);
       if (s) s.model = modelId;
       if (effectiveBackend === 'claude') {
         const client = this.claudeClients.get(sessionId);
