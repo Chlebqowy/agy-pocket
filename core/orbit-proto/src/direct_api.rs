@@ -83,9 +83,9 @@ impl ApiProvider {
 
     pub fn default_model(self) -> &'static str {
         match self {
-            Self::Gemini => "gemini-2.5-flash",
-            Self::Anthropic => "claude-sonnet-4-6",
-            Self::OpenAi => "gpt-4.1",
+            Self::Gemini => "gemini-4-neon",
+            Self::Anthropic => "claude-sonnet-5-5",
+            Self::OpenAi => "gpt-6.2-sol",
             Self::Custom => "",
         }
     }
@@ -94,20 +94,19 @@ impl ApiProvider {
     pub fn preset_models(self) -> Vec<ModelInfo> {
         let pairs: &[(&str, &str)] = match self {
             Self::Gemini => &[
-                ("gemini-2.5-flash", "Gemini 2.5 Flash"),
-                ("gemini-2.5-pro", "Gemini 2.5 Pro"),
-                ("gemini-2.0-flash", "Gemini 2.0 Flash"),
+                ("gemini-4-neon", "Gemini 4 Neon"),
+                ("gemini-3-pro", "Gemini 3 Pro"),
+                ("gemini-3-flash", "Gemini 3 Flash"),
             ],
             Self::Anthropic => &[
-                ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
-                ("claude-opus-4-6", "Claude Opus 4.6"),
-                ("claude-haiku-4-5", "Claude Haiku 4.5"),
+                ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+                ("claude-opus-5-5", "Claude Opus 5.5"),
+                ("claude-haiku-5-5", "Claude Haiku 5.5"),
             ],
             Self::OpenAi => &[
-                ("gpt-4.1", "GPT-4.1"),
-                ("gpt-4.1-mini", "GPT-4.1 mini"),
-                ("o4-mini", "o4-mini"),
-                ("gpt-4o", "GPT-4o"),
+                ("gpt-6.2-sol", "GPT-6.2 Sol"),
+                ("gpt-6.2-astra", "GPT-6.2 Astra"),
+                ("gpt-6.1-terra", "GPT-6.1 Terra"),
             ],
             Self::Custom => &[],
         };
@@ -1119,5 +1118,15 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].id, "gemini-2.5-flash");
         assert_eq!(g[0].name, "Gemini 2.5 Flash");
+    }
+
+    #[test]
+    fn default_and_preset_models_are_up_to_date() {
+        assert_eq!(ApiProvider::Gemini.default_model(), "gemini-4-neon");
+        assert_eq!(ApiProvider::Gemini.preset_models()[0].id, "gemini-4-neon");
+        assert_eq!(ApiProvider::OpenAi.default_model(), "gpt-6.2-sol");
+        assert_eq!(ApiProvider::OpenAi.preset_models()[0].id, "gpt-6.2-sol");
+        assert_eq!(ApiProvider::Anthropic.default_model(), "claude-sonnet-5-5");
+        assert_eq!(ApiProvider::Anthropic.preset_models()[0].id, "claude-sonnet-5-5");
     }
 }

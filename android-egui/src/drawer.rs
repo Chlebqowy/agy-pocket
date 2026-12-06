@@ -247,7 +247,7 @@ impl OrbitApp {
         let default = match agent {
             Backend::Agy => "Gemini 4 Neon",
             Backend::Claude => "Sonnet",
-            Backend::Codex => "Codex default",
+            Backend::Codex => "GPT-6.2 Sol",
             Backend::Local => "Local model",
         };
         if agent == Backend::Local

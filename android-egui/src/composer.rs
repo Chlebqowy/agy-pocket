@@ -118,13 +118,10 @@ pub fn fallback_models_for(backend: Backend) -> &'static [FallbackModel] {
             FallbackModel { id: "claude-mythos-5-2", label: "Mythos (latest, verified organizations only)", mode: None, via: None },
         ],
         Backend::Codex => &[
-            FallbackModel { id: "default", label: "Codex default", mode: None, via: None },
             FallbackModel { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", mode: None, via: None },
             FallbackModel { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", mode: None, via: None },
             FallbackModel { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", mode: None, via: None },
-            FallbackModel { id: "o4-mini", label: "o4-mini", mode: None, via: None },
-            FallbackModel { id: "o3", label: "o3", mode: None, via: None },
-            FallbackModel { id: "gpt-5-codex", label: "GPT-5 Codex", mode: None, via: None },
+            FallbackModel { id: "default", label: "Codex default", mode: None, via: None },
         ],
         Backend::Local => &[
             FallbackModel { id: "qwen2.5-coder-14b", label: "Qwen2.5-Coder 14B", mode: Some("code"), via: Some("localcoder") },
@@ -1476,6 +1473,17 @@ mod tests {
         let (menu, presence) = frame(0.55, ComposerMenu::Models);
         assert_eq!(menu, ComposerMenu::Models);
         assert!(presence.animating && !presence.exiting);
+    }
+
+    #[test]
+    fn default_models_are_up_to_date() {
+        assert_eq!(default_model_for(Backend::Agy, None), "gemini-4-neon");
+        assert_eq!(default_model_for(Backend::Codex, None), "gpt-6.2-sol");
+        assert_eq!(default_model_for(Backend::Claude, None), "claude-sonnet-5-5");
+        let codex = fallback_models_for(Backend::Codex);
+        for legacy in ["o4-mini", "o3", "gpt-5-codex"] {
+            assert!(!codex.iter().any(|m| m.id == legacy), "legacy {legacy} should be removed");
+        }
     }
 
     #[test]

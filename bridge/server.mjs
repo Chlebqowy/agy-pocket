@@ -583,13 +583,19 @@ function refreshClaudeModels(force = false) {
   return claudeModelsPromise;
 }
 
+const AGY_DEFAULT_MODEL = 'gemini-4-neon';
+const CODEX_DEFAULT_MODEL = 'gpt-6.2-sol';
+const UNSUPPORTED_CODEX_MODELS = new Set(['o4-mini', 'o3', 'gpt-5-codex']);
+function normalizeCodexModel(model) {
+  const m = typeof model === 'string' ? model.trim() : '';
+  if (!m || UNSUPPORTED_CODEX_MODELS.has(m.toLowerCase())) return CODEX_DEFAULT_MODEL;
+  return m;
+}
 const CODEX_DEFAULT_MODELS = [
   { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
   { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
   { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
-  { id: 'o4-mini', name: 'o4-mini' },
-  { id: 'o3', name: 'o3' },
-  { id: 'gpt-5-codex', name: 'GPT-5 Codex' },
+  { id: 'default', name: 'Codex default' },
 ];
 
 const LOCAL_DEFAULT_MODELS = [
@@ -2863,8 +2869,10 @@ class AcpManager {
           availableModes: usesStandardModes
             ? STANDARD_ORBIT_MODES
             : Array.isArray(s.availableModes) ? s.availableModes : [],
-          model: s.model || '',
-          availableModels: Array.isArray(s.availableModels) ? s.availableModels : [],
+          model: backend === 'codex' ? normalizeCodexModel(s.model) : (s.model || ''),
+          availableModels: backend === 'codex'
+            ? CODEX_DEFAULT_MODELS
+            : Array.isArray(s.availableModels) ? s.availableModels : [],
           usage: s.usage || null,
           totals: s.totals && typeof s.totals === 'object' ? s.totals : null,
           createdAt: Number(s.createdAt) || Date.now(),
@@ -3259,7 +3267,7 @@ class AcpManager {
           { id: 'read-only', name: 'Read Only' },
           { id: 'danger-full-access', name: 'Full Access' },
         ],
-        model: model || 'o4-mini',
+        model: normalizeCodexModel(model),
         availableModels: CODEX_DEFAULT_MODELS,
         usage: null,
         createdAt: Date.now(),
@@ -3325,7 +3333,7 @@ class AcpManager {
       mode: orbitMode,
       effort: effort || 'medium',
       availableModes: STANDARD_ORBIT_MODES,
-      model: model || res?.models?.currentModelId || '',
+      model: model || res?.models?.currentModelId || AGY_DEFAULT_MODEL,
       availableModels: res?.models?.availableModels || [],
       usage: null,
       createdAt: Date.now(),
