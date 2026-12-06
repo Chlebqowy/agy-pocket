@@ -64,8 +64,8 @@
     }
     main { max-width: 720px; margin: 0 auto; padding: var(--space-7) var(--space-5) var(--space-6); }
     header { text-align: center; }
-    .icon { width: 88px; height: 88px; border-radius: 22px; box-shadow: 0 10px 40px rgba(247, 76, 0, 0.22); }
-    h1 { font: 700 clamp(40px, 9vw, 56px)/1.05 var(--font-display); margin: var(--space-5) 0 var(--space-3); letter-spacing: -0.01em; }
+    .icon { width: 88px; height: 88px; border-radius: 22px; box-shadow: 0 10px 40px rgba(247, 76, 0, 0.22); margin-top: var(--space-5); }
+    h1 { font: 700 clamp(40px, 9vw, 56px)/1.05 var(--font-display); margin: var(--space-5); var(--space-3); letter-spacing: -0.01em; }
     h1 span { background: linear-gradient(120deg, var(--agent-ink), var(--agent-2) 60%, var(--agent-3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
     .lede { font-size: 18px; color: var(--text-secondary); margin: 0 auto; max-width: 34em; }
     .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: center; margin: var(--space-6) 0 var(--space-3); }
@@ -126,6 +126,8 @@
     footer p { margin: 0 0 var(--space-2); }
     a { color: var(--agent-ink); }
     @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+    .blue-text { color: var(--agent-ink); }
+    .centered { display: flex; justify-content: center; }
   </style>
 </head>
 <body>
@@ -133,6 +135,10 @@
   <div class="sky" aria-hidden="true"></div>
   <main>
     <header>
+      <div class="card centered">
+	  	<b class="blue-text">NOTE</b>: This project has been created using AI
+      </div>
+      <!-- TODO redeploy with this-->
       <img class="icon" src="orbit-icon.svg" alt="" width="88" height="88">
       <h1><span>Orbit</span></h1>
       <p class="lede">Run Claude Code, Codex and Antigravity from your Android phone, on the phone itself or on your PC.</p>
@@ -159,6 +165,7 @@
         <li><b>Your accounts, your machines.</b> Each agent's official command-line tool runs with your own sign-in. Orbit never sees your credentials.</li>
       </ul>
     </div>
+    
 
     <h2>A look inside</h2>
     <ul class="shots">
