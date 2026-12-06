@@ -72,13 +72,5 @@ Add [x] to each part of the plan when completed.
   Describe the API and make it consistent with the rest so the aesthetic stays the same
   Make agents aware of how to use it
 
-## 4.1 — Manual mode (idea, not started)
-Goal: a mode where the human is the primary actor and the agent is secondary: the app is oriented around hand-coding, with the agent on demand. Keep the current agent-first mode as the default and make this a setting (one switch, same in the phone app and the PC Deck).
-- [ ] Decide with the user: default mode per install, whether the PC Deck gets the mode too, and the name shown in Settings (proposal: "Manual" vs "Agent").
-- [ ] Manual home: opens on Files + editor (tabs, split) + terminal instead of agent chat; agent chat is one tap away, not the landing screen.
-- [ ] Terminal and editor become first-class panes (keep Shell tabs; no agent-only chrome in the main layout).
-- [ ] Agent as a drawer/palette: opened for a selection or line ("ask about this", "explain", "fix this"), returns the answer into the editor as a suggestion; no automatic file edits, every agent change shown as a diff to accept or reject.
-- [ ] Agent auto-run and queued turns hidden in Manual mode; inline completion off by default (opt-in).
-- [ ] Hand-coding basics in the editor: go-to-line, find/replace (already planned in 3.2), run/test button (3.2), git status and diff for the project, hardware-keyboard shortcuts.
-- [ ] Mode state lives in the shared core/bridge settings so the phone and Deck read the same value; ARCHITECTURE.md updated when it lands.
-- [ ] Test on the phone (Gboard, landscape with keyboard) and the PC Deck; screenshots of both modes in AESTHETIC.md's style.
+## 4.1
+  Maybe add a manual-centric mode where the app is oriented around actual coding and the agent is secondary
