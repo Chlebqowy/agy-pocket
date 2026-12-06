@@ -2989,8 +2989,10 @@ class AcpManager {
       const tmp = `${this.sessionsFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, savedAt: Date.now(), sessions: ordered }, null, 2), 'utf8');
       fs.renameSync(tmp, this.sessionsFile);
+      return true;
     } catch (err) {
       console.error(`[agy-pocket] failed to save sessions: ${err?.message || err}`);
+      return false;
     }
   }
 
@@ -3828,8 +3830,31 @@ class AcpManager {
     return (this.queues.get(session) || []).map((q) => q.text);
   }
 
+  queueEvent(session) {
+    const queue = this.queues.get(session) || [];
+    return {
+      type: 'acp:queue', sessionId: session.id,
+      queued: queue.map((q) => q.text),
+      queuedEditIds: queue.map((q) => q.steered ? null : q.id),
+    };
+  }
+
+  editQueuedPrompt(sessionId, id, text) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Message cannot be blank');
+    const session = this.sessions.get(sessionId);
+    const item = this.queues.get(session)?.find((q) => q.id === id && !q.steered);
+    if (!item) throw new Error('Message is no longer editable');
+    const previous = item.text;
+    item.text = text;
+    if (!this._saveSessionsNow()) {
+      item.text = previous;
+      throw new Error('Couldn’t save queued message');
+    }
+    this._broadcastQueue(session);
+  }
+
   _broadcastQueue(session) {
-    this.broadcast({ type: 'acp:queue', sessionId: session.id, queued: this.queuedTexts(session) });
+    this.broadcast(this.queueEvent(session));
   }
 
   /** Auto-sends persisted queued prompts once a restored session reconnects while idle. */
@@ -7144,6 +7169,16 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'session:prompt_result', result: res });
           break;
         }
+        case 'session:edit_queued': {
+          let error;
+          try {
+            acp.editQueuedPrompt(msg.sessionId, msg.queueId, msg.text);
+          } catch (err) {
+            error = err.message;
+          }
+          reply({ type: 'session:edit_queued_result', error });
+          break;
+        }
         case 'session:cancel': {
           await acp.cancelPrompt(msg.sessionId);
           reply({ type: 'session:cancelled', sessionId: msg.sessionId });
@@ -7241,7 +7276,7 @@ wssAcp.on('connection', (ws, req) => {
           const s = acp.sessions.get(msg.sessionId);
           reply({ type: 'session:history', sessionId: msg.sessionId, events: s ? s.events : [], streaming: Boolean(s && acp.activeTurns.has(s)) });
           if (s && acp.queuedTexts(s).length) {
-            ws.send(JSON.stringify({ type: 'acp:queue', sessionId: s.id, queued: acp.queuedTexts(s) }));
+            ws.send(JSON.stringify(acp.queueEvent(s)));
             if (!acp.activeTurns.has(s)) acp.resumeQueued(s);
           }
           break;

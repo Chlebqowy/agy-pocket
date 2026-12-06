@@ -103,7 +103,8 @@ pub enum ServerEvent {
     SessionsDeleted(Vec<String>),
     PromptStarted { session_id: String, text: String },
     /// The session's prompts still waiting for the agent, oldest first.
-    Queue { session_id: String, queued: Vec<String> },
+    Queue { session_id: String, queued: Vec<String>, edit_ids: Vec<Option<String>> },
+    QueueEditResult { error: Option<String> },
     Phase { session_id: String, phase: String },
     Update { session_id: String, update: AcpUpdate },
     PromptFinished { session_id: String, stop_reason: String },
@@ -219,7 +220,12 @@ impl ServerEvent {
             "session:renamed" => ServerEvent::SessionRenamed(serde_json::from_value(de("session")).ok()?),
             "session:deleted" => ServerEvent::SessionsDeleted(serde_json::from_value(de("sessionIds")).ok()?),
             "acp:prompt_started" => ServerEvent::PromptStarted { session_id: s("sessionId"), text: s("text") },
-            "acp:queue" => ServerEvent::Queue { session_id: s("sessionId"), queued: serde_json::from_value(de("queued")).unwrap_or_default() },
+            "acp:queue" => ServerEvent::Queue {
+                session_id: s("sessionId"),
+                queued: serde_json::from_value(de("queued")).unwrap_or_default(),
+                edit_ids: serde_json::from_value(de("queuedEditIds")).unwrap_or_default(),
+            },
+            "session:edit_queued_result" => ServerEvent::QueueEditResult { error: v["error"].as_str().map(str::to_owned) },
             "acp:phase" => ServerEvent::Phase { session_id: s("sessionId"), phase: s("phase") },
             "acp:update" => ServerEvent::Update { session_id: s("sessionId"), update: AcpUpdate::parse(v.get("update")?) },
             "acp:prompt_finished" => ServerEvent::PromptFinished { session_id: s("sessionId"), stop_reason: s("stopReason") },

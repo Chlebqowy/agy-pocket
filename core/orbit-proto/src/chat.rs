@@ -106,6 +106,8 @@ pub struct ChatModel {
     pub streaming: bool,
     /// Messages sent during the turn that the agent hasn't taken in yet.
     pub queued: Vec<ChatMessage>,
+    /// Optional edit IDs aligned with `queued`. Older hosts send only text.
+    pub queue_edit_ids: Vec<Option<String>>,
     /// Open permission requests for this session, oldest first.
     pub permissions: Vec<Permission>,
     pub usage: Option<Usage>,
@@ -153,6 +155,7 @@ impl ChatModel {
         self.messages.clear();
         self.steps.clear();
         self.queued.clear();
+        self.queue_edit_ids.clear();
         self.pending_echo = None;
         self.streaming = false;
     }
@@ -183,6 +186,7 @@ impl ChatModel {
         self.messages.clear();
         self.steps.clear();
         self.queued.clear();
+        self.queue_edit_ids.clear();
         self.pending_echo = None;
         for u in updates {
             self.apply_update(u);
@@ -220,8 +224,9 @@ impl ChatModel {
                 }
                 true
             }
-            ServerEvent::Queue { session_id, queued } if *session_id == self.session_id => {
+            ServerEvent::Queue { session_id, queued, edit_ids } if *session_id == self.session_id => {
                 self.queued = queued.iter().map(|text| ChatMessage::new(Role::User, text)).collect();
+                self.queue_edit_ids = if edit_ids.len() == queued.len() { edit_ids.clone() } else { Vec::new() };
                 true
             }
             ServerEvent::Phase { session_id, phase } if *session_id == self.session_id => {
@@ -416,11 +421,13 @@ mod tests {
             updates: vec![AcpUpdate::UserMessage { text: "before close".into() }],
             streaming: Some(false),
         });
-        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["one".into(), "two".into()] });
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["one".into(), "two".into()], edit_ids: vec![None, Some("q2".into())] });
+        assert_eq!(c.queue_edit_ids, [None, Some("q2".into())]);
         assert!(!c.streaming);
         assert_eq!(c.queued.len(), 2);
         assert_eq!(c.queued[0].text, "one");
-        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["two".into()] });
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["two".into()], edit_ids: vec![Some("q2".into())] });
+        assert_eq!(c.queue_edit_ids, [Some("q2".into())]);
         c.apply(&ServerEvent::PromptStarted { session_id: id(), text: "one".into() });
         assert!(c.streaming);
         assert_eq!(c.queued.len(), 1);
@@ -432,9 +439,9 @@ mod tests {
         let id = || "claude-1".to_owned();
         let mut c = ChatModel::new("claude-1");
         c.send("first");
-        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["next".into()] });
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec!["next".into()], edit_ids: vec![] });
         assert_eq!((c.queued.len(), c.messages.len()), (1, 2));
-        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec![] });
+        c.apply(&ServerEvent::Queue { session_id: id(), queued: vec![], edit_ids: vec![] });
         c.apply(&ServerEvent::PromptStarted { session_id: id(), text: "next".into() });
         assert!(c.queued.is_empty() && c.streaming);
         assert_eq!(c.messages[2].text, "next");

@@ -348,6 +348,11 @@ impl eframe::App for OrbitApp {
             }
         }
         let mut events = self.conn.poll(&ctx);
+        for event in &events {
+            if let ClientEvent::Event { event: ServerEvent::QueueEditResult { error: Some(message) }, .. } = event {
+                self.toast(message);
+            }
+        }
         events.extend(self.direct_chat.poll());
         self.poll_external_open(&ctx);
         self.handle_session_result();
@@ -921,6 +926,8 @@ impl OrbitApp {
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
+        let mut queue_change = None;
+        let mut queue_edit_expired = false;
         let mut chat_copied = false;
 
         let direct_ready = self.settings.direct_api.is_ready(self.settings.agent);
@@ -1079,6 +1086,8 @@ impl OrbitApp {
                                     let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
                                     open_file = chat_out.open_file;
                                     chat_copied |= chat_out.copied;
+                                    queue_change = chat_out.queue_change;
+                                    queue_edit_expired = chat_out.queue_edit_expired;
                                 } else {
                                     self.chat.clear_selection();
                                     self.empty_chat(ui, pal);
@@ -1125,6 +1134,14 @@ impl OrbitApp {
         });
 
         let ctx = ui.ctx().clone();
+        if queue_edit_expired {
+            self.toast("Message is no longer editable");
+        }
+        if let Some(request) = queue_change
+            && self.conn.send(request).is_none()
+        {
+            self.toast("Couldn’t save queued message");
+        }
         if chat_copied {
             self.toast("Copied");
         }

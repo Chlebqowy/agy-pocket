@@ -8,6 +8,7 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
 use crate::icons::{Icon, paint_icon};
 use crate::style::{self, Palette};
+use crate::text_field::{TextFieldOptions, text_field};
 use crate::theme::{self, RADIUS_MD, RADIUS_SM, TEXT_SM, TEXT_XS, Tone};
 use crate::{connection::{Connection, Status}, markdown, platform};
 use egui::{Color32, CornerRadius, Id, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
@@ -44,6 +45,14 @@ pub struct FileOpenRequest {
 pub(crate) struct ChatOutput {
     pub open_file: Option<FileOpenRequest>,
     pub copied: bool,
+    pub queue_change: Option<serde_json::Value>,
+    pub queue_edit_expired: bool,
+}
+
+struct QueueEdit {
+    id: String,
+    text: String,
+    focus: bool,
 }
 
 #[derive(Default)]
@@ -53,6 +62,7 @@ pub(crate) struct Chat {
     history: HistoryState,
     markdown: Vec<Option<RenderedMessage>>,
     selection: ChatSelection,
+    queue_edit: Option<QueueEdit>,
 }
 
 struct RenderedMessage {
@@ -93,6 +103,7 @@ impl Chat {
             self.history = if is_direct { HistoryState::Ready } else { HistoryState::Needed };
             self.markdown.clear();
             self.selection.clear();
+            self.queue_edit = None;
         }
 
         let Some(model) = self.model.as_mut() else { return };
@@ -280,6 +291,13 @@ impl Chat {
             return ChatOutput::default();
         };
         let mut open_file = None;
+        let mut queue_change = None;
+        let queue_edit_expired = self.queue_edit.as_ref().is_some_and(|edit| {
+            connected && !model.queue_edit_ids.iter().flatten().any(|id| id == &edit.id)
+        });
+        if queue_edit_expired {
+            self.queue_edit = None;
+        }
         let fx_clock = Fx::of(ui.ctx());
         let viewport_rect = ui.available_rect_before_wrap();
         self.selection.begin_frame(viewport_rect);
@@ -394,13 +412,51 @@ impl Chat {
                                 });
                             }
                             for (q_idx, message) in model.queued.iter().enumerate() {
-                                ui.push_id(("queued", q_idx), |ui| {
+                                let edit_id = model.queue_edit_ids.get(q_idx).and_then(Option::as_deref);
+                                ui.push_id(("queued", edit_id, edit_id.is_none().then_some(q_idx)), |ui| {
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 4.0;
-                                        show_user_message(ui, pal, message, MessageKey::Queued(q_idx), &mut self.selection);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                            ui.label(egui::RichText::new("Queued").size(11.0).color(pal.text_muted));
-                                        });
+                                        if connected && allow_selection_overlay
+                                            && let Some(edit) = self.queue_edit.as_mut().filter(|edit| Some(edit.id.as_str()) == edit_id)
+                                        {
+                                            let options = TextFieldOptions {
+                                                hint: "Queued message",
+                                                multiline: true,
+                                                request_focus: std::mem::take(&mut edit.focus),
+                                                min_rows: 2,
+                                                max_rows: 6,
+                                                text_colour: pal.text,
+                                                hint_colour: pal.text_muted,
+                                                accent: pal.accent,
+                                                ..Default::default()
+                                            };
+                                            style::field_box(ui, true, pal, |ui| {
+                                                text_field(ui, "queue-editor", &mut edit.text, &options);
+                                            });
+                                            let (save, cancel) = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                let save = ui.add_enabled(!edit.text.trim().is_empty(), egui::Button::new("Save").min_size(vec2(44.0, 44.0))).clicked();
+                                                let cancel = ui.add(egui::Button::new("Cancel").min_size(vec2(44.0, 44.0))).clicked();
+                                                (save, cancel)
+                                            }).inner;
+                                            if save {
+                                                queue_change = Some(request::edit_queued(&model.session_id, &edit.id, &edit.text));
+                                            }
+                                            if save || cancel {
+                                                self.queue_edit = None;
+                                            }
+                                        } else {
+                                            show_user_message(ui, pal, message, MessageKey::Queued(q_idx), &mut self.selection);
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if let Some(id) = edit_id.filter(|_| connected && allow_selection_overlay)
+                                                    && ui.add_enabled(self.queue_edit.is_none(), egui::Button::new("Edit").min_size(vec2(44.0, 44.0))).clicked()
+                                                {
+                                                    self.queue_edit = Some(QueueEdit { id: id.into(), text: message.text.clone(), focus: true });
+                                                    self.selection.clear();
+                                                    ui.ctx().request_repaint();
+                                                }
+                                                ui.label(egui::RichText::new("Queued").size(11.0).color(pal.text_muted));
+                                            });
+                                        }
                                     });
                                 });
                             }
@@ -419,7 +475,7 @@ impl Chat {
         let near_end = output.content_size.y - output.state.clamped_offset().y - output.inner_rect.height() <= 24.0;
         ui.ctx().data_mut(|data| data.insert_temp(scroll_position, near_end));
         let sel_out = self.selection.finish_frame(ui.ctx(), pal, allow_selection_overlay);
-        ChatOutput { open_file, copied: sel_out.copied }
+        ChatOutput { open_file, copied: sel_out.copied, queue_change, queue_edit_expired }
     }
 }
 

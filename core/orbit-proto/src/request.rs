@@ -39,6 +39,10 @@ pub fn prompt(session_id: &str, text: &str, backend: Backend) -> Value {
     obj("session:prompt", json!({"sessionId": session_id, "text": text, "backend": backend.as_str()}))
 }
 
+pub fn edit_queued(session_id: &str, id: &str, text: &str) -> Value {
+    json!({ "type": "session:edit_queued", "sessionId": session_id, "queueId": id, "text": text })
+}
+
 pub fn cancel(session_id: &str) -> Value {
     obj("session:cancel", json!({"sessionId": session_id}))
 }
