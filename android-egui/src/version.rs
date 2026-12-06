@@ -10,7 +10,7 @@ pub const BRIDGE_COMPAT: u32 = 1;
 ///
 /// **Changing it?** Acrux (the PC app, `acrux` repo) has the same number: `PEER_COMPAT` in its
 /// `src/lib.rs`. Raise both in the same piece of work. Never change one side only.
-pub const PEER_COMPAT: u32 = 1;
+pub const PEER_COMPAT: u32 = 2;
 
 /// The shown form of a manifest version.
 pub fn display(version: &str) -> String {
