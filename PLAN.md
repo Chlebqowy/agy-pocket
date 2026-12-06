@@ -46,7 +46,8 @@ Add [x] to each part of the plan when completed.
   [x] Add a customisable icon per agent color, the default should be the claude one used currently. Reuse the html icon as agy.
   [x] Add a file that informs the agents of all their capabilities and inform them in the system prompt
   [x] Make file pills (the ones given by the agent in a collapsable list) scrollable horizontally
-  Make it so that you can 
+ 	  Implement keyboard shortcuts from the PC app
+ 	  Add more parity with PC app
 ## 3.2
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
@@ -54,6 +55,8 @@ Add [x] to each part of the plan when completed.
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   Add a way to link certain lines of code to the agent from the editor    
+  Bring it back as an usable app for launching apps
+  Add image gen support, with acrux (maybe premium in the future)
 ## 4.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
   Add agent pipelines, gate that behind premium if it's legal (might be a bit weird legally as it doesn't move user -> agent)

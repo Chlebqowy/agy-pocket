@@ -2,6 +2,8 @@ Please split large files into multiple files, one per part
 Please try to minimise redundancy, reuse functions, generalise them if needed
 Please try to make all the UI consistent, maintain an aesthetic.
 Maintain ARCHITECTURE.md
+Follow AESTHETIC.md
+Don't create custom UI types without the approval of the owner of the repo, reuse existing ones instead
 Test on a real phone if present, in a VM only when planning a new release or when it's not present
 Include support for aarch64 and x86_64
 Commit regularly with every feature, add yourself to your commits
