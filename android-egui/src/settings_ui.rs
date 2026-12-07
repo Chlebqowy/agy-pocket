@@ -885,6 +885,7 @@ impl OrbitApp {
                         s.reset_scroll = false;
                     }
                     scroll.show_viewport(ui, |ui, _viewport| {
+                        Self::keyboard_scroll(ui);
                         let origin = ui.min_rect().min;
                         let sheet_top = origin.y + (abs_top - view.top());
                         header_top = sheet_top.max(view.top());
@@ -1022,7 +1023,6 @@ impl OrbitApp {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                        Self::keyboard_scroll(ui);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                         ui.add_space(12.0); // 16 padding - 4 item spacing
