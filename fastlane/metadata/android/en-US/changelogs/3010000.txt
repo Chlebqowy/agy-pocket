@@ -1,0 +1,3 @@
+Hardware keyboard modes and shortcuts like the PC app.
+Edit waiting messages, hex editor, Markdown preview, per-agent app icons.
+Safer phone and PC links (update Acrux too, and pair again if needed).
