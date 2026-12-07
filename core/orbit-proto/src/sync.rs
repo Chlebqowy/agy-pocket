@@ -234,6 +234,9 @@ pub struct CloudConversation {
     pub created_at: u64,
     pub updated_at: u64,
     pub messages: Vec<CloudMessage>,
+    /// Messages still waiting to be sent (absent in older files).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<String>,
 }
 
 /// Reply to `cloud:init` (`cloud:inited`).
@@ -511,10 +514,11 @@ mod tests {
         let m = request::cloud_action("sync", &loc);
         assert_eq!((m["type"].as_str(), m["repoUrl"].as_str(), m["localPath"].as_str()), (Some("cloud:sync"), Some("u"), Some("")));
         let msgs = [CloudMessage { role: "user".into(), text: "hi".into(), timestamp: 1, ..Default::default() }];
-        let m = request::cloud_save("s1", "T", Backend::Claude, "/w", &msgs, &loc, true);
+        let m = request::cloud_save("s1", "T", Backend::Claude, "/w", &msgs, &["next".into()], &loc, true);
         assert_eq!((m["autoPush"].as_bool(), m["backend"].as_str(), m["repoUrl"].as_str()), (Some(true), Some("claude"), Some("u")));
+        assert_eq!(m["queued"], json!(["next"]));
         assert_eq!(m["messages"][0], json!({"role": "user", "text": "hi", "timestamp": 1}));
-        assert_eq!(request::cloud_save("s", "T", Backend::Agy, "", &[], &loc, false)["repoUrl"], "");
+        assert_eq!(request::cloud_save("s", "T", Backend::Agy, "", &[], &[], &loc, false)["repoUrl"], "");
         assert_eq!(request::cloud_load("c", Some("p"), None), json!({"type": "cloud:load", "id": "c", "locationId": "p", "localPath": ""}));
         assert_eq!(request::cloud_list(None), json!({"type": "cloud:list"}));
         assert_eq!(request::claude_rc_start(Some("/w")), json!({"type": "claude:rc_start", "cwd": "/w"}));

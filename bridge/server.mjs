@@ -5074,6 +5074,7 @@ function autoSaveSessionToCloud(sessionId) {
     backend: s.backend || 'agy',
     cwd: s.cwd || config.workspaceRoot,
     messages,
+    queued: acp.queuedTexts(s),
     locationId: activeLoc.id,
     name: activeLoc.name,
     localPath: activeLoc.localPath,
@@ -5367,6 +5368,7 @@ function saveCloudConversation({
   backend = 'agy',
   cwd = '',
   messages = [],
+  queued = [],
   repoUrl = '',
   branch = 'main',
   locationId = 'primary',
@@ -5411,6 +5413,8 @@ function saveCloudConversation({
         })
       : [],
   };
+  const waiting = Array.isArray(queued) ? queued.filter((t) => typeof t === 'string' && t.trim()) : [];
+  if (waiting.length) payload.queued = waiting;
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2));
   let syncRes = null;
   if (autoPush && loc.repoUrl) {
@@ -7809,6 +7813,7 @@ wssAcp.on('connection', (ws, req) => {
             backend: msg.backend || 'agy',
             cwd: msg.cwd || config.workspaceRoot,
             messages: msg.messages || [],
+            queued: msg.queued,
             repoUrl: msg.repoUrl || '',
             branch: msg.branch || 'main',
             locationId: msg.locationId || 'primary',

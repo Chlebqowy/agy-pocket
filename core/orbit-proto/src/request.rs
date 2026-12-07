@@ -304,13 +304,14 @@ pub fn cloud_list(location_id: Option<&str>) -> Value {
 
 /// `cloud:save`. `push` = the web's `cloudConfig.enabled && loc.enabled && repoUrl` (sets `autoPush`
 /// and sends the repo URL). Reply: `cloud:saved`.
-pub fn cloud_save(id: &str, title: &str, backend: Backend, cwd: &str, messages: &[crate::sync::CloudMessage], loc: &crate::sync::CloudLocation, push: bool) -> Value {
+pub fn cloud_save(id: &str, title: &str, backend: Backend, cwd: &str, messages: &[crate::sync::CloudMessage], queued: &[String], loc: &crate::sync::CloudLocation, push: bool) -> Value {
     let mut v = cloud_fields(loc, push);
     v["id"] = json!(id);
     v["title"] = json!(title);
     v["backend"] = json!(backend.as_str());
     v["cwd"] = json!(cwd);
     v["messages"] = json!(messages);
+    v["queued"] = json!(queued);
     v["autoPush"] = json!(push && !loc.repo_url.is_empty());
     obj("cloud:save", v)
 }

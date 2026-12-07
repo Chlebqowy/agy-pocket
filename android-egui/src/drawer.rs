@@ -91,6 +91,7 @@ enum CloudOp {
         title: String,
         backend: Backend,
         cwd: String,
+        queued: Vec<String>,
     },
     Save {
         location: String,
@@ -419,6 +420,7 @@ impl OrbitApp {
                         title,
                         backend,
                         cwd,
+                        queued,
                     },
                     _,
                 )) = cloud.pending.take()
@@ -472,7 +474,7 @@ impl OrbitApp {
                 let loc = self.settings.cloud.active_location(None);
                 let push = self.settings.cloud.enabled && loc.enabled && !loc.repo_url.is_empty();
                 let msg =
-                    request::cloud_save(session_id, &title, backend, &cwd, &messages, &loc, push);
+                    request::cloud_save(session_id, &title, backend, &cwd, &messages, &queued, &loc, push);
                 match self.conn.send(msg) {
                     Some(id) => {
                         cloud.pending = Some((
@@ -535,6 +537,7 @@ impl OrbitApp {
                     title,
                     backend: session.backend(),
                     cwd,
+                    queued: self.chat.queued_texts(),
                 },
                 Instant::now(),
             ));
@@ -666,6 +669,10 @@ impl OrbitApp {
         };
         self.chat
             .demo_load(self.conn.origin, "", conv.backend, None, &[history]);
+        // Waiting messages come back to the composer rather than being sent by themselves.
+        if !conv.queued.is_empty() && self.composer.draft.trim().is_empty() {
+            self.composer.set_draft(&conv.queued.join("\n"));
+        }
         self.toast(format!("Opened cloud conversation: {}", conv.title));
     }
 
