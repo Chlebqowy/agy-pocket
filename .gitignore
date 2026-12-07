@@ -25,3 +25,4 @@ android-egui/shots/
 android/app/src/native/jniLibs/
 android-egui/shots/parity/
 .claude/worktrees/
+/target-wt/
