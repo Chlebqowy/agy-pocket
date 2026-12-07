@@ -1022,6 +1022,7 @@ impl OrbitApp {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                        Self::keyboard_scroll(ui);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                         ui.add_space(12.0); // 16 padding - 4 item spacing
@@ -3585,7 +3586,7 @@ fn section_head(
 }
 
 /// What whoever holds a pairing link can do; Acrux shows the same words.
-const PAIRING_WARNING: &str = "A paired device gets full control of the host: it can run commands, read and change     files and use your signed-in agents. Pair only your own devices and keep the link private.";
+const PAIRING_WARNING: &str = "A paired device gets full control of the host: it can run commands, read and change files and use your signed-in agents. Pair only your own devices and keep the link private.";
 
 /// A bordered surface box (`.pairing-box` etc.): `pad` (x, y), gap 8.
 fn boxed<R>(
