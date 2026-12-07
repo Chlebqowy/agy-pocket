@@ -1925,6 +1925,7 @@ impl OrbitApp {
         let mut act: Option<&str> = None;
         pbox(ui, pal, |ui| {
             let l = &self.settings_live;
+            hint(ui, pal, PAIRING_WARNING);
             if live {
                 field_label(
                     ui,
@@ -3541,6 +3542,9 @@ fn section_head(
         ui.painter().galley(pos2(x, y), g, pal.text_muted);
     }
 }
+
+/// What whoever holds a pairing link can do; Acrux shows the same words.
+const PAIRING_WARNING: &str = "A paired device gets full control of the host: it can run commands, read and change     files and use your signed-in agents. Pair only your own devices and keep the link private.";
 
 /// A bordered surface box (`.pairing-box` etc.): `pad` (x, y), gap 8.
 fn boxed<R>(
