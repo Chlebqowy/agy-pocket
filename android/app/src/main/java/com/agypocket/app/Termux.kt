@@ -22,16 +22,23 @@ object Termux {
     private const val BASH = "/data/data/com.termux/files/usr/bin/bash"
 
     /** Starts the bridge (or, with [restart], restarts it); `--keep-alive` holds Termux's service. */
-    fun startBridge(ctx: Context, restart: Boolean = false): Boolean {
+    fun startBridge(ctx: Context, restart: Boolean = false, token: String = ""): Boolean {
         val args = if (restart) arrayOf("--restart", "--keep-alive") else arrayOf("--keep-alive")
-        return runScript(ctx, BRIDGE_SCRIPT, args)
+        return runScript(ctx, BRIDGE_SCRIPT, if (isToken(token)) args + arrayOf("--local-token", token) else args)
     }
 
+    private fun isToken(token: String) = token.matches(Regex("[A-Za-z0-9._-]+"))
+
+    /** Shell that leaves [token] where the bridge reads it, or nothing. */
+    private fun saveToken(token: String) = if (!isToken(token)) "" else
+        "D=\"\${XDG_STATE_HOME:-\$HOME/.local/state}/agy-pocket\"; " +
+            "(umask 077; mkdir -p \"\$D\" && printf '%s\\n' '$token' > \"\$D/local.token\"); "
+
     /** Re-runs the installed termux-setup.sh (never a /sdcard staging copy: it can be stale). */
-    fun runSetup(ctx: Context): Boolean = runScript(
+    fun runSetup(ctx: Context, token: String = ""): Boolean = runScript(
         ctx,
         BASH,
-        arrayOf("-lc", "if [ -f $SETUP_SCRIPT ]; then bash $SETUP_SCRIPT; else $BRIDGE_SCRIPT --restart; fi"),
+        arrayOf("-lc", saveToken(token) + "if [ -f $SETUP_SCRIPT ]; then bash $SETUP_SCRIPT; else $BRIDGE_SCRIPT --restart; fi"),
     )
 
     /** The bundled bridge's build tag (`assets/bridge/bridge-version.txt`), or "". */
@@ -51,7 +58,7 @@ object Termux {
      * process once Termux is in front, so curl timed out.)
      * Returns false if the command couldn't be sent.
      */
-    fun bootstrap(ctx: Context): Boolean {
+    fun bootstrap(ctx: Context, token: String = ""): Boolean {
         val names = try {
             ctx.assets.list("bridge")?.filter { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: emptyList()
         } catch (_: Exception) {
@@ -73,7 +80,7 @@ object Termux {
             return false
         }
         val chunks = payload.chunked(100_000)
-        val setup = "set -e; echo 'Orbit: unpacking bridge files…'; " +
+        val setup = "set -e; " + saveToken(token) + "echo 'Orbit: unpacking bridge files…'; " +
             "B=\"\$HOME/.agy-pocket/bridge-bootstrap\"; mkdir -p \"\$B\"; cd \"\$B\"; " +
             "printf '%s' \"\$@\" | base64 -d | tar -xzf -; bash termux-setup.sh"
         val session = "if bash -c \"\$1\" orbit-setup \"\${@:2}\"; then " +

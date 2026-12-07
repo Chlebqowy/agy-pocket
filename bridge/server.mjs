@@ -27,7 +27,7 @@ const storage = migrateStorage();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // App <-> bridge compatibility, shown as `B1`. Raise it together with BRIDGE_COMPAT in
 // android-egui/src/version.rs when a change breaks it.
-const BRIDGE_COMPAT = 1;
+const BRIDGE_COMPAT = 2;
 // From package.json next to this file, so the version reported in `hello` can't drift from the release.
 const BRIDGE_VERSION = (() => {
   try {
@@ -187,6 +187,11 @@ const allowedWebOrigins = new Set([
 function isLocalRequest(req) {
   return isLoopback(req.socket.remoteAddress) &&
     /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(req.headers.host || '');
+}
+
+// The host's own app. On a phone that is the plain loopback port, never the shared TLS one.
+function isHostRequest(req) {
+  return isLocalRequest(req) && !(isTermuxEnv && req.socket.encrypted);
 }
 
 function isAllowedBrowser(req) {
@@ -4652,17 +4657,123 @@ ${msg}`);
 const acp = new AcpManager(config.agyBin);
 
 // Auth helper
-function isAuthorized(req) {
-  if (!config.token || (useTls && isTermuxEnv && !req.socket.encrypted && req.socket.localPort === PHONE_LOCAL_PORT)) {
-    return isLocalRequest(req);
-  }
+function presentedTokens(req) {
   const auth = req.headers.authorization || '';
-  if (auth === `Bearer ${config.token}`) return true;
+  const tokens = auth.startsWith('Bearer ') ? [auth.slice(7)] : [];
   try {
-    const u = new URL(req.url, 'http://localhost');
-    if (u.searchParams.get('token') === config.token) return true;
+    const query = new URL(req.url, 'http://localhost').searchParams.get('token');
+    if (query) tokens.push(query);
   } catch {}
-  return false;
+  return tokens;
+}
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest();
+}
+
+function sameSecret(a, b) {
+  return crypto.timingSafeEqual(sha256(a), sha256(b));
+}
+
+// The token Orbit on this phone gave Termux. Read each time, so it applies without a restart.
+function phoneToken() {
+  try { return fs.readFileSync(path.join(storage.state, 'local.token'), 'utf8').trim(); }
+  catch { return ''; }
+}
+
+// Other phones paired with this one: only a hash of each one's token is kept.
+const lanDevicesFile = path.join(storage.state, 'lan-devices.json');
+function lanDevices() {
+  try { return JSON.parse(fs.readFileSync(lanDevicesFile, 'utf8')); }
+  catch { return []; }
+}
+
+function isAuthorized(req) {
+  const tokens = presentedTokens(req);
+  const is = (expected) => tokens.some((token) => sameSecret(token, expected));
+  if (isTermuxEnv) {
+    // Any app on the phone can reach loopback, so Orbit's token is needed there too.
+    if (!req.socket.encrypted) {
+      const expected = phoneToken();
+      return isLocalRequest(req) && (!expected || is(expected));
+    }
+    const known = lanDevices();
+    return tokens.some((token) => known.includes(sha256(token).toString('hex')));
+  }
+  return config.token ? is(config.token) : isLocalRequest(req);
+}
+
+// Pairing with approval (phone-hosted; the other side is orbit-proto's PairClient): a one-time
+// invitation, a code shown on both phones, and a token of its own for the new one.
+let lanInvite = crypto.randomBytes(32).toString('hex');
+let pendingPair = null;
+const localClients = new Set();
+
+function tellLocal(message) {
+  for (const ws of localClients) {
+    if (ws.readyState === 1) ws.send(JSON.stringify(message));
+  }
+}
+
+function pairSocket(ws) {
+  if (pendingPair) {
+    ws.send(JSON.stringify({ type: 'pair:error', message: 'Another device is pairing right now.' }));
+    ws.close();
+    return;
+  }
+  const code = String(crypto.randomInt(1_000_000)).padStart(6, '0');
+  let theirs = false;
+  let ours = false;
+  let linked = false;
+  let over = false;
+  const finish = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    pendingPair = null;
+    lanInvite = crypto.randomBytes(32).toString('hex'); // single use, whatever came of it
+    tellLocal({ type: 'pair:ended', linked, pairing: getPairingInfo(true) });
+    ws.close();
+  };
+  const link = () => {
+    if (!theirs || !ours) return;
+    const token = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(storage.state, { recursive: true });
+    fs.writeFileSync(lanDevicesFile, JSON.stringify([...lanDevices(), sha256(token).toString('hex')]), { mode: 0o600 });
+    ws.send(JSON.stringify({ type: 'pair:linked', token }));
+    linked = true;
+    finish();
+  };
+  const timer = setTimeout(finish, 95_000);
+  pendingPair = {
+    code,
+    decide(accept) {
+      if (!accept) {
+        ws.send(JSON.stringify({ type: 'pair:error', message: 'Declined on the other phone.' }));
+        finish();
+        return;
+      }
+      ours = true;
+      link();
+    },
+  };
+  ws.on('message', (data) => {
+    if (String(data) === 'confirm') {
+      theirs = true;
+      link();
+    } else finish();
+  });
+  ws.on('close', finish);
+  ws.on('error', finish);
+  ws.send(JSON.stringify({ type: 'pair:code', code }));
+  tellLocal({ type: 'pair:request', code });
+}
+
+function forgetLanDevices() {
+  fs.rmSync(lanDevicesFile, { force: true });
+  for (const ws of [...wssAcp.clients, ...wssTui.clients]) {
+    if (!ws.orbitLocal) ws.terminate();
+  }
 }
 
 const MIME = {
@@ -6552,14 +6663,18 @@ function getPairingInfo(includeToken = false, {
   const kind = isTermuxEnv ? 'phone' : 'pc';
   const label = os.hostname() || (kind === 'phone' ? 'Phone' : 'PC');
   const qs = new URLSearchParams({ url: primaryUrl, kind, label });
-  if (includeToken && token) qs.set('token', token);
+  // A phone's link only invites; the PC bridge's carries its token.
+  const invites = isTermuxEnv && isLan;
+  if (invites) qs.set('invite', lanInvite);
+  else if (includeToken && token) qs.set('token', token);
   if (identity) qs.set('fingerprint', identity.fingerprint);
   return {
     host,
     port,
     isLan,
     ips,
-    token: includeToken ? token : '',
+    token: includeToken && !invites ? token : '',
+    pairCode: includeToken ? pendingPair?.code : undefined,
     fingerprint: identity?.fingerprint,
     kind,
     label,
@@ -6689,6 +6804,7 @@ const phoneLocalServer = useTls && isTermuxEnv ? http.createServer(handleHttp) :
 
 // WebSocket servers: /ws (ACP structured) and /ws/tui (Raw TUI PTY)
 const wssAcp = new WebSocketServer({ noServer: true });
+const wssPair = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 const wssTui = new WebSocketServer({ noServer: true });
 
 // Connection diagnostics in bridge.log, so a dropped or refused client shows why and when.
@@ -6716,6 +6832,11 @@ function logListenerErrors(listener) {
 
 function handleUpgrade(req, socket, head) {
   socket.on('error', (err) => bridgeLog('ws', `upgrade socket error from ${peerOf(req)}: ${err.code || err.message}`));
+  const invite = /^\/pair\?invite=([0-9a-f]{64})$/.exec(req.url || '')?.[1];
+  if (invite && isTermuxEnv && req.socket.encrypted && !req.headers.origin && sameSecret(invite, lanInvite)) {
+    wssPair.handleUpgrade(req, socket, head, pairSocket);
+    return;
+  }
   if (!isAllowedBrowser(req) || !isAuthorized(req)) {
     bridgeLog('ws', `refused ${peerOf(req)}: ${isAllowedBrowser(req) ? 'bad or missing token' : `origin ${req.headers.origin}`}`);
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -6726,9 +6847,9 @@ function handleUpgrade(req, socket, head) {
   try { u = new URL(req.url || '/', 'http://localhost'); }
   catch { socket.destroy(); return; }
   if (u.pathname === '/ws') {
-    wssAcp.handleUpgrade(req, socket, head, (ws) => { watchSocket(ws, req); wssAcp.emit('connection', ws, req); });
+    wssAcp.handleUpgrade(req, socket, head, (ws) => { ws.orbitLocal = isHostRequest(req); watchSocket(ws, req); wssAcp.emit('connection', ws, req); });
   } else if (u.pathname === '/ws/tui') {
-    wssTui.handleUpgrade(req, socket, head, (ws) => { watchSocket(ws, req); wssTui.emit('connection', ws, req); });
+    wssTui.handleUpgrade(req, socket, head, (ws) => { ws.orbitLocal = isHostRequest(req); watchSocket(ws, req); wssTui.emit('connection', ws, req); });
   } else {
     socket.destroy();
   }
@@ -7065,7 +7186,7 @@ const usageLimitsForNewClient = sharedRecent(() => scanUsageLimits(false), 10_00
 const authStatusForNewClient = sharedRecent(refreshAuthStatus, 60_000);
 
 wssAcp.on('connection', (ws, req) => {
-  const local = isLocalRequest(req);
+  const local = isHostRequest(req);
   const sendRcStatus = () => {
     for (const client of acp.clients) {
       if (client.readyState === 1) {
@@ -7074,6 +7195,7 @@ wssAcp.on('connection', (ws, req) => {
     }
   };
   acp.clients.add(ws);
+  if (local) localClients.add(ws);
   // Never spawn CLIs synchronously here: a slow phone start used to block the event loop
   // and mark agents as "not installed". Use the last probe (or a PATH lookup) and refresh async.
   const agyStatus = cachedCliStatus(config.agyBin);
@@ -8206,6 +8328,18 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'bridge:pairing_info', pairing: getPairingInfo(true) });
           break;
         }
+        case 'pair:decide':
+        case 'pair:forget': {
+          if (!local) {
+            reply({ type: 'bridge:error', message: 'Pairing is answered on the host device.' });
+          } else if (msg.type === 'pair:forget') {
+            forgetLanDevices();
+            reply({ type: 'pair:forgotten' });
+          } else {
+            pendingPair?.decide(msg.accept === true);
+          }
+          break;
+        }
         case 'bridge:enable_lan': {
           if (!isTermuxEnv || !local) {
             reply({ type: 'bridge:error', message: 'LAN hosting can only be enabled from the local Android Termux connection.' });
@@ -8272,6 +8406,7 @@ wssAcp.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     acp.clients.delete(ws);
+    localClients.delete(ws);
     if (!local && activeClaudeRc.owner === ws) {
       if (stopClaudeRcProcess(activeClaudeRc.proc)) {
         activeClaudeRc = { proc: null, owner: null, running: false, url: '', log: '' };

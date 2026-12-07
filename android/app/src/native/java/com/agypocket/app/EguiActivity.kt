@@ -168,11 +168,11 @@ class EguiActivity : GameActivity() {
 
     /** Rust: start (or restart) the Termux bridge. False if the command couldn't be sent. */
     @Suppress("unused") // called through JNI
-    fun startTermuxBridge(restart: Boolean): Boolean = Termux.startBridge(this, restart)
+    fun startTermuxBridge(restart: Boolean, token: String): Boolean = Termux.startBridge(this, restart, token)
 
     /** Rust: first-time Termux setup with the bundled bridge; opens Termux. */
     @Suppress("unused") // called through JNI
-    fun bootstrapTermux(): Boolean = Termux.bootstrap(this)
+    fun bootstrapTermux(token: String): Boolean = Termux.bootstrap(this, token)
 
     @Suppress("unused") // called through JNI
     fun openTermux(): Boolean = Termux.open(this)

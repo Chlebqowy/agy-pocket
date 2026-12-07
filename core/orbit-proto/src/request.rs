@@ -207,6 +207,16 @@ pub fn pairing_info() -> Value {
     obj("bridge:pairing_info", json!({}))
 }
 
+/// Phone host only: the codes match (or don't). No reply; `pair:ended` follows.
+pub fn pair_decide(accept: bool) -> Value {
+    obj("pair:decide", json!({ "accept": accept }))
+}
+
+/// Phone host only: revoke every paired device. Reply: `pair:forgotten`.
+pub fn pair_forget() -> Value {
+    obj("pair:forget", json!({}))
+}
+
 /// Termux only: push the bridge scripts (file name -> base64 bytes; the bridge accepts only
 /// `package.json, server.mjs, pty-helper.py, termux-setup.sh, install-{agy,claude,codex}.sh,
 /// bridge-version.txt`), then it re-runs setup and restarts (the socket drops). Reply

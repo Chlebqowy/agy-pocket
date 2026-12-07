@@ -115,6 +115,7 @@ MODE_SPECIFIED=0
 KEEP_ALIVE=0
 PORT=""
 TOKEN=""
+LOCAL_TOKEN=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --restart) RESTART=1 ;;
@@ -123,9 +124,15 @@ while [ "$#" -gt 0 ]; do
     --keep-alive) KEEP_ALIVE=1 ;;
     --port) shift; PORT="${1:-}" ;;
     --token) shift; TOKEN="${1:-}" ;;
+    --local-token) shift; LOCAL_TOKEN="${1:-}" ;;
   esac
   shift || true
 done
+
+# Orbit's token for this phone. Saved even when the bridge is already up: it reads the file.
+if [ -n "$LOCAL_TOKEN" ]; then
+  (umask 077; mkdir -p "$STATE" && printf '%s\n' "$LOCAL_TOKEN" > "$STATE/local.token") || exit 1
+fi
 
 # A managed restart keeps the previous sharing mode. Migrate the former LAN port
 # because 8787 now belongs to the same-device HTTP listener.
@@ -240,7 +247,6 @@ if [ "$LAN" -eq 1 ]; then
     chmod 600 "$TOKENFILE" || exit 1
   fi
   echo "Starting Orbit Termux bridge on HTTPS port $PORT"
-  echo "Token: $TOKEN"
   ARGS=(--lan --port "$PORT" --token "$TOKEN")
 else
   ARGS=(--host 127.0.0.1 --port "$PORT")

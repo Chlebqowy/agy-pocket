@@ -233,6 +233,21 @@ mod android {
     }
 
     /// A no-argument (or simple) `EguiActivity` method returning `boolean`.
+    /// A Termux start: `restart` (if the method takes it), then the token the bridge must require.
+    fn call_with_phone_token(name: &str, sig: &str, restart: Option<bool>) -> bool {
+        let token = super::PHONE_TOKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        with_activity(name, |env, activity| {
+            let token = env.new_string(&token)?;
+            let token = JValue::Object(&token);
+            let args = match restart {
+                Some(restart) => vec![JValue::Bool(restart.into()), token],
+                None => vec![token],
+            };
+            env.call_method(activity, name, sig, &args)?.z()
+        })
+        .unwrap_or(false)
+    }
+
     fn call_bool(name: &str, sig: &str, args: &[JValue]) -> bool {
         with_activity(name, |env, activity| env.call_method(activity, name, sig, args)?.z()).unwrap_or(false)
     }
@@ -291,12 +306,12 @@ mod android {
 
     /// Starts (or restarts) the Termux bridge through RUN_COMMAND. False if it couldn't be sent.
     pub fn start_termux_bridge(restart: bool) -> bool {
-        call_bool("startTermuxBridge", "(Z)Z", &[JValue::Bool(restart.into())])
+        call_with_phone_token("startTermuxBridge", "(ZLjava/lang/String;)Z", Some(restart))
     }
 
     /// First-time Termux setup with the bundled bridge; opens Termux.
     pub fn bootstrap_termux() -> bool {
-        call_bool("bootstrapTermux", "()Z", &[])
+        call_with_phone_token("bootstrapTermux", "(Ljava/lang/String;)Z", None)
     }
 
     pub fn open_termux() -> bool {
@@ -537,4 +552,11 @@ mod tests {
         assert_eq!(insets_px(), [0.0, 96.0, 0.0, 0.0]);
         set_insets([0; 4]);
     }
+}
+
+/// The bridge token of this phone's own Termux, handed to Termux with every start.
+static PHONE_TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_phone_token(token: &str) {
+    token.trim().clone_into(&mut PHONE_TOKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
 }

@@ -121,7 +121,7 @@ impl BridgeTarget {
     pub fn pairing_link(&self) -> String {
         let mut qs = format!("url={}", percent_encode(self.url.trim()));
         let tok = self.token.trim();
-        if !self.deck_paired && !tok.is_empty() {
+        if !self.deck_paired && !self.is_localhost() && !tok.is_empty() {
             qs.push_str(&format!("&token={}", percent_encode(tok)));
         }
         if let Some(pin) = &self.fingerprint {
@@ -494,12 +494,38 @@ impl Settings {
             }
         }
         s.repair();
+        if s.ensure_phone_token() {
+            // A failed write only means a new token next launch; Termux gets that one then.
+            let _ = s.save(dir);
+        }
+        s.share_phone_token();
         s
+    }
+
+    /// Any app on the phone can reach the Termux bridge, so it gets a token of its own.
+    /// True if one was just made.
+    fn ensure_phone_token(&mut self) -> bool {
+        let Some(phone) = self.target_mut(PHONE_ID).filter(|t| cfg!(target_os = "android") && t.token.trim().is_empty()) else {
+            return false;
+        };
+        let mut bytes = [0u8; 32];
+        if std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes)).is_err() {
+            return false;
+        }
+        phone.token = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        true
+    }
+
+    fn share_phone_token(&self) {
+        if let Some(phone) = self.target(PHONE_ID) {
+            crate::platform::set_phone_token(&phone.token);
+        }
     }
 
     /// Writes `settings.json` (to a temp file first, so a crash never leaves half a file).
     /// Direct API keys are encrypted with `AndroidKeyStore` on Android before writing.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        self.share_phone_token();
         std::fs::create_dir_all(dir)?;
         let mut to_save = self.clone();
         for p in ApiProvider::ALL {

@@ -184,6 +184,8 @@ pub struct SettingsLive {
     pub pairing_is_lan: bool,
     pub pairing_primary_url: Option<String>,
     pub pairing_token: Option<String>,
+    /// Another device is asking this host to let it in.
+    pub pair_code: Option<String>,
     /// `claude:rc_status` (PC bridges; Termux answers `bridge:error` and this stays `None`).
     pub claude_rc: Option<ClaudeRcStatus>,
     rc_status_req: Option<u64>,
@@ -219,6 +221,7 @@ impl SettingsLive {
         self.pairing_primary_url = s("primaryUrl");
         self.pairing_uri = s("pairingUri");
         self.pairing_token = s("token");
+        self.pair_code = s("pairCode");
     }
 
     fn set_auth(&mut self, s: &orbit_proto::sync::AuthStatus) {
@@ -495,6 +498,19 @@ impl SettingsLive {
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
                     }
+                    "pair:request" => {
+                        self.pair_code = value.get("code").and_then(Value::as_str).map(str::to_owned);
+                        self.toasts.push("A device wants to pair: check its code in Bridges".into());
+                    }
+                    "pair:ended" => {
+                        if let Some(p) = value.get("pairing") {
+                            self.ingest_pairing_value(p);
+                        }
+                        self.pair_code = None;
+                        let linked = value.get("linked").and_then(Value::as_bool).unwrap_or(false);
+                        self.toasts.push(if linked { "Device paired" } else { "Pairing ended without linking" }.into());
+                    }
+                    "pair:forgotten" => self.toasts.push("Forgot every paired device".into()),
                     "bridge:lan_enabling" => {
                         if let Some(p) = value.get("pairing") {
                             self.ingest_pairing_value(p);
@@ -1512,7 +1528,7 @@ impl OrbitApp {
                         hint(
                             ui,
                             pal,
-                            "Paste the link printed by Meissa or a pairing link from another phone.",
+                            "Paste a pairing link from Acrux, Meissa or another phone.",
                         );
                         let mut apply = false;
                         inline_form(ui, |ui, w| {
@@ -1648,7 +1664,7 @@ impl OrbitApp {
                 };
                 if deck_paired {
                     hint(ui, pal, &s.targets[idx].url);
-                    hint(ui, pal, "Paste a new Meissa invitation to pair again.");
+                    hint(ui, pal, "Paste a new pairing link to pair again.");
                 } else if input(
                     ui,
                     pal,
@@ -1856,7 +1872,8 @@ impl OrbitApp {
                     paired.token = Some(token);
                     paired.invite = None;
                     let mut draft = Settings { targets: std::mem::take(&mut s.targets), ..Settings::default() };
-                    let matching = draft.targets.iter().find(|t| t.kind == TargetKind::Pc && Some(&t.url) == paired.url.as_ref()).map(|t| t.id.clone());
+                    let kind = paired.kind.unwrap_or(TargetKind::Pc);
+                    let matching = draft.targets.iter().find(|t| t.kind == kind && Some(&t.url) == paired.url.as_ref()).map(|t| t.id.clone());
                     let id = if let Some(id) = matching {
                         if let Some(t) = draft.target_mut(&id) {
                             t.token = paired.token.take().unwrap_or_default();
@@ -1864,7 +1881,7 @@ impl OrbitApp {
                         }
                         id
                     } else {
-                        draft.add_peer(TargetKind::Pc, Some(paired))
+                        draft.add_peer(kind, Some(paired))
                     };
                     if let Some(t) = draft.target_mut(&id) {
                         t.deck_paired = true;
@@ -1882,7 +1899,7 @@ impl OrbitApp {
                         self.settings_live.reset_for_target();
                         self.mark_dirty();
                         self.save_if_due(ctx, true);
-                        self.toast("Paired with Meissa");
+                        self.toast("Paired");
                         s.closing = true;
                     }
                 }
@@ -1896,9 +1913,9 @@ impl OrbitApp {
             field_label(ui, pal, "Confirm on both devices");
             if let Some(code) = &pair.code {
                 field_label(ui, pal, code);
-                hint(ui, pal, if pair.confirmed { "Waiting for Meissa to confirm." } else { "Check that Meissa shows the same code." });
+                hint(ui, pal, if pair.confirmed { "Waiting for the other device to confirm." } else { "Check that the other device shows the same code." });
             } else {
-                hint(ui, pal, "Connecting to Meissa…");
+                hint(ui, pal, "Connecting…");
             }
             actions(ui, |ui| {
                 if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Confirm", pair.code.is_some() && !pair.confirmed).clicked()
@@ -1949,7 +1966,24 @@ impl OrbitApp {
                         12.0,
                     );
                     paint_qr_code(ui, l.pairing_uri.as_deref().unwrap_or(""));
+                    // Only a phone host invites; a PC bridge's link carries its token.
+                    let invites = l.pairing_uri.as_deref().is_some_and(|uri| uri.contains("invite="));
+                    if let Some(code) = &l.pair_code {
+                        field_label(ui, pal, &format!("A device wants to pair. Code: {code}"));
+                        hint(ui, pal, "Accept only if that device shows the same code.");
+                        actions(ui, |ui| {
+                            if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Codes match", true).clicked() {
+                                act = Some("pair-accept");
+                            }
+                            if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Reject", true).clicked() {
+                                act = Some("pair-reject");
+                            }
+                        });
+                    }
                     actions(ui, |ui| {
+                        if invites && btn(ui, pal, Kind::Ghost, Size::Sm, None, "Forget phones", true).clicked() {
+                            act = Some("pair-forget");
+                        }
                         if btn(
                             ui,
                             pal,
@@ -2024,6 +2058,13 @@ impl OrbitApp {
             Some("copy-link") => {
                 let uri = self.settings_live.pairing_uri.clone().unwrap_or_default();
                 self.copy(ctx, &uri, "Pairing link");
+            }
+            Some(answer @ ("pair-accept" | "pair-reject")) => {
+                self.settings_live.pair_code = None;
+                self.conn.send(request::pair_decide(answer == "pair-accept"));
+            }
+            Some("pair-forget") => {
+                self.conn.send(request::pair_forget());
             }
             Some("copy-token") => {
                 let tok = self.settings_live.pairing_token.clone().unwrap_or_default();
