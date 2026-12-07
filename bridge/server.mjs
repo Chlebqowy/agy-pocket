@@ -941,6 +941,29 @@ function isAgySubagentLaunch(update) {
   return update.name === 'invoke_subagent' || update.title === 'Run invoke_subagent';
 }
 
+/** agy's `update_steps` call as plan entries (Acrux: `parse_plan_from_tool_value`), else null. */
+function agyPlanEntries(update) {
+  if (update?.sessionUpdate !== 'tool_call' && update?.sessionUpdate !== 'tool_call_update') return null;
+  const name = String(update.name || update.title || '').trim().toLowerCase();
+  if (name !== 'update steps' && name !== 'update_steps' && !name.endsWith(' update_steps')) return null;
+  let input = update.rawInput;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(input?.steps)) return null;
+  const entries = input.steps
+    .map((step) => ({
+      content: String(step?.title || step?.content || step?.step || '').trim(),
+      status: step?.status || 'pending',
+    }))
+    .filter((entry) => entry.content);
+  return entries.length ? entries : null;
+}
+
 function agyTranscriptPath(sessionId) {
   return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', String(sessionId), '.system_generated', 'logs', 'transcript.jsonl');
 }
@@ -3225,6 +3248,8 @@ class AcpManager {
         const emitExtra = (extra) => this._pushAgyUpdate(s, extra);
         const update = normalizeAgyUpdate(s, rawUpdate, emitExtra);
         this._pushAgyUpdate(s, update);
+        const entries = agyPlanEntries(rawUpdate);
+        if (entries) emitExtra({ sessionUpdate: 'plan', entries });
         if (isAgySubagentLaunch(rawUpdate)) {
           syncAgySubagentTranscript(s, emitExtra);
         }
