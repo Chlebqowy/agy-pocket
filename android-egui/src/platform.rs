@@ -488,6 +488,16 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeKey(mut env: JNIEnv, _class: JClass, code: jint, meta: jint, text: JString, in_field: jboolean) -> jboolean {
+        let text: String = env.get_string(&text).map(Into::into).unwrap_or_default();
+        let taken = crate::keyboard::offer(code, meta, text, in_field != 0);
+        if taken && let Some(ctx) = super::CTX.get() {
+            ctx.request_repaint();
+        }
+        jboolean::from(taken)
+    }
+
+    #[unsafe(no_mangle)]
     extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldText(mut env: JNIEnv, _class: JClass, key: jint, text: JString) {
         let text: String = match env.get_string(&text) {
             Ok(s) => s.into(),

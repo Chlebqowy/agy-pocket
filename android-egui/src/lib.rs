@@ -21,6 +21,7 @@ mod editor;
 mod external_open;
 mod guide;
 mod keep_running;
+pub mod keyboard;
 pub mod fonts;
 pub mod fx;
 pub mod icons;
@@ -149,6 +150,7 @@ pub struct OrbitApp {
     last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
+    keys: keyboard::KeyState,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
     termux_permission: Option<(bool, Instant)>,
     usage_auto_refresh: usage::UsageAutoRefresh,
@@ -236,12 +238,19 @@ impl OrbitApp {
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
+            keys: Default::default(),
             termux_permission: None,
             usage_auto_refresh: usage::UsageAutoRefresh::default(),
             frame_dts: VecDeque::new(),
             last_frame: None,
             frames_since_log: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        let ctx = egui::Context::default();
+        Self::with_settings(&eframe::CreationContext::_new_kittest(ctx), Settings::default(), None)
     }
 
     /// Animation clock in seconds (fixed in demo mode with `--time`).
@@ -334,6 +343,10 @@ impl OrbitApp {
 }
 
 impl eframe::App for OrbitApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.handle_keys(ctx, raw);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = self.note_frame();

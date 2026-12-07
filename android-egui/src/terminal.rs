@@ -1002,6 +1002,11 @@ impl TerminalSession {
         }
     }
 
+    pub(crate) fn scroll_page(&mut self, back: bool) {
+        let page = isize::from(self.parser.screen().size().0.saturating_sub(1).max(1) as i16);
+        self.adjust_scrollback(if back { page } else { -page });
+    }
+
     fn adjust_scrollback(&mut self, delta_lines: isize) {
         let next = self.parser.screen().scrollback().saturating_add_signed(delta_lines);
         self.parser.screen_mut().set_scrollback(next);
@@ -1214,13 +1219,26 @@ fn collect_keyboard_input(ui: &Ui) -> Vec<String> {
             match ev {
                 egui::Event::Text(t) if !t.is_empty() => out.push(t.clone()),
                 egui::Event::Key { key, pressed: true, modifiers, .. } => {
-                    if modifiers.ctrl
-                        && let Some(byte) = ctrl_key_byte(*key)
-                    {
-                        out.push(String::from(byte as char));
-                        continue;
-                    }
-                    let seq = match key {
+                    out.extend(key_bytes(*key, *modifiers));
+                }
+                _ => {}
+            }
+        }
+    });
+    out
+}
+
+/// What a key sends to the program in the terminal (typed characters arrive as text).
+pub(crate) fn key_bytes(key: egui::Key, modifiers: egui::Modifiers) -> Option<String> {
+    if modifiers.ctrl
+        && let Some(byte) = ctrl_key_byte(key)
+    {
+        return Some(String::from(byte as char));
+    }
+    match key {
+                        egui::Key::Tab if modifiers.shift => Some("\x1b[Z"),
+                        egui::Key::PageUp => Some("\x1b[5~"),
+                        egui::Key::PageDown => Some("\x1b[6~"),
                         egui::Key::Enter => Some("\r"),
                         egui::Key::Backspace => Some("\x7f"),
                         egui::Key::Tab => Some("\t"),
@@ -1231,18 +1249,10 @@ fn collect_keyboard_input(ui: &Ui) -> Vec<String> {
                         egui::Key::ArrowLeft => Some("\x1b[D"),
                         egui::Key::Home => Some("\x1b[H"),
                         egui::Key::End => Some("\x1b[F"),
-                        egui::Key::Delete => Some("\x1b[3~"),
-                        _ => None,
-                    };
-                    if let Some(s) = seq {
-                        out.push(s.to_owned());
-                    }
-                }
-                _ => {}
-            }
-        }
-    });
-    out
+        egui::Key::Delete => Some("\x1b[3~"),
+        _ => None,
+    }
+    .map(str::to_owned)
 }
 
 fn ctrl_key_byte(key: egui::Key) -> Option<u8> {

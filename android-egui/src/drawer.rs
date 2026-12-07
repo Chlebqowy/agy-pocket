@@ -59,6 +59,10 @@ impl DrawerState {
         self.rename.take().is_some()
     }
 
+    pub(crate) fn renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
     /// What closing the drawer forgets (Drawer.tsx: `!open` clears rename + armed delete).
     fn reset_rows(&mut self) {
         self.rename = None;
@@ -220,7 +224,7 @@ impl OrbitApp {
             }));
     }
 
-    fn select_session(&mut self, id: &str) {
+    pub(crate) fn select_session(&mut self, id: &str) {
         if let Some(session) = self.find_session(id) {
             self.active_session = Some(id.to_owned());
             self.settings.agent = session.backend();
@@ -1418,14 +1422,18 @@ impl OrbitApp {
         pal: &Palette,
     ) {
         let custom = self.settings.custom_palette.clone();
-        for session in sessions {
+        // The list the keyboard moves through.
+        self.keys.side_rows = sessions.iter().map(|s| s.id.clone()).collect();
+        for (index, session) in sessions.iter().enumerate() {
+            let on = self.keys.side == Some(index);
+            let reveal = on && std::mem::take(&mut self.keys.reveal);
             let selected = self.active_session.as_deref() == Some(session.id.as_str());
             let armed = self
                 .drawer
                 .armed_delete
                 .as_ref()
                 .is_some_and(|(id, _)| id == &session.id);
-            let action = ui
+            let action = crate::keyboard::cursor_row(ui, pal, "session", on, reveal, |ui| ui
                 .push_id(&session.id, |ui| {
                     if let Some(rename) = self
                         .drawer
@@ -1438,7 +1446,7 @@ impl OrbitApp {
                         session_row(ui, session, selected, armed, can_change, pal, &custom)
                     }
                 })
-                .inner;
+                .inner);
             match action {
                 RowAction::None => {}
                 RowAction::Select => {
@@ -1448,15 +1456,7 @@ impl OrbitApp {
                     ui.ctx().request_repaint();
                     return;
                 }
-                RowAction::Rename => {
-                    self.drawer.armed_delete = None;
-                    self.drawer.rename = Some(Rename {
-                        id: session.id.clone(),
-                        title: session.title.clone(),
-                        focus: true,
-                        focused: false,
-                    });
-                }
+                RowAction::Rename => self.rename_session_row(&session.id),
                 RowAction::Cancel => self.drawer.rename = None,
                 RowAction::Save(title) => {
                     if crate::direct_chat::is_direct_session(&session.id) {
@@ -1469,25 +1469,39 @@ impl OrbitApp {
                     }
                     return;
                 }
-                RowAction::Delete if armed => {
-                    if crate::direct_chat::is_direct_session(&session.id) {
-                        self.direct_chat.delete(&session.id);
-                        if self.active_session.as_deref() == Some(session.id.as_str()) {
-                            self.active_session = None;
-                        }
-                        self.toast("Session deleted");
-                    } else {
-                        self.conn
-                            .change_session(request::delete(std::slice::from_ref(&session.id)));
-                    }
-                    self.drawer.armed_delete = None;
-                    return;
-                }
                 RowAction::Delete => {
-                    self.drawer.armed_delete = Some((session.id.clone(), Instant::now()))
+                    self.delete_session_row(&session.id);
+                    if armed {
+                        return;
+                    }
                 }
             }
         }
+    }
+
+    pub(crate) fn rename_session_row(&mut self, id: &str) {
+        let Some(session) = self.find_session(id) else { return };
+        self.drawer.armed_delete = None;
+        self.drawer.rename = Some(Rename { id: session.id, title: session.title, focus: true, focused: false });
+    }
+
+    /// The first call arms the delete, a second one within the window does it.
+    pub(crate) fn delete_session_row(&mut self, id: &str) {
+        let armed = self.drawer.armed_delete.as_ref().is_some_and(|(armed, at)| armed == id && at.elapsed() < DELETE_WINDOW);
+        if !armed {
+            self.drawer.armed_delete = Some((id.to_owned(), Instant::now()));
+            return;
+        }
+        if crate::direct_chat::is_direct_session(id) {
+            self.direct_chat.delete(id);
+            if self.active_session.as_deref() == Some(id) {
+                self.active_session = None;
+            }
+            self.toast("Session deleted");
+        } else {
+            self.conn.change_session(request::delete(std::slice::from_ref(&id.to_owned())));
+        }
+        self.drawer.armed_delete = None;
     }
 
     /// `.drawer-cloud`. Returns the height it used.

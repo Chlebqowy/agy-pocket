@@ -343,6 +343,8 @@ enum ComposerMenu {
 pub struct ComposerState {
     pub draft: String,
     pub focus_draft: bool,
+    /// A pill the keyboard pressed ("mode", "effort").
+    pub press: Option<&'static str>,
     pub show_slash: bool,
     pub show_models: bool,
     pub custom_model: String,
@@ -372,6 +374,7 @@ impl Default for ComposerState {
         Self {
             draft: String::new(),
             focus_draft: false,
+            press: None,
             show_slash: false,
             show_models: false,
             custom_model: String::new(),
@@ -420,6 +423,14 @@ pub enum ComposerAction {
 }
 
 impl ComposerState {
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
     pub fn has_popup(&self) -> bool {
         self.show_models || self.show_slash
     }
@@ -692,7 +703,7 @@ impl ComposerState {
             };
             paint_pill(ui, pal, rect, id, pill, galley.clone(), &resp, open);
             let resp = resp.on_hover_text(&pill.tooltip);
-            if !resp.clicked() {
+            if !(resp.clicked() || (pill.enabled && self.press == Some(pill.id))) {
                 continue;
             }
             match pill.id {
@@ -729,6 +740,8 @@ impl ComposerState {
                 _ => actions.push(ComposerAction::RefreshUsage),
             }
         }
+
+        self.press = None;
 
         // .composer-input-row: textarea + round send / stop
         let row_top = if inline_row { content.top() } else { content.top() + meta_h + row_gap };
@@ -1022,6 +1035,7 @@ fn menu(
             (name, desc, h)
         })
         .collect();
+    let (kb_row, kb_pick) = crate::keyboard::menu_row(&ctx, items.len());
     let items_h: f32 = laid.iter().map(|l| l.2).sum();
     let content_h = S1 + items_h + footer_h.unwrap_or(0.0) + S1;
     let avail_above = (bottom - (ctx.content_rect().top() + 8.0)).max(96.0);
@@ -1056,7 +1070,11 @@ fn menu(
                         let item = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
                         let resp = ui.interact(item, Id::unique(("composer-menu-item", salt, &it.key)), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, it.selected, &it.name));
-                        if menu_item(ui, pal, item, it, name.clone(), desc.clone(), &resp) {
+                        let kb = kb_row == Some(i);
+                        if kb {
+                            resp.scroll_to_me(None);
+                        }
+                        if menu_item(ui, pal, item, it, name.clone(), desc.clone(), &resp, kb) || (kb && kb_pick) {
                             clicked = Some(i);
                         }
                     }
@@ -1074,9 +1092,10 @@ fn menu(
 }
 
 /// One `.slash-item`. Returns whether it was clicked.
-fn menu_item(ui: &Ui, pal: &Palette, item: Rect, it: &MenuItem, name: Arc<egui::Galley>, desc: Arc<egui::Galley>, resp: &egui::Response) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn menu_item(ui: &Ui, pal: &Palette, item: Rect, it: &MenuItem, name: Arc<egui::Galley>, desc: Arc<egui::Galley>, resp: &egui::Response, keyboard: bool) -> bool {
     let painter = ui.painter();
-    let active = it.selected || resp.hovered() || resp.is_pointer_button_down_on();
+    let active = keyboard || it.selected || resp.hovered() || resp.is_pointer_button_down_on();
     // transition: background var(--ease), padding-left 140ms ease
     let k = fx::tween(ui.ctx(), resp.id.with("active"), if active { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
     if k > 0.0 {

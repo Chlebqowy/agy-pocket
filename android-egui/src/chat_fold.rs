@@ -344,7 +344,9 @@ impl<'a> FoldPill<'a> {
     pub fn show(&self, ui: &mut Ui) -> bool {
         let id = ui.make_persistent_id(self.id_salt);
         let mut open = is_open(ui.ctx(), id, self.default_open);
-        if show_fold_pill(ui, open, self.icon, self.tone, self.label, self.badges, self.pulse) {
+        let clicked = show_fold_pill(ui, open, self.icon, self.tone, self.label, self.badges, self.pulse);
+        let asked = crate::keyboard::fold_request(ui.ctx(), open).filter(|want| *want != open);
+        if clicked || asked.is_some() {
             open = !open;
             set_open(ui.ctx(), id, self.default_open, open);
         }
@@ -384,7 +386,8 @@ pub fn show_files_fold_header(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let any_visible = mode.shows_any(summary);
-        if show_fold_pill(ui, any_visible, icon, tone, &summary.label, &badges, None) {
+        let clicked = show_fold_pill(ui, any_visible, icon, tone, &summary.label, &badges, None);
+        if clicked || crate::keyboard::fold_request(ui.ctx(), any_visible).is_some_and(|want| want != any_visible) {
             mode = mode.toggle_main(default_mode, summary);
             set_files_fold_mode(ui.ctx(), id, default_mode, mode);
         }

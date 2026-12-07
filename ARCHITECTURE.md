@@ -138,6 +138,15 @@ Profile first (CDP on the WebView; Perfetto / Android Studio Profiler for native
 - **Do not use `pacman` on apt-based Termux** — it fails with `database is incorrect version`. Use `pkg install glibc-repo && pkg update && pkg install glibc glibc-runner`.
 - `npm install` / `vite build` / `adb` / `git` on Windows need `BypassSandbox: true` when accessing network, USB/ADB daemon, or directories created outside the sandbox.
 
+## Hardware keyboard (modes and shortcuts)
+
+Ported from Acrux (`acrux/src/ui/commands.rs`); keep chords in step with it. Orbit has one chat, files, editor and terminal view, so there is no tab or inspector mode and nothing cycles: choosing the view in use goes back to the composer. No key guide cards, no layout changes.
+
+- `android-egui/src/keyboard.rs`: modes and the one shortcut table. `keyboard/actions.rs`: what each mode's keys do (read it for the plain keys). `keyboard/cursor.rs`: the list cursor (the selected-line effect), scrolling, folding, menu rows.
+- Android: `EguiActivity.dispatchKeyEvent` forwards only physical-keyboard events, so nothing changes without one. Native text fields keep typing and editing keys (`takes_from_field`). Right Alt is AltGr, never Alt.
+- Modes: composer, conversation, sidebar, files, editor, terminal, settings. Switches (work in a terminal too): Ctrl+Shift+Space composer, Ctrl+Shift+M conversation, Ctrl+B sidebar, Ctrl+Shift+F files, Ctrl+Shift+J terminal, Ctrl+Shift+E editor, Ctrl+, settings, Ctrl+Shift+O workspace.
+- Testing on the emulator: `adb input keyevent` comes from a virtual device and is ignored; use `sendevent /dev/input/event1` (after `adb root`).
+
 ## Conversation text overlay (a native TextView on top of egui)
 
 **Selected conversation text on Android is not drawn by egui.** On Android 9+, long-press or double-tap puts a native `TextView` over that text block, and egui stops painting it. Selection handles, toolbar and magnifier are therefore Android's. Code: `android-egui/src/native_text_overlay.rs` (what to draw), `OrbitTextOverlay.kt` (draws it), `chat_select.rs` (when). The desktop and Android 8 and older use the egui selection.

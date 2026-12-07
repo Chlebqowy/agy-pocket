@@ -1022,6 +1022,7 @@ impl OrbitApp {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                        Self::keyboard_scroll(ui);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                         ui.add_space(12.0); // 16 padding - 4 item spacing

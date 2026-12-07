@@ -181,7 +181,7 @@ pub struct EditorState {
     pub new_name: String,
     browse_req: Option<u64>,
     create_req: Option<u64>,
-    confirm_trash: Option<String>,
+    pub(crate) confirm_trash: Option<String>,
     trash_req: Option<(u64, String)>,
     initialized_browser: bool,
 
@@ -203,6 +203,9 @@ pub struct EditorState {
     history: Vec<String>,
     history_idx: usize,
     pub find_open: bool,
+    /// The keyboard asks for the text, or the find field, to take the focus.
+    pub(crate) focus_text: bool,
+    pub(crate) focus_find: bool,
     pub find_query: String,
     pub match_idx: usize,
     pub active_line: usize,
@@ -260,6 +263,8 @@ impl Default for EditorState {
             history: Vec::new(),
             history_idx: 0,
             find_open: false,
+            focus_text: false,
+            focus_find: false,
             find_query: String::new(),
             match_idx: 0,
             active_line: 1,
@@ -1133,6 +1138,7 @@ impl OrbitApp {
                         if show_native_fields {
                             let opts = TextFieldOptions {
                                 hint: "Find or :line",
+                                request_focus: std::mem::take(&mut self.editor.focus_find),
                                 kind: FieldKind::Url,
                                 accent: pal.agent[1],
                                 font_size: 13.0,
@@ -1276,6 +1282,7 @@ impl OrbitApp {
                 } else if show_native_fields && !self.editor.unreadable {
                     let opts = TextFieldOptions {
                         hint: "Empty file",
+                        request_focus: std::mem::take(&mut self.editor.focus_text),
                         kind: FieldKind::Code,
                         multiline: true,
                         min_rows: 8,

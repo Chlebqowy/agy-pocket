@@ -57,6 +57,11 @@ struct QueueEdit {
 
 #[derive(Default)]
 pub(crate) struct Chat {
+    /// Conversation mode's message, and whether to scroll to it.
+    pub(crate) cursor: Option<usize>,
+    pub(crate) reveal_cursor: bool,
+    /// A keyboard fold of one message: (index, `Some(open)` or toggle).
+    pub(crate) fold: Option<(usize, Option<bool>)>,
     origin: u64,
     model: Option<ChatModel>,
     history: HistoryState,
@@ -177,6 +182,25 @@ impl Chat {
         self.history = HistoryState::Ready;
         self.markdown.clear();
         self.selection.clear();
+    }
+
+    pub(crate) fn message_count(&self) -> usize {
+        self.model.as_ref().map_or(0, |m| m.messages.len())
+    }
+
+    pub(crate) fn message_text(&self, index: usize) -> Option<&str> {
+        self.model.as_ref()?.messages.get(index).map(|m| m.text.as_str())
+    }
+
+    pub(crate) fn last_reply(&self) -> Option<&str> {
+        let messages = &self.model.as_ref()?.messages;
+        messages.iter().rev().find(|m| m.role == Role::Assistant && !m.text.is_empty()).map(|m| m.text.as_str())
+    }
+
+    /// The prompts of this conversation, oldest first.
+    pub(crate) fn sent_texts(&self) -> Vec<&str> {
+        let messages = self.model.iter().flat_map(|m| &m.messages);
+        messages.filter(|m| m.role == Role::User).map(|m| m.text.as_str()).collect()
     }
 
     pub(crate) fn has_messages(&self) -> bool {
@@ -395,7 +419,11 @@ impl Chat {
                             self.markdown.resize_with(model.messages.len(), || None);
                             for (index, message) in model.messages.iter().enumerate() {
                                 ui.push_id(index, |ui| {
-                                    if let Some(req) = message_view(
+                                    let fold_key = self.fold.filter(|f| f.0 == index).map(|f| f.1);
+                                    crate::keyboard::set_fold_request(ui.ctx(), fold_key);
+                                    let on = self.cursor == Some(index);
+                                    let reveal = on && std::mem::take(&mut self.reveal_cursor);
+                                    let req = crate::keyboard::cursor_row(ui, pal, "chat", on, reveal, |ui| message_view(
                                         ui,
                                         pal,
                                         message,
@@ -406,8 +434,14 @@ impl Chat {
                                         &mut self.markdown[index],
                                         &mut self.selection,
                                         fold,
-                                    ) {
+                                    ));
+                                    if let Some(req) = req {
                                         open_file = Some(req);
+                                    }
+                                    if fold_key.is_some() {
+                                        self.fold = None;
+                                        crate::keyboard::set_fold_request(ui.ctx(), None);
+                                        ui.ctx().request_repaint();
                                     }
                                 });
                             }
@@ -462,6 +496,7 @@ impl Chat {
                             }
                         });
 
+                        crate::keyboard::scroll_here(ui);
                         if jump {
                             ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                         }

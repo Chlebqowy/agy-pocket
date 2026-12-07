@@ -1,5 +1,6 @@
 package com.agypocket.app
 
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,9 @@ import android.util.Base64
 import android.util.TypedValue
 import org.json.JSONObject
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -72,6 +76,7 @@ class EguiActivity : GameActivity() {
         @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
 
         @JvmStatic external fun nativeFieldText(key: Int, text: String)
+        @JvmStatic external fun nativeKey(code: Int, meta: Int, text: String, inField: Boolean): Boolean
         @JvmStatic external fun nativeFieldFocus(key: Int, focused: Boolean)
         /** Text layout height and line height, physical pixels (multiline fields grow). */
         @JvmStatic external fun nativeFieldHeights(key: Int, layoutHeight: Int, lineHeight: Int)
@@ -136,11 +141,40 @@ class EguiActivity : GameActivity() {
             openRequestedFile(intent)
         }
         fieldLayer = FrameLayout(this)
+        // Somewhere for the focus to go when a field is left with a keyboard: otherwise
+        // clearFocus() hands it straight back to the first field.
+        fieldLayer.isFocusableInTouchMode = true
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Orbit Native is its own app (io.github.chlebqowy.orbit): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
         }
+    }
+
+    /** Keys the app took on press, so their release is swallowed too. */
+    private val takenKeys = HashSet<Int>()
+
+    /**
+     * Modes and shortcuts for a physical keyboard (Rust `keyboard.rs`). The on-screen keyboard
+     * and system keys never get here, so without a keyboard nothing changes.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val device = event.device
+        val hardware = device != null && !device.isVirtual && device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+        if (!hardware || event.isSystem || KeyEvent.isModifierKey(event.keyCode)) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && takenKeys.remove(event.keyCode)) return true
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        val paste = event.isCtrlPressed && event.isShiftPressed && event.keyCode == KeyEvent.KEYCODE_V
+        val unicode = event.unicodeChar
+        val text = when {
+            paste -> getSystemService(ClipboardManager::class.java)?.primaryClip
+                ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+            unicode > 0 && unicode and KeyCharacterMap.COMBINING_ACCENT == 0 -> String(Character.toChars(unicode))
+            else -> ""
+        }
+        if (!nativeKey(event.keyCode, event.metaState, text, currentFocus is EditText)) return super.dispatchKeyEvent(event)
+        takenKeys.add(event.keyCode)
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -248,6 +282,7 @@ class EguiActivity : GameActivity() {
         runOnUiThread {
             getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(focused.windowToken, 0)
             focused.clearFocus()
+            fieldLayer.requestFocus()
         }
         return true
     }

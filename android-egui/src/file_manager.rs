@@ -277,14 +277,23 @@ impl OrbitApp {
                             );
                             return;
                         }
-                        for d in &self.editor.dirs {
-                            let resp = entry_row(ui, pal, &d.path, &d.name, true, false);
+                        let cursor = self.keys.file;
+                        let mut reveal = std::mem::take(&mut self.keys.reveal);
+                        for (index, d) in self.editor.dirs.iter().enumerate() {
+                            let on = cursor == Some(index);
+                            let scroll = on && std::mem::take(&mut reveal);
+                            let resp = crate::keyboard::cursor_row(ui, pal, "file", on, scroll, |ui| {
+                                entry_row(ui, pal, &d.path, &d.name, true, false)
+                            });
                             if resp.clicked() {
                                 go_dir = Some(d.path.clone());
                             }
                         }
-                        for f in &self.editor.files {
-                            ui.push_id(&f.path, |ui| {
+                        let dirs = self.editor.dirs.len();
+                        for (index, f) in self.editor.files.iter().enumerate() {
+                            let on = cursor == Some(dirs + index);
+                            let scroll = on && std::mem::take(&mut reveal);
+                            crate::keyboard::cursor_row(ui, pal, "file", on, scroll, |ui| ui.push_id(&f.path, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     let selected =
@@ -352,24 +361,13 @@ impl OrbitApp {
                                         }
                                     }
                                 });
-                            });
+                            }));
                         }
                     });
             });
 
         if let Some(path) = trash_file {
-            self.editor.confirm_trash = None;
-            if self.editor.open_path.as_deref() == Some(&path) {
-                self.toast("Close the file in Editor before moving it to Trash");
-                return;
-            }
-            self.editor.trash_req = self
-                .conn
-                .send(request::file_trash(&path))
-                .map(|id| (id, path));
-            if self.editor.trash_req.is_none() {
-                self.toast("Could not reach the bridge");
-            }
+            self.trash_file(path);
         } else if let Some(path) = external_file {
             self.editor.confirm_trash = None;
             self.open_external_file(&path);
@@ -378,17 +376,7 @@ impl OrbitApp {
             self.open_editor_tab(&path, EditorMode::Preview);
         } else if let Some(path) = link_file {
             self.editor.confirm_trash = None;
-            let reference = format!("File: {}", serde_json::Value::String(path));
-            let mut draft = self.composer.draft.clone();
-            if !draft.lines().any(|line| line == reference) {
-                if !draft.is_empty() && !draft.ends_with('\n') {
-                    draft.push('\n');
-                }
-                draft.push_str(&reference);
-                draft.push('\n');
-            }
-            self.composer.set_draft(&draft);
-            self.active_tab = ViewTab::Chat;
+            self.link_file_to_chat(&path);
         } else if let Some(p) = open_file {
             self.editor.confirm_trash = None;
             self.open_editor_tab(&p, EditorMode::Visual);
@@ -416,6 +404,52 @@ impl OrbitApp {
             } else {
                 Some(dir.as_str())
             });
+        }
+    }
+
+    pub(crate) fn trash_file(&mut self, path: String) {
+        self.editor.confirm_trash = None;
+        if self.editor.open_path.as_deref() == Some(&path) {
+            self.toast("Close the file in Editor before moving it to Trash");
+            return;
+        }
+        self.editor.trash_req = self.conn.send(request::file_trash(&path)).map(|id| (id, path));
+        if self.editor.trash_req.is_none() {
+            self.toast("Could not reach the bridge");
+        }
+    }
+
+    pub(crate) fn link_file_to_chat(&mut self, path: &str) {
+        let reference = format!("File: {}", serde_json::Value::String(path.to_owned()));
+        let mut draft = self.composer.draft.clone();
+        if !draft.lines().any(|line| line == reference) {
+            if !draft.is_empty() && !draft.ends_with('\n') {
+                draft.push('\n');
+            }
+            draft.push_str(&reference);
+            draft.push('\n');
+        }
+        self.composer.set_draft(&draft);
+        self.active_tab = ViewTab::Chat;
+    }
+
+    /// What tapping a file row does.
+    pub(crate) fn open_file_entry(&mut self, path: &str) {
+        if is_previewable(path) {
+            self.open_editor_tab(path, EditorMode::Preview);
+        } else if has_syntax_highlighting(path) {
+            self.open_editor_tab(path, EditorMode::Visual);
+        } else {
+            self.open_external_file(path);
+        }
+    }
+
+    pub(crate) fn browse_parent_dir(&mut self) {
+        let cwd = self.editor.cwd.trim_end_matches(['/', '\\']);
+        if let Some(cut) = cwd.rfind(['/', '\\']) {
+            let parent = cwd[..cut.max(1)].to_owned();
+            self.keys.file = Some(0);
+            self.browse_editor_dir(Some(&parent));
         }
     }
 }
