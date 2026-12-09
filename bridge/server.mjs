@@ -129,6 +129,7 @@ function parseArgs(argv) {
     agyBin: process.env.AGY_BIN || 'agy',
     claudeBin: process.env.CLAUDE_BIN || 'claude',
     codexBin: process.env.CODEX_BIN || 'codex',
+    kimiBin: process.env.KIMI_BIN || 'kimi',
     ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
     workspaceRoot: process.env.AGY_POCKET_WORKSPACE || os.homedir(),
   };
@@ -1488,8 +1489,8 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 //   agy:    `agy usage --json` (exact); falls back to a weighted transcript estimate (exact: false),
 //           auto-calibrated whenever an actual limit error is observed.
 // ---------------------------------------------------------------------------
-const rateWindows = { agy: {}, claude: {}, codex: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt, at} }
-const limitState = { agy: null, claude: null, codex: null, local: null }; // backend -> { resetsAt, message, at } | null
+const rateWindows = { agy: {}, claude: {}, codex: {}, kimi: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt, at} }
+const limitState = { agy: null, claude: null, codex: null, kimi: null, local: null }; // backend -> { resetsAt, message, at } | null
 const calibratedCaps = { agy: { cap5h: null, cap7d: null, updatedAt: null } };
 
 function loadUsageState() {
@@ -1888,6 +1889,8 @@ async function scanUsageLimits(force = false) {
       tokens7d: claudeTok.tokens7d,
     }),
     codex: build('codex', { pct5h: null, pct7d: null }),
+    // Kimi Code uses monthly limits. It has no local percentage reading, so never estimate one.
+    kimi: { ...build('kimi', { pct5h: null, pct7d: null }), quotaWindow: 'monthly' },
     local: { pct5h: 0, pct7d: 0, exact: true, exact5h: true, exact7d: true, noLimits: true, limitHit: false },
     updatedAt: now,
   };
@@ -1903,7 +1906,7 @@ function limitsSnapshotSignature(snap) {
 
 function limitsNeedsFastRefresh(snap, now = Date.now()) {
   if (!snap) return true;
-  for (const key of ['agy', 'claude', 'codex']) {
+  for (const key of ['agy', 'claude', 'codex', 'kimi']) {
     const l = snap[key];
     if (!l || l.noLimits) continue;
     if ((l.pct5h !== null && !l.exact5h) || (l.pct7d !== null && !l.exact7d)) return true;
@@ -2905,6 +2908,8 @@ class AcpManager {
     this.clients = new Set(); // WebSocket clients
     this.stderrTail = [];
     this.lastAgyError = null;
+    // Kimi has its own ACP process so agy and Kimi sessions can run concurrently.
+    this.kimi = { proc: null, buffer: '', initialized: false, agentInfo: null, agentCapabilities: null, stderrTail: [], lastError: null };
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
     this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
@@ -2915,6 +2920,7 @@ class AcpManager {
   }
 
   shutdownAllClaude() {
+    try { this.kimi.proc?.kill('SIGTERM'); } catch {}
     for (const [, client] of this.claudeClients) {
       try { client.proc?.kill('SIGTERM'); } catch {}
     }
@@ -2933,13 +2939,14 @@ class AcpManager {
       const list = Array.isArray(parsed?.sessions) ? parsed.sessions : Array.isArray(parsed) ? parsed : [];
       for (const s of list) {
         if (!s || !s.id) continue;
-        const backend = ['claude', 'codex', 'local'].includes(s.backend) ? s.backend : 'agy';
-        const usesStandardModes = backend === 'agy' || backend === 'claude';
+        const backend = ['claude', 'codex', 'kimi', 'local'].includes(s.backend) ? s.backend : 'agy';
+        const usesStandardModes = backend === 'agy' || backend === 'claude' || backend === 'kimi';
         const session = {
           id: String(s.id),
           backend,
           claudeSessionId: s.claudeSessionId || null,
           codexThreadId: s.codexThreadId || null,
+          kimiAcpSessionId: s.kimiAcpSessionId || null,
           localHistory: Array.isArray(s.localHistory) ? s.localHistory.slice(-60) : [],
           title: s.title || 'Session',
           customTitle: Boolean(s.customTitle),
@@ -2965,7 +2972,7 @@ class AcpManager {
           createdAt: Number(s.createdAt) || Date.now(),
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
-          _needsAgyLoad: backend === 'agy',
+          _needsAgyLoad: backend === 'agy' || backend === 'kimi',
         };
         this.sessions.set(session.id, session);
         const queued = Array.isArray(s.queued)
@@ -3084,109 +3091,118 @@ class AcpManager {
     }
   }
 
-  async ensureStarted() {
-    if (this.proc && !this.proc.killed && this.initialized) return;
-    if (this.proc && !this.proc.killed) {
-      await this.initialize();
+  _acpState(backend = 'agy') {
+    return backend === 'kimi' ? this.kimi : this;
+  }
+
+  _classifyKimiError(message, stderrText = '') {
+    const combined = `${message}\n${stderrText}`.toLowerCase();
+    let hint = 'Open the Kimi TUI tab and run /login, or check `kimi acp` in a terminal.';
+    if (combined.includes('enoent') || combined.includes('not found')) {
+      hint = 'The `kimi` binary was not found on PATH. Tap Install Kimi Code or run `npm install -g kimi-code`.';
+    } else if (combined.includes('login') || combined.includes('unauth') || combined.includes('credential')) {
+      hint = 'Kimi Code is not authenticated. Open the Kimi TUI tab and run /login.';
+    }
+    return { message, stderr: stderrText.trim().slice(-600), hint, timestamp: Date.now() };
+  }
+
+  async ensureStarted(backend = 'agy') {
+    const state = this._acpState(backend);
+    if (state.proc && !state.proc.killed && state.initialized) return;
+    if (state.proc && !state.proc.killed) {
+      await this.initialize(backend);
       return;
     }
 
-    this.initialized = false;
-    this.stderrTail = [];
-    const proc = spawn(this.agyBin, ['acp', '--stdio'], {
+    state.initialized = false;
+    state.stderrTail = [];
+    const bin = backend === 'kimi' ? config.kimiBin : this.agyBin;
+    const args = backend === 'kimi' ? ['acp'] : ['acp', '--stdio'];
+    const proc = spawn(bin, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: agentEnv(),
+      shell: process.platform === 'win32',
     });
-    this.proc = proc;
+    state.proc = proc;
 
     proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', (chunk) => this._onStdout(chunk));
+    proc.stdout.on('data', (chunk) => this._onStdout(chunk, backend));
 
     proc.stderr.setEncoding('utf8');
     proc.stderr.on('data', (chunk) => {
       const line = chunk.trim();
       if (line) {
-        this.stderrTail.push(line);
-        if (this.stderrTail.length > 15) this.stderrTail.shift();
+        state.stderrTail.push(line);
+        if (state.stderrTail.length > 15) state.stderrTail.shift();
         this.broadcast({ type: 'bridge:log', level: 'stderr', text: line });
       }
     });
 
+    const reportError = (message) => {
+      const error = backend === 'kimi'
+        ? this._classifyKimiError(message, state.stderrTail.join('\n'))
+        : this._classifyAgyError(message, state.stderrTail.join('\n'));
+      if (backend === 'kimi') state.lastError = error;
+      else this.lastAgyError = error;
+      this.broadcast({ type: `bridge:${backend}_error`, error });
+      return error;
+    };
     proc.on('error', (err) => {
-      const agyErr = this._classifyAgyError(
-        `Failed to start '${this.agyBin} acp': ${err.message}`,
-        this.stderrTail.join('\n')
-      );
-      this.lastAgyError = agyErr;
-      this.broadcast({ type: 'bridge:agy_error', error: agyErr });
-      this.broadcast({
-        type: 'bridge:error',
-        message: agyErr.message,
-      });
-      this._rejectAll(err);
-      this.proc = null;
-      this.initialized = false;
+      const error = reportError(`Failed to start '${bin} acp': ${err.message}`);
+      this.broadcast({ type: 'bridge:error', message: error.message });
+      this._rejectAll(err, backend);
+      state.proc = null;
+      state.initialized = false;
     });
 
     proc.on('exit', (code, signal) => {
-      if (code !== 0) {
-        const agyErr = this._classifyAgyError(
-          `'${this.agyBin} acp' exited unexpectedly (code ${code ?? signal})`,
-          this.stderrTail.join('\n')
-        );
-        this.lastAgyError = agyErr;
-        this.broadcast({ type: 'bridge:agy_error', error: agyErr });
-      }
-      this.broadcast({
-        type: 'bridge:status',
-        acpRunning: false,
-        exitCode: code,
-        signal,
-      });
-      this._rejectAll(new Error(`agy acp exited (${code ?? signal})`));
+      if (code !== 0) reportError(`'${bin} acp' exited unexpectedly (code ${code ?? signal})`);
+      this.broadcast({ type: 'bridge:status', backend, acpRunning: false, exitCode: code, signal });
+      this._rejectAll(new Error(`${backend} acp exited (${code ?? signal})`), backend);
       for (const s of this.sessions.values()) {
-        if ((s.backend || 'agy') === 'agy') s._needsAgyLoad = true;
+        if ((s.backend || 'agy') === backend) s._needsAgyLoad = true;
       }
-      this.proc = null;
-      this.initialized = false;
+      state.proc = null;
+      state.initialized = false;
     });
 
-    await this.initialize();
-    this.lastAgyError = null;
-    this.broadcast({ type: 'bridge:agy_error', error: null });
+    await this.initialize(backend);
+    if (backend === 'kimi') state.lastError = null;
+    else this.lastAgyError = null;
+    this.broadcast({ type: `bridge:${backend}_error`, error: null });
     this.broadcast({
-      type: 'bridge:status',
-      acpRunning: true,
-      agentInfo: this.agentInfo,
-      capabilities: this.agentCapabilities,
+      type: 'bridge:status', backend, acpRunning: true,
+      agentInfo: state.agentInfo, capabilities: state.agentCapabilities,
     });
   }
 
-  _rejectAll(err) {
-    for (const [, p] of this.pending) {
+  _rejectAll(err, backend = 'agy') {
+    for (const [id, p] of this.pending) {
+      if (p.backend !== backend) continue;
       clearTimeout(p.timer);
       p.reject(err);
+      this.pending.delete(id);
     }
-    this.pending.clear();
   }
 
-  _onStdout(chunk) {
-    this.buffer += chunk;
+  _onStdout(chunk, backend = 'agy') {
+    const state = this._acpState(backend);
+    state.buffer += chunk;
     let idx;
-    while ((idx = this.buffer.indexOf('\n')) !== -1) {
-      const line = this.buffer.slice(0, idx).trim();
-      this.buffer = this.buffer.slice(idx + 1);
+    while ((idx = state.buffer.indexOf('\n')) !== -1) {
+      const line = state.buffer.slice(0, idx).trim();
+      state.buffer = state.buffer.slice(idx + 1);
       if (!line) continue;
       try {
         const msg = JSON.parse(line);
-        this._handleRpcMessage(msg);
+        this._handleRpcMessage(msg, backend);
       } catch {
         this.broadcast({ type: 'bridge:log', level: 'stdout', text: line });
       }
     }
   }
 
-  _handleRpcMessage(msg) {
+  _handleRpcMessage(msg, backend = 'agy') {
     // Response to our request
     if (msg.id !== undefined && !msg.method) {
       const entry = this.pending.get(msg.id);
@@ -3202,21 +3218,27 @@ class AcpManager {
     // Server-initiated request (e.g. session/request_permission)
     if (msg.id !== undefined && msg.method) {
       if (msg.method === 'session/request_permission') {
+        const acpSessionId = msg.params?.sessionId || '';
+        const owner = backend === 'kimi'
+          ? Array.from(this.sessions.values()).find((s) => s.backend === 'kimi' && s.kimiAcpSessionId === acpSessionId)
+          : this.sessions.get(acpSessionId);
         const perm = {
-          rpcId: msg.id,
-          sessionId: msg.params?.sessionId || '',
+          rpcId: backend === 'kimi' ? `kimi:${String(msg.id)}` : msg.id,
+          acpRpcId: msg.id,
+          backend,
+          sessionId: owner?.id || acpSessionId,
           toolCall: msg.params?.toolCall || {},
           options: msg.params?.options || [],
           createdAt: Date.now(),
         };
         // Orbit "auto": pick the agent's own allow option without asking (also handle subagent
-        // sessionIds not directly in `this.sessions` by preferring an active agy turn, else most recent).
-        let session = this.sessions.get(perm.sessionId);
+        // sessionIds not directly in `this.sessions` by preferring an active turn, else most recent).
+        let session = owner;
         if (!session) {
           let active = null;
           let latest = null;
           for (const s of this.sessions.values()) {
-            if ((s.backend || 'agy') !== 'agy') continue;
+            if ((s.backend || 'agy') !== backend) continue;
             if (this.activeTurns.has(s) && (!active || (s.updatedAt || 0) > (active.updatedAt || 0))) {
               active = s;
             }
@@ -3228,10 +3250,10 @@ class AcpManager {
         }
         const allowOpt = !isAcpQuestionPermission(perm) ? pickAutoAllowOption(perm.options) : null;
         if (isAutoApproveMode(session) && allowOpt) {
-          this._sendRaw({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } });
+          this._sendRaw({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } }, backend);
           return;
         }
-        this.pendingPermissions.set(String(msg.id), perm);
+        this.pendingPermissions.set(String(perm.rpcId), perm);
         this.broadcast({ type: 'acp:permission_request', permission: perm });
         return;
       }
@@ -3240,26 +3262,28 @@ class AcpManager {
         jsonrpc: '2.0',
         id: msg.id,
         error: { code: -32601, message: `Method not implemented by agy-pocket bridge: ${msg.method}` },
-      });
+      }, backend);
       return;
     }
 
     // Notification (e.g. session/update)
     if (msg.method === 'session/update') {
-      const sessionId = msg.params?.sessionId;
+      const acpSessionId = msg.params?.sessionId;
       const rawUpdate = msg.params?.update || msg.params;
-      if (sessionId && this.sessions.has(sessionId)) {
-        const s = this.sessions.get(sessionId);
+      const s = backend === 'kimi'
+        ? Array.from(this.sessions.values()).find((candidate) => candidate.backend === 'kimi' && candidate.kimiAcpSessionId === acpSessionId)
+        : this.sessions.get(acpSessionId);
+      if (s) {
         const emitExtra = (extra) => this._pushAgyUpdate(s, extra);
         const update = normalizeAgyUpdate(s, rawUpdate, emitExtra);
         this._pushAgyUpdate(s, update);
-        const entries = agyPlanEntries(rawUpdate);
-        if (entries) emitExtra({ sessionUpdate: 'plan', entries });
-        if (isAgySubagentLaunch(rawUpdate)) {
-          syncAgySubagentTranscript(s, emitExtra);
+        if (backend === 'agy') {
+          const entries = agyPlanEntries(rawUpdate);
+          if (entries) emitExtra({ sessionUpdate: 'plan', entries });
+          if (isAgySubagentLaunch(rawUpdate)) syncAgySubagentTranscript(s, emitExtra);
         }
       } else {
-        this.broadcast({ type: 'acp:update', sessionId, update: rawUpdate });
+        this.broadcast({ type: 'acp:update', sessionId: acpSessionId, update: rawUpdate });
       }
     } else if (msg.method) {
       this.broadcast({ type: 'acp:notification', method: msg.method, params: msg.params });
@@ -3274,23 +3298,22 @@ class AcpManager {
     this.broadcast({ type: 'acp:update', sessionId: session.id, update });
   }
 
-  _sendRaw(obj) {
-    if (!this.proc || !this.proc.stdin.writable) {
-      throw new Error('agy acp process is not running');
-    }
-    this.proc.stdin.write(JSON.stringify(obj) + '\n');
+  _sendRaw(obj, backend = 'agy') {
+    const state = this._acpState(backend);
+    if (!state.proc || !state.proc.stdin.writable) throw new Error(`${backend} acp process is not running`);
+    state.proc.stdin.write(JSON.stringify(obj) + '\n');
   }
 
-  request(method, params = {}, timeoutMs = 120000) {
+  request(method, params = {}, timeoutMs = 120000, backend = 'agy') {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`ACP request '${method}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, backend });
       try {
-        this._sendRaw({ jsonrpc: '2.0', id, method, params });
+        this._sendRaw({ jsonrpc: '2.0', id, method, params }, backend);
       } catch (err) {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -3299,7 +3322,8 @@ class AcpManager {
     });
   }
 
-  async initialize() {
+  async initialize(backend = 'agy') {
+    const state = this._acpState(backend);
     const res = await this.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {
@@ -3307,10 +3331,10 @@ class AcpManager {
         terminal: false,
       },
       clientInfo: { name: 'agy-pocket', version: BRIDGE_VERSION },
-    }, 15000);
-    this.initialized = true;
-    this.agentInfo = res?.agentInfo || { name: 'Antigravity', version: '2.0' };
-    this.agentCapabilities = res?.agentCapabilities || {};
+    }, 15000, backend);
+    state.initialized = true;
+    state.agentInfo = res?.agentInfo || { name: backend === 'kimi' ? 'Kimi Code' : 'Antigravity' };
+    state.agentCapabilities = res?.agentCapabilities || {};
     return res;
   }
 
@@ -3399,6 +3423,40 @@ class AcpManager {
       this.sessions.set(sessionId, session);
       this._saveSessionsNow();
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      return session;
+    }
+
+    if (backend === 'kimi') {
+      await this.ensureStarted('kimi');
+      const res = await this.request('session/new', { cwd: resolvedCwd, mcpServers: [] }, 30000, 'kimi');
+      const acpSessionId = res?.sessionId;
+      if (!acpSessionId) throw new Error('Kimi ACP did not return a session ID');
+      const orbitMode = normalizeOrbitMode(mode);
+      const acpMode = mapAgyAcpMode(orbitMode);
+      if (acpMode !== (res?.modes?.currentModeId || 'default')) {
+        try { await this.request('session/set_mode', { sessionId: acpSessionId, modeId: acpMode }, 15000, 'kimi'); } catch {}
+      }
+      const session = {
+        id: `kimi-${crypto.randomUUID()}`,
+        backend: 'kimi',
+        kimiAcpSessionId: acpSessionId,
+        title: title || path.basename(resolvedCwd) || 'Kimi session',
+        customTitle: Boolean(title),
+        cwd: resolvedCwd,
+        mode: orbitMode,
+        effort: effort || 'medium',
+        availableModes: STANDARD_ORBIT_MODES,
+        model: model || res?.models?.currentModelId || '',
+        availableModels: Array.isArray(res?.models?.availableModels) ? res.models.availableModels : [],
+        usage: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        events: [],
+      };
+      this.sessions.set(session.id, session);
+      this._saveSessionsNow();
+      this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+      if (session.availableModels.length) this.broadcast({ type: 'models:list', backend: 'kimi', models: session.availableModels });
       return session;
     }
 
@@ -3952,6 +4010,7 @@ class AcpManager {
         session.title === 'New session' ||
         session.title === 'Claude session' ||
         session.title === 'Codex session' ||
+        session.title === 'Kimi session' ||
         session.title === 'Local LLM')
     ) {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
@@ -4001,47 +4060,53 @@ ${msg}`);
       return this._sendLocalPrompt(session, text);
     }
 
-    await this.ensureStarted();
+    const backend = session.backend === 'kimi' ? 'kimi' : 'agy';
+    await this.ensureStarted(backend);
+    let acpSessionId = backend === 'kimi' ? session.kimiAcpSessionId : sessionId;
     if (session._needsAgyLoad) {
       let currentAcpMode = null;
       try {
-        const loaded = await this.request('session/load', { sessionId, cwd: session.cwd, mcpServers: [] }, 30000);
+        const loaded = await this.request('session/load', { sessionId: acpSessionId, cwd: session.cwd, mcpServers: [] }, 30000, backend);
         currentAcpMode = loaded?.modes?.currentModeId || null;
       } catch {
-        // Fallback: start a fresh ACP session under the existing metadata if agy doesn't recognize the old ID
-        const fresh = await this.request('session/new', { cwd: session.cwd, mcpServers: [] }, 30000);
+        // Fallback: start a fresh ACP session under the existing Orbit metadata.
+        const fresh = await this.request('session/new', { cwd: session.cwd, mcpServers: [] }, 30000, backend);
         currentAcpMode = fresh?.modes?.currentModeId || 'default';
-        if (fresh?.sessionId && fresh.sessionId !== sessionId) {
+        if (backend === 'kimi') {
+          session.kimiAcpSessionId = acpSessionId = fresh?.sessionId || acpSessionId;
+        } else if (fresh?.sessionId && fresh.sessionId !== sessionId) {
           this.sessions.delete(sessionId);
           session.id = fresh.sessionId;
           sessionId = fresh.sessionId;
           this.sessions.set(sessionId, session);
-          this._saveSessionsNow();
           this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
         }
+        this._saveSessionsNow();
       }
       session._needsAgyLoad = false;
       const acpMode = mapAgyAcpMode(session.mode);
       if (currentAcpMode !== acpMode) {
         try {
-          await this.request('session/set_mode', { sessionId, modeId: acpMode }, 15000);
+          await this.request('session/set_mode', { sessionId: acpSessionId, modeId: acpMode }, 15000, backend);
         } catch {}
       }
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
-    ensureAgySubagentState(session, { seekEnd: true });
+    if (backend === 'agy') ensureAgySubagentState(session, { seekEnd: true });
     const acpPromptText = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
     session._orbitContextSent = true;
     const res = await this.request('session/prompt', {
-      sessionId,
+      sessionId: acpSessionId,
       prompt: [{ type: 'text', text: acpPromptText }],
-    }, 600000);
+    }, 600000, backend);
     const stopReason = res?.stopReason || 'end_turn';
-    finishAgySubagentsForTurn(session, stopReason, (extra) => this._pushAgyUpdate(session, extra));
-    const agyUsage = agySessionUsage(sessionId);
-    if (agyUsage) {
-      session.usage = agyUsage;
-      this.broadcast({ type: 'session:usage', sessionId, usage: agyUsage });
+    if (backend === 'agy') {
+      finishAgySubagentsForTurn(session, stopReason, (extra) => this._pushAgyUpdate(session, extra));
+      const agyUsage = agySessionUsage(sessionId);
+      if (agyUsage) {
+        session.usage = agyUsage;
+        this.broadcast({ type: 'session:usage', sessionId, usage: agyUsage });
+      }
     }
     this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason });
@@ -4419,8 +4484,11 @@ ${msg}`);
       }
       return;
     }
-    if (!this.proc) return;
-    this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
+    const backend = session?.backend === 'kimi' ? 'kimi' : 'agy';
+    const state = this._acpState(backend);
+    if (!state.proc) return;
+    const acpSessionId = backend === 'kimi' ? session.kimiAcpSessionId : sessionId;
+    this._sendRaw({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: acpSessionId } }, backend);
   }
 
   _autoApprovePendingPermissions(session) {
@@ -4473,8 +4541,9 @@ ${msg}`);
     const nextMode = normalizeOrbitMode(modeId);
     let res = { ok: true };
     if (!s?._needsAgyLoad) {
-      await this.ensureStarted();
-      res = await this.request('session/set_mode', { sessionId, modeId: mapAgyAcpMode(nextMode) }, 15000);
+      await this.ensureStarted(effectiveBackend);
+      const acpSessionId = effectiveBackend === 'kimi' ? s?.kimiAcpSessionId : sessionId;
+      res = await this.request('session/set_mode', { sessionId: acpSessionId, modeId: mapAgyAcpMode(nextMode) }, 15000, effectiveBackend);
     }
     if (s) {
       s.mode = nextMode;
@@ -4508,8 +4577,9 @@ ${msg}`);
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
-    await this.ensureStarted();
-    const res = await this.request('session/set_model', { sessionId, modelId }, 15000);
+    await this.ensureStarted(effectiveBackend);
+    const acpSessionId = effectiveBackend === 'kimi' ? s?.kimiAcpSessionId : sessionId;
+    const res = await this.request('session/set_model', { sessionId: acpSessionId, modelId }, 15000, effectiveBackend);
     if (s) s.model = modelId;
     this._saveSessionsNow();
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
@@ -4572,9 +4642,9 @@ ${msg}`);
       : { outcome: 'selected', optionId };
     this._sendRaw({
       jsonrpc: '2.0',
-      id: perm.rpcId,
+      id: perm.acpRpcId ?? perm.rpcId,
       result: { outcome },
-    });
+    }, perm.backend === 'kimi' ? 'kimi' : 'agy');
     this.broadcast({ type: 'acp:permission_resolved', rpcId: perm.rpcId, outcome });
     return true;
   }
@@ -4655,6 +4725,21 @@ ${msg}`);
 }
 
 const acp = new AcpManager(config.agyBin);
+
+function kimiModelList() {
+  const models = [];
+  const seen = new Set();
+  for (const session of acp.sessions.values()) {
+    if (session.backend !== 'kimi') continue;
+    for (const model of session.availableModels || []) {
+      const id = String(model?.id || model?.modelId || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      models.push(model);
+    }
+  }
+  return models;
+}
 
 // Auth helper
 function presentedTokens(req) {
@@ -5696,6 +5781,7 @@ function checkAuthStatus() {
     agy: Boolean(process.env.GEMINI_API_KEY) || hasFile('.gemini', 'antigravity-cli'),
     claude: claudeAuthed,
     codex: codexAuthed,
+    kimi: Boolean(process.env.KIMI_API_KEY) || hasFile('.kimi-code', 'config.toml'),
     local: true,
   };
 }
@@ -7049,6 +7135,10 @@ function getBaselineVersionInfo(availHints = {}) {
         installed: Boolean(availHints.codex ?? cachedVersionInfo?.agents?.codex?.installed ?? false),
         version: cachedVersionInfo?.agents?.codex?.version ?? null,
       },
+      kimi: {
+        installed: Boolean(availHints.kimi ?? cachedVersionInfo?.agents?.kimi?.installed ?? false),
+        version: cachedVersionInfo?.agents?.kimi?.version ?? acp.kimi.agentInfo?.version ?? null,
+      },
       local: isTermuxEnv
         ? { installed: false, version: null }
         : {
@@ -7075,14 +7165,16 @@ function collectVersionInfo(force = false) {
     probeCliVersionAsync(config.agyBin, ['--version'], 10000),
     probeAgentCli(config.claudeBin, ['--version'], { force }).then(asVersionRes),
     probeAgentCli(config.codexBin, ['--version'], { force }).then(asVersionRes),
+    probeAgentCli(config.kimiBin, ['--version'], { force }).then(asVersionRes),
     probeCliVersionAsync('micro', ['--version'], 8000),
     isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync('ollama', ['--version']),
     isTermuxEnv ? Promise.resolve({ ok: false, stdout: '', stderr: '' }) : probeCliVersionAsync(coderBin, ['--version']),
-  ]).then(([agyRes, claudeRes, codexRes, microRes, ollamaRes, coderRes]) => {
+  ]).then(([agyRes, claudeRes, codexRes, kimiRes, microRes, ollamaRes, coderRes]) => {
     const agyVer = agyRes.ok ? extractVersionString(agyRes.stdout || agyRes.stderr) : (acp.agentInfo?.version || null);
     const agyInstalled = agyRes.ok || cachedCliStatus(config.agyBin).available;
     const claudeVer = claudeRes.ok ? extractVersionString(claudeRes.stdout || claudeRes.stderr) : null;
     const codexVer = codexRes.ok ? extractVersionString(codexRes.stdout || codexRes.stderr) : null;
+    const kimiVer = kimiRes.ok ? extractVersionString(kimiRes.stdout || kimiRes.stderr) : (acp.kimi.agentInfo?.version || null);
     const microVer = microRes.ok ? extractVersionString(microRes.stdout || microRes.stderr) : null;
 
     let localInstalled = false;
@@ -7113,6 +7205,7 @@ function collectVersionInfo(force = false) {
         agy: { installed: agyInstalled, version: agyVer },
         claude: { installed: claudeRes.ok || claudeRes.state === 'slow', version: claudeVer },
         codex: { installed: codexRes.ok || codexRes.state === 'slow', version: codexVer },
+        kimi: { installed: kimiRes.ok || kimiRes.state === 'slow', version: kimiVer },
         local: { installed: localInstalled, version: localVer },
       },
       editors: {
@@ -7138,6 +7231,11 @@ function buildCodexError(st) {
   };
 }
 
+function buildKimiError(st) {
+  if (!st || st.available) return null;
+  return acp._classifyKimiError(st.errorMessage || `'${config.kimiBin}' was not found on PATH (ENOENT)`, st.stderr || '');
+}
+
 function agentErrorsFrom(statuses) {
   return {
     agy: acp.lastAgyError || (!statuses.agy.available
@@ -7145,6 +7243,7 @@ function agentErrorsFrom(statuses) {
       : null),
     claude: buildClaudeError(statuses.claude),
     codex: buildCodexError(statuses.codex),
+    kimi: acp.kimi.lastError || buildKimiError(statuses.kimi),
   };
 }
 
@@ -7154,13 +7253,15 @@ function refreshAgentStatus(force = false) {
     probeAgentCli(config.agyBin, ['--help'], { force }),
     probeAgentCli(config.claudeBin, ['--version'], { force }),
     probeAgentCli(config.codexBin, ['--version'], { force }),
-  ]).then(([agy, claude, codex]) => {
-    const errs = agentErrorsFrom({ agy, claude, codex });
+    probeAgentCli(config.kimiBin, ['--version'], { force }),
+  ]).then(([agy, claude, codex, kimi]) => {
+    const errs = agentErrorsFrom({ agy, claude, codex, kimi });
     acp.broadcast({ type: 'bridge:agy_error', error: errs.agy });
     acp.broadcast({ type: 'bridge:claude_error', error: errs.claude });
     acp.broadcast({ type: 'bridge:codex_error', error: errs.codex });
+    acp.broadcast({ type: 'bridge:kimi_error', error: errs.kimi });
     if (claude.available) refreshClaudeModels(false).catch(() => {});
-    return { agy, claude, codex };
+    return { agy, claude, codex, kimi };
   });
 }
 
@@ -7201,10 +7302,12 @@ wssAcp.on('connection', (ws, req) => {
   const agyStatus = cachedCliStatus(config.agyBin);
   const claudeStatus = cachedCliStatus(config.claudeBin);
   const codexStatus = cachedCliStatus(config.codexBin);
+  const kimiStatus = cachedCliStatus(config.kimiBin);
   const currentAvailable = agyStatus.available;
   const claudeAvailable = claudeStatus.available;
   const codexAvailable = codexStatus.available;
-  const initialErrors = agentErrorsFrom({ agy: agyStatus, claude: claudeStatus, codex: codexStatus });
+  const kimiAvailable = kimiStatus.available;
+  const initialErrors = agentErrorsFrom({ agy: agyStatus, claude: claudeStatus, codex: codexStatus, kimi: kimiStatus });
   const initialAgyError = initialErrors.agy;
   const initialClaudeError = initialErrors.claude;
   const initialCodexError = initialErrors.codex;
@@ -7218,6 +7321,7 @@ wssAcp.on('connection', (ws, req) => {
       agy: currentAvailable,
       claude: claudeAvailable,
       codex: codexAvailable,
+      kimi: kimiAvailable,
       local: !isTermuxEnv,
     }),
     host: os.hostname(),
@@ -7231,10 +7335,12 @@ wssAcp.on('connection', (ws, req) => {
     agyAvailable: currentAvailable,
     claudeAvailable,
     codexAvailable,
+    kimiAvailable,
     localAvailable: !isTermuxEnv,
     agyError: initialAgyError,
     claudeError: initialClaudeError,
     codexError: initialCodexError,
+    kimiError: initialErrors.kimi,
     acpRunning: Boolean(acp.proc && acp.initialized),
     workspaceRoot: config.workspaceRoot,
     sessions: acp.listSessions(),
@@ -7244,6 +7350,7 @@ wssAcp.on('connection', (ws, req) => {
       agy: currentAvailable ? cachedAgyModels : [],
       claude: claudeAvailable ? claudeModelList() : [],
       codex: codexAvailable ? CODEX_DEFAULT_MODELS : [],
+      kimi: kimiAvailable ? kimiModelList() : [],
       local: !isTermuxEnv ? cachedLocalModels : [],
     },
   }));
@@ -7518,18 +7625,20 @@ wssAcp.on('connection', (ws, req) => {
           // Update an installed agent CLI. On Termux, re-run Orbit's installer instead of the
           // CLI's own updater: the stock updates replace the Android-compatible builds
           // (Claude's pure-JS pin, agy's patched build).
-          const target = ['agy', 'claude', 'codex'].includes(msg.target) ? msg.target : null;
+          const target = ['agy', 'claude', 'codex', 'kimi'].includes(msg.target) ? msg.target : null;
           if (!target) {
             reply({ type: 'bridge:error', message: 'Unknown update target' });
             break;
           }
-          const bin = target === 'claude' ? config.claudeBin : target === 'codex' ? config.codexBin : config.agyBin;
+          const bin = target === 'claude' ? config.claudeBin : target === 'codex' ? config.codexBin : target === 'kimi' ? config.kimiBin : config.agyBin;
           const script = path.join(__dirname, `install-${target}.sh`);
           const cmd = isTermuxEnv && fs.existsSync(script)
             ? ['bash', [script]]
             : target === 'codex'
               ? ['npm', ['install', '-g', '@openai/codex@latest']]
-              : [bin, ['update']];
+              : target === 'kimi'
+                ? ['npm', ['install', '-g', 'kimi-code@latest']]
+                : [bin, ['update']];
           bridgeLog('setup', `update ${target}: ${cmd[0]} ${cmd[1].join(' ')}`);
           acp.broadcast({ type: 'setup:started', target, update: true });
           const proc = spawn(cmd[0], cmd[1], {
@@ -7551,6 +7660,37 @@ wssAcp.on('connection', (ws, req) => {
             acp.broadcast({ type: 'setup:done', target, ok: code === 0 && available, exitCode: code, [`${target}Available`]: available });
             collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
             if (target === 'claude' && available) refreshClaudeModels(true).catch(() => {});
+          });
+          reply({ type: 'setup:accepted' });
+          break;
+        }
+        case 'setup:install_kimi': {
+          const script = path.join(__dirname, 'install-kimi.sh');
+          acp.broadcast({ type: 'setup:started', target: 'kimi' });
+          const cmd = process.platform === 'win32'
+            ? ['npm', ['install', '-g', 'kimi-code@latest']]
+            : fs.existsSync(script)
+              ? ['bash', [script]]
+              : ['npm', ['install', '-g', 'kimi-code@latest']];
+          const proc = spawn(cmd[0], cmd[1], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: agentEnv(),
+            shell: process.platform === 'win32',
+          });
+          const emitChunk = (chunk) => {
+            const text = chunk.toString('utf8');
+            if (text) acp.broadcast({ type: 'setup:log', text });
+          };
+          proc.stdout.on('data', emitChunk);
+          proc.stderr.on('data', emitChunk);
+          proc.on('error', (err) => emitChunk(Buffer.from(`\nCould not run the Kimi installer: ${err.message}\n`)));
+          proc.on('close', async (code) => {
+            bridgeLog('setup', `install kimi exited ${code}`);
+            const status = await probeAgentCli(config.kimiBin, ['--version'], { force: true });
+            acp.kimi.lastError = status.available ? null : buildKimiError(status);
+            acp.broadcast({ type: 'bridge:kimi_error', error: acp.kimi.lastError });
+            acp.broadcast({ type: 'setup:done', target: 'kimi', ok: code === 0 && status.available, exitCode: code, kimiAvailable: status.available });
+            collectVersionInfo(true).then((versionInfo) => acp.broadcast({ type: 'bridge:versions', versionInfo })).catch(() => {});
           });
           reply({ type: 'setup:accepted' });
           break;
@@ -7806,6 +7946,7 @@ wssAcp.on('connection', (ws, req) => {
             'install-agy.sh',
             'install-claude.sh',
             'install-codex.sh',
+            'install-kimi.sh',
             'bridge-version.txt',
           ]);
           const filesObj = msg.files && typeof msg.files === 'object' ? msg.files : null;
@@ -8635,7 +8776,7 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
     );
     return { args: [helperPath, bashBin, '-c', parts.join('; '), '--', resolvedFile], label, file: resolvedFile };
   }
-  const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : config.agyBin;
+  const tuiBin = backend === 'claude' ? config.claudeBin : backend === 'codex' ? config.codexBin : backend === 'kimi' ? config.kimiBin : config.agyBin;
   return { args: [helperPath, tuiBin], label: tuiBin };
 }
 
@@ -8737,7 +8878,7 @@ wssTui.on('connection', (ws, req) => {
   const cols = Number(u.searchParams.get('cols') || 80);
   const rows = Number(u.searchParams.get('rows') || 28);
   const rawBackend = u.searchParams.get('backend');
-  const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : 'agy';
+  const backend = rawBackend === 'claude' ? 'claude' : rawBackend === 'codex' ? 'codex' : rawBackend === 'kimi' ? 'kimi' : 'agy';
   const cmdKind = u.searchParams.get('cmd') || '';
   const file = u.searchParams.get('file') || '';
   const editor = sanitizeEditorCmd(u.searchParams.get('editor') || '');
