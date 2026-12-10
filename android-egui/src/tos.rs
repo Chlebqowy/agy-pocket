@@ -41,10 +41,12 @@ impl TosSubject {
             Self::Cli(Backend::Agy) => "cli:agy",
             Self::Cli(Backend::Claude) => "cli:claude",
             Self::Cli(Backend::Codex) => "cli:codex",
+            Self::Cli(Backend::Kimi) => "cli:kimi",
             Self::Cli(Backend::Local) => "cli:local",
             Self::Api(ApiProvider::Gemini) => "api:gemini",
             Self::Api(ApiProvider::Anthropic) => "api:anthropic",
             Self::Api(ApiProvider::OpenAi) => "api:openai",
+            Self::Api(ApiProvider::Kimi) => "api:kimi",
             Self::Api(ApiProvider::Custom) => "api:custom",
         }
     }
@@ -54,10 +56,12 @@ impl TosSubject {
             Self::Cli(Backend::Agy) => "Antigravity CLI (Google)",
             Self::Cli(Backend::Claude) => "Claude Code (Anthropic)",
             Self::Cli(Backend::Codex) => "OpenAI Codex CLI",
+            Self::Cli(Backend::Kimi) => "Kimi Code CLI (Moonshot AI)",
             Self::Cli(Backend::Local) => "Local LLM",
             Self::Api(ApiProvider::Gemini) => "Google Gemini API",
             Self::Api(ApiProvider::Anthropic) => "Anthropic API",
             Self::Api(ApiProvider::OpenAi) => "OpenAI API",
+            Self::Api(ApiProvider::Kimi) => "Moonshot Kimi API",
             Self::Api(ApiProvider::Custom) => "Custom OpenAI-Compatible API",
         }
     }
@@ -67,6 +71,7 @@ impl TosSubject {
             Self::Cli(Backend::Agy) | Self::Api(ApiProvider::Gemini) => "Google",
             Self::Cli(Backend::Claude) | Self::Api(ApiProvider::Anthropic) => "Anthropic",
             Self::Cli(Backend::Codex) | Self::Api(ApiProvider::OpenAi) => "OpenAI",
+            Self::Cli(Backend::Kimi) | Self::Api(ApiProvider::Kimi) => "Moonshot AI",
             Self::Cli(Backend::Local) | Self::Api(ApiProvider::Custom) => "Third-party provider",
         }
     }
@@ -78,8 +83,13 @@ impl TosSubject {
             Self::Cli(Backend::Codex) => Some("https://openai.com/policies/terms-of-use/"),
             Self::Cli(Backend::Local) => None,
             Self::Api(ApiProvider::Gemini) => Some("https://ai.google.dev/gemini-api/terms"),
-            Self::Api(ApiProvider::Anthropic) => Some("https://www.anthropic.com/legal/commercial-terms"),
+            Self::Api(ApiProvider::Anthropic) => {
+                Some("https://www.anthropic.com/legal/commercial-terms")
+            }
             Self::Api(ApiProvider::OpenAi) => Some("https://openai.com/policies/business-terms/"),
+            Self::Cli(Backend::Kimi) | Self::Api(ApiProvider::Kimi) => {
+                Some("https://platform.moonshot.ai/docs/legal/terms")
+            }
             Self::Api(ApiProvider::Custom) => None,
         }
     }
@@ -93,6 +103,7 @@ impl TosSubject {
             Self::Api(ApiProvider::Gemini) => "Open Gemini API Terms",
             Self::Api(ApiProvider::Anthropic) => "Open Anthropic Commercial Terms",
             Self::Api(ApiProvider::OpenAi) => "Open OpenAI API Terms",
+            Self::Cli(Backend::Kimi) | Self::Api(ApiProvider::Kimi) => "Open Moonshot Terms of Service",
             Self::Api(ApiProvider::Custom) => "",
         }
     }
@@ -132,6 +143,16 @@ impl TosSubject {
                 "Sends chat messages directly from Orbit to OpenAI's API using your own API key.",
                 "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
                 "API usage and billing are governed by OpenAI's Business / API Terms.",
+            ],
+            Self::Cli(Backend::Kimi) => &[
+                "Installs Moonshot AI's official Kimi Code CLI locally on your device.",
+                "Your Kimi membership usage follows Moonshot AI's Terms of Service and refreshes monthly.",
+                "Orbit is an independent open-source client and is not affiliated with Moonshot AI.",
+            ],
+            Self::Api(ApiProvider::Kimi) => &[
+                "Sends chat messages directly from Orbit to Moonshot AI's OpenAI-compatible API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "API usage and billing are governed by Moonshot AI's Terms of Service.",
             ],
             Self::Api(ApiProvider::Custom) => &[
                 "Sends chat messages directly from Orbit to the OpenAI-compatible endpoint you configure.",

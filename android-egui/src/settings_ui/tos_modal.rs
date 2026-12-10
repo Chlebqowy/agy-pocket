@@ -48,6 +48,7 @@ impl OrbitApp {
                 let name = match backend {
                     Backend::Claude => "Claude Code",
                     Backend::Codex => "OpenAI Codex CLI",
+                    Backend::Kimi => "Kimi Code CLI",
                     _ => "Antigravity CLI",
                 };
                 self.settings_live.setup_running = true;

@@ -210,11 +210,11 @@ impl HexEditorState {
         self.clamp_cursor();
         self.sync_inputs();
 
-        let edit_bar_h = 38.0;
+        let avail_w = ui.available_width().max(120.0);
+        let narrow = avail_w < 430.0;
+        let edit_bar_h = if narrow { 72.0 } else { 38.0 };
         let bar_gap = 6.0;
         let grid_h = (inner_h - edit_bar_h - bar_gap).max(40.0);
-
-        let avail_w = ui.available_width().max(120.0);
         let hex_font = font_size.clamp(9.0, 20.0);
         let char_w = TextStyle::web(Family::Mono, Weight::W400, hex_font)
             .galley(ui, "0", pal.text)
@@ -239,12 +239,26 @@ impl HexEditorState {
             let events = ui.input(|i| i.events.clone());
             for ev in events {
                 match ev {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.ctrl => {
-                        match key {
-                            Key::ArrowLeft => self.select(self.cursor.saturating_sub(1), self.focus_ascii),
-                            Key::ArrowRight => self.select((self.cursor + 1).min(self.bytes.len() - 1), self.focus_ascii),
-                            Key::ArrowUp => self.select(self.cursor.saturating_sub(cols), self.focus_ascii),
-                            Key::ArrowDown => self.select((self.cursor + cols).min(self.bytes.len() - 1), self.focus_ascii),
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if !modifiers.command && !modifiers.ctrl => match key {
+                        Key::ArrowLeft => {
+                            self.select(self.cursor.saturating_sub(1), self.focus_ascii)
+                        }
+                        Key::ArrowRight => self.select(
+                            (self.cursor + 1).min(self.bytes.len() - 1),
+                            self.focus_ascii,
+                        ),
+                        Key::ArrowUp => {
+                            self.select(self.cursor.saturating_sub(cols), self.focus_ascii)
+                        }
+                        Key::ArrowDown => self.select(
+                            (self.cursor + cols).min(self.bytes.len() - 1),
+                            self.focus_ascii,
+                        ),
                             Key::Tab => {
                                 self.focus_ascii = !self.focus_ascii;
                                 self.pending_nibble = None;
@@ -255,8 +269,7 @@ impl HexEditorState {
                                 }
                             }
                             _ => {}
-                        }
-                    }
+                    },
                     egui::Event::Text(text) => {
                         for ch in text.chars() {
                             if self.focus_ascii {
@@ -286,13 +299,18 @@ impl HexEditorState {
         }
 
         // Virtualized row table (no syntax highlighting).
-        let total_rows = if self.bytes.is_empty() { 1 } else { self.bytes.len().div_ceil(cols) };
+        let total_rows = if self.bytes.is_empty() {
+            1
+        } else {
+            self.bytes.len().div_ceil(cols)
+        };
         let hex_pad_l = 8.0;
         let mid_gap = 6.0;
         let div_gap = 10.0;
         let hex_block_w = cols as f32 * byte_cell_w + mid_gap;
         let ascii_block_w = cols as f32 * ascii_cell_w;
-        let content_w = (hex_pad_l + offset_w + hex_block_w + div_gap + ascii_block_w + 10.0).max(avail_w);
+        let content_w =
+            (hex_pad_l + offset_w + hex_block_w + div_gap + ascii_block_w + 10.0).max(avail_w);
 
         let mut clicked: Option<(usize, bool)> = None;
 
@@ -304,9 +322,16 @@ impl HexEditorState {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 if self.bytes.is_empty() {
                     let (r, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
-                    let g = TextStyle::web(Family::Mono, Weight::W400, hex_font)
-                        .galley(ui, "Empty file (0 bytes) — tap +00 below to add a byte", pal.text_muted);
-                    ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, pal.text_muted);
+                    let g = TextStyle::web(Family::Mono, Weight::W400, hex_font).galley(
+                        ui,
+                        "Empty file (0 bytes) — tap +00 below to add a byte",
+                        pal.text_muted,
+                    );
+                    ui.painter().galley(
+                        pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0),
+                        g,
+                        pal.text_muted,
+                    );
                     return;
                 }
 
@@ -327,16 +352,32 @@ impl HexEditorState {
                     } else {
                         format!("{base:06X}")
                     };
-                    let off_col = if row == selected_row { pal.ink } else { pal.text_muted };
-                    let off_g = TextStyle::web(Family::Mono, Weight::W400, hex_font).galley(ui, &off_str, off_col);
-                    p.galley(pos2(rect.left() + hex_pad_l, rect.center().y - off_g.size().y / 2.0), off_g, off_col);
+                    let off_col = if row == selected_row {
+                        pal.ink
+                    } else {
+                        pal.text_muted
+                    };
+                    let off_g = TextStyle::web(Family::Mono, Weight::W400, hex_font)
+                        .galley(ui, &off_str, off_col);
+                    p.galley(
+                        pos2(
+                            rect.left() + hex_pad_l,
+                            rect.center().y - off_g.size().y / 2.0,
+                        ),
+                        off_g,
+                        off_col,
+                    );
 
                     let hex_x0 = rect.left() + hex_pad_l + offset_w;
                     let div_x = hex_x0 + hex_block_w + div_gap * 0.5;
                     let ascii_x0 = hex_x0 + hex_block_w + div_gap;
 
                     // Vertical separator between hex bytes and ASCII letters.
-                    p.vline(div_x, rect.y_range(), Stroke::new(1.0, fade(pal.border, 0.7)));
+                    p.vline(
+                        div_x,
+                        rect.y_range(),
+                        Stroke::new(1.0, fade(pal.border, 0.7)),
+                    );
 
                     for col in 0..cols {
                         let idx = base + col;
@@ -349,7 +390,10 @@ impl HexEditorState {
 
                         // Hex cell rect
                         let hx = hex_x0 + col as f32 * byte_cell_w + extra_mid;
-                        let hrect = egui::Rect::from_min_size(pos2(hx, rect.top() + 1.0), vec2(byte_cell_w - 1.0, row_h - 2.0));
+                        let hrect = egui::Rect::from_min_size(
+                            pos2(hx, rect.top() + 1.0),
+                            vec2(byte_cell_w - 1.0, row_h - 2.0),
+                        );
                         let hresp = ui.interact(hrect, grid_id.with(("h", idx)), Sense::click());
                         if hresp.clicked() {
                             clicked = Some((idx, false));
@@ -357,7 +401,10 @@ impl HexEditorState {
 
                         // ASCII cell rect
                         let ax = ascii_x0 + col as f32 * ascii_cell_w;
-                        let arect = egui::Rect::from_min_size(pos2(ax, rect.top() + 1.0), vec2(ascii_cell_w, row_h - 2.0));
+                        let arect = egui::Rect::from_min_size(
+                            pos2(ax, rect.top() + 1.0),
+                            vec2(ascii_cell_w, row_h - 2.0),
+                        );
                         let aresp = ui.interact(arect, grid_id.with(("a", idx)), Sense::click());
                         if aresp.clicked() {
                             clicked = Some((idx, true));
@@ -376,12 +423,30 @@ impl HexEditorState {
                                 (fade(pal.agent[1], 0.16), pal.agent_line)
                             };
                             p.rect_filled(hrect, CornerRadius::same(4), h_fill);
-                            p.rect_stroke(hrect, CornerRadius::same(4), Stroke::new(1.0, h_stroke), StrokeKind::Inside);
+                            p.rect_stroke(
+                                hrect,
+                                CornerRadius::same(4),
+                                Stroke::new(1.0, h_stroke),
+                                StrokeKind::Inside,
+                            );
                             p.rect_filled(arect, CornerRadius::same(4), a_fill);
-                            p.rect_stroke(arect, CornerRadius::same(4), Stroke::new(1.0, a_stroke), StrokeKind::Inside);
+                            p.rect_stroke(
+                                arect,
+                                CornerRadius::same(4),
+                                Stroke::new(1.0, a_stroke),
+                                StrokeKind::Inside,
+                            );
                         } else if hresp.hovered() || aresp.hovered() {
-                            p.rect_filled(hrect, CornerRadius::same(4), fade(pal.surface_hover, 0.7));
-                            p.rect_filled(arect, CornerRadius::same(4), fade(pal.surface_hover, 0.7));
+                            p.rect_filled(
+                                hrect,
+                                CornerRadius::same(4),
+                                fade(pal.surface_hover, 0.7),
+                            );
+                            p.rect_filled(
+                                arect,
+                                CornerRadius::same(4),
+                                fade(pal.surface_hover, 0.7),
+                            );
                         }
 
                         // Hex text (no syntax highlighting: plain pal.text, dim 00, ink when selected).
@@ -397,7 +462,8 @@ impl HexEditorState {
                         } else {
                             (Weight::W400, pal.text)
                         };
-                        let hg = TextStyle::web(Family::Mono, h_weight, hex_font).galley(ui, &hex_str, h_col);
+                        let hg = TextStyle::web(Family::Mono, h_weight, hex_font)
+                            .galley(ui, &hex_str, h_col);
                         p.galley(hrect.center() - hg.size() / 2.0, hg, h_col);
 
                         // ASCII letter (0x00 and non-printable -> '.').
@@ -412,7 +478,8 @@ impl HexEditorState {
                         };
                         let mut buf = [0u8; 4];
                         let s = ch.encode_utf8(&mut buf);
-                        let ag = TextStyle::web(Family::Mono, a_weight, hex_font).galley(ui, s, a_col);
+                        let ag =
+                            TextStyle::web(Family::Mono, a_weight, hex_font).galley(ui, s, a_col);
                         p.galley(arect.center() - ag.size() / 2.0, ag, a_col);
                     }
                 }
@@ -432,11 +499,35 @@ impl HexEditorState {
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.set_width((avail_w - 2.0).max(120.0));
+                if narrow {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                        self.byte_controls(ui, pal, show_native_fields, locked);
+                    });
+                } else {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                        self.byte_controls(ui, pal, show_native_fields, locked);
+                    });
+                }
+            });
+    }
+
+    fn byte_controls(
+        &mut self,
+        ui: &mut Ui,
+        pal: &Palette,
+        show_native_fields: bool,
+        locked: bool,
+    ) {
                     if let Some(&b) = self.bytes.get(self.cursor) {
                         let off_label = format!("0x{:04X}", self.cursor);
-                        ui.label(egui::RichText::new(off_label).size(11.0).monospace().color(pal.ink));
+            ui.label(
+                egui::RichText::new(off_label)
+                    .size(11.0)
+                    .monospace()
+                    .color(pal.ink),
+            );
 
                         if show_native_fields && !locked {
                             let hex_opts = TextFieldOptions {
@@ -450,7 +541,11 @@ impl HexEditorState {
                                 .allocate_ui_with_layout(
                                     vec2(46.0, 26.0),
                                     egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| field_box(ui, !self.focus_ascii, pal, |ui| text_field(ui, "hex-byte-edit", &mut self.hex_input, &hex_opts)),
+                        |ui| {
+                            field_box(ui, !self.focus_ascii, pal, |ui| {
+                                text_field(ui, "hex-byte-edit", &mut self.hex_input, &hex_opts)
+                            })
+                        },
                                 )
                                 .inner;
                             if hex_out.changed {
@@ -475,7 +570,11 @@ impl HexEditorState {
                                 .allocate_ui_with_layout(
                                     vec2(34.0, 26.0),
                                     egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| field_box(ui, self.focus_ascii, pal, |ui| text_field(ui, "hex-ascii-edit", &mut self.ascii_input, &asc_opts)),
+                        |ui| {
+                            field_box(ui, self.focus_ascii, pal, |ui| {
+                                text_field(ui, "hex-ascii-edit", &mut self.ascii_input, &asc_opts)
+                            })
+                        },
                                 )
                                 .inner;
                             if asc_out.changed {
@@ -508,20 +607,26 @@ impl HexEditorState {
                                 .color(pal.text_muted),
                         );
                     } else {
-                        ui.label(egui::RichText::new("0 bytes").size(11.0).monospace().color(pal.text_muted));
+            ui.label(
+                egui::RichText::new("0 bytes")
+                    .size(11.0)
+                    .monospace()
+                    .color(pal.text_muted),
+            );
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        if !locked && !self.bytes.is_empty() && button(ui, ButtonKind::Ghost, None, "Del", pal, true).clicked() {
+            if !locked
+                && !self.bytes.is_empty()
+                && button(ui, ButtonKind::Ghost, None, "Del", pal, true).clicked()
+            {
                             self.delete_selected();
                         }
                         if !locked && button(ui, ButtonKind::Secondary, None, "+00", pal, true).clicked() {
                             self.append_byte(0);
                         }
                     });
-                });
-            });
     }
 }
 

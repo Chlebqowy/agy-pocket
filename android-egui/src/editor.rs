@@ -348,6 +348,7 @@ impl EditorState {
         self.mode = mode;
         self.saved_content = content.to_owned();
         self.draft = content.to_owned();
+        self.hex.load(content.as_bytes().to_vec());
         self.loading_file = false;
         self.reset_history(content);
     }
@@ -795,7 +796,7 @@ impl OrbitApp {
             self.toast("Save the current file before opening another one");
             return;
         }
-        self.editor.close_file();
+        self.close_editor();
         self.editor.open_path = Some(clean.to_owned());
         self.editor.selected_file = Some(clean.to_owned());
         self.editor.mode = mode;
@@ -898,7 +899,7 @@ impl OrbitApp {
                 }
                 EditorEvent::Trashed(p) => {
                     if self.editor.open_path.as_deref() == Some(&p) {
-                        self.editor.close_file();
+                        self.close_editor();
                     }
                     self.editor.files.retain(|entry| entry.path != p);
                     if self.editor.selected_file.as_deref() == Some(&p) {
@@ -960,17 +961,31 @@ impl OrbitApp {
             |_| (),
         );
         if restart && connected {
-            self.editor.term.restart(self.conn.origin, &target, kind, self.settings.agent, &cwd, ui.ctx());
+            self.editor.term.restart(
+                self.conn.origin,
+                &target,
+                kind,
+                self.settings.agent,
+                &cwd,
+                ui.ctx(),
+            );
         }
         match act {
-            Some(TerminalAction::CloseEditor) => self.editor.close_file(),
+            Some(TerminalAction::CloseEditor) => self.close_editor(),
             Some(TerminalAction::SwitchEditor(mode)) => self.set_editor_mode(mode),
             Some(TerminalAction::OpenEditorSettings) => self.open_settings(SettingsTab::Editor),
             _ => {}
         }
     }
 
-    fn editor_visual_view(&mut self, ui: &mut egui::Ui, pal: &Palette, file_path: &str, connected: bool, show_native_fields: bool) {
+    fn editor_visual_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &Palette,
+        file_path: &str,
+        connected: bool,
+        show_native_fields: bool,
+    ) {
         let file_name = leaf_name(file_path).to_owned();
         let hex = self.editor.mode == EditorMode::Hex;
         let preview = self.editor.mode == EditorMode::Preview;
@@ -1020,43 +1035,108 @@ impl OrbitApp {
         }
 
         // `.tui-toolbar` in VisualEditorView.tsx shares the terminal controls.
-        let save_label = if saving { "Saving…" } else if dirty { "Save" } else { "Saved" };
-        let save = TuiKey::new(save_label, KeyLook::Agent).enabled(connected && !loading && !saving && dirty);
-        let save_width = save.width(ui);
+        let save_label = if saving {
+            "Saving…"
+        } else if dirty {
+            "Save"
+        } else {
+            "Saved"
+        };
+        let save = TuiKey::new(save_label, KeyLook::Agent)
+            .enabled(connected && !loading && !saving && dirty);
         want_save |= terminal::toolbar(
-            ui, "visual-editor", terminal::SEG_H, save_width,
+            ui,
+            "visual-editor",
+            terminal::SEG_H,
+            0.0,
             |ui| {
-                if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).clicked() {
+                if TuiKey::new("Close", KeyLook::Agent)
+                    .icon(Icon::Close, 13.0)
+                    .show(ui, pal)
+                    .clicked()
+                {
                     want_close = true;
                 }
                 want_mode = mode_switch(ui, pal, self.editor.mode, can_preview);
-                let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
-                TuiKey::new(&badge, KeyLook::Tone(Tone::Edit)).static_label().max_width(190.0).show(ui, pal).on_hover_text(file_path);
-                let toggle = |active| if active { KeyLook::Agent } else { KeyLook::Tone(Tone::Read) };
+                let badge = if dirty {
+                    format!("{file_name} ●")
+                } else {
+                    file_name.clone()
+                };
+                TuiKey::new(&badge, KeyLook::Tone(Tone::Edit))
+                    .static_label()
+                    .max_width(190.0)
+                    .show(ui, pal)
+                    .on_hover_text(file_path);
+                let toggle = |active| {
+                    if active {
+                        KeyLook::Agent
+                    } else {
+                        KeyLook::Tone(Tone::Read)
+                    }
+                };
                 if !preview {
-                    if !hex && TuiKey::new("Find", toggle(self.editor.find_open)).show(ui, pal).clicked() {
+                    if !hex
+                        && TuiKey::new("Find", toggle(self.editor.find_open))
+                            .show(ui, pal)
+                            .clicked()
+                    {
                         self.editor.find_open = !self.editor.find_open;
                     }
-                    if TuiKey::new("Undo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_undo()).show(ui, pal).clicked() {
+                    if TuiKey::new("Undo", KeyLook::Tone(Tone::Web))
+                        .enabled(!locked && self.editor.can_undo())
+                        .show(ui, pal)
+                        .clicked()
+                    {
                         self.editor.undo();
                     }
-                    if TuiKey::new("Redo", KeyLook::Tone(Tone::Web)).enabled(!locked && self.editor.can_redo()).show(ui, pal).clicked() {
+                    if TuiKey::new("Redo", KeyLook::Tone(Tone::Web))
+                        .enabled(!locked && self.editor.can_redo())
+                        .show(ui, pal)
+                        .clicked()
+                    {
                         self.editor.redo();
                     }
                     if !hex {
-                        if TuiKey::new("Indent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Indent active line (2 spaces)").clicked() {
+                        if TuiKey::new("Indent", KeyLook::Tone(Tone::Other))
+                            .enabled(!locked)
+                            .show(ui, pal)
+                            .on_hover_text("Indent active line (2 spaces)")
+                            .clicked()
+                        {
                             self.editor.indent_line(self.editor.active_line, false);
                         }
-                        if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Dedent active line").clicked() {
+                        if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other))
+                            .enabled(!locked)
+                            .show(ui, pal)
+                            .on_hover_text("Dedent active line")
+                            .clicked()
+                        {
                             self.editor.indent_line(self.editor.active_line, true);
                         }
-                        if TuiKey::new("Dup", KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text("Duplicate active line (Ctrl+D)").clicked() {
+                        if TuiKey::new("Dup", KeyLook::Tone(Tone::Other))
+                            .enabled(!locked)
+                            .show(ui, pal)
+                            .on_hover_text("Duplicate active line (Ctrl+D)")
+                            .clicked()
+                        {
                             self.editor.duplicate_line(self.editor.active_line);
                         }
-                        if TuiKey::new("Wrap", toggle(self.editor.wrap)).show(ui, pal).clicked() {
+                        if TuiKey::new("Wrap", toggle(self.editor.wrap))
+                            .show(ui, pal)
+                            .clicked()
+                        {
                             self.editor.wrap = !self.editor.wrap;
                         }
-                        if TuiKey::new(if self.editor.preview_highlight { "Edit" } else { "Highlight" }, toggle(self.editor.preview_highlight)).show(ui, pal)
+                        if TuiKey::new(
+                            if self.editor.preview_highlight {
+                                "Edit"
+                            } else {
+                                "Highlight"
+                            },
+                            toggle(self.editor.preview_highlight),
+                        )
+                        .show(ui, pal)
                             .on_hover_text("Toggle syntax-highlighted code preview / native editor")
                             .clicked()
                         {
@@ -1064,24 +1144,46 @@ impl OrbitApp {
                         }
                     }
                     // Editor font zoom controls (A− / size% / A+)
-                    if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out editor text").clicked() {
+                    if TuiKey::new("A−", KeyLook::Tone(Tone::Read))
+                        .show(ui, pal)
+                        .on_hover_text("Zoom out editor text")
+                        .clicked()
+                    {
                         self.editor.zoom_by(-1.0);
                     }
                     if (self.editor.font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
-                        let pct = format!("{}%", ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                        if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset editor zoom to 100%").clicked() {
+                        let pct = format!(
+                            "{}%",
+                            ((self.editor.font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32
+                        );
+                        if TuiKey::new(&pct, KeyLook::Agent)
+                            .show(ui, pal)
+                            .on_hover_text("Reset editor zoom to 100%")
+                            .clicked()
+                        {
                             self.editor.reset_zoom();
                         }
                     }
-                    if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in editor text").clicked() {
+                    if TuiKey::new("A+", KeyLook::Tone(Tone::Read))
+                        .show(ui, pal)
+                        .on_hover_text("Zoom in editor text")
+                        .clicked()
+                    {
                         self.editor.zoom_by(1.0);
                     }
                 }
-                if TuiKey::new("Reload", KeyLook::Tone(Tone::Edit)).enabled(!loading && connected).show(ui, pal).clicked() {
+                if TuiKey::new("Reload", KeyLook::Tone(Tone::Edit))
+                    .enabled(!loading && connected)
+                    .show(ui, pal)
+                    .clicked()
+                {
                     want_reload = true;
                 }
+                if save.show(ui, pal).clicked() {
+                    want_save = true;
+                }
             },
-            |ui| save.show(ui, pal).clicked(),
+            |_| false,
         );
 
         let landscape = terminal::is_landscape(ui.ctx());
@@ -1201,21 +1303,38 @@ impl OrbitApp {
         let font_size = self.editor.font_size;
 
         let surface = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), surface_h));
-        fx::work_surface(ui.painter(), surface, pal, self.backdrop.frost(), Fx::of(ui.ctx()));
-        egui::Frame::new()
-            .inner_margin(egui::Margin::same(1))
-            .show(ui, |ui| {
+        fx::work_surface(
+            ui.painter(),
+            surface,
+            pal,
+            self.backdrop.frost(),
+            Fx::of(ui.ctx()),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(surface.shrink(1.0)), |ui| {
                 let inner_h = surface_h - 2.0;
-                ui.set_clip_rect(ui.clip_rect().intersect(surface));
+            ui.set_clip_rect(surface.shrink(1.0));
                 if loading {
-                    egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                        ui.allocate_ui(vec2(ui.available_width(), (inner_h - 20.0).max(0.0)), |ui| {
-                            ui.label(RichText::new(format!("Loading {file_name}…")).size(13.0).color(pal.text_muted));
-                        });
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.allocate_ui(
+                            vec2(ui.available_width(), (inner_h - 20.0).max(0.0)),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!("Loading {file_name}…"))
+                                        .size(13.0)
+                                        .color(pal.text_muted),
+                                );
+                            },
+                        );
                     });
                 } else if preview && !self.editor.unreadable {
                     let theme_key = (pal.light, pal.text, pal.agent[0], pal.agent[1]);
-                    let stale = self.editor.md_cache.as_ref().is_none_or(|c| c.text != self.editor.draft || c.theme_key != theme_key);
+                let stale = self
+                    .editor
+                    .md_cache
+                    .as_ref()
+                    .is_none_or(|c| c.text != self.editor.draft || c.theme_key != theme_key);
                     if stale {
                         self.editor.md_cache = Some(PreviewCache {
                             text: self.editor.draft.clone(),
@@ -1429,17 +1548,36 @@ impl OrbitApp {
                     } else {
                         ("Saved", pal.text_muted, fade(pal.surface, 0.55))
                     };
-                    status_pill(ui, status_label, status_bg, status_col, Some(if dirty || saving { fade(pal.agent[0], 0.36) } else { pal.border }), false);
+                    status_pill(
+                        ui,
+                        status_label,
+                        status_bg,
+                        status_col,
+                        Some(if dirty || saving {
+                            fade(pal.agent[0], 0.36)
+                        } else {
+                            pal.border
+                        }),
+                        false,
+                    );
 
                     // Path label on the right
                     ui.add_space(2.0);
-                    ui.add(egui::Label::new(RichText::new(file_path).size(11.0).monospace().color(pal.text_muted)).truncate())
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(file_path)
+                                .size(11.0)
+                                .monospace()
+                                .color(pal.text_muted),
+                        )
+                        .truncate(),
+                    )
                         .on_hover_text(file_path);
                 });
             });
 
         if want_close {
-            self.editor.close_file();
+            self.close_editor();
         } else if let Some(mode) = want_mode {
             self.request_editor_mode(mode);
         } else if want_reload {

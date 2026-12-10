@@ -109,8 +109,14 @@ pub fn format_reset(at_ms: f64, now_ms: f64) -> String {
 fn effective_windows(backend: Backend, lim: &Limits) -> ((Option<f64>, bool), (Option<f64>, bool)) {
     let e5 = lim.is_5h_exact();
     let e7 = lim.is_7d_exact();
-    let p5 = lim.pct5h.filter(|v| v.is_finite()).filter(|_| backend != Backend::Claude || e5);
-    let p7 = lim.pct7d.filter(|v| v.is_finite()).filter(|_| backend != Backend::Claude || e7);
+    let p5 = lim
+        .pct5h
+        .filter(|v| v.is_finite())
+        .filter(|_| !matches!(backend, Backend::Claude | Backend::Kimi) || e5);
+    let p7 = lim
+        .pct7d
+        .filter(|v| v.is_finite())
+        .filter(|_| !matches!(backend, Backend::Claude | Backend::Kimi) || e7);
     ((p5, e5), (p7, e7))
 }
 
@@ -149,16 +155,33 @@ pub fn describe_usage(backend: Backend, agent_name: &str, limits: Option<&Limits
 
         let w5 = format_window(p5, e5);
         let w7 = format_window(p7, e7);
+        let long_label = if backend == Backend::Kimi { "monthly" } else { "7d" };
+        let long_name = if backend == Backend::Kimi { "monthly" } else { "7-day" };
         if p5.is_none() && p7.is_none() {
-            parts.push(if lim.limit_hit { "Limit reached".into() } else { "Quota N/A".into() });
+            parts.push(if lim.limit_hit {
+                "Limit reached".into()
         } else {
-            parts.push(format!("5h {w5} · 7d {w7}"));
+                "Quota N/A".into()
+            });
+        } else {
+            parts.push(format!("5h {w5} · {long_label} {w7}"));
         }
 
-        let reset5 = lim.resets5h_at.filter(|v| *v > 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
-        let reset7 = lim.resets7d_at.filter(|v| *v > 0.0).map(|at| format!(", resets {}", format_reset(at, now_ms))).unwrap_or_default();
+        let reset5 = lim
+            .resets5h_at
+            .filter(|v| *v > 0.0)
+            .map(|at| format!(", resets {}", format_reset(at, now_ms)))
+            .unwrap_or_default();
+        let reset7 = lim
+            .resets7d_at
+            .filter(|v| *v > 0.0)
+            .map(|at| format!(", resets {}", format_reset(at, now_ms)))
+            .unwrap_or_default();
         tips.push(format!("5-hour window: {w5}{reset5}"));
-        tips.push(format!("7-day window: {w7}{reset7}"));
+        tips.push(format!("{} window: {w7}{reset7}", if backend == Backend::Kimi { "Monthly" } else { "7-day" }));
+        if backend == Backend::Kimi {
+            tips.push("Kimi membership usage is monthly, not a 7-day window.".into());
+        }
 
         let tok5 = lim.tokens5h.unwrap_or(0);
         let tok7 = lim.tokens7d.unwrap_or(0);
@@ -177,8 +200,10 @@ pub fn describe_usage(backend: Backend, agent_name: &str, limits: Option<&Limits
                     format_tokens(tok7),
                 ));
             }
-            if backend == Backend::Claude {
-                tips.push(format!("{agent_name} quota isn't available locally until it reports a rate limit."));
+            if matches!(backend, Backend::Claude | Backend::Kimi) {
+                tips.push(format!(
+                    "{agent_name} quota isn't available locally until it reports a rate limit."
+                ));
             } else {
                 tips.push(format!("{agent_name} doesn't report its quota locally."));
             }
@@ -204,19 +229,29 @@ pub fn describe_usage(backend: Backend, agent_name: &str, limits: Option<&Limits
             } else {
                 "The reset time wasn't reported.".into()
             };
-            notice = Some(UsageNotice { level: UsageLevel::Limit, key, title: format!("{agent_name} usage limit reached"), body });
+            notice = Some(UsageNotice {
+                level: UsageLevel::Limit,
+                key,
+                title: format!("{agent_name} usage limit reached"),
+                body,
+            });
         } else {
             let candidate = match (p5, p7) {
-                (Some(a), Some(b)) if b >= a => Some(("7d", b, e7, lim.resets7d_at, "7-day")),
+                (Some(a), Some(b)) if b >= a => Some((long_label, b, e7, lim.resets7d_at, long_name)),
                 (Some(a), _) => Some(("5h", a, e5, lim.resets5h_at, "5-hour")),
-                (None, Some(b)) => Some(("7d", b, e7, lim.resets7d_at, "7-day")),
+                (None, Some(b)) => Some((long_label, b, e7, lim.resets7d_at, long_name)),
                 (None, None) => None,
             };
             if let Some((worst, worst_pct, worst_exact, reset_at, window_name)) = candidate
                 && worst_pct >= USAGE_WARN_AT
             {
                 let reset_at = reset_at.filter(|v| *v > 0.0);
-                let key = format!("warn-{worst}-{}", reset_at.map(|v| v as u64).unwrap_or((worst_pct * 20.0).floor() as u64));
+                let key = format!(
+                    "warn-{worst}-{}",
+                    reset_at
+                        .map(|v| v as u64)
+                        .unwrap_or((worst_pct * 20.0).floor() as u64)
+                );
                 let body = if let Some(at) = reset_at {
                     format!("The window resets at {}.", format_reset(at, now_ms))
                 } else if worst_exact {
@@ -502,44 +537,136 @@ mod tests {
     }
 
     #[test]
+    fn kimi_uses_a_monthly_window_and_rejects_estimates() {
+        let limits = Limits {
+            pct5h: Some(0.2),
+            pct7d: Some(0.4),
+            exact: false,
+            ..Default::default()
+        };
+        let view = describe_usage(Backend::Kimi, "Kimi Code", Some(&limits), None, 0.0);
+        assert_eq!(view.pill.as_deref(), Some("Quota N/A"));
+        assert!(view.tooltip.contains("Monthly window: N/A"));
+        assert!(view.tooltip.contains("monthly, not a 7-day window"));
+
+        let exact = Limits {
+            pct7d: Some(0.4),
+            exact: true,
+            ..Default::default()
+        };
+        let view = describe_usage(Backend::Kimi, "Kimi Code", Some(&exact), None, 0.0);
+        assert_eq!(view.pill.as_deref(), Some("5h N/A · monthly 40%"));
+        assert!(!view.tooltip.contains("7-day window: 40%"));
+    }
+
+    #[test]
     fn auto_refresh_polls_only_when_approx_expired_missing_or_streaming() {
         let mut ar = UsageAutoRefresh::default();
         let t0 = Instant::now();
-        let exact = Limits { pct5h: Some(0.3), pct7d: Some(0.2), exact: true, resets5h_at: Some(9_999_999.0), ..Default::default() };
-        let approx = Limits { pct5h: Some(0.3), pct7d: Some(0.2), exact: false, ..Default::default() };
+        let exact = Limits {
+            pct5h: Some(0.3),
+            pct7d: Some(0.2),
+            exact: true,
+            resets5h_at: Some(9_999_999.0),
+            ..Default::default()
+        };
+        let approx = Limits {
+            pct5h: Some(0.3),
+            pct7d: Some(0.2),
+            exact: false,
+            ..Default::default()
+        };
 
         // Exact & idle -> no poll.
-        assert!(!ar.poll(true, Backend::Claude, Some(&exact), false, t0, 1000.0).send_now);
+        assert!(
+            !ar.poll(true, Backend::Claude, Some(&exact), false, t0, 1000.0)
+                .send_now
+        );
 
         // Approx (`~`) -> sends immediately, then waits AUTO_REFRESH_INTERVAL.
         let d1 = ar.poll(true, Backend::Agy, Some(&approx), false, t0, 1000.0);
         assert!(d1.send_now);
-        let d2 = ar.poll(true, Backend::Agy, Some(&approx), false, t0 + Duration::from_secs(5), 6000.0);
+        let d2 = ar.poll(
+            true,
+            Backend::Agy,
+            Some(&approx),
+            false,
+            t0 + Duration::from_secs(5),
+            6000.0,
+        );
         assert!(!d2.send_now);
         assert!(d2.next_check_after.is_some());
-        let d3 = ar.poll(true, Backend::Agy, Some(&approx), false, t0 + AUTO_REFRESH_INTERVAL, 16_000.0);
+        let d3 = ar.poll(
+            true,
+            Backend::Agy,
+            Some(&approx),
+            false,
+            t0 + AUTO_REFRESH_INTERVAL,
+            16_000.0,
+        );
         assert!(d3.send_now);
 
         // Expired reset timestamp triggers refresh after SWITCH_REFRESH_DEBOUNCE.
-        let expired = Limits { pct5h: Some(0.3), exact: true, resets5h_at: Some(500.0), ..Default::default() };
-        assert!(!ar.poll(true, Backend::Claude, Some(&expired), false, t0 + AUTO_REFRESH_INTERVAL + Duration::from_secs(1), 17_000.0).send_now);
-        assert!(ar.poll(true, Backend::Claude, Some(&expired), false, t0 + AUTO_REFRESH_INTERVAL + SWITCH_REFRESH_DEBOUNCE, 19_000.0).send_now);
+        let expired = Limits {
+            pct5h: Some(0.3),
+            exact: true,
+            resets5h_at: Some(500.0),
+            ..Default::default()
+        };
+        assert!(
+            !ar.poll(
+                true,
+                Backend::Claude,
+                Some(&expired),
+                false,
+                t0 + AUTO_REFRESH_INTERVAL + Duration::from_secs(1),
+                17_000.0
+            )
+            .send_now
+        );
+        assert!(
+            ar.poll(
+                true,
+                Backend::Claude,
+                Some(&expired),
+                false,
+                t0 + AUTO_REFRESH_INTERVAL + SWITCH_REFRESH_DEBOUNCE,
+                19_000.0
+            )
+            .send_now
+        );
     }
 
     #[test]
     fn usage_colour_runs_from_green_to_red_without_jumps() {
-        let pal = Palette::of(ThemeMode::Dark, crate::backdrop::Agent::Agy, &Default::default());
+        let pal = Palette::of(
+            ThemeMode::Dark,
+            crate::backdrop::Agent::Agy,
+            &Default::default(),
+        );
         assert_eq!(usage_colour(&pal, 0.0), USAGE_RAMP[0].1);
         assert_eq!(usage_colour(&pal, 0.5), USAGE_RAMP[1].1);
         assert_eq!(usage_colour(&pal, 0.7), USAGE_RAMP[2].1);
         assert_eq!(usage_colour(&pal, 1.0), USAGE_RAMP[4].1);
         assert_eq!(usage_colour(&pal, 3.0), USAGE_RAMP[4].1, "clamped");
-        let step = |a: Color32, b: Color32| (a.r() as i32 - b.r() as i32).abs().max((a.g() as i32 - b.g() as i32).abs()).max((a.b() as i32 - b.b() as i32).abs());
+        let step = |a: Color32, b: Color32| {
+            (a.r() as i32 - b.r() as i32)
+                .abs()
+                .max((a.g() as i32 - b.g() as i32).abs())
+                .max((a.b() as i32 - b.b() as i32).abs())
+        };
         for i in 0..1000 {
-            let (a, b) = (usage_colour(&pal, i as f32 / 1000.0), usage_colour(&pal, (i + 1) as f32 / 1000.0));
+            let (a, b) = (
+                usage_colour(&pal, i as f32 / 1000.0),
+                usage_colour(&pal, (i + 1) as f32 / 1000.0),
+            );
             assert!(step(a, b) <= 3, "jump at {i}: {a:?} -> {b:?}");
         }
-        let light = Palette::of(ThemeMode::Light, crate::backdrop::Agent::Agy, &Default::default());
+        let light = Palette::of(
+            ThemeMode::Light,
+            crate::backdrop::Agent::Agy,
+            &Default::default(),
+        );
         assert_eq!(usage_colour(&light, 0.0), USAGE_RAMP[0].2);
     }
 }

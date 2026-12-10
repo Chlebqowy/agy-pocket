@@ -39,10 +39,19 @@ impl OrbitApp {
                         ApiProvider::Gemini => "Gemini",
                         ApiProvider::Anthropic => "Anthropic",
                         ApiProvider::OpenAi => "OpenAI",
+                        ApiProvider::Kimi => "Kimi",
                         ApiProvider::Custom => "Custom",
                     };
-                    let label = if enabled { format!("{short} ●") } else { short.to_owned() };
-                    let kind = if active { Kind::Primary } else { Kind::Secondary };
+                    let label = if enabled {
+                        format!("{short} ●")
+                    } else {
+                        short.to_owned()
+                    };
+                    let kind = if active {
+                        Kind::Primary
+                    } else {
+                        Kind::Secondary
+                    };
                     if btn(ui, pal, kind, Size::Sm, None, &label, true).clicked() {
                         s.direct_api_tab = provider;
                     }

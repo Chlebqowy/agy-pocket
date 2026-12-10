@@ -12,17 +12,25 @@ pub enum Backend {
     Agy,
     Claude,
     Codex,
+    Kimi,
     Local,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 4] = [Backend::Agy, Backend::Claude, Backend::Codex, Backend::Local];
+    pub const ALL: [Backend; 5] = [
+        Backend::Agy,
+        Backend::Claude,
+        Backend::Codex,
+        Backend::Kimi,
+        Backend::Local,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Backend::Agy => "agy",
             Backend::Claude => "claude",
             Backend::Codex => "codex",
+            Backend::Kimi => "kimi",
             Backend::Local => "local",
         }
     }

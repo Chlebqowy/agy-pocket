@@ -12,41 +12,41 @@ pub mod chat_fold;
 pub mod chat_select;
 pub mod chat_subagents;
 mod composer;
-mod crash;
 pub mod connection;
+mod crash;
 mod demo;
 mod direct_chat;
 mod drawer;
 mod editor;
 mod external_open;
-mod guide;
-mod keep_running;
-pub mod keyboard;
 pub mod fonts;
 pub mod fx;
+mod guide;
 pub mod icons;
+mod keep_running;
+pub mod keyboard;
 mod markdown;
-pub mod permissions;
-mod revive;
-pub mod planet;
 pub mod native_text_overlay;
+pub mod permissions;
+pub mod planet;
 pub mod platform;
+mod revive;
 pub mod settings;
 mod settings_ui;
 pub mod style;
 mod terminal;
-pub mod theme;
 pub mod text_field;
+pub mod theme;
 pub mod tos;
 pub mod usage;
 mod version;
 mod workspace;
 
-pub use demo::DemoOptions;
 use backdrop::{Agent, Backdrop};
 use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{AgentAvailability, Connection, Status};
-use egui::{Color32, Rect, pos2, vec2};
+pub use demo::DemoOptions;
+use egui::{Color32, CornerRadius, Rect, RichText, Stroke, pos2, vec2};
 use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
 use settings_ui::{SettingsLive, SettingsSheet, SettingsTab};
@@ -71,6 +71,7 @@ fn agent_of(b: Backend) -> Agent {
         Backend::Agy => Agent::Agy,
         Backend::Claude => Agent::Claude,
         Backend::Codex => Agent::Codex,
+        Backend::Kimi => Agent::Kimi,
         Backend::Local => Agent::Local,
     }
 }
@@ -81,13 +82,18 @@ fn agent_short(b: Backend) -> &'static str {
         Backend::Agy => "agy",
         Backend::Claude => "Claude",
         Backend::Codex => "Codex",
+        Backend::Kimi => "Kimi",
         Backend::Local => "Local",
     }
 }
 
 /// The next agent on the chip (web `nextAgent`): Local only on PC bridges.
 fn next_agent(b: Backend, kind: TargetKind) -> Backend {
-    let list: &[Backend] = if kind == TargetKind::Pc { &Backend::ALL } else { &Backend::ALL[..3] };
+    let list: &[Backend] = if kind == TargetKind::Pc {
+        &Backend::ALL
+    } else {
+        &Backend::ALL[..4]
+    };
     let i = list.iter().position(|x| *x == b).map_or(0, |i| i + 1);
     list[i % list.len()]
 }
@@ -120,6 +126,7 @@ pub struct OrbitApp {
     conn: Connection,
     direct_chat: direct_chat::DirectChatManager,
     active_tab: ViewTab,
+    previous_tab: ViewTab,
     active_session: Option<String>,
     topbar_renaming: bool,
     topbar_rename_focus: bool,
@@ -150,6 +157,7 @@ pub struct OrbitApp {
     last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
     toast: Option<Toast>,
+    keyboard_hint_until: Option<Instant>,
     keys: keyboard::KeyState,
     /// Termux RUN_COMMAND permission, re-checked every few seconds while it matters.
     termux_permission: Option<(bool, Instant)>,
@@ -210,6 +218,7 @@ impl OrbitApp {
             conn: Connection::default(),
             direct_chat,
             active_tab: ViewTab::Chat,
+            previous_tab: ViewTab::Chat,
             active_session: None,
             topbar_renaming: false,
             topbar_rename_focus: false,
@@ -238,6 +247,7 @@ impl OrbitApp {
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
             toast: None,
+            keyboard_hint_until: None,
             keys: Default::default(),
             termux_permission: None,
             usage_auto_refresh: usage::UsageAutoRefresh::default(),
@@ -292,7 +302,16 @@ impl OrbitApp {
     }
 
     fn toast(&mut self, text: impl Into<String>) {
-        self.toast = Some(Toast { text: text.into(), until: Instant::now() + Duration::from_millis(2600) });
+        self.toast = Some(Toast {
+            text: text.into(),
+            until: Instant::now() + Duration::from_millis(2600),
+        });
+    }
+
+    fn close_editor(&mut self) {
+        self.editor.close_file();
+        platform::hide_keyboard();
+        self.active_tab = self.previous_tab;
     }
 
     fn termux_permission(&mut self) -> bool {
@@ -350,6 +369,9 @@ impl eframe::App for OrbitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = self.note_frame();
+        if platform::take_keyboard_connected() {
+            self.keyboard_hint_until = Some(Instant::now() + Duration::from_secs(8));
+        }
 
         // Connection: events in, and (re)connect unless the user is editing targets.
         if self.sheet.is_none() {
@@ -504,7 +526,7 @@ impl eframe::App for OrbitApp {
             } else if docked && self.drawer.cancel_rename() {
                 // Cancelled inline rename inside the docked drawer.
             } else if self.active_tab == ViewTab::Editor && self.editor.open_path.is_some() {
-                self.editor.close_file();
+                self.close_editor();
             } else if self.active_tab != ViewTab::Chat {
                 self.active_tab = ViewTab::Chat;
             } else if !platform::hide_keyboard() && browser_back {
@@ -546,6 +568,7 @@ impl eframe::App for OrbitApp {
         }
         self.auto_mode_modal(&ctx, screen, &pal);
         self.paint_toast(&ctx, safe, &pal);
+        self.paint_keyboard_hint(&ctx, safe, &pal);
         text_field::end_frame(&ctx);
         self.save_if_due(&ctx, false);
     }
@@ -614,24 +637,47 @@ impl OrbitApp {
             rect
         });
         let buttons = std::array::from_fn::<_, 4, _>(|index| {
-            ui.interact(rects[index], egui::Id::unique(("topbar-tab", index)), egui::Sense::click())
+            ui.interact(
+                rects[index],
+                egui::Id::unique(("topbar-tab", index)),
+                egui::Sense::click(),
+            )
         });
         if let Some(index) = buttons.iter().position(egui::Response::clicked) {
             let tab = tabs[index].0;
             if self.active_tab != tab {
                 self.editor.cancel_trash_confirmation();
+                self.previous_tab = self.active_tab;
                 self.active_tab = tab;
                 platform::hide_keyboard();
             }
         }
-        let active_index = tabs.iter().position(|(tab, ..)| *tab == self.active_tab).unwrap_or(0);
+        let active_index = tabs
+            .iter()
+            .position(|(tab, ..)| *tab == self.active_tab)
+            .unwrap_or(0);
         let active_rect = rects[active_index];
         // Animate the selector inside the fixed track. The page itself keeps its safe-area layout.
         let selector = egui::Id::unique("topbar-tab-selector");
-        let left = fx::tween(ui.ctx(), selector.with("left"), active_rect.left() - seg_rect.left(), 0.16, fx::Ease::STANDARD);
-        let width = fx::tween(ui.ctx(), selector.with("width"), active_rect.width(), 0.16, fx::Ease::STANDARD);
+        let left = fx::tween(
+            ui.ctx(),
+            selector.with("left"),
+            active_rect.left() - seg_rect.left(),
+            0.16,
+            fx::Ease::STANDARD,
+        );
+        let width = fx::tween(
+            ui.ctx(),
+            selector.with("width"),
+            active_rect.width(),
+            0.16,
+            fx::Ease::STANDARD,
+        );
         let slide = if fx_clock.full() {
-            Rect::from_min_size(pos2(seg_rect.left() + left, active_rect.top()), vec2(width, btn_h))
+            Rect::from_min_size(
+                pos2(seg_rect.left() + left, active_rect.top()),
+                vec2(width, btn_h),
+            )
         } else {
             active_rect
         };
@@ -1745,13 +1791,20 @@ impl OrbitApp {
             Backend::Agy => "Antigravity",
             Backend::Claude => "Claude Code",
             Backend::Codex => "Codex",
+            Backend::Kimi => "Kimi Code",
             Backend::Local => "Local LLM",
         };
-        let chosen = self.active_session.as_ref().and_then(|id| self.find_session(id));
+        let chosen = self
+            .active_session
+            .as_ref()
+            .and_then(|id| self.find_session(id));
         let direct_ready = self.settings.direct_api.is_ready(agent);
         let model = if direct_ready {
             let p = orbit_proto::direct_api::ApiProvider::from_backend(agent);
-            format!("Direct API · {}", self.settings.direct_api.entry(p).effective_model(p))
+            format!(
+                "Direct API · {}",
+                self.settings.direct_api.entry(p).effective_model(p)
+            )
         } else {
             self.model_caption(agent, chosen.as_ref().and_then(|s| s.model.as_deref()))
         };
@@ -1864,11 +1917,12 @@ impl OrbitApp {
 
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                                let can_install = agent == Backend::Claude || agent == Backend::Codex || (agent == Backend::Agy && target_is_phone);
+                                let can_install = agent == Backend::Claude || agent == Backend::Codex || agent == Backend::Kimi || (agent == Backend::Agy && target_is_phone);
                                 if can_install {
                                     let label = match agent {
                                         Backend::Claude => "Install Claude Code",
                                         Backend::Codex => "Install Codex CLI",
+                                        Backend::Kimi => "Install Kimi Code",
                                         _ => "Install Antigravity CLI",
                                     };
                                     if button(ui, ButtonKind::Primary, None, label, pal, true).clicked() {
@@ -2259,6 +2313,56 @@ impl OrbitApp {
         }
     }
 
+    fn paint_keyboard_hint(&mut self, ctx: &egui::Context, safe: Rect, pal: &Palette) {
+        let Some(until) = self.keyboard_hint_until else {
+            return;
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.keyboard_hint_until = None;
+            return;
+        }
+        ctx.request_repaint_after(left);
+        let mut open_keys = false;
+        egui::Area::new(egui::Id::unique("keyboard-connected"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_TOP, vec2(0.0, safe.top() + 64.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.glass_strong)
+                    .stroke(Stroke::new(1.0, pal.border_strong))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(
+                                    "Keyboard connected: use shortcuts instead of quick actions",
+                                )
+                                .size(12.0)
+                                .color(pal.text),
+                            );
+                            if style::button(
+                                ui,
+                                style::ButtonKind::Secondary,
+                                None,
+                                "View shortcuts",
+                                pal,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                open_keys = true;
+                            }
+                        });
+                    });
+            });
+        if open_keys {
+            self.keyboard_hint_until = None;
+            self.open_settings(SettingsTab::Keys);
+        }
+    }
+
     fn paint_toast(&mut self, ctx: &egui::Context, safe: Rect, pal: &Palette) {
         if let Some(t) = &self.toast {
             let left = t.until.saturating_duration_since(Instant::now());
@@ -2352,8 +2456,10 @@ mod tests {
 
     #[test]
     fn agent_chip_skips_local_on_phones() {
-        assert_eq!(next_agent(Backend::Codex, TargetKind::Phone), Backend::Agy);
-        assert_eq!(next_agent(Backend::Codex, TargetKind::Pc), Backend::Local);
+        assert_eq!(next_agent(Backend::Codex, TargetKind::Phone), Backend::Kimi);
+        assert_eq!(next_agent(Backend::Kimi, TargetKind::Phone), Backend::Agy);
+        assert_eq!(next_agent(Backend::Codex, TargetKind::Pc), Backend::Kimi);
+        assert_eq!(next_agent(Backend::Kimi, TargetKind::Pc), Backend::Local);
         assert_eq!(next_agent(Backend::Local, TargetKind::Phone), Backend::Agy);
     }
 

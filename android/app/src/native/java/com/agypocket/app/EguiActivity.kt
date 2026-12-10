@@ -74,6 +74,7 @@ class EguiActivity : GameActivity() {
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
         @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
         @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
+        @JvmStatic external fun nativeOnHardwareKeyboard(connected: Boolean)
 
         @JvmStatic external fun nativeFieldText(key: Int, text: String)
         @JvmStatic external fun nativeKey(code: Int, meta: Int, text: String, inField: Boolean): Boolean
@@ -145,6 +146,7 @@ class EguiActivity : GameActivity() {
         // clearFocus() hands it straight back to the first field.
         fieldLayer.isFocusableInTouchMode = true
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        nativeOnHardwareKeyboard(resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY)
         // Orbit Native is its own app (io.github.chlebqowy.orbit): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
@@ -191,6 +193,7 @@ class EguiActivity : GameActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         reportTypography(newConfig)
+        nativeOnHardwareKeyboard(newConfig.keyboard == Configuration.KEYBOARD_QWERTY)
     }
 
     private fun reportTypography(config: Configuration) {
@@ -780,13 +783,14 @@ class EguiActivity : GameActivity() {
     @Suppress("unused") // called through JNI
     fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
 
-    /** Rust: switch the Android launcher icon alias (`claude`, `agy`, `codex`, `local`). */
+    /** Rust: switch the Android launcher icon alias (`claude`, `agy`, `codex`, `kimi`, `local`). */
     @Suppress("unused") // called through JNI
-    fun setLauncherIcon(iconId: String): Boolean {
+    fun setLauncherIcon(iconId: String, previousId: String): Boolean {
         val aliases = mapOf(
             "claude" to "com.agypocket.app.LauncherClaude",
             "agy" to "com.agypocket.app.LauncherAgy",
             "codex" to "com.agypocket.app.LauncherCodex",
+            "kimi" to "com.agypocket.app.LauncherKimi",
             "local" to "com.agypocket.app.LauncherLocal",
         )
         val target = aliases[iconId] ?: aliases.getValue("claude")
@@ -798,10 +802,9 @@ class EguiActivity : GameActivity() {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP,
             )
-            for (cls in aliases.values) {
-                if (cls == target) continue
+            aliases[previousId]?.takeIf { it != target }?.let { previous ->
                 pm.setComponentEnabledSetting(
-                    ComponentName(packageName, cls),
+                    ComponentName(packageName, previous),
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     PackageManager.DONT_KILL_APP,
                 )

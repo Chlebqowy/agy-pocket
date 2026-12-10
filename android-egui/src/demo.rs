@@ -40,6 +40,8 @@ pub struct DemoOptions {
     pub unavailable: Vec<Backend>,
     pub perf_stream: bool,
     pub settings_tab: Option<SettingsTab>,
+    pub acrux: bool,
+    pub editor_hex: bool,
     /// Fixed animation clock in seconds (reproducible animated shots).
     pub time: Option<f32>,
 }
@@ -60,6 +62,8 @@ impl DemoOptions {
             unavailable: Vec::new(),
             perf_stream: false,
             settings_tab: None,
+            acrux: false,
+            editor_hex: false,
             time: None,
         };
         let mut have_state = false;
@@ -103,11 +107,14 @@ impl DemoOptions {
                         "bridges" => Some(SettingsTab::Bridges),
                         "look" => Some(SettingsTab::Look),
                         "editor" => Some(SettingsTab::Editor),
+                        "keys" => Some(SettingsTab::Keys),
                         "sync" => Some(SettingsTab::Sync),
                         "about" | "diagnostics" => Some(SettingsTab::About),
                         _ => None,
                     }
                 }
+                "acrux" => o.acrux = matches!(v.as_str(), "1" | "true" | "yes"),
+                "editor" => o.editor_hex = v == "hex",
                 "time" => o.time = v.parse().ok(),
                 _ => {}
             }
@@ -465,7 +472,7 @@ impl OrbitApp {
             app.agent_term.demo_feed(b"");
         }
         if let Some((path, content)) = &snap.editing_file {
-            app.editor.demo_open(path, EditorMode::Visual, content);
+            app.editor.demo_open(path, if opts.editor_hex { EditorMode::Hex } else { EditorMode::Visual }, content);
         } else if matches!(snap.tab, ViewTab::Files | ViewTab::Editor) {
             app.editor.initialized_browser_demo();
         }
@@ -478,6 +485,10 @@ impl OrbitApp {
                     app.open_settings(tab);
                 }
             }
+        }
+        if opts.acrux && let Some(sheet) = app.sheet.as_mut() {
+            sheet.acrux_checked = true;
+            sheet.acrux_available = true;
         }
         app
     }

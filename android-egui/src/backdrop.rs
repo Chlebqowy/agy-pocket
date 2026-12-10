@@ -25,6 +25,7 @@ pub enum Agent {
     Agy,
     Claude,
     Codex,
+    Kimi,
     Local,
 }
 
@@ -40,17 +41,34 @@ pub enum Link {
 pub fn agent_tokens(agent: Agent) -> [&'static str; 10] {
     match agent {
         //            agent-1    agent-2    agent-3    agent-ink  fill-1     fill-2     fill-3     bg-1       bg-2       bg-3
-        Agent::Agy => ["#36bdd8", "#2887ed", "#6b5cff", "#7fd6ee", "#17739f", "#1f5fcc", "#5240d6", "#0c1a3e", "#07303f", "#221358"],
-        Agent::Claude => ["#f0a35e", "#ed7665", "#d179ca", "#f6a98f", "#ad5326", "#b63d4e", "#943d96", "#2c0f33", "#3d1024", "#1d1346"],
-        Agent::Codex => ["#c084fc", "#d946ef", "#f43f5e", "#e879f9", "#7e22ce", "#a21caf", "#be123c", "#261044", "#3e0f35", "#1b1036"],
-        Agent::Local => ["#5eead4", "#10b981", "#0ea5e9", "#6ee7b7", "#0f766e", "#0d8a61", "#0369a1", "#062c2a", "#08263f", "#10204a"],
+        Agent::Agy => [
+            "#36bdd8", "#2887ed", "#6b5cff", "#7fd6ee", "#17739f", "#1f5fcc", "#5240d6", "#0c1a3e",
+            "#07303f", "#221358",
+        ],
+        Agent::Claude => [
+            "#f0a35e", "#ed7665", "#d179ca", "#f6a98f", "#ad5326", "#b63d4e", "#943d96", "#2c0f33",
+            "#3d1024", "#1d1346",
+        ],
+        Agent::Codex => [
+            "#c084fc", "#d946ef", "#f43f5e", "#e879f9", "#7e22ce", "#a21caf", "#be123c", "#261044",
+            "#3e0f35", "#1b1036",
+        ],
+        Agent::Kimi => [
+            "#fde047", "#eab308", "#f97316", "#fef3c7", "#a16207", "#ca8a04", "#c2410c", "#292005",
+            "#352507", "#3b1f0a",
+        ],
+        Agent::Local => [
+            "#5eead4", "#10b981", "#0ea5e9", "#6ee7b7", "#0f766e", "#0d8a61", "#0369a1", "#062c2a",
+            "#08263f", "#10204a",
+        ],
     }
 }
 
 /// Theme-aware 10 `fx::TOKENS` for an agent, matching `web/src/theme.css`.
 pub fn theme_tokens(theme: ThemeMode, agent: Agent, custom: &CustomPalette) -> [String; 10] {
     // one source of truth: theme.rs resolves theme.css (incl. the Custom colour-mixes)
-    crate::theme::base_tokens(theme, agent, custom).map(|c| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
+    crate::theme::base_tokens(theme, agent, custom)
+        .map(|c| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
 }
 
 fn theme_glow(theme: ThemeMode) -> [f32; 3] {

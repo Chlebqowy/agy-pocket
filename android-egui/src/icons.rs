@@ -108,6 +108,7 @@ impl Icon {
             orbit_proto::Backend::Agy => Icon::Orbit,
             orbit_proto::Backend::Claude => Icon::Spark,
             orbit_proto::Backend::Codex => Icon::Codex,
+            orbit_proto::Backend::Kimi => Icon::Spark,
             orbit_proto::Backend::Local => Icon::Cpu,
         }
     }

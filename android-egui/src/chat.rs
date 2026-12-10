@@ -526,24 +526,43 @@ fn agent_author(backend: Backend) -> &'static str {
         Backend::Agy => "Antigravity",
         Backend::Claude => "Claude Code",
         Backend::Codex => "Codex",
+        Backend::Kimi => "Kimi Code",
         Backend::Local => "Local LLM",
     }
 }
 
 /// `.steps-card`: glass card with bolt badge, Plan title, progress bar, `X/Y done`, and timeline.
-fn step_checklist(ui: &mut Ui, pal: &Palette, steps: &[orbit_proto::types::PlanEntry], fx_clock: Fx) {
+fn step_checklist(
+    ui: &mut Ui,
+    pal: &Palette,
+    steps: &[orbit_proto::types::PlanEntry],
+    fx_clock: Fx,
+) {
     let open_id = ui.make_persistent_id("orbit-steps-open");
-    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(true);
-    let done_count = steps.iter().filter(|s| ToolStatus::parse(&s.status) == ToolStatus::Completed).count();
-    let pct = if steps.is_empty() { 0.0 } else { done_count as f32 / steps.len() as f32 };
+    let mut open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(open_id))
+        .unwrap_or(true);
+    let done_count = steps
+        .iter()
+        .filter(|s| ToolStatus::parse(&s.status) == ToolStatus::Completed)
+        .count();
+    let pct = if steps.is_empty() {
+        0.0
+    } else {
+        done_count as f32 / steps.len() as f32
+    };
 
     let slot = ui.painter().add(Shape::Noop);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
+    let inner = egui::Frame::new()
+        .inner_margin(egui::Margin::same(1))
+        .show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
         // .steps-header: padding 12px, gap 12px
-        let (hrect, hresp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+            let (hrect, hresp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
         if hresp.clicked() {
             open = !open;
             ui.ctx().data_mut(|d| d.insert_temp(open_id, open));

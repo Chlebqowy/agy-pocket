@@ -253,6 +253,7 @@ impl OrbitApp {
             Backend::Agy => "Gemini 4 Neon",
             Backend::Claude => "Sonnet",
             Backend::Codex => "GPT-6.2 Sol",
+            Backend::Kimi => "Kimi K2.5",
             Backend::Local => "Local model",
         };
         if agent == Backend::Local
@@ -951,7 +952,7 @@ impl OrbitApp {
         let agents: &[Backend] = if self.settings.active().kind == TargetKind::Pc {
             &Backend::ALL
         } else {
-            &Backend::ALL[..3]
+            &Backend::ALL[..4]
         };
         let tile_w = (sr - sl - 6.0) / 2.0;
         for (i, &agent) in agents.iter().enumerate() {

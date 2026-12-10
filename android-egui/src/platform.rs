@@ -9,29 +9,63 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 #[cfg(target_os = "android")]
-static FONT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+static FONT_SCALE: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
 #[cfg(target_os = "android")]
 static FONT_WEIGHT_ADJUSTMENT: AtomicI32 = AtomicI32::new(0);
 
 /// The Android text scale, independent of the density used for control sizes.
 pub fn font_scale() -> f32 {
     #[cfg(target_os = "android")]
-    { f32::from_bits(FONT_SCALE.load(Ordering::Relaxed)) }
+    {
+        f32::from_bits(FONT_SCALE.load(Ordering::Relaxed))
+    }
     #[cfg(not(target_os = "android"))]
-    { 1.0 }
+    {
+        1.0
+    }
 }
 
 /// Android's accessibility font weight change, expressed in typeface weight units.
 pub fn font_weight_adjustment() -> i32 {
     #[cfg(target_os = "android")]
-    { FONT_WEIGHT_ADJUSTMENT.load(Ordering::Relaxed) }
+    {
+        FONT_WEIGHT_ADJUSTMENT.load(Ordering::Relaxed)
+    }
     #[cfg(not(target_os = "android"))]
-    { 0 }
+    {
+        0
+    }
 }
 
 /// Safe-area insets (left, top, right, bottom) in physical pixels for bars and cutouts. GameActivity always draws edge-to-edge.
 static IME_BOTTOM: AtomicI32 = AtomicI32::new(0);
-static INSETS: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
+static HARDWARE_KEYBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HARDWARE_NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn hardware_keyboard() -> bool {
+    HARDWARE_KEYBOARD.load(Ordering::Relaxed)
+}
+
+/// True once when a physical keyboard is connected.
+pub fn take_keyboard_connected() -> bool {
+    HARDWARE_KEYBOARD.load(Ordering::Relaxed) && !HARDWARE_NOTICED.swap(true, Ordering::Relaxed)
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn set_hardware_keyboard(connected: bool) {
+    if !connected {
+        HARDWARE_NOTICED.store(false, Ordering::Relaxed);
+    }
+    HARDWARE_KEYBOARD.store(connected, Ordering::Relaxed);
+    wake();
+}
+static INSETS: [AtomicI32; 4] = [
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+];
 /// To wake the UI when something arrives from Kotlin (nothing may be animating: Fast mode).
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
@@ -145,7 +179,7 @@ mod desktop {
     pub fn can_start_termux() -> bool {
         false
     }
-    pub fn set_launcher_icon(_icon_id: &str) -> bool {
+    pub fn set_launcher_icon(_icon_id: &str, _previous_id: &str) -> bool {
         false
     }
     pub fn can_change_launcher_icon() -> bool {
@@ -339,10 +373,17 @@ mod android {
         true
     }
 
-    pub fn set_launcher_icon(icon_id: &str) -> bool {
+    pub fn set_launcher_icon(icon_id: &str, previous_id: &str) -> bool {
         with_activity("setLauncherIcon", |env, activity| {
             let id = env.new_string(icon_id)?;
-            env.call_method(activity, "setLauncherIcon", "(Ljava/lang/String;)Z", &[JValue::Object(&id)])?.z()
+            let previous = env.new_string(previous_id)?;
+            env.call_method(
+                activity,
+                "setLauncherIcon",
+                "(Ljava/lang/String;Ljava/lang/String;)Z",
+                &[JValue::Object(&id), JValue::Object(&previous)],
+            )?
+            .z()
         })
         .unwrap_or(false)
     }
@@ -498,7 +539,21 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldText(mut env: JNIEnv, _class: JClass, key: jint, text: JString) {
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnHardwareKeyboard(
+        _env: JNIEnv,
+        _class: JClass,
+        connected: jboolean,
+    ) {
+        super::set_hardware_keyboard(connected != 0);
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldText(
+        mut env: JNIEnv,
+        _class: JClass,
+        key: jint,
+        text: JString,
+    ) {
         let text: String = match env.get_string(&text) {
             Ok(s) => s.into(),
             Err(e) => return log::warn!("nativeFieldText: {e}"),

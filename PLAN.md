@@ -49,6 +49,7 @@ Add [x] to each part of the plan when completed.
  	  Implement keyboard shortcuts from the PC app
  	  Add more parity with PC app
 ## 3.2
+  - [ ] Colour files in the file manager using terminal LS_COLORS values.
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
   Add replace and micro commands for editor

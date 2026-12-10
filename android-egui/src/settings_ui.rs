@@ -23,13 +23,16 @@ use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Motion};
 use crate::settings::{
-    self, BridgeTarget, CustomPalette, FilesFoldMode, FontMode, LauncherIcon, Settings, TargetKind, ThemeMode,
+    self, BridgeTarget, CustomPalette, FilesFoldMode, FontMode, LauncherIcon, Settings, TargetKind,
+    ThemeMode,
 };
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, mix};
 use crate::{Effects, OrbitApp, platform};
-use egui::{Color32, Id, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{
+    Color32, Id, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
+};
 use orbit_proto::pair::{PairClient, PairEvent};
 use orbit_proto::sync::{
     BranchSyncDirection, ClaudeRcStatus, CloudConfig, CloudLocation, SyncConfig,
@@ -44,16 +47,18 @@ pub enum SettingsTab {
     Accounts,
     Bridges,
     Editor,
+    Keys,
     Look,
     Sync,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         Self::Accounts,
         Self::Bridges,
         Self::Editor,
+        Self::Keys,
         Self::Look,
         Self::Sync,
         Self::About,
@@ -64,6 +69,7 @@ impl SettingsTab {
             Self::Accounts => "Accounts",
             Self::Bridges => "Bridges",
             Self::Editor => "Editor",
+            Self::Keys => "Keys",
             Self::Look => "Look",
             Self::Sync => "Sync",
             Self::About => "About",
@@ -129,8 +135,14 @@ pub struct SettingsSheet {
     pub direct_api: settings::DirectApiSettings,
     direct_api_tab: orbit_proto::direct_api::ApiProvider,
     /// In-flight "Test & fetch models" probe for Direct APIs.
-    api_probe: Option<(orbit_proto::direct_api::ApiProvider, orbit_proto::direct_api::DirectApiProbe)>,
+    api_probe: Option<(
+        orbit_proto::direct_api::ApiProvider,
+        orbit_proto::direct_api::DirectApiProbe,
+    )>,
     api_probe_status: Option<(orbit_proto::direct_api::ApiProvider, Result<usize, String>)>,
+    acrux_probe: Option<orbit_proto::https::HttpsProbe>,
+    pub(crate) acrux_checked: bool,
+    pub(crate) acrux_available: bool,
     scroll_to_tab: bool,
     reset_scroll: bool,
     /// Native fields are mounted (not while the sheet moves: they can't follow the transform).
@@ -147,9 +159,18 @@ struct DeckPair {
 }
 
 /// The agents with their own colour scheme in the Custom theme.
-const SCHEME_AGENTS: [Backend; 4] = [Backend::Agy, Backend::Claude, Backend::Codex, Backend::Local];
+const SCHEME_AGENTS: [Backend; 5] = [
+    Backend::Agy,
+    Backend::Claude,
+    Backend::Codex,
+    Backend::Kimi,
+    Backend::Local,
+];
 /// Field labels of a scheme, in `settings::AgentScheme` order.
-const SCHEME_LABELS: [&str; 10] = ["Accent 1", "Accent 2", "Accent 3", "Ink", "Fill 1", "Fill 2", "Fill 3", "Sky 1", "Sky 2", "Sky 3"];
+const SCHEME_LABELS: [&str; 10] = [
+    "Accent 1", "Accent 2", "Accent 3", "Ink", "Fill 1", "Fill 2", "Fill 3", "Sky 1", "Sky 2",
+    "Sky 3",
+];
 
 /// Bridge-backed settings state that persists across sheet open/close.
 #[derive(Default)]
@@ -290,6 +311,7 @@ impl SettingsLive {
                     let name = match s.target {
                         Some(Backend::Claude) => "Claude Code",
                         Some(Backend::Codex) => "OpenAI Codex CLI",
+                        Some(Backend::Kimi) => "Kimi Code CLI",
                         _ => "Antigravity CLI",
                     };
                     self.setup_logs = format!(
@@ -643,10 +665,16 @@ impl OrbitApp {
             direct_api_tab: orbit_proto::direct_api::ApiProvider::from_backend(s.agent),
             api_probe: None,
             api_probe_status: None,
+            acrux_probe: None,
+            acrux_checked: false,
+            acrux_available: false,
             scroll_to_tab: true,
             reset_scroll: true,
             fields_live: false,
-            scheme_agent: SCHEME_AGENTS.iter().position(|b| *b == s.agent).unwrap_or(0),
+            scheme_agent: SCHEME_AGENTS
+                .iter()
+                .position(|b| *b == s.agent)
+                .unwrap_or(0),
         });
     }
 
@@ -1057,6 +1085,7 @@ impl OrbitApp {
             SettingsTab::Accounts => self.accounts_tab(ui, s, pal),
             SettingsTab::Bridges => self.bridges_tab(ui, s, pal),
             SettingsTab::Editor => self.editor_tab(ui, s, pal),
+            SettingsTab::Keys => self.keys_tab(ui, pal),
             SettingsTab::Look => self.look_tab(ui, s, pal),
             SettingsTab::Sync => self.sync_tab(ui, s, pal),
             SettingsTab::About => self.about_tab(ui, s, pal),
@@ -1167,6 +1196,7 @@ impl OrbitApp {
                 (Backend::Agy, "Antigravity (agy)"),
                 (Backend::Claude, "Claude Code"),
                 (Backend::Codex, "OpenAI Codex"),
+                (Backend::Kimi, "Kimi Code"),
             ] {
                 let signed_in = self
                     .settings_live
@@ -1213,6 +1243,12 @@ impl OrbitApp {
                                 update: installed,
                             },
                         );
+                    }
+                    Some(AuthAction::SignIn) if b == Backend::Kimi => {
+                        self.switch_backend(b);
+                        self.active_tab = crate::ViewTab::Shell;
+                        self.show_agent_tui = true;
+                        self.sheet = None;
                     }
                     Some(AuthAction::SignIn) => self.start_auth(b),
                     None => {}
@@ -2322,6 +2358,47 @@ impl OrbitApp {
         });
     }
 
+    fn keys_tab(&mut self, ui: &mut Ui, pal: &Palette) {
+        section(ui, pal, |ui| {
+            section_head(ui, pal, Tone::Read, Icon::Code, "Hardware keyboard", None);
+            hint(
+                ui,
+                pal,
+                if crate::platform::hardware_keyboard() {
+                    "Keyboard connected. Touch quick actions are hidden; use these shortcuts instead."
+                } else {
+                    "A physical keyboard is required for these shortcuts. Connect one with USB or Bluetooth; the on-screen keyboard will not trigger them."
+                },
+            );
+            for (key, action) in [
+                ("Ctrl+Shift+Space", "Composer"),
+                ("Ctrl+Shift+M", "Conversation"),
+                ("Ctrl+B", "Sessions"),
+                ("Ctrl+Shift+F", "Files"),
+                ("Ctrl+Shift+E", "Editor"),
+                ("Ctrl+Shift+J", "Terminal"),
+                ("Ctrl+,", "Settings"),
+                ("Ctrl+Shift+O", "Workspace"),
+                ("Ctrl+S", "Save editor file"),
+                ("Ctrl+F", "Find in editor"),
+                ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                ("Ctrl+Q", "Close editor file"),
+                ("Ctrl+M / Ctrl+O / Ctrl+E", "Model / mode / effort"),
+                ("Alt+1 … Alt+5", "Switch agent"),
+                ("Page Up / Page Down", "Scroll conversation"),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.add_sized(
+                        [170.0, 24.0],
+                        egui::Label::new(RichText::new(key).monospace().size(12.0).color(pal.ink)),
+                    );
+                    ui.label(RichText::new(action).size(12.0).color(pal.text_secondary));
+                });
+            }
+        });
+    }
+
     // ---------------------------------------------------------------------------------------
     // Look
     // ---------------------------------------------------------------------------------------
@@ -2416,10 +2493,20 @@ impl OrbitApp {
                 pills_row(ui, |ui| {
                     for icon in LauncherIcon::ALL {
                         let active = self.settings.launcher_icon == icon;
-                        if peer_pill(ui, pal, icon.label(), Some(Icon::agent(icon.backend())), active).clicked() && !active {
+                        if peer_pill(
+                            ui,
+                            pal,
+                            icon.label(),
+                            Some(Icon::agent(icon.backend())),
+                            active,
+                        )
+                        .clicked()
+                            && !active
+                        {
+                            let previous = self.settings.launcher_icon;
                             self.settings.launcher_icon = icon;
                             changed = true;
-                            if platform::set_launcher_icon(icon.id()) {
+                            if platform::set_launcher_icon(icon.id(), previous.id()) {
                                 self.toast("App icon updated — launcher may take a moment");
                             }
                         }
@@ -3104,6 +3191,34 @@ impl OrbitApp {
     // ---------------------------------------------------------------------------------------
 
     fn about_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        const ACRUX_URL: &str = "https://chlebqowy.github.io/acrux";
+        if !s.acrux_checked && s.acrux_probe.is_none() {
+            let ctx = ui.ctx().clone();
+            s.acrux_probe = Some(orbit_proto::https::HttpsProbe::start(
+                ACRUX_URL,
+                move || ctx.request_repaint(),
+            ));
+        }
+        if let Some(available) = s.acrux_probe.as_ref().and_then(|probe| probe.poll()) {
+            s.acrux_available = available;
+            s.acrux_checked = true;
+            s.acrux_probe = None;
+        }
+        if s.acrux_available {
+            section(ui, pal, |ui| {
+                section_head(
+                    ui,
+                    pal,
+                    Tone::Web,
+                    Icon::Spark,
+                    "Acrux on desktop",
+                    Some("Explore Acrux, the desktop companion for Orbit."),
+                );
+                if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Visit Acrux", true).clicked() {
+                    platform::open_url(ui.ctx(), ACRUX_URL);
+                }
+            });
+        }
         let connected = self.connected();
         let ctx = ui.ctx().clone();
         section(ui, pal, |ui| {
@@ -3341,6 +3456,7 @@ impl OrbitApp {
                 (Backend::Agy, "Antigravity (agy)"),
                 (Backend::Claude, "Claude Code"),
                 (Backend::Codex, "Codex"),
+                (Backend::Kimi, "Kimi Code CLI"),
                 (Backend::Local, "Local LLM"),
             ];
             let cw = (ui.available_width() - 8.0) / 2.0;

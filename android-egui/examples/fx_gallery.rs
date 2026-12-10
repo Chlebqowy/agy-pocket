@@ -4,7 +4,7 @@
 //! cargo run --example fx_gallery -- --out-dir shots/fx [--times 0,1.5,3] [--agent claude]
 //!     [--theme dark|black-hole|light|light-color|slate|custom] [--fast] [--scale 1] [--planets]
 //! Writes `<out-dir>/gallery-<agent>-<theme>[-fast]-t<time>.png` per time; `--planets` also writes
-//! `planets-t<time>.png` (all four agents, large + small).
+//! `planets-t<time>.png` (all five agents, large + small).
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
@@ -21,6 +21,7 @@ fn backend(agent: Agent) -> Backend {
         Agent::Agy => Backend::Agy,
         Agent::Claude => Backend::Claude,
         Agent::Codex => Backend::Codex,
+        Agent::Kimi => Backend::Kimi,
         Agent::Local => Backend::Local,
     }
 }
@@ -146,7 +147,7 @@ fn planets(ui: &mut egui::Ui, backdrop: &mut Backdrop, effects: Effects, t: f64)
     let screen = ctx.content_rect();
     let p = ui.painter().clone();
     backdrop.paint(&ctx, &p, screen);
-    for (i, agent) in [Agent::Agy, Agent::Claude, Agent::Codex, Agent::Local].into_iter().enumerate() {
+    for (i, agent) in [Agent::Agy, Agent::Claude, Agent::Codex, Agent::Kimi, Agent::Local].into_iter().enumerate() {
         let tokens = Backdrop::new(agent, Link::Phone);
         let pal = Palette::from_tokens(|k| tokens.token(k));
         let x = 110.0 + 200.0 * i as f32;
@@ -204,6 +205,7 @@ fn main() -> Result<(), String> {
                     "agy" => Agent::Agy,
                     "claude" => Agent::Claude,
                     "codex" => Agent::Codex,
+                    "kimi" => Agent::Kimi,
                     "local" => Agent::Local,
                     other => return Err(format!("unknown agent {other}")),
                 }

@@ -7,7 +7,7 @@ use crate::tls;
 use crate::types::{Backend, ModelInfo, Usage};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::sync::mpsc::{self, Receiver, Sender};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -24,15 +24,18 @@ pub enum ApiProvider {
     Anthropic,
     /// OpenAI Chat Completions API (`api.openai.com`). Maps to `Backend::Codex`.
     OpenAi,
+    /// Moonshot AI's OpenAI-compatible Kimi API.
+    Kimi,
     /// User-supplied OpenAI-compatible endpoint (OpenRouter, Groq, Ollama, etc.). Maps to `Backend::Local`.
     Custom,
 }
 
 impl ApiProvider {
-    pub const ALL: [ApiProvider; 4] = [
+    pub const ALL: [ApiProvider; 5] = [
         ApiProvider::Gemini,
         ApiProvider::Anthropic,
         ApiProvider::OpenAi,
+        ApiProvider::Kimi,
         ApiProvider::Custom,
     ];
 
@@ -41,6 +44,7 @@ impl ApiProvider {
             Backend::Agy => Self::Gemini,
             Backend::Claude => Self::Anthropic,
             Backend::Codex => Self::OpenAi,
+            Backend::Kimi => Self::Kimi,
             Backend::Local => Self::Custom,
         }
     }
@@ -50,6 +54,7 @@ impl ApiProvider {
             Self::Gemini => Backend::Agy,
             Self::Anthropic => Backend::Claude,
             Self::OpenAi => Backend::Codex,
+            Self::Kimi => Backend::Kimi,
             Self::Custom => Backend::Local,
         }
     }
@@ -59,6 +64,7 @@ impl ApiProvider {
             Self::Gemini => "gemini",
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
+            Self::Kimi => "kimi",
             Self::Custom => "custom",
         }
     }
@@ -68,6 +74,7 @@ impl ApiProvider {
             Self::Gemini => "Google Gemini API",
             Self::Anthropic => "Anthropic API",
             Self::OpenAi => "OpenAI API",
+            Self::Kimi => "Moonshot Kimi API",
             Self::Custom => "Custom OpenAI-compatible API",
         }
     }
@@ -77,6 +84,7 @@ impl ApiProvider {
             Self::Gemini => "https://generativelanguage.googleapis.com",
             Self::Anthropic => "https://api.anthropic.com",
             Self::OpenAi => "https://api.openai.com/v1",
+            Self::Kimi => "https://api.moonshot.ai/v1",
             Self::Custom => "",
         }
     }
@@ -86,6 +94,7 @@ impl ApiProvider {
             Self::Gemini => "gemini-4-neon",
             Self::Anthropic => "claude-sonnet-5-5",
             Self::OpenAi => "gpt-6.2-sol",
+            Self::Kimi => "kimi-k2.5",
             Self::Custom => "",
         }
     }
@@ -103,7 +112,10 @@ impl ApiProvider {
                 ("claude-opus-5-5", "Claude Opus 5.5"),
                 ("claude-haiku-5-5", "Claude Haiku 5.5"),
                 ("claude-fable-5-2", "Claude Fable 5.2"),
-                ("claude-mythos-5-2", "Claude Mythos 5.2 (verified organizations only)"),
+                (
+                    "claude-mythos-5-2",
+                    "Claude Mythos 5.2 (verified organizations only)",
+                ),
                 ("claude-fable-5-1", "Claude Fable 5.1"),
                 ("claude-fable-5", "Claude Fable 5"),
                 ("claude-opus-5", "Claude Opus 5"),
@@ -118,6 +130,10 @@ impl ApiProvider {
                 ("gpt-6.2-sol", "GPT-6.2 Sol"),
                 ("gpt-6.2-astra", "GPT-6.2 Astra"),
                 ("gpt-6.1-terra", "GPT-6.1 Terra"),
+            ],
+            Self::Kimi => &[
+                ("kimi-k2.5", "Kimi K2.5"),
+                ("kimi-k2-0905-preview", "Kimi K2"),
             ],
             Self::Custom => &[],
         };
@@ -202,7 +218,10 @@ impl DirectApiStream {
             })
             .expect("spawn orbit-direct-api thread");
 
-        Self { rx, cancel: Some(cancel_tx) }
+        Self {
+            rx,
+            cancel: Some(cancel_tx),
+        }
     }
 
     pub fn poll(&self) -> Vec<ApiEvent> {
@@ -279,7 +298,10 @@ fn build_models_url_and_headers(
     }
     match provider {
         ApiProvider::Anthropic => {
-            let root = base.strip_suffix("/v1/messages").or_else(|| base.strip_suffix("/v1")).unwrap_or(base);
+            let root = base
+                .strip_suffix("/v1/messages")
+                .or_else(|| base.strip_suffix("/v1"))
+                .unwrap_or(base);
             Ok((
                 format!("{root}/v1/models?limit=100"),
                 vec![
@@ -288,7 +310,7 @@ fn build_models_url_and_headers(
                 ],
             ))
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             let root = base.strip_suffix("/chat/completions").unwrap_or(base);
             let mut headers = Vec::new();
             if !key.is_empty() {
@@ -345,7 +367,8 @@ async fn execute_get<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
+    let host_header =
+        if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
         parsed.host.clone()
     } else {
         format!("{}:{}", parsed.host, parsed.port)
@@ -415,7 +438,9 @@ async fn read_body_limited<R: AsyncRead + Unpin>(
                 break;
             }
             let hex = size_line.trim().split(';').next().unwrap_or("").trim();
-            let Ok(size) = usize::from_str_radix(hex, 16) else { break };
+            let Ok(size) = usize::from_str_radix(hex, 16) else {
+                break;
+            };
             if size == 0 {
                 break;
             }
@@ -445,13 +470,18 @@ async fn read_body_limited<R: AsyncRead + Unpin>(
 }
 
 fn parse_models_json(provider: ApiProvider, body: &str) -> Result<Vec<ModelInfo>, String> {
-    let v: Value = serde_json::from_str(body).map_err(|_| "Provider returned invalid JSON.".to_owned())?;
+    let v: Value =
+        serde_json::from_str(body).map_err(|_| "Provider returned invalid JSON.".to_owned())?;
     let mut out = Vec::new();
     match provider {
         ApiProvider::Anthropic => {
             if let Some(arr) = v.get("data").and_then(Value::as_array) {
                 for item in arr {
-                    let Some(id) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    let Some(id) = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
                         continue;
                     };
                     let name = item
@@ -467,10 +497,14 @@ fn parse_models_json(provider: ApiProvider, body: &str) -> Result<Vec<ModelInfo>
                 }
             }
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             if let Some(arr) = v.get("data").and_then(Value::as_array) {
                 for item in arr {
-                    let Some(id) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    let Some(id) = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
                         continue;
                     };
                     out.push(ModelInfo {
@@ -492,7 +526,11 @@ fn parse_models_json(provider: ApiProvider, body: &str) -> Result<Vec<ModelInfo>
                     if !supports_gen {
                         continue;
                     }
-                    let Some(raw) = item.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    let Some(raw) = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
                         continue;
                     };
                     let id = raw.strip_prefix("models/").unwrap_or(raw);
@@ -543,7 +581,13 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
             .ok_or("Invalid IPv6 host in API URL.")?;
         let port = match after.strip_prefix(':') {
             Some(p) => p.parse::<u16>().map_err(|_| "Invalid port in API URL.")?,
-            None => if https { 443 } else { 80 },
+            None => {
+                if https {
+                    443
+                } else {
+                    80
+                }
+            }
         };
         (h.to_owned(), port)
     } else if let Some((h, p)) = authority.rsplit_once(':') {
@@ -554,12 +598,19 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     };
     if !https {
         let is_loopback = host.eq_ignore_ascii_case("localhost")
-            || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
         if !is_loopback {
             return Err("Remote API endpoints must use https://.".into());
         }
     }
-    Ok(ParsedUrl { https, host, port, path_and_query })
+    Ok(ParsedUrl {
+        https,
+        host,
+        port,
+        path_and_query,
+    })
 }
 
 struct BuiltHttp {
@@ -588,7 +639,10 @@ fn build_http_request(req: &ApiRequest) -> Result<BuiltHttp, String> {
     }
     let key = req.api_key.trim();
     if key.is_empty() && req.provider != ApiProvider::Custom {
-        return Err(format!("Add your {} key in Settings → Accounts.", req.provider.label()));
+        return Err(format!(
+            "Add your {} key in Settings → Accounts.",
+            req.provider.label()
+        ));
     }
 
     match req.provider {
@@ -621,7 +675,7 @@ fn build_http_request(req: &ApiRequest) -> Result<BuiltHttp, String> {
                 body,
             })
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             let url = if base.ends_with("/chat/completions") {
                 base.to_owned()
             } else {
@@ -644,17 +698,23 @@ fn build_http_request(req: &ApiRequest) -> Result<BuiltHttp, String> {
             if !key.is_empty() {
                 headers.push(("Authorization".into(), format!("Bearer {key}")));
             }
-            Ok(BuiltHttp { url, headers, body: payload.to_string() })
+            Ok(BuiltHttp {
+                url,
+                headers,
+                body: payload.to_string(),
+            })
         }
         ApiProvider::Gemini => {
-            let url = format!(
-                "{base}/v1beta/models/{model}:streamGenerateContent?alt=sse"
-            );
+            let url = format!("{base}/v1beta/models/{model}:streamGenerateContent?alt=sse");
             let contents: Vec<Value> = req
                 .messages
                 .iter()
                 .map(|m| {
-                    let role = if m.role == "assistant" { "model" } else { "user" };
+                    let role = if m.role == "assistant" {
+                        "model"
+                    } else {
+                        "user"
+                    };
                     json!({ "role": role, "parts": [{ "text": m.text }] })
                 })
                 .collect();
@@ -708,7 +768,8 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     F: Fn() + Send + Sync,
 {
-    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
+    let host_header =
+        if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
         parsed.host.clone()
     } else {
         format!("{}:{}", parsed.host, parsed.port)
@@ -842,7 +903,9 @@ async fn read_error_body<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, chunke
                 break;
             }
             let hex = size_line.trim().split(';').next().unwrap_or("").trim();
-            let Ok(size) = usize::from_str_radix(hex, 16) else { break };
+            let Ok(size) = usize::from_str_radix(hex, 16) else {
+                break;
+            };
             if size == 0 {
                 break;
             }
@@ -871,7 +934,11 @@ fn extract_api_error(status: u16, body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         let msg = v
             .get("error")
-            .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
+            .and_then(|e| {
+                e.get("message")
+                    .and_then(Value::as_str)
+                    .or_else(|| e.as_str())
+            })
             .or_else(|| v.get("message").and_then(Value::as_str));
         if let Some(m) = msg.filter(|s| !s.trim().is_empty()) {
             return format!("API error ({status}): {}", m.trim());
@@ -927,18 +994,25 @@ fn parse_sse_json(
 ) -> Result<Vec<ApiEvent>, String> {
     let mut out = Vec::new();
     match provider {
-        ApiProvider::Anthropic => {
-            match v.get("type").and_then(Value::as_str).unwrap_or("") {
+        ApiProvider::Anthropic => match v.get("type").and_then(Value::as_str).unwrap_or("") {
                 "content_block_delta" => {
                     if let Some(delta) = v.get("delta") {
                         match delta.get("type").and_then(Value::as_str).unwrap_or("") {
                             "text_delta" => {
-                                if let Some(t) = delta.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                            if let Some(t) = delta
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                            {
                                     out.push(ApiEvent::AgentChunk(t.to_owned()));
                                 }
                             }
                             "thinking_delta" => {
-                                if let Some(t) = delta.get("thinking").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                            if let Some(t) = delta
+                                .get("thinking")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                            {
                                     out.push(ApiEvent::ThoughtChunk(t.to_owned()));
                                 }
                             }
@@ -957,7 +1031,11 @@ fn parse_sse_json(
                     }
                 }
                 "message_delta" => {
-                    if let Some(o) = v.get("usage").and_then(|u| u.get("output_tokens")).and_then(Value::as_u64) {
+                if let Some(o) = v
+                    .get("usage")
+                    .and_then(|u| u.get("output_tokens"))
+                    .and_then(Value::as_u64)
+                {
                         usage.output_tokens = o;
                     }
                 }
@@ -969,9 +1047,8 @@ fn parse_sse_json(
                     return Err(msg.to_owned());
                 }
                 _ => {}
-            }
-        }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        },
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             if let Some(err) = v.get("error") {
                 let msg = err
                     .get("message")
@@ -993,7 +1070,11 @@ fn parse_sse_json(
                 {
                     out.push(ApiEvent::ThoughtChunk(r.to_owned()));
                 }
-                if let Some(t) = delta.get("content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if let Some(t) = delta
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
                     out.push(ApiEvent::AgentChunk(t.to_owned()));
                 }
             }
@@ -1138,6 +1219,9 @@ mod tests {
         assert_eq!(ApiProvider::OpenAi.default_model(), "gpt-6.2-sol");
         assert_eq!(ApiProvider::OpenAi.preset_models()[0].id, "gpt-6.2-sol");
         assert_eq!(ApiProvider::Anthropic.default_model(), "claude-sonnet-5-5");
-        assert_eq!(ApiProvider::Anthropic.preset_models()[0].id, "claude-sonnet-5-5");
+        assert_eq!(
+            ApiProvider::Anthropic.preset_models()[0].id,
+            "claude-sonnet-5-5"
+        );
     }
 }

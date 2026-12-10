@@ -363,6 +363,7 @@ pub struct AuthStatus {
     pub agy: bool,
     pub claude: bool,
     pub codex: bool,
+    pub kimi: bool,
     pub local: bool,
 }
 
@@ -372,6 +373,7 @@ impl AuthStatus {
             Backend::Agy => self.agy,
             Backend::Claude => self.claude,
             Backend::Codex => self.codex,
+            Backend::Kimi => self.kimi,
             Backend::Local => self.local,
         }
     }

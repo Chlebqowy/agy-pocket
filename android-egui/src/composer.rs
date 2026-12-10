@@ -63,26 +63,53 @@ pub struct FallbackModel {
 }
 
 const STD_MODES: &[AgentMode] = &[
-    AgentMode { id: "auto", tone: ModeTone::Exec },
-    AgentMode { id: "manual", tone: ModeTone::Read },
-    AgentMode { id: "accept-edits", tone: ModeTone::Edit },
-    AgentMode { id: "plan", tone: ModeTone::Search },
+    AgentMode {
+        id: "auto",
+        tone: ModeTone::Exec,
+    },
+    AgentMode {
+        id: "manual",
+        tone: ModeTone::Read,
+    },
+    AgentMode {
+        id: "accept-edits",
+        tone: ModeTone::Edit,
+    },
+    AgentMode {
+        id: "plan",
+        tone: ModeTone::Search,
+    },
 ];
 
 const CODEX_MODES: &[AgentMode] = &[
-    AgentMode { id: "suggest", tone: ModeTone::Search },
-    AgentMode { id: "auto-edit", tone: ModeTone::Edit },
-    AgentMode { id: "full-auto", tone: ModeTone::Exec },
+    AgentMode {
+        id: "suggest",
+        tone: ModeTone::Search,
+    },
+    AgentMode {
+        id: "auto-edit",
+        tone: ModeTone::Edit,
+    },
+    AgentMode {
+        id: "full-auto",
+        tone: ModeTone::Exec,
+    },
 ];
 
 const LOCAL_MODES: &[AgentMode] = &[
-    AgentMode { id: "code", tone: ModeTone::Exec },
-    AgentMode { id: "chat", tone: ModeTone::Search },
+    AgentMode {
+        id: "code",
+        tone: ModeTone::Exec,
+    },
+    AgentMode {
+        id: "chat",
+        tone: ModeTone::Search,
+    },
 ];
 
 pub fn modes_for(backend: Backend) -> &'static [AgentMode] {
     match backend {
-        Backend::Agy | Backend::Claude => STD_MODES,
+        Backend::Agy | Backend::Claude | Backend::Kimi => STD_MODES,
         Backend::Codex => CODEX_MODES,
         Backend::Local => LOCAL_MODES,
     }
@@ -90,12 +117,15 @@ pub fn modes_for(backend: Backend) -> &'static [AgentMode] {
 
 pub fn agent_mode(backend: Backend, mode: &str) -> AgentMode {
     let list = modes_for(backend);
-    list.iter().copied().find(|m| m.id == mode).unwrap_or(list[0])
+    list.iter()
+        .copied()
+        .find(|m| m.id == mode)
+        .unwrap_or(list[0])
 }
 
 pub fn default_efforts_for(backend: Backend) -> Option<&'static [&'static str]> {
     match backend {
-        Backend::Agy | Backend::Claude => Some(&["low", "medium", "high", "xhigh", "max"]),
+        Backend::Agy | Backend::Claude | Backend::Kimi => Some(&["low", "medium", "high", "xhigh", "max"]),
         Backend::Codex => Some(&["low", "medium", "high"]),
         Backend::Local => None,
     }
@@ -104,38 +134,167 @@ pub fn default_efforts_for(backend: Backend) -> Option<&'static [&'static str]> 
 pub fn fallback_models_for(backend: Backend) -> &'static [FallbackModel] {
     match backend {
         Backend::Agy => &[
-            FallbackModel { id: "gemini-4-neon", label: "Gemini 4 Neon", mode: None, via: None },
-            FallbackModel { id: "gemini-3-pro", label: "Gemini 3 Pro", mode: None, via: None },
-            FallbackModel { id: "gemini-3-flash", label: "Gemini 3 Flash", mode: None, via: None },
-            FallbackModel { id: "claude-opus-5-5", label: "Claude Opus 5.5", mode: None, via: None },
-            FallbackModel { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", mode: None, via: None },
+            FallbackModel {
+                id: "gemini-4-neon",
+                label: "Gemini 4 Neon",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "gemini-3-pro",
+                label: "Gemini 3 Pro",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "gemini-3-flash",
+                label: "Gemini 3 Flash",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-5-5",
+                label: "Claude Opus 5.5",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-sonnet-5-5",
+                label: "Claude Sonnet 5.5",
+                mode: None,
+                via: None,
+            },
         ],
         Backend::Claude => &[
-            FallbackModel { id: "claude-sonnet-5-5", label: "Sonnet (latest)", mode: None, via: None },
-            FallbackModel { id: "claude-opus-5-5", label: "Opus (latest)", mode: None, via: None },
-            FallbackModel { id: "claude-haiku-5-5", label: "Haiku (latest)", mode: None, via: None },
-            FallbackModel { id: "claude-fable-5-2", label: "Fable (latest)", mode: None, via: None },
-            FallbackModel { id: "claude-mythos-5-2", label: "Mythos (latest, verified organizations only)", mode: None, via: None },
+            FallbackModel {
+                id: "claude-sonnet-5-5",
+                label: "Sonnet (latest)",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-5-5",
+                label: "Opus (latest)",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-haiku-5-5",
+                label: "Haiku (latest)",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-fable-5-2",
+                label: "Fable (latest)",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-mythos-5-2",
+                label: "Mythos (latest, verified organizations only)",
+                mode: None,
+                via: None,
+            },
             // Older models that are still available (the bridge's CLAUDE_OLDER_MODELS)
-            FallbackModel { id: "claude-fable-5-1", label: "Fable 5.1", mode: None, via: None },
-            FallbackModel { id: "claude-fable-5", label: "Fable 5", mode: None, via: None },
-            FallbackModel { id: "claude-opus-5", label: "Opus 5", mode: None, via: None },
-            FallbackModel { id: "claude-sonnet-5", label: "Sonnet 5", mode: None, via: None },
-            FallbackModel { id: "claude-opus-4-8", label: "Opus 4.8", mode: None, via: None },
-            FallbackModel { id: "claude-opus-4-7", label: "Opus 4.7", mode: None, via: None },
-            FallbackModel { id: "claude-opus-4-6", label: "Opus 4.6", mode: None, via: None },
-            FallbackModel { id: "claude-sonnet-4-6", label: "Sonnet 4.6", mode: None, via: None },
-            FallbackModel { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", mode: None, via: None },
+            FallbackModel {
+                id: "claude-fable-5-1",
+                label: "Fable 5.1",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-fable-5",
+                label: "Fable 5",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-5",
+                label: "Opus 5",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-sonnet-5",
+                label: "Sonnet 5",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-4-8",
+                label: "Opus 4.8",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-4-7",
+                label: "Opus 4.7",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-opus-4-6",
+                label: "Opus 4.6",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-sonnet-4-6",
+                label: "Sonnet 4.6",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "claude-haiku-4-5-20251001",
+                label: "Haiku 4.5",
+                mode: None,
+                via: None,
+            },
         ],
         Backend::Codex => &[
-            FallbackModel { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", mode: None, via: None },
-            FallbackModel { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", mode: None, via: None },
-            FallbackModel { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", mode: None, via: None },
-            FallbackModel { id: "default", label: "Codex default", mode: None, via: None },
+            FallbackModel {
+                id: "gpt-6.2-sol",
+                label: "GPT-6.2 Sol",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "gpt-6.2-astra",
+                label: "GPT-6.2 Astra",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "gpt-6.1-terra",
+                label: "GPT-6.1 Terra",
+                mode: None,
+                via: None,
+            },
+            FallbackModel {
+                id: "default",
+                label: "Codex default",
+                mode: None,
+                via: None,
+            },
+        ],
+        Backend::Kimi => &[
+            FallbackModel { id: "kimi-k2.5", label: "Kimi K2.5", mode: None, via: None },
+            FallbackModel { id: "kimi-k2-0905-preview", label: "Kimi K2", mode: None, via: None },
         ],
         Backend::Local => &[
-            FallbackModel { id: "qwen2.5-coder-14b", label: "Qwen2.5-Coder 14B", mode: Some("code"), via: Some("localcoder") },
-            FallbackModel { id: "gemma-4", label: "Gemma 4", mode: Some("chat"), via: Some("Ollama") },
+            FallbackModel {
+                id: "qwen2.5-coder-14b",
+                label: "Qwen2.5-Coder 14B",
+                mode: Some("code"),
+                via: Some("localcoder"),
+            },
+            FallbackModel {
+                id: "gemma-4",
+                label: "Gemma 4",
+                mode: Some("chat"),
+                via: Some("Ollama"),
+            },
         ],
     }
 }
@@ -155,6 +314,7 @@ pub fn agent_full_name(backend: Backend) -> &'static str {
         Backend::Agy => "Antigravity",
         Backend::Claude => "Claude Code",
         Backend::Codex => "Codex",
+        Backend::Kimi => "Kimi Code",
         Backend::Local => "Local LLM",
     }
 }

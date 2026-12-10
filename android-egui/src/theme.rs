@@ -546,10 +546,21 @@ pub struct Theme {
 /// target these. Order = `fx::TOKENS`.
 pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Color32; 10] {
     let ramp: [u32; 7] = match agent {
-        Agent::Agy => [0x36bdd8, 0x2887ed, 0x6b5cff, 0x7fd6ee, 0x17739f, 0x1f5fcc, 0x5240d6],
-        Agent::Claude => [0xf0a35e, 0xed7665, 0xd179ca, 0xf6a98f, 0xad5326, 0xb63d4e, 0x943d96],
-        Agent::Codex => [0xc084fc, 0xd946ef, 0xf43f5e, 0xe879f9, 0x7e22ce, 0xa21caf, 0xbe123c],
-        Agent::Local => [0x5eead4, 0x10b981, 0x0ea5e9, 0x6ee7b7, 0x0f766e, 0x0d8a61, 0x0369a1],
+        Agent::Agy => [
+            0x36bdd8, 0x2887ed, 0x6b5cff, 0x7fd6ee, 0x17739f, 0x1f5fcc, 0x5240d6,
+        ],
+        Agent::Claude => [
+            0xf0a35e, 0xed7665, 0xd179ca, 0xf6a98f, 0xad5326, 0xb63d4e, 0x943d96,
+        ],
+        Agent::Codex => [
+            0xc084fc, 0xd946ef, 0xf43f5e, 0xe879f9, 0x7e22ce, 0xa21caf, 0xbe123c,
+        ],
+        Agent::Kimi => [
+            0xfde047, 0xeab308, 0xf97316, 0xfef3c7, 0xa16207, 0xca8a04, 0xc2410c,
+        ],
+        Agent::Local => [
+            0x5eead4, 0x10b981, 0x0ea5e9, 0x6ee7b7, 0x0f766e, 0x0d8a61, 0x0369a1,
+        ],
     };
     let mut t = [T; 10];
     for (o, v) in t.iter_mut().zip(ramp) {
@@ -560,19 +571,23 @@ pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Co
         (ThemeMode::Dark, Agent::Claude) => [0x2c0f33, 0x3d1024, 0x1d1346],
         (ThemeMode::Dark, Agent::Local) => [0x062c2a, 0x08263f, 0x10204a],
         (ThemeMode::Dark, Agent::Codex) => [0x261044, 0x3e0f35, 0x1b1036],
+        (ThemeMode::Dark, Agent::Kimi) => [0x292005, 0x352507, 0x3b1f0a],
         (ThemeMode::BlackHole, _) => [0; 3],
         (ThemeMode::Light, Agent::Agy) => [0xddf1fb, 0xe6e7ff, 0xf1e3fb],
         (ThemeMode::Light, Agent::Claude) => [0xffeedd, 0xffe3ea, 0xf1e4fb],
         (ThemeMode::Light, Agent::Local) => [0xdcf6ec, 0xdef0fb, 0xe8e9ff],
         (ThemeMode::Light, Agent::Codex) => [0xf1e3ff, 0xffe3f2, 0xffe6e8],
+        (ThemeMode::Light, Agent::Kimi) => [0xfdf3c7, 0xffedd5, 0xffe7d6],
         (ThemeMode::LightColor, Agent::Agy) => [0xb9e6ff, 0xc9d4ff, 0xe3c9ff],
         (ThemeMode::LightColor, Agent::Claude) => [0xffd8b8, 0xffc7dc, 0xe5c9ff],
         (ThemeMode::LightColor, Agent::Local) => [0xb8f2dc, 0xbde6ff, 0xcfd6ff],
         (ThemeMode::LightColor, Agent::Codex) => [0xe4c4ff, 0xffc4e4, 0xffd0d6],
+        (ThemeMode::LightColor, Agent::Kimi) => [0xffe991, 0xffd391, 0xffca9a],
         (ThemeMode::Slate, Agent::Agy) => [0x1c2026, 0x20242c, 0x242832],
         (ThemeMode::Slate, Agent::Claude) => [0x261f22, 0x292125, 0x27222b],
         (ThemeMode::Slate, Agent::Local) => [0x1c2423, 0x1f2726, 0x20262b],
         (ThemeMode::Slate, Agent::Codex) => [0x231e28, 0x28202b, 0x26202a],
+        (ThemeMode::Slate, Agent::Kimi) => [0x29251c, 0x2c261b, 0x2f231a],
         (ThemeMode::Custom, _) => [0; 3], // below
     };
     for (o, v) in t[7..].iter_mut().zip(bg) {
@@ -585,6 +600,7 @@ pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Co
                 Agent::Claude => 0xa8402c,
                 Agent::Local => 0x0c6e52,
                 Agent::Codex => 0x86198f,
+                Agent::Kimi => 0x854d0e,
             })
         }
         ThemeMode::LightColor => {
@@ -593,6 +609,7 @@ pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Co
                 Agent::Claude => 0x9e3522,
                 Agent::Local => 0x08684d,
                 Agent::Codex => 0x7d158a,
+                Agent::Kimi => 0x713f12,
             })
         }
         ThemeMode::Custom => {

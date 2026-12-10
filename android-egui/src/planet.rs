@@ -81,26 +81,97 @@ struct Look {
 
 fn look(b: Backend) -> Look {
     match b {
-        Backend::Agy => Look { tilt: [-18.0, 22.0], rings: [Some(Ring::AgyBand), None], warm_aura: false },
+        Backend::Agy => Look {
+            tilt: [-18.0, 22.0],
+            rings: [Some(Ring::AgyBand), None],
+            warm_aura: false,
+        },
         Backend::Claude => Look {
             tilt: [16.0, -26.0],
             rings: [
-                Some(Ring::Border { inset: 0.14, width: 2.0, colour: rgba(255, 198, 124, 0.55), dashed: false, glow: Some((10.0, rgba(240, 163, 94, 0.35))), rz: -22.0, rx: 74.0 }),
-                Some(Ring::Border { inset: 0.19, width: 1.5, colour: rgba(226, 138, 218, 0.55), dashed: true, glow: None, rz: 18.0, rx: 72.0 }),
+                Some(Ring::Border {
+                    inset: 0.14,
+                    width: 2.0,
+                    colour: rgba(255, 198, 124, 0.55),
+                    dashed: false,
+                    glow: Some((10.0, rgba(240, 163, 94, 0.35))),
+                    rz: -22.0,
+                    rx: 74.0,
+                }),
+                Some(Ring::Border {
+                    inset: 0.19,
+                    width: 1.5,
+                    colour: rgba(226, 138, 218, 0.55),
+                    dashed: true,
+                    glow: None,
+                    rz: 18.0,
+                    rx: 72.0,
+                }),
             ],
             warm_aura: true,
         },
         Backend::Codex => Look {
             tilt: [-28.0, 30.0],
             rings: [
-                Some(Ring::Border { inset: 0.11, width: 2.0, colour: rgba(216, 180, 254, 0.68), dashed: false, glow: Some((12.0, rgba(192, 132, 252, 0.42))), rz: 28.0, rx: 71.0 }),
-                Some(Ring::Border { inset: 0.11, width: 2.0, colour: rgba(244, 114, 182, 0.62), dashed: false, glow: Some((12.0, rgba(244, 63, 94, 0.38))), rz: -28.0, rx: 71.0 }),
+                Some(Ring::Border {
+                    inset: 0.11,
+                    width: 2.0,
+                    colour: rgba(216, 180, 254, 0.68),
+                    dashed: false,
+                    glow: Some((12.0, rgba(192, 132, 252, 0.42))),
+                    rz: 28.0,
+                    rx: 71.0,
+                }),
+                Some(Ring::Border {
+                    inset: 0.11,
+                    width: 2.0,
+                    colour: rgba(244, 114, 182, 0.62),
+                    dashed: false,
+                    glow: Some((12.0, rgba(244, 63, 94, 0.38))),
+                    rz: -28.0,
+                    rx: 71.0,
+                }),
             ],
             warm_aura: false,
         },
+        Backend::Kimi => Look {
+            tilt: [-22.0, 26.0],
+            rings: [
+                Some(Ring::Border {
+                    inset: 0.12,
+                    width: 2.2,
+                    colour: rgba(253, 224, 71, 0.68),
+                    dashed: false,
+                    glow: Some((11.0, rgba(234, 179, 8, 0.42))),
+                    rz: -22.0,
+                    rx: 72.0,
+                }),
+                Some(Ring::Border {
+                    inset: 0.18,
+                    width: 1.5,
+                    colour: rgba(249, 115, 22, 0.58),
+                    dashed: true,
+                    glow: None,
+                    rz: 24.0,
+                    rx: 70.0,
+                }),
+            ],
+            warm_aura: true,
+        },
         Backend::Local => Look {
             tilt: [-8.0, 32.0],
-            rings: [Some(Ring::Border { inset: 0.12, width: 2.5, colour: rgba(94, 234, 212, 0.62), dashed: false, glow: Some((12.0, rgba(16, 185, 129, 0.4))), rz: -8.0, rx: 76.0 }), None],
+            rings: [
+                Some(Ring::Border {
+                    inset: 0.12,
+                    width: 2.5,
+                    colour: rgba(94, 234, 212, 0.62),
+                    dashed: false,
+                    glow: Some((12.0, rgba(16, 185, 129, 0.4))),
+                    rz: -8.0,
+                    rx: 76.0,
+                }),
+                None,
+            ],
             warm_aura: false,
         },
     }
@@ -619,36 +690,123 @@ fn spec(b: Backend) -> PlanetSpec {
     }
     match b {
         Backend::Agy => PlanetSpec {
-            body: Layer::Circle(0.30, 0.28, st![0.0 => hex(0x8cf0ff), 0.42 => hex(0x27a7e8), 0.74 => hex(0x2b4fd6), 1.0 => hex(0x1a1b5c)]),
+            body: Layer::Circle(
+                0.30,
+                0.28,
+                st![0.0 => hex(0x8cf0ff), 0.42 => hex(0x27a7e8), 0.74 => hex(0x2b4fd6), 1.0 => hex(0x1a1b5c)],
+            ),
             surface: vec![
-                Layer::Ellipse(0.30, 0.18, 0.62, 0.58, st![0.0 => c4(165, 243, 255, 0.42), 0.72 => T]),
-                Layer::Repeating(-15.0, st![0.0 => c4(255, 255, 255, 0.18), 3.0 => c4(255, 255, 255, 0.18), 4.0 => c4(20, 44, 120, 0.18), 8.0 => c4(20, 44, 120, 0.18), 9.0 => c4(110, 232, 255, 0.22), 12.0 => c4(110, 232, 255, 0.22)]),
+                Layer::Ellipse(
+                    0.30,
+                    0.18,
+                    0.62,
+                    0.58,
+                    st![0.0 => c4(165, 243, 255, 0.42), 0.72 => T],
+                ),
+                Layer::Repeating(
+                    -15.0,
+                    st![0.0 => c4(255, 255, 255, 0.18), 3.0 => c4(255, 255, 255, 0.18), 4.0 => c4(20, 44, 120, 0.18), 8.0 => c4(20, 44, 120, 0.18), 9.0 => c4(110, 232, 255, 0.22), 12.0 => c4(110, 232, 255, 0.22)],
+                ),
             ],
             surface_opacity: 0.9,
         },
         Backend::Claude => PlanetSpec {
-            body: Layer::Circle(0.34, 0.26, st![0.0 => hex(0xffe09a), 0.34 => hex(0xf09552), 0.68 => hex(0xd9525c), 1.0 => hex(0x5e1d52)]),
+            body: Layer::Circle(
+                0.34,
+                0.26,
+                st![0.0 => hex(0xffe09a), 0.34 => hex(0xf09552), 0.68 => hex(0xd9525c), 1.0 => hex(0x5e1d52)],
+            ),
             surface: vec![
-                Layer::Ellipse(0.46, 0.24, 0.38, 0.64, st![0.0 => c4(255, 212, 130, 0.42), 0.72 => T]),
-                Layer::Repeating(26.0, st![0.0 => c4(255, 218, 145, 0.22), 2.0 => c4(255, 218, 145, 0.22), 3.0 => c4(130, 26, 62, 0.22), 9.0 => c4(130, 26, 62, 0.22), 10.0 => c4(237, 118, 101, 0.2), 14.0 => c4(237, 118, 101, 0.2)]),
+                Layer::Ellipse(
+                    0.46,
+                    0.24,
+                    0.38,
+                    0.64,
+                    st![0.0 => c4(255, 212, 130, 0.42), 0.72 => T],
+                ),
+                Layer::Repeating(
+                    26.0,
+                    st![0.0 => c4(255, 218, 145, 0.22), 2.0 => c4(255, 218, 145, 0.22), 3.0 => c4(130, 26, 62, 0.22), 9.0 => c4(130, 26, 62, 0.22), 10.0 => c4(237, 118, 101, 0.2), 14.0 => c4(237, 118, 101, 0.2)],
+                ),
             ],
             surface_opacity: 1.0,
         },
         Backend::Codex => PlanetSpec {
-            body: Layer::Circle(0.28, 0.24, st![0.0 => hex(0xf5d0fe), 0.30 => hex(0xc084fc), 0.64 => hex(0xc026d3), 1.0 => hex(0x3b0764)]),
+            body: Layer::Circle(
+                0.28,
+                0.24,
+                st![0.0 => hex(0xf5d0fe), 0.30 => hex(0xc084fc), 0.64 => hex(0xc026d3), 1.0 => hex(0x3b0764)],
+            ),
             surface: vec![
-                Layer::Conic(35.0, 0.42, 0.38, st![0.0 => c4(255, 255, 255, 0.24), 48.0 => T, 110.0 => c4(244, 63, 94, 0.28), 175.0 => T, 245.0 => c4(192, 132, 252, 0.3), 310.0 => T, 360.0 => c4(255, 255, 255, 0.24)]),
-                Layer::Linear(135.0, st![0.0 => c4(255, 255, 255, 0.2), 0.45 => T, 1.0 => c4(244, 63, 94, 0.24)]),
+                Layer::Conic(
+                    35.0,
+                    0.42,
+                    0.38,
+                    st![0.0 => c4(255, 255, 255, 0.24), 48.0 => T, 110.0 => c4(244, 63, 94, 0.28), 175.0 => T, 245.0 => c4(192, 132, 252, 0.3), 310.0 => T, 360.0 => c4(255, 255, 255, 0.24)],
+                ),
+                Layer::Linear(
+                    135.0,
+                    st![0.0 => c4(255, 255, 255, 0.2), 0.45 => T, 1.0 => c4(244, 63, 94, 0.24)],
+                ),
+            ],
+            surface_opacity: 1.0,
+        },
+        Backend::Kimi => PlanetSpec {
+            body: Layer::Circle(
+                0.32,
+                0.25,
+                st![0.0 => hex(0xffef9d), 0.36 => hex(0xfacc15), 0.68 => hex(0xf59e0b), 1.0 => hex(0x7c2d12)],
+            ),
+            surface: vec![
+                Layer::Ellipse(
+                    0.42,
+                    0.22,
+                    0.58,
+                    0.62,
+                    st![0.0 => c4(255, 242, 160, 0.46), 0.72 => T],
+                ),
+                Layer::Repeating(
+                    22.0,
+                    st![0.0 => c4(253, 224, 71, 0.23), 2.0 => c4(253, 224, 71, 0.23), 3.0 => c4(154, 52, 18, 0.21), 9.0 => c4(154, 52, 18, 0.21), 10.0 => c4(249, 115, 22, 0.24), 14.0 => c4(249, 115, 22, 0.24)],
+                ),
             ],
             surface_opacity: 1.0,
         },
         Backend::Local => PlanetSpec {
-            body: Layer::Circle(0.30, 0.26, st![0.0 => hex(0xa7f3d0), 0.38 => hex(0x14b8a6), 0.70 => hex(0x047857), 1.0 => hex(0x062834)]),
+            body: Layer::Circle(
+                0.30,
+                0.26,
+                st![0.0 => hex(0xa7f3d0), 0.38 => hex(0x14b8a6), 0.70 => hex(0x047857), 1.0 => hex(0x062834)],
+            ),
             surface: vec![
-                Layer::Ellipse(0.72, 0.24, 0.50, 0.08, st![0.0 => c4(134, 255, 220, 0.72), 0.72 => T]),
-                Layer::Ellipse(0.68, 0.22, 0.50, 0.94, st![0.0 => c4(56, 220, 248, 0.58), 0.72 => T]),
-                Layer::Ellipse(0.44, 0.26, 0.32, 0.52, st![0.0 => c4(94, 234, 212, 0.28), 0.70 => T]),
-                Layer::Ellipse(0.38, 0.20, 0.68, 0.44, st![0.0 => c4(16, 185, 129, 0.34), 0.70 => T]),
+                Layer::Ellipse(
+                    0.72,
+                    0.24,
+                    0.50,
+                    0.08,
+                    st![0.0 => c4(134, 255, 220, 0.72), 0.72 => T],
+                ),
+                Layer::Ellipse(
+                    0.68,
+                    0.22,
+                    0.50,
+                    0.94,
+                    st![0.0 => c4(56, 220, 248, 0.58), 0.72 => T],
+                ),
+                Layer::Ellipse(
+                    0.44,
+                    0.26,
+                    0.32,
+                    0.52,
+                    st![0.0 => c4(94, 234, 212, 0.28), 0.70 => T],
+                ),
+                Layer::Ellipse(
+                    0.38,
+                    0.20,
+                    0.68,
+                    0.44,
+                    st![0.0 => c4(16, 185, 129, 0.34), 0.70 => T],
+                ),
             ],
             surface_opacity: 1.0,
         },
@@ -737,12 +895,40 @@ mod tests {
     #[test]
     fn paints_every_agent() {
         let ctx = Context::default();
-        let pal = Palette::from_tokens(|i| [Color32::from_rgb(0x36, 0xbd, 0xd8), Color32::from_rgb(0x28, 0x87, 0xed), Color32::from_rgb(0x6b, 0x5c, 0xff)][i % 3]);
+        let pal = Palette::from_tokens(|i| {
+            [
+                Color32::from_rgb(0x36, 0xbd, 0xd8),
+                Color32::from_rgb(0x28, 0x87, 0xed),
+                Color32::from_rgb(0x6b, 0x5c, 0xff),
+            ][i % 3]
+        });
         let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
-            for b in [Backend::Agy, Backend::Claude, Backend::Codex, Backend::Local] {
-                paint(&p, pos2(100.0, 100.0), LARGE, false, b, &pal, Fx::at(1.0, crate::Effects::Full));
-                paint(&p, pos2(100.0, 300.0), SMALL, true, b, &pal, Fx::at(1.0, crate::Effects::Fast));
+            for b in [
+                Backend::Agy,
+                Backend::Claude,
+                Backend::Codex,
+                Backend::Kimi,
+                Backend::Local,
+            ] {
+                paint(
+                    &p,
+                    pos2(100.0, 100.0),
+                    LARGE,
+                    false,
+                    b,
+                    &pal,
+                    Fx::at(1.0, crate::Effects::Full),
+                );
+                paint(
+                    &p,
+                    pos2(100.0, 300.0),
+                    SMALL,
+                    true,
+                    b,
+                    &pal,
+                    Fx::at(1.0, crate::Effects::Fast),
+                );
             }
         });
         out.textures_delta.clear();

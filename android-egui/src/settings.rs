@@ -164,14 +164,16 @@ pub enum LauncherIcon {
     Claude,
     Agy,
     Codex,
+    Kimi,
     Local,
 }
 
 impl LauncherIcon {
-    pub const ALL: [LauncherIcon; 4] = [
+    pub const ALL: [LauncherIcon; 5] = [
         LauncherIcon::Claude,
         LauncherIcon::Agy,
         LauncherIcon::Codex,
+        LauncherIcon::Kimi,
         LauncherIcon::Local,
     ];
 
@@ -180,6 +182,7 @@ impl LauncherIcon {
             Self::Claude => "claude",
             Self::Agy => "agy",
             Self::Codex => "codex",
+            Self::Kimi => "kimi",
             Self::Local => "local",
         }
     }
@@ -189,6 +192,7 @@ impl LauncherIcon {
             Self::Claude => "Claude",
             Self::Agy => "agy",
             Self::Codex => "Codex",
+            Self::Kimi => "Kimi",
             Self::Local => "Local",
         }
     }
@@ -198,6 +202,7 @@ impl LauncherIcon {
             Self::Claude => Backend::Claude,
             Self::Agy => Backend::Agy,
             Self::Codex => Backend::Codex,
+            Self::Kimi => Backend::Kimi,
             Self::Local => Backend::Local,
         }
     }
@@ -287,6 +292,7 @@ pub struct CustomPalette {
     pub agy: AgentScheme,
     pub claude: AgentScheme,
     pub codex: AgentScheme,
+    pub kimi: AgentScheme,
     pub local: AgentScheme,
 }
 
@@ -296,6 +302,7 @@ impl CustomPalette {
             Agent::Agy => &self.agy,
             Agent::Claude => &self.claude,
             Agent::Codex => &self.codex,
+            Agent::Kimi => &self.kimi,
             Agent::Local => &self.local,
         }
     }
@@ -305,6 +312,7 @@ impl CustomPalette {
             Agent::Agy => &mut self.agy,
             Agent::Claude => &mut self.claude,
             Agent::Codex => &mut self.codex,
+            Agent::Kimi => &mut self.kimi,
             Agent::Local => &mut self.local,
         }
     }
@@ -320,6 +328,7 @@ impl Default for CustomPalette {
             agy: Default::default(),
             claude: Default::default(),
             codex: Default::default(),
+            kimi: Default::default(),
             local: Default::default(),
         }
     }
@@ -361,19 +370,22 @@ impl DirectApiEntry {
             return false;
         }
         match provider {
-            ApiProvider::Custom => !self.base_url.trim().is_empty() && !self.model.trim().is_empty(),
+            ApiProvider::Custom => {
+                !self.base_url.trim().is_empty() && !self.model.trim().is_empty()
+            }
             _ => !self.api_key.trim().is_empty(),
         }
     }
 }
 
-/// Direct API configurations for all four agent slots.
+/// Direct API configurations for all five agent slots.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DirectApiSettings {
     pub gemini: DirectApiEntry,
     pub anthropic: DirectApiEntry,
     pub openai: DirectApiEntry,
+    pub kimi: DirectApiEntry,
     pub custom: DirectApiEntry,
 }
 
@@ -383,6 +395,7 @@ impl DirectApiSettings {
             ApiProvider::Gemini => &self.gemini,
             ApiProvider::Anthropic => &self.anthropic,
             ApiProvider::OpenAi => &self.openai,
+            ApiProvider::Kimi => &self.kimi,
             ApiProvider::Custom => &self.custom,
         }
     }
@@ -392,6 +405,7 @@ impl DirectApiSettings {
             ApiProvider::Gemini => &mut self.gemini,
             ApiProvider::Anthropic => &mut self.anthropic,
             ApiProvider::OpenAi => &mut self.openai,
+            ApiProvider::Kimi => &mut self.kimi,
             ApiProvider::Custom => &mut self.custom,
         }
     }

@@ -31,7 +31,10 @@ use crate::fx::{self, BoxShadow, Ease, Frost, Fx};
 use crate::style::{Icon, Palette, paint_icon};
 use crate::theme::{self, Gradient, Tone, fade, hex, mix};
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2};
+use egui::{
+    Align, Color32, FontId, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextFormat, Ui,
+    UiBuilder, pos2, vec2,
+};
 use orbit_proto::{Backend, PtyClient, PtyEvent, PtyKind, PtySpec, Target};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -79,8 +82,18 @@ struct TouchKey {
     group: KeyGroup,
 }
 
-const fn key(label: &'static str, seq: &'static str, title: &'static str, group: KeyGroup) -> TouchKey {
-    TouchKey { label, seq, title, group }
+const fn key(
+    label: &'static str,
+    seq: &'static str,
+    title: &'static str,
+    group: KeyGroup,
+) -> TouchKey {
+    TouchKey {
+        label,
+        seq,
+        title,
+        group,
+    }
 }
 
 /// `TOUCH_KEYS` (TuiView.tsx:33) + the native extras (←, →, Enter, Ctrl+L).
@@ -99,17 +112,13 @@ const AGENT_KEYS: &[TouchKey] = &[
     key("Ctrl+L", "\x0c", "Clear screen", KeyGroup::Cmd),
 ];
 
-/// `EDITOR_KEYS` (TuiView.tsx:44) + the native extras (Ctrl+F, Ctrl+Y, Ctrl+C, Ctrl+K).
+/// Essential shortcuts for terminal editors; visual and terminal modes have their own controls.
 const EDITOR_KEYS: &[TouchKey] = &[
-    key("Ctrl+S", "\x13", "Save (micro)", KeyGroup::Cmd),
-    key("Ctrl+Q", "\x11", "Quit (micro)", KeyGroup::Ctrl),
-    key("Ctrl+Z", "\x1a", "Undo (micro)", KeyGroup::Cmd),
-    key("Ctrl+Y", "\x19", "Redo (micro)", KeyGroup::Cmd),
-    key("Ctrl+F", "\x06", "Find (micro)", KeyGroup::Cmd),
-    key("Ctrl+O", "\x0f", "Save (nano)", KeyGroup::Cmd),
-    key("Ctrl+X", "\x18", "Exit (nano)", KeyGroup::Ctrl),
-    key("Ctrl+C", "\x03", "Copy / interrupt", KeyGroup::Ctrl),
-    key("Ctrl+K", "\x0b", "Cut line", KeyGroup::Ctrl),
+    key("Save", "\x13", "Save (micro)", KeyGroup::Cmd),
+    key("Quit", "\x11", "Quit (micro)", KeyGroup::Ctrl),
+    key("Undo", "\x1a", "Undo (micro)", KeyGroup::Cmd),
+    key("Redo", "\x19", "Redo (micro)", KeyGroup::Cmd),
+    key("Find", "\x06", "Find (micro)", KeyGroup::Cmd),
     key("Esc", "\x1b", "Escape (vim/micro)", KeyGroup::Nav),
     key("↑", "\x1b[A", "Up", KeyGroup::Nav),
     key("↓", "\x1b[B", "Down", KeyGroup::Nav),
@@ -138,7 +147,11 @@ pub(crate) fn brighten(g: &Gradient, b: f32) -> Gradient {
     if (b - 1.0).abs() < 1e-3 {
         return *g;
     }
-    let stops: Vec<(f32, Color32)> = g.stops().iter().map(|s| (s.pos, fx::filter_colour(s.color, 1.0, b))).collect();
+    let stops: Vec<(f32, Color32)> = g
+        .stops()
+        .iter()
+        .map(|s| (s.pos, fx::filter_colour(s.color, 1.0, b)))
+        .collect();
     Gradient::new(g.angle, &stops)
 }
 
@@ -164,7 +177,14 @@ pub(crate) struct TuiKey<'a> {
 
 impl<'a> TuiKey<'a> {
     pub(crate) fn new(label: &'a str, look: KeyLook) -> Self {
-        Self { label, icon: None, look, enabled: true, clickable: true, max_width: f32::INFINITY }
+        Self {
+            label,
+            icon: None,
+            look,
+            enabled: true,
+            clickable: true,
+            max_width: f32::INFINITY,
+        }
     }
     pub(crate) fn icon(mut self, icon: Icon, size: f32) -> Self {
         self.icon = Some((icon, size));
@@ -193,7 +213,11 @@ impl<'a> TuiKey<'a> {
     fn job(&self, colour: Color32, max_text: f32) -> LayoutJob {
         let mut job = LayoutJob::single_section(
             self.label.to_owned(),
-            TextFormat { font_id: fonts::sans(Weight::W600, theme::TEXT_XS), color: colour, ..Default::default() },
+            TextFormat {
+                font_id: fonts::sans(Weight::W600, theme::TEXT_XS),
+                color: colour,
+                ..Default::default()
+            },
         );
         job.wrap = TextWrapping::truncate_at_width(max_text);
         job
@@ -207,18 +231,42 @@ impl<'a> TuiKey<'a> {
 
     pub(crate) fn show(self, ui: &mut Ui, pal: &Palette) -> Response {
         let w = self.width(ui);
-        let sense = if self.enabled && self.clickable { Sense::click() } else { Sense::hover() };
+        let sense = if self.enabled && self.clickable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
         let (rect, resp) = ui.allocate_exact_size(vec2(w, KEY_H), sense);
-        let role = if self.clickable { egui::Role::Button } else { egui::Role::Label };
+        let role = if self.clickable {
+            egui::Role::Button
+        } else {
+            egui::Role::Label
+        };
         resp.widget_info(|| egui::WidgetInfo::labeled(role, self.enabled, self.label));
         if !ui.is_rect_visible(rect) {
             return resp;
         }
         let interactive = self.enabled && self.clickable;
         let ctx = ui.ctx().clone();
-        let hover = fx::tween(&ctx, resp.id.with("hover"), if interactive && resp.hovered() { 1.0 } else { 0.0 }, theme::EASE_SECS, Ease::STANDARD);
+        let hover = fx::tween(
+            &ctx,
+            resp.id.with("hover"),
+            if interactive && resp.hovered() {
+                1.0
+            } else {
+                0.0
+            },
+            theme::EASE_SECS,
+            Ease::STANDARD,
+        );
         let pressed = interactive && resp.is_pointer_button_down_on();
-        let press = fx::tween(&ctx, resp.id.with("press"), if pressed { 1.0 } else { 0.0 }, theme::EASE_SECS, Ease::STANDARD);
+        let press = fx::tween(
+            &ctx,
+            resp.id.with("press"),
+            if pressed { 1.0 } else { 0.0 },
+            theme::EASE_SECS,
+            Ease::STANDARD,
+        );
         // `:active { transform: scale(0.96) }`
         let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press));
         let radius = (theme::RADIUS_PILL).min(r.height() / 2.0);
@@ -227,7 +275,18 @@ impl<'a> TuiKey<'a> {
         let fg = match self.look {
             KeyLook::Agent => {
                 if self.enabled {
-                    fx::box_shadows(painter, r, radius, &[BoxShadow::new(0.0, 4.0, 14.0, 0.0, fade(pal.agent[1], 0.30))]);
+                    fx::box_shadows(
+                        painter,
+                        r,
+                        radius,
+                        &[BoxShadow::new(
+                            0.0,
+                            4.0,
+                            14.0,
+                            0.0,
+                            fade(pal.agent[1], 0.30),
+                        )],
+                    );
                 }
                 let fill = brighten(&pal.fill_grad, 1.0 + 0.12 * hover).gamma_multiply(o);
                 theme::gradient_rect(painter, r, radius, &fill);
@@ -242,10 +301,18 @@ impl<'a> TuiKey<'a> {
                 theme::gradient_rect(painter, r, radius, &pal.glass_grad.gamma_multiply(o));
                 let tint = Gradient::new(
                     135.0,
-                    &[(0.0, fade(tone, 0.16 + 0.10 * hover)), (1.0, fade(tone2, 0.12 + 0.08 * hover))],
+                    &[
+                        (0.0, fade(tone, 0.16 + 0.10 * hover)),
+                        (1.0, fade(tone2, 0.12 + 0.08 * hover)),
+                    ],
                 );
                 theme::gradient_rect(painter, r, radius, &tint.gamma_multiply(o));
-                painter.rect_stroke(r, radius, Stroke::new(1.0, mix(tone, 0.34, pal.border).gamma_multiply(o)), StrokeKind::Inside);
+                painter.rect_stroke(
+                    r,
+                    radius,
+                    Stroke::new(1.0, mix(tone, 0.34, pal.border).gamma_multiply(o)),
+                    StrokeKind::Inside,
+                );
                 mix(tone, 0.70, pal.text)
             }
         };
@@ -267,34 +334,75 @@ impl<'a> TuiKey<'a> {
 /// over `--surface`, 1 px `--border`, padding 3, gap 2) with content-sized `.seg-btn`s (sans
 /// 11/600 `--text-muted`, hover `--text`); `.seg-active` = `--fill-grad`, `--on-fill`,
 /// `0 2px 10px` agent-2 35 %. Returns the clicked index (other than `active`).
-pub(crate) fn segmented(ui: &mut Ui, pal: &Palette, labels: &[&str], active: usize) -> Option<usize> {
+pub(crate) fn segmented(
+    ui: &mut Ui,
+    pal: &Palette,
+    labels: &[&str],
+    active: usize,
+) -> Option<usize> {
     let font = fonts::sans(Weight::W600, 11.0);
-    let galleys: Vec<Arc<egui::Galley>> =
-        labels.iter().map(|l| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), Color32::WHITE))).collect();
-    let widths: Vec<f32> = galleys.iter().map(|g| (g.size().x.ceil() + 12.0).max(32.0)).collect();
+    let galleys: Vec<Arc<egui::Galley>> = labels
+        .iter()
+        .map(|l| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), Color32::WHITE)))
+        .collect();
+    let widths: Vec<f32> = galleys
+        .iter()
+        .map(|g| (g.size().x.ceil() + 12.0).max(32.0))
+        .collect();
     let gap = 2.0;
     let pad = 3.0;
-    let total_w = 2.0 * pad + widths.iter().sum::<f32>() + (labels.len().saturating_sub(1) as f32) * gap;
+    let total_w =
+        2.0 * pad + widths.iter().sum::<f32>() + (labels.len().saturating_sub(1) as f32) * gap;
     let size = vec2(total_w, SEG_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
     let radius = theme::RADIUS_PILL;
-    let track = Gradient::new(120.0, &[(0.0, pal.surface_raised), (1.0, mix(pal.agent[1], 0.10, pal.surface))]);
+    let track = Gradient::new(
+        120.0,
+        &[
+            (0.0, pal.surface_raised),
+            (1.0, mix(pal.agent[1], 0.10, pal.surface)),
+        ],
+    );
     theme::gradient_rect(&painter, rect, radius, &track);
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, pal.border),
+        StrokeKind::Inside,
+    );
     let mut clicked = None;
     let mut x = rect.left() + pad;
     for (i, (g, btn_w)) in galleys.into_iter().zip(widths).enumerate() {
         let b = Rect::from_min_size(pos2(x, rect.top() + pad), vec2(btn_w, SEG_H - 2.0 * pad));
         x += btn_w + gap;
         let resp = ui.interact(b, ui.scope_id().with(("seg", labels[i])), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == active, labels[i]));
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Tab, true, i == active, labels[i])
+        });
         let fg = if i == active {
-            fx::box_shadows(&painter, b, radius, &[BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(pal.agent[1], 0.35))]);
+            fx::box_shadows(
+                &painter,
+                b,
+                radius,
+                &[BoxShadow::new(
+                    0.0,
+                    2.0,
+                    10.0,
+                    0.0,
+                    fade(pal.agent[1], 0.35),
+                )],
+            );
             theme::gradient_rect(&painter, b, radius, &pal.fill_grad);
             pal.on_fill
         } else {
-            let h = fx::tween(ui.ctx(), resp.id.with("hover"), if resp.hovered() { 1.0 } else { 0.0 }, theme::EASE_SECS, Ease::STANDARD);
+            let h = fx::tween(
+                ui.ctx(),
+                resp.id.with("hover"),
+                if resp.hovered() { 1.0 } else { 0.0 },
+                theme::EASE_SECS,
+                Ease::STANDARD,
+            );
             theme::lerp(pal.text_muted, pal.text, h)
         };
         painter.galley(b.center() - g.size() / 2.0, g, fg);
@@ -321,11 +429,22 @@ pub(crate) fn toolbar_gap(ctx: &egui::Context) -> f32 {
 /// `.tui-toolbar`: in landscape, a single `height`-tall row that scrolls sideways (no scrollbar),
 /// with `right` (`right_w` wide) pushed to the right when everything fits. In portrait, wraps
 /// quick shortcut pills onto multiple lines so they are all reachable without sideways scrolling.
-pub(crate) fn toolbar<R>(ui: &mut Ui, id: &str, height: f32, right_w: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn toolbar<R>(
+    ui: &mut Ui,
+    id: &str,
+    height: f32,
+    right_w: f32,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let vw = ui.available_width();
     if is_landscape(ui.ctx()) {
         let (outer, _) = ui.allocate_exact_size(vec2(vw, height), Sense::hover());
-        let mut child = ui.new_child(UiBuilder::new().max_rect(outer).layout(Layout::left_to_right(Align::Center)));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(outer)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
         egui::ScrollArea::horizontal()
             .id_salt((id, "tui-toolbar"))
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -370,7 +489,8 @@ pub(crate) const HINT: Color32 = Color32::from_rgba_premultiplied(156, 176, 164,
 
 /// `.tui-empty-hint`: centred mono 12 / line-height 1.6, padding 24, `pre-line`.
 pub(crate) fn empty_hint(ui: &Ui, rect: Rect, text: &str) {
-    let style = fonts::TextStyle::new(fonts::Family::Mono, Weight::W400, theme::TEXT_XS).line_height(1.6);
+    let style =
+        fonts::TextStyle::new(fonts::Family::Mono, Weight::W400, theme::TEXT_XS).line_height(1.6);
     let mut job = style.job(text, HINT, (rect.width() - 48.0).max(40.0));
     job.halign = Align::Center;
     let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -451,22 +571,46 @@ impl vt100::Callbacks for TerminalEvents {
             [b"133", b"C", ..] => self.running = true,
             [b"133", b"A" | b"D", ..] => self.running = false,
             // The parser splits at `;`, which file names may contain.
-            [b"7777", b"orbit-edit", path @ ..] => self.open_file = String::from_utf8(path.join(&b';')).ok(),
+            [b"7777", b"orbit-edit", path @ ..] => {
+                self.open_file = String::from_utf8(path.join(&b';')).ok()
+            }
             [number @ (b"10" | b"11"), b"?"] => {
                 if let Some((bg, fg)) = self.reply_colors {
                     let (number, color) = if *number == b"10" { (10, fg) } else { (11, bg) };
-                    let _ = write!(self.replies, "\x1b]{number};rgb:{:04x}/{:04x}/{:04x}\x07",
-                        u16::from(color.r()) * 257, u16::from(color.g()) * 257, u16::from(color.b()) * 257);
+                    let _ = write!(
+                        self.replies,
+                        "\x1b]{number};rgb:{:04x}/{:04x}/{:04x}\x07",
+                        u16::from(color.r()) * 257,
+                        u16::from(color.g()) * 257,
+                        u16::from(color.b()) * 257
+                    );
                 }
             }
             _ => {}
         }
     }
 
-    fn unhandled_csi(&mut self, screen: &mut vt100::Screen, first: Option<u8>, second: Option<u8>, params: &[&[u16]], ch: char) {
-        if self.reply_colors.is_some() && first.is_none() && second.is_none() && ch == 'n' && params == [&[6][..]] {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        first: Option<u8>,
+        second: Option<u8>,
+        params: &[&[u16]],
+        ch: char,
+    ) {
+        if self.reply_colors.is_some()
+            && first.is_none()
+            && second.is_none()
+            && ch == 'n'
+            && params == [&[6][..]]
+        {
             let (row, col) = screen.cursor_position();
-            let _ = write!(self.replies, "\x1b[{};{}R", row + 1, (col + 1).min(screen.size().1));
+            let _ = write!(
+                self.replies,
+                "\x1b[{};{}R",
+                row + 1,
+                (col + 1).min(screen.size().1)
+            );
         }
     }
 }
@@ -480,7 +624,12 @@ impl Default for TerminalSession {
 impl TerminalSession {
     pub fn new() -> Self {
         Self {
-            parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
+            parser: vt100::Parser::new_with_callbacks(
+                28,
+                80,
+                SCROLLBACK_LINES,
+                TerminalEvents::default(),
+            ),
             client: None,
             bound: None,
             status: TerminalStatus::Idle,
@@ -528,7 +677,15 @@ impl TerminalSession {
     }
 
     /// Ensures a live PTY session for this `(origin, kind, backend, cwd)` when bridge is connected.
-    pub fn ensure(&mut self, origin: u64, target: &Target, kind: PtyKind, backend: Backend, cwd: &str, ctx: &egui::Context) {
+    pub fn ensure(
+        &mut self,
+        origin: u64,
+        target: &Target,
+        kind: PtyKind,
+        backend: Backend,
+        cwd: &str,
+        ctx: &egui::Context,
+    ) {
         if self.demo {
             return; // demo
         }
@@ -538,7 +695,15 @@ impl TerminalSession {
         }
     }
 
-    pub fn restart(&mut self, origin: u64, target: &Target, kind: PtyKind, backend: Backend, cwd: &str, ctx: &egui::Context) {
+    pub fn restart(
+        &mut self,
+        origin: u64,
+        target: &Target,
+        kind: PtyKind,
+        backend: Backend,
+        cwd: &str,
+        ctx: &egui::Context,
+    ) {
         if self.demo {
             return; // demo
         }
@@ -547,14 +712,36 @@ impl TerminalSession {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn connect_internal(&mut self, key: BindKey, target: Target, kind: PtyKind, backend: Backend, cwd: &str, fresh: bool, ctx: &egui::Context) {
+    fn connect_internal(
+        &mut self,
+        key: BindKey,
+        target: Target,
+        kind: PtyKind,
+        backend: Backend,
+        cwd: &str,
+        fresh: bool,
+        ctx: &egui::Context,
+    ) {
         self.client = None;
-        self.parser = vt100::Parser::new_with_callbacks(self.rows, self.cols, SCROLLBACK_LINES, TerminalEvents::default());
+        self.parser = vt100::Parser::new_with_callbacks(
+            self.rows,
+            self.cols,
+            SCROLLBACK_LINES,
+            TerminalEvents::default(),
+        );
         self.scroll_pixels = 0.0;
         self.meta_editor.clear();
         self.has_output = false;
         self.status = TerminalStatus::Connecting;
-        let spec = PtySpec { target, cols: self.cols, rows: self.rows, backend, kind, cwd: (!cwd.is_empty()).then(|| cwd.to_owned()), fresh };
+        let spec = PtySpec {
+            target,
+            cols: self.cols,
+            rows: self.rows,
+            backend,
+            kind,
+            cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
+            fresh,
+        };
         let wake = ctx.clone();
         self.client = Some(PtyClient::connect(spec, move || wake.request_repaint()));
         self.bound = Some(key);
@@ -583,7 +770,8 @@ impl TerminalSession {
                 }
                 PtyEvent::Output { bytes, replay } => {
                     self.has_output |= !bytes.is_empty();
-                    self.parser.callbacks_mut().reply_colors = (!replay).then(|| theme::work_area_colors(pal));
+                    self.parser.callbacks_mut().reply_colors =
+                        (!replay).then(|| theme::work_area_colors(pal));
                     self.parser.process(&bytes);
                     // Replayed history must not reopen files.
                     if replay {
@@ -633,8 +821,14 @@ impl TerminalSession {
                 // Use a separate parser for these controls to leave partial PTY sequences intact.
                 let mut resize = vt100::Parser::default();
                 std::mem::swap(self.parser.screen_mut(), resize.screen_mut());
-                resize.process(format!("\x1b[r\x1b[{}S\x1b[{rows};{}H",
-                    row + 1 - rows, (col + 1).min(self.cols)).as_bytes());
+                resize.process(
+                    format!(
+                        "\x1b[r\x1b[{}S\x1b[{rows};{}H",
+                        row + 1 - rows,
+                        (col + 1).min(self.cols)
+                    )
+                    .as_bytes(),
+                );
                 std::mem::swap(self.parser.screen_mut(), resize.screen_mut());
             }
             self.cols = cols;
@@ -671,7 +865,11 @@ impl TerminalSession {
         // 1. `.tui-toolbar` (single scrolled row in landscape, wrapped multi-line in portrait)
         let tb_h = if is_editor { SEG_H } else { KEY_H };
         let tb_bounds = Rect::from_min_max(area.min, pos2(area.right(), area.bottom()));
-        let mut tb = ui.new_child(UiBuilder::new().max_rect(tb_bounds).id_salt((id_prefix, "toolbar")));
+        let mut tb = ui.new_child(
+            UiBuilder::new()
+                .max_rect(tb_bounds)
+                .id_salt((id_prefix, "toolbar")),
+        );
         let restart_key = TuiKey::new("Restart", KeyLook::Tone(Tone::Edit));
         let restart_w = restart_key.width(&tb);
         let keys = if is_editor {
@@ -690,21 +888,41 @@ impl TerminalSession {
                 match kind {
                     PtyKind::Shell | PtyKind::ExtraShell { .. } => {
                         let supports_tui = backend != Backend::Local;
-                        let hint = if supports_tui { "Switch to the selected agent's terminal UI" } else { "Local has no terminal UI" };
-                        if TuiKey::new("Shell", KeyLook::Agent).enabled(supports_tui).show(ui, pal).on_hover_text(hint).clicked() {
+                        let hint = if supports_tui {
+                            "Switch to the selected agent's terminal UI"
+                        } else {
+                            "Local has no terminal UI"
+                        };
+                        if TuiKey::new("Shell", KeyLook::Agent)
+                            .enabled(supports_tui)
+                            .show(ui, pal)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
                             action = Some(TerminalAction::SwitchShellView);
                         }
                     }
                     PtyKind::Editor { file, .. } => {
-                        if TuiKey::new("Close", KeyLook::Agent).icon(Icon::Close, 13.0).show(ui, pal).on_hover_text("Close the file").clicked() {
+                        if TuiKey::new("Close", KeyLook::Agent)
+                            .icon(Icon::Close, 13.0)
+                            .show(ui, pal)
+                            .on_hover_text("Close the file")
+                            .clicked()
+                        {
                             action = Some(TerminalAction::CloseEditor);
                         }
-                        if let Some(mode) = mode_switch(ui, pal, EditorMode::Terminal, crate::editor::is_previewable(file)) {
+                        if let Some(mode) = mode_switch(
+                            ui,
+                            pal,
+                            EditorMode::Terminal,
+                            crate::editor::is_previewable(file),
+                        ) {
                             action = Some(TerminalAction::SwitchEditor(mode));
                         }
                         let base = leaf(file);
                         let name = self.editor_name();
-                        let badge = format!("{} · {base}", if name.is_empty() { "editor" } else { name });
+                        let badge =
+                            format!("{} · {base}", if name.is_empty() { "editor" } else { name });
                         if TuiKey::new(&badge, KeyLook::Tone(Tone::Edit))
                             .max_width(190.0)
                             .show(ui, pal)
@@ -716,24 +934,51 @@ impl TerminalSession {
                     }
                     PtyKind::Agent => {
                         let label = format!("{} TUI", crate::agent_short(backend));
-                        if TuiKey::new(&label, KeyLook::Agent).show(ui, pal).on_hover_text("Switch to Shell").clicked() {
+                        if TuiKey::new(&label, KeyLook::Agent)
+                            .show(ui, pal)
+                            .on_hover_text("Switch to Shell")
+                            .clicked()
+                        {
                             action = Some(TerminalAction::SwitchShellView);
                         }
                     }
                 }
                 extra_tools(ui);
+                if !crate::platform::hardware_keyboard() {
                 let (label, look, tip) = if self.direct_kbd {
-                    ("Kbd: ON", KeyLook::Agent, "Direct keyboard mode ON (tap to show bottom text input)")
+                        (
+                            "Kbd: ON",
+                            KeyLook::Agent,
+                            "Direct keyboard mode ON (tap to show bottom text input)",
+                        )
                 } else {
-                    ("Kbd", KeyLook::Tone(Tone::Read), "Direct keyboard mode OFF (tap to type directly & hide bottom text input)")
+                        (
+                            "Kbd",
+                            KeyLook::Tone(Tone::Read),
+                            "Direct keyboard mode OFF (tap to type directly & hide bottom text input)",
+                        )
                 };
-                if TuiKey::new(label, look).enabled(connected).show(ui, pal).on_hover_text(tip).clicked() {
+                    if TuiKey::new(label, look)
+                        .enabled(connected)
+                        .show(ui, pal)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
                     self.direct_kbd = !self.direct_kbd;
                 }
                 if is_shell {
-                    let look = if self.ctrl_next { KeyLook::Agent } else { KeyLook::Tone(Tone::Search) };
-                    if TuiKey::new("Ctrl", look).enabled(connected).show(ui, pal)
-                        .on_hover_text("Apply Ctrl to the next letter (for example R to search history)").clicked()
+                        let look = if self.ctrl_next {
+                            KeyLook::Agent
+                        } else {
+                            KeyLook::Tone(Tone::Search)
+                        };
+                        if TuiKey::new("Ctrl", look)
+                            .enabled(connected)
+                            .show(ui, pal)
+                            .on_hover_text(
+                                "Apply Ctrl to the next letter (for example R to search history)",
+                            )
+                            .clicked()
                     {
                         self.ctrl_next = !self.ctrl_next;
                         if self.direct_kbd {
@@ -744,7 +989,12 @@ impl TerminalSession {
                     }
                 }
                 for k in keys {
-                    if TuiKey::new(k.label, k.group.look()).enabled(connected).show(ui, pal).on_hover_text(k.title).clicked() {
+                        if TuiKey::new(k.label, k.group.look())
+                            .enabled(connected)
+                            .show(ui, pal)
+                            .on_hover_text(k.title)
+                            .clicked()
+                        {
                         if is_shell && k.seq == "\t" {
                             let draft = take_shell_completion_draft(&mut self.input);
                             self.send(&draft);
@@ -754,21 +1004,39 @@ impl TerminalSession {
                         self.send(k.seq);
                     }
                 }
+                }
                 // Terminal font zoom controls (A- / size / A+)
-                if TuiKey::new("A−", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom out terminal text").clicked() {
+                if TuiKey::new("A−", KeyLook::Tone(Tone::Read))
+                    .show(ui, pal)
+                    .on_hover_text("Zoom out terminal text")
+                    .clicked()
+                {
                     self.zoom_by(-1.0);
                 }
                 if (self.font_size - FONT_SIZE).abs() > 0.25 {
                     let pct = format!("{}%", ((self.font_size / FONT_SIZE) * 100.0).round() as i32);
-                    if TuiKey::new(&pct, KeyLook::Agent).show(ui, pal).on_hover_text("Reset terminal zoom to 100%").clicked() {
+                    if TuiKey::new(&pct, KeyLook::Agent)
+                        .show(ui, pal)
+                        .on_hover_text("Reset terminal zoom to 100%")
+                        .clicked()
+                    {
                         self.reset_zoom();
                     }
                 }
-                if TuiKey::new("A+", KeyLook::Tone(Tone::Read)).show(ui, pal).on_hover_text("Zoom in terminal text").clicked() {
+                if TuiKey::new("A+", KeyLook::Tone(Tone::Read))
+                    .show(ui, pal)
+                    .on_hover_text("Zoom in terminal text")
+                    .clicked()
+                {
                     self.zoom_by(1.0);
                 }
             },
-            |ui| restart_key.show(ui, pal).on_hover_text("Restart the process").clicked(),
+            |ui| {
+                restart_key
+                    .show(ui, pal)
+                    .on_hover_text("Restart the process")
+                    .clicked()
+            },
         );
 
         // Reserve space for the input bar while direct keyboard mode is off.
@@ -777,7 +1045,11 @@ impl TerminalSession {
         let input_h = terminal_input_height(ui.ctx());
         let composer = !self.direct_kbd;
         let composer_pad_b = if landscape { 2.0 } else { 4.0 };
-        let composer_space = if composer { input_h + gap + composer_pad_b } else { 0.0 };
+        let composer_space = if composer {
+            input_h + gap + composer_pad_b
+        } else {
+            0.0
+        };
         let bottom = area.bottom() - composer_space;
         let tb_bottom = tb.min_rect().bottom().max(area.min.y + tb_h);
         let top = tb_bottom + gap;
@@ -788,7 +1060,13 @@ impl TerminalSession {
 
         if composer {
             let w = (area.width() - 4.0).clamp(120.0, 820.0);
-            let crect = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.bottom() - input_h - composer_pad_b), vec2(w, input_h));
+            let crect = Rect::from_min_size(
+                pos2(
+                    area.center().x - w / 2.0,
+                    area.bottom() - input_h - composer_pad_b,
+                ),
+                vec2(w, input_h),
+            );
             let placeholder = if is_editor {
                 "Type text for editor (Enter to send, Kbd for direct keys)…"
             } else if is_shell {
@@ -799,8 +1077,19 @@ impl TerminalSession {
             let before_ctrl = self.ctrl_next.then(|| self.input.clone());
             let busy = connected && self.command_running();
             let focus = show_native_fields && std::mem::take(&mut self.focus_input);
-            let submit = crate::composer::terminal_input(ui, pal, crect, placeholder, &mut self.input,
-                connected, show_native_fields, id_prefix, self.frost, busy, focus);
+            let submit = crate::composer::terminal_input(
+                ui,
+                pal,
+                crect,
+                placeholder,
+                &mut self.input,
+                connected,
+                show_native_fields,
+                id_prefix,
+                self.frost,
+                busy,
+                focus,
+            );
             if let Some(before) = before_ctrl
                 && let Some(control) = take_control_edit(&before, &self.input)
             {
@@ -814,7 +1103,11 @@ impl TerminalSession {
                     self.send("\r");
                 } else {
                     let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-                    let payload = if is_editor { normalized } else { normalized + "\r" };
+                    let payload = if is_editor {
+                        normalized
+                    } else {
+                        normalized + "\r"
+                    };
                     self.send(&payload);
                 }
             }
@@ -824,7 +1117,16 @@ impl TerminalSession {
 
     /// Terminal grid and session feedback.
     #[allow(clippy::too_many_arguments)]
-    fn window(&mut self, ui: &mut Ui, pal: &Palette, win: Rect, kind: &PtyKind, backend: Backend, connected: bool, id_prefix: &str) {
+    fn window(
+        &mut self,
+        ui: &mut Ui,
+        pal: &Palette,
+        win: Rect,
+        kind: &PtyKind,
+        backend: Backend,
+        connected: bool,
+        id_prefix: &str,
+    ) {
         let fx = Fx::of(ui.ctx());
         if win.height() <= 18.0 {
             return;
@@ -847,7 +1149,11 @@ impl TerminalSession {
         let rows = (host.height() / cell_h).floor().max(1.0) as u16;
         self.update_size(cols, rows);
 
-        let resp = ui.interact(win, ui.scope_id().with((id_prefix, "tui-window")), Sense::click_and_drag());
+        let resp = ui.interact(
+            win,
+            ui.scope_id().with((id_prefix, "tui-window")),
+            Sense::click_and_drag(),
+        );
         // Pinch-to-zoom (Android/touchpad) and Ctrl+scroll zoom on the terminal window
         if resp.hovered() || resp.is_pointer_button_down_on() {
             let z = ui.input(|i| i.zoom_delta());
@@ -879,7 +1185,9 @@ impl TerminalSession {
         if focused {
             for s in collect_keyboard_input(ui) {
                 if connected {
-                    if self.ctrl_next && let Some(control) = control_letter(&s) {
+                    if self.ctrl_next
+                        && let Some(control) = control_letter(&s)
+                    {
                         self.ctrl_next = false;
                         self.send(control.encode_utf8(&mut [0; 4]));
                     } else {
@@ -929,35 +1237,67 @@ impl TerminalSession {
             if y + cell_h > win.bottom() {
                 break;
             }
-            paint_row(ui, &clip, screen, r, s_cols, pos2(host.left() + row_pad_x(r), y), (cell_w, cell_h), (&font, &bold), pal, shell_prompt);
+            paint_row(
+                ui,
+                &clip,
+                screen,
+                r,
+                s_cols,
+                pos2(host.left() + row_pad_x(r), y),
+                (cell_w, cell_h),
+                (&font, &bold),
+                pal,
+                shell_prompt,
+            );
         }
         // xterm's focused cursor: a blinking 1 px bar (cursorStyle 'bar', cursorBlink).
         if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
             let blink_on = !fx.full() || (fx.time % 1.2) < 0.6;
             if fx.full() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
             }
             let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
             let y = host.top() + f32::from(cur_r) * cell_h;
             if blink_on {
-                clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.0, cell_h)), 0.0, pal.agent[0]);
+                clip.rect_filled(
+                    Rect::from_min_size(pos2(x, y), vec2(1.0, cell_h)),
+                    0.0,
+                    pal.agent[0],
+                );
             }
             // Android: ask for the soft keyboard (direct typing into the PTY)
             let cursor = Rect::from_min_size(pos2(x, y), vec2(1.0, cell_h));
             ui.ctx().output_mut(|o| {
-                o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Terminal, rect: win, cursor_rect: cursor, should_interrupt_composition: false });
+                o.ime = Some(egui::output::IMEOutput {
+                    purpose: egui::IMEPurpose::Terminal,
+                    rect: win,
+                    cursor_rect: cursor,
+                    should_interrupt_composition: false,
+                });
             });
         }
 
         if screen.scrollback() > 0 {
             let text = format!("↑ {} lines", screen.scrollback());
-            let g = ui.fonts_mut(|f| f.layout_no_wrap(text, fonts::sans(Weight::W600, 11.0), pal.on_fill));
-            let br = Rect::from_min_size(pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0), vec2(g.size().x + 20.0, 22.0));
+            let g = ui.fonts_mut(|f| {
+                f.layout_no_wrap(text, fonts::sans(Weight::W600, 11.0), pal.on_fill)
+            });
+            let br = Rect::from_min_size(
+                pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0),
+                vec2(g.size().x + 20.0, 22.0),
+            );
             theme::gradient_rect(&clip, br, 11.0, &pal.fill_grad);
             clip.galley(br.center() - g.size() / 2.0, g, pal.on_fill);
             // Tapping the badge returns to the current prompt (a finger-sized target)
-            let tap = ui.interact(br.expand2(vec2(8.0, 11.0)), ui.scope_id().with((id_prefix, "tui-to-prompt")), Sense::click());
-            tap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to current prompt"));
+            let tap = ui.interact(
+                br.expand2(vec2(8.0, 11.0)),
+                ui.scope_id().with((id_prefix, "tui-to-prompt")),
+                Sense::click(),
+            );
+            tap.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to current prompt")
+            });
             if tap.clicked() {
                 self.scroll_pixels = 0.0;
                 self.parser.screen_mut().set_scrollback(0);
@@ -972,7 +1312,11 @@ impl TerminalSession {
                 format!(
                     "Opening {} in {}…\n(Tap Kbd for direct typing, or use the input bar below.)",
                     leaf(file),
-                    if name.is_empty() { "terminal editor" } else { name }
+                    if name.is_empty() {
+                        "terminal editor"
+                    } else {
+                        name
+                    }
                 )
             } else if is_shell {
                 "Starting shell…".to_owned()
@@ -984,21 +1328,50 @@ impl TerminalSession {
 
         // Native: the session ended / failed -> a notice with Restart at the window's foot.
         let notice = match &self.status {
-            TerminalStatus::Exited(code) if connected => Some(format!("Session ended (exit {}).", code.unwrap_or(0))),
+            TerminalStatus::Exited(code) if connected => {
+                Some(format!("Session ended (exit {}).", code.unwrap_or(0)))
+            }
             TerminalStatus::Error(err) if connected => Some(format!("Terminal error: {err}")),
             _ => None,
         };
         if let Some(text) = notice {
-            let strip = Rect::from_min_max(pos2(win.left() + 1.0, win.bottom() - 1.0 - 46.0), pos2(win.right() - 1.0, win.bottom() - 1.0));
-            clip.rect_filled(strip, egui::CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(bg, 0.92));
-            clip.rect_filled(Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)), 0.0, pal.border);
+            let strip = Rect::from_min_max(
+                pos2(win.left() + 1.0, win.bottom() - 1.0 - 46.0),
+                pos2(win.right() - 1.0, win.bottom() - 1.0),
+            );
+            clip.rect_filled(
+                strip,
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 7,
+                    se: 7,
+                },
+                fade(bg, 0.92),
+            );
+            clip.rect_filled(
+                Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)),
+                0.0,
+                pal.border,
+            );
             let avail = strip.shrink2(vec2(8.0, 8.0));
             let g = ui.fonts_mut(|f| {
-                let mut job = LayoutJob::single_section(text, TextFormat { font_id: fonts::mono(Weight::W400, theme::TEXT_XS), color: HINT, ..Default::default() });
+                let mut job = LayoutJob::single_section(
+                    text,
+                    TextFormat {
+                        font_id: fonts::mono(Weight::W400, theme::TEXT_XS),
+                        color: HINT,
+                        ..Default::default()
+                    },
+                );
                 job.wrap = TextWrapping::truncate_at_width(avail.width() - 8.0);
                 f.layout_job(job)
             });
-            clip.galley(pos2(avail.left(), avail.center().y - g.size().y / 2.0), g, HINT);
+            clip.galley(
+                pos2(avail.left(), avail.center().y - g.size().y / 2.0),
+                g,
+                HINT,
+            );
         }
     }
 
@@ -1008,7 +1381,11 @@ impl TerminalSession {
     }
 
     fn adjust_scrollback(&mut self, delta_lines: isize) {
-        let next = self.parser.screen().scrollback().saturating_add_signed(delta_lines);
+        let next = self
+            .parser
+            .screen()
+            .scrollback()
+            .saturating_add_signed(delta_lines);
         self.parser.screen_mut().set_scrollback(next);
     }
 
@@ -1023,22 +1400,35 @@ fn focus_terminal(ui: &Ui, window_id: egui::Id) {
 
 fn take_shell_completion_draft(input: &mut String) -> String {
     // Completion edits the live Bash line. Paste the local draft without submitting it.
-    std::mem::take(input).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect()
+    std::mem::take(input)
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
 }
 
 fn control_letter(input: &str) -> Option<char> {
     match input.as_bytes() {
-        [letter] if letter.is_ascii_alphabetic() => Some(char::from(letter.to_ascii_uppercase() - b'@')),
+        [letter] if letter.is_ascii_alphabetic() => {
+            Some(char::from(letter.to_ascii_uppercase() - b'@'))
+        }
         _ => None,
     }
 }
 
 fn take_control_edit(before: &str, after: &str) -> Option<char> {
-    if after.len() != before.len() + 1 { return None; }
-    let index = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
+    if after.len() != before.len() + 1 {
+        return None;
+    }
+    let index = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
     let suffix = after.get(index..)?;
     let letter = suffix.get(..1)?;
-    (suffix.get(1..)? == before.get(index..)?).then(|| control_letter(letter)).flatten()
+    (suffix.get(1..)? == before.get(index..)?)
+        .then(|| control_letter(letter))
+        .flatten()
 }
 
 fn bind_key(origin: u64, kind: &PtyKind, backend: Backend, cwd: &str) -> BindKey {
@@ -1060,6 +1450,7 @@ fn cli_name(b: Backend) -> &'static str {
     match b {
         Backend::Claude => "Claude Code",
         Backend::Codex => "OpenAI Codex",
+        Backend::Kimi => "Kimi Code",
         Backend::Agy | Backend::Local => "Antigravity",
     }
 }
@@ -1085,7 +1476,18 @@ struct CellStyle {
 /// cell grid (ASCII runs share a galley; any other glyph sits in its own cell so fallback fonts
 /// can't shift the columns).
 #[allow(clippy::too_many_arguments)]
-fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16, cols: u16, origin: egui::Pos2, cell: (f32, f32), fonts: (&FontId, &FontId), pal: &Palette, shell_prompt: bool) {
+fn paint_row(
+    ui: &Ui,
+    painter: &egui::Painter,
+    screen: &vt100::Screen,
+    row: u16,
+    cols: u16,
+    origin: egui::Pos2,
+    cell: (f32, f32),
+    fonts: (&FontId, &FontId),
+    pal: &Palette,
+    shell_prompt: bool,
+) {
     let (cell_w, cell_h) = cell;
     let (default_bg, default_fg) = theme::work_area_colors(pal);
     let mut run = String::new();
@@ -1099,24 +1501,38 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         let x = origin.x + f32::from(start) * cell_w;
         let n = run.chars().count() as f32;
         if st.bg != Color32::TRANSPARENT {
-            painter.rect_filled(Rect::from_min_size(pos2(x, origin.y), vec2(n * cell_w, cell_h)), 0.0, st.bg);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(x, origin.y), vec2(n * cell_w, cell_h)),
+                0.0,
+                st.bg,
+            );
         }
         if run.trim().is_empty() {
             run.clear();
             return;
         }
         let fmt = TextFormat {
-            font_id: if st.bold { fonts.1.clone() } else { fonts.0.clone() },
+            font_id: if st.bold {
+                fonts.1.clone()
+            } else {
+                fonts.0.clone()
+            },
             color: st.fg,
             italics: st.italic,
-            underline: if st.underline { Stroke::new(1.0, st.fg) } else { Stroke::NONE },
+            underline: if st.underline {
+                Stroke::new(1.0, st.fg)
+            } else {
+                Stroke::NONE
+            },
             ..Default::default()
         };
         let g = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section(std::mem::take(run), fmt)));
         painter.galley(pos2(x, origin.y + (cell_h - g.size().y) / 2.0), g, st.fg);
     };
     for c in 0..cols {
-        let Some(cell_ref) = screen.cell(row, c) else { continue };
+        let Some(cell_ref) = screen.cell(row, c) else {
+            continue;
+        };
         if cell_ref.is_wide_continuation() {
             continue;
         }
@@ -1140,19 +1556,37 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen, row: u16,
         };
         let mut bg = ansi_color(cell_ref.bgcolor(), Color32::TRANSPARENT, pal);
         if cell_ref.inverse() {
-            let real_bg = if bg == Color32::TRANSPARENT { default_bg } else { bg };
+            let real_bg = if bg == Color32::TRANSPARENT {
+                default_bg
+            } else {
+                bg
+            };
             (fg, bg) = (real_bg, fg);
         }
-        let style = CellStyle { fg, bg, bold: cell_ref.bold(), italic: cell_ref.italic(), underline: cell_ref.underline() };
+        let style = CellStyle {
+            fg,
+            bg,
+            bold: cell_ref.bold(),
+            italic: cell_ref.italic(),
+            underline: cell_ref.underline(),
+        };
         let contents = cell_ref.contents();
         if is_prompt_separator(shell_prompt, fg_c, contents) {
             flush(&mut run, run_start, run_style);
             run_style = None;
-            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
+            let cell_rect = Rect::from_min_size(
+                pos2(origin.x + f32::from(c) * cell_w, origin.y),
+                vec2(cell_w, cell_h),
+            );
             if style.bg != Color32::TRANSPARENT {
                 painter.rect_filled(cell_rect, 0.0, style.bg);
             }
-            paint_prompt_separator(painter, cell_rect, style.fg, theme::lerp(pal.agent[0], default_fg, 0.15));
+            paint_prompt_separator(
+                painter,
+                cell_rect,
+                style.fg,
+                theme::lerp(pal.agent[0], default_fg, 0.15),
+            );
             run_start = c + 1;
             continue;
         }
@@ -1186,12 +1620,12 @@ fn ansi_color(c: vt100::Color, fallback: Color32, pal: &Palette) -> Color32 {
 /// The Termux appearance palette for ANSI 0–15; preserve the xterm extended palette.
 fn xterm_256(idx: u8, pal: &Palette) -> Color32 {
     const DARK: [u32; 16] = [
-        0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4,
-        0x5a6282, 0xf6a98f, 0x6ee7b7, 0xf8c684, 0, 0, 0, 0xffffff,
+        0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4, 0x5a6282, 0xf6a98f, 0x6ee7b7,
+        0xf8c684, 0, 0, 0, 0xffffff,
     ];
     const LIGHT: [u32; 16] = [
-        0x161a33, 0xbd382b, 0x1c7a45, 0x8f6000, 0, 0, 0, 0xd9e0f5,
-        0x5a6185, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xffffff,
+        0x161a33, 0xbd382b, 0x1c7a45, 0x8f6000, 0, 0, 0, 0xd9e0f5, 0x5a6185, 0xef7b6b, 0x5ad08a,
+        0xf0b54a, 0, 0, 0, 0xffffff,
     ];
     match idx {
         4 | 12 => return pal.agent[0],
@@ -1218,7 +1652,12 @@ fn collect_keyboard_input(ui: &Ui) -> Vec<String> {
         for ev in &i.events {
             match ev {
                 egui::Event::Text(t) if !t.is_empty() => out.push(t.clone()),
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
                     out.extend(key_bytes(*key, *modifiers));
                 }
                 _ => {}
@@ -1298,9 +1737,15 @@ mod tests {
     #[test]
     fn web_key_sets_come_first() {
         let labels = |keys: &[TouchKey]| keys.iter().map(|k| k.label).collect::<Vec<_>>();
-        assert_eq!(&labels(AGENT_KEYS)[..6], ["Ctrl+K", "Ctrl+C", "Esc", "Tab", "↑", "↓"]);
+        assert_eq!(
+            &labels(AGENT_KEYS)[..6],
+            ["Ctrl+K", "Ctrl+C", "Esc", "Tab", "↑", "↓"]
+        );
         assert_eq!(&labels(SHELL_KEYS)[..3], ["Ctrl+C", "Tab", "Esc"]);
-        assert!(labels(EDITOR_KEYS).contains(&"Ctrl+O"));
+        assert_eq!(
+            &labels(EDITOR_KEYS)[..6],
+            ["Save", "Quit", "Undo", "Redo", "Find", "Esc"]
+        );
     }
 
     #[test]
@@ -1326,7 +1771,11 @@ mod tests {
         let win = host.expand(8.0);
         let band = prompt_band_rect(host, win, get_prompt_line(screen, 1, true), 20.0);
         // Should cover both row 0 and row 1 (40 px + 4 px vertical padding = 44 px).
-        assert!((band.height() - 44.0).abs() < 0.5, "got height {}", band.height());
+        assert!(
+            (band.height() - 44.0).abs() < 0.5,
+            "got height {}",
+            band.height()
+        );
 
         // 2-line Starship prompt (`╭─` header above `╰─❯` input) unifies into one band.
         let mut p2 = vt100::Parser::new(6, 30, 0);
@@ -1334,7 +1783,11 @@ mod tests {
         let s2 = p2.screen();
         assert_eq!(s2.cursor_position().0, 1);
         let b2 = prompt_band_rect(host, win, get_prompt_line(s2, 1, true), 20.0);
-        assert!((b2.height() - 44.0).abs() < 0.5, "2-line prompt height {}", b2.height());
+        assert!(
+            (b2.height() - 44.0).abs() < 0.5,
+            "2-line prompt height {}",
+            b2.height()
+        );
     }
 
     #[test]
@@ -1354,7 +1807,10 @@ mod tests {
     fn tagged_shell_prompt_survives_scrollback_and_split_output() {
         let mut parser = vt100::Parser::new(4, 12, 32);
         parser.process(b"\x1b[38;2;222;231;");
-        parser.process("248m~/app\x1b[38;2;180;198;235m · Rust \x1b[38;2;111;214;244m❯\x1b[0m echo\r\n".as_bytes());
+        parser.process(
+            "248m~/app\x1b[38;2;180;198;235m · Rust \x1b[38;2;111;214;244m❯\x1b[0m echo\r\n"
+                .as_bytes(),
+        );
         for _ in 0..12 {
             parser.process(b"output\r\n");
         }
@@ -1388,14 +1844,19 @@ mod tests {
         parser.callbacks_mut().reply_colors = Some((Color32::BLACK, Color32::WHITE));
         parser.process(b"\x1b[6");
         parser.process(b"n\x1b[20;4H\x1b]11;?\x07");
-        assert_eq!(parser.callbacks().replies, "\x1b[12;8R\x1b]11;rgb:0000/0000/0000\x07");
+        assert_eq!(
+            parser.callbacks().replies,
+            "\x1b[12;8R\x1b]11;rgb:0000/0000/0000\x07"
+        );
     }
 
     #[test]
     fn shrinking_keeps_the_current_prompt_and_moves_old_rows_into_scrollback() {
         let mut session = TerminalSession::new();
         session.update_size(32, 8);
-        session.parser.process(b"first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth\r\nseventh\r\nprompt\x1b]133;");
+        session.parser.process(
+            b"first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth\r\nseventh\r\nprompt\x1b]133;",
+        );
         session.update_size(32, 3);
         session.parser.process(b"A\x07");
         let screen = session.parser.screen_mut();
@@ -1415,14 +1876,20 @@ mod tests {
 
     #[test]
     fn terminal_fonts_cover_shell_prompt_characters() {
-        for mode in [crate::settings::FontMode::Default, crate::settings::FontMode::System] {
+        for mode in [
+            crate::settings::FontMode::Default,
+            crate::settings::FontMode::System,
+        ] {
             let ctx = egui::Context::default();
             fonts::install(&ctx, mode);
             let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
                 ctx.fonts_mut(|fonts| {
                     let mono = crate::fonts::mono(Weight::W400, FONT_SIZE);
                     for character in ['·', '❯', '↑', '↓'] {
-                        assert!(fonts.has_glyph(&mono, character), "{mode:?} is missing {character}");
+                        assert!(
+                            fonts.has_glyph(&mono, character),
+                            "{mode:?} is missing {character}"
+                        );
                     }
                 });
             });
@@ -1453,7 +1920,10 @@ mod tests {
             let ctx = egui::Context::default();
             fonts::install(&ctx, crate::settings::FontMode::Default);
             let mut h = 0.0;
-            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
             let mut output = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let top = ui.cursor().top();
@@ -1480,9 +1950,21 @@ mod tests {
             h
         };
 
-        let portrait_h = measure_height(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 780.0)));
-        let landscape_h = measure_height(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 360.0)));
-        assert!(portrait_h > KEY_H * 1.5, "portrait toolbar should wrap to multiple rows, got {portrait_h}");
-        assert!(landscape_h <= KEY_H + 8.0, "landscape toolbar should stay a single scrolled row, got {landscape_h}");
+        let portrait_h = measure_height(egui::Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2(360.0, 780.0),
+        ));
+        let landscape_h = measure_height(egui::Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2(780.0, 360.0),
+        ));
+        assert!(
+            portrait_h > KEY_H * 1.5,
+            "portrait toolbar should wrap to multiple rows, got {portrait_h}"
+        );
+        assert!(
+            landscape_h <= KEY_H + 8.0,
+            "landscape toolbar should stay a single scrolled row, got {landscape_h}"
+        );
     }
 }
