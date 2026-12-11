@@ -78,11 +78,17 @@ termux-reload-settings || true
 DEST="$HOME/.agy-pocket/bridge"
 mkdir -p "$DEST"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh install-kimi.sh termux-setup.sh ORBIT_CAPABILITIES.md bridge-version.txt; do
+for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh install-kimi.sh termux-setup.sh bridge-version.txt; do
   if [ -f "$SCRIPT_DIR/$f" ] && [ "$SCRIPT_DIR/$f" != "$DEST/$f" ]; then
     cp "$SCRIPT_DIR/$f" "$DEST/$f"
   fi
 done
+# The Orbit skills (the APK's server.mjs carries its own copy; this is for a copied bridge/ folder)
+if [ -d "$SCRIPT_DIR/orbit-skills" ] && [ "$SCRIPT_DIR" != "$DEST" ]; then
+  rm -rf "$DEST/orbit-skills"
+  cp -r "$SCRIPT_DIR/orbit-skills" "$DEST/orbit-skills"
+fi
+rm -f "$DEST/ORBIT_CAPABILITIES.md"
 chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/install-codex.sh" "$DEST/install-kimi.sh" "$DEST/termux-setup.sh"
 # Reinstall dependencies whenever package.json changed (new optional deps arrive with updates)
 PKG_SUM="$(md5sum "$DEST/package.json" 2>/dev/null | cut -d' ' -f1)"

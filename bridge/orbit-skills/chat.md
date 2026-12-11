@@ -1,0 +1,161 @@
+---
+name: chat
+description: Orbit's main screen - top bar, session drawer, workspace bar, chat messages (tools, sub-agents, file lists, selection), approval/question cards, composer pills, queueing, usage. Use when the user asks how the chat UI works or where something is.
+---
+
+# Orbit chat screen
+
+## Top bar
+
+**Menu button** opens the drawer. The drawer stays docked on screens 900 pt or wider.
+
+**Session title**
+- Shows "New session" until a session exists.
+- Tap the title or the pencil to rename the session. Enter saves and Esc cancels.
+- A manual rename stops automatic titling.
+
+**Status chip**
+- Shows "Connected · <bridge>", "Connecting · …", "Starting · Termux" or "Offline · …".
+- With only an API key it shows "Direct API".
+- Tap it to open Settings → Bridges (or Accounts in Direct API mode).
+
+**Agent chip**
+- Shows agy, Claude, Codex, Kimi, or Local (PC bridges only).
+- Tap it to cycle to the next agent. This starts a fresh session view.
+- The chip is dimmed if that agent isn't installed or set up.
+
+**Tabs: "Chat", "Files", "Editor", "Shell"**
+- On narrow screens the tabs show icons only.
+- Editor gets a dot when it has unsaved changes.
+
+**Layout**
+- In portrait, the chips sit on a row under the title.
+- In landscape, everything is one compact row.
+
+## Drawer (menu button, or `Ctrl+B`)
+
+From top to bottom:
+1. **Bridge targets**: one segment per saved bridge, plus "Link" (opens Settings → Bridges).
+2. **Agent tiles**: each shows its model, or "Not linked" or "Needs setup" with a Setup badge. Tap a tile to switch agents.
+3. **Bridge address**: has an eye toggle to hide it.
+4. **"SESSIONS (n)"**: sessions sorted by last activity, with a "New" button.
+   - Each row shows the title, folder, agent tag and age.
+   - Tap a row to open it.
+   - The pencil renames the session.
+   - Trash needs a second tap on the red "Delete" within 3.5 s.
+   - There is no search.
+5. **"CLOUD (n)"**: conversations saved to Git.
+   - "Save" uploads the current chat.
+   - "Sync" pulls, or "Set up" opens Settings → Sync.
+   - Location pills appear if there are several locations. Tap a row to load that conversation.
+   - A handle between Sessions and Cloud resizes the two sections.
+6. **Footer**: "Theme: <name>" (cycles), "Restart bridge" / "Start bridge", "Run Termux setup" (this phone only) and "Settings".
+
+## Workspace bar
+
+The strip above the chat shows the session's working folder.
+- Tap it, or "Change", to open the **"Workspace folder"** picker. It has a path field with "Go", "~ Home", ".. Up", recent folders, "Folder" (create a new one) and a subfolder list.
+- Tap "Use folder" to apply. This is the same as `/cd <path>`.
+- The workspace bar is hidden in Direct API mode.
+
+## Empty session
+
+**When the agent is ready**
+- The planet, the agent name and a model pill.
+- Four starter cards: "Map this repo", "Run the tests", "Review my diff" and "Plan a feature".
+
+**When the agent isn't installed**
+- "<agent> needs setup on <bridge>", with Install and "Check again" buttons.
+
+## Messages
+
+User messages are bubbles on the right. An agent reply shows these parts, in order:
+1. **"Thinking"**: the model's reasoning, collapsed by default.
+2. **"N tools used"**: has "N running" and "N failed" badges.
+   - Each tool card shows a category icon (read, edit, exec, search, web, agent), a title and a status: Queued, Running, Done or Failed.
+   - Tap a card to see its INPUT and OUTPUT.
+3. **The reply text**, rendered as Markdown: headings, lists, tables, quotes, and code blocks with syntax highlighting. **Keep replies concise and well structured for a phone screen.**
+4. **Sub-agents**: running sub-agents are always shown. Finished ones fold under "N sub-agents".
+5. **File list**: shows "N files (M modified)" and +/- line counts. It has three views: collapsed, "Changed only" and expanded.
+   - Each row shows a badge (Written, Edited, Changed, Read or File) plus the name and path.
+   - Tapping a row opens previewable files (such as Markdown) in Editor's View. Other files open in the device's default app.
+   - "Edit" opens the file in the Vis editor.
+
+**Which files appear in the file list**
+- Files the agent read, wrote or edited.
+- Files linked with `file://` URLs.
+- Files changed by its shell commands inside the workspace, up to 30 per turn.
+
+**To give the user a tappable file**
+- Mention it with a `file://` URL or its full path as it exists on the bridge.
+
+**Plan checklist**: if the agent publishes plan steps, a "Plan" card with "X/Y done" appears above the messages.
+
+**Selecting and copying text**
+- Long-press or double-tap a word, then drag the handles.
+- Then use "Copy" or "Select all".
+- This works on every kind of message text.
+
+**Default folding**
+- How tools, sub-agents and file lists start (folded or open) is set in Settings → Look → "Chat messages".
+
+## Approval and question cards
+
+These cards appear above the composer, one request at a time (the oldest first).
+
+**"APPROVAL REQUIRED"**
+- Shows the tool and its input.
+- Buttons come from the agent, for example allow once, always allow or deny. Otherwise they are "Approve" and "Disapprove".
+- Cards appear in `manual` mode, and in `accept-edits` for non-edits.
+
+**"QUESTION"**
+- Used when an agent asks the user something (for example Claude's AskUserQuestion).
+- Pick one or more options, then tap "Send answers" or "Skip".
+- "Send answers" stays disabled until every question has an answer.
+
+## Composer
+
+**Placeholder**: "Message <agent>". If the composer is disabled, the placeholder says why ("Connect to a bridge…", "Agent needs setup…").
+
+**Pills**
+- **"Mode: …"**: tap to cycle through the modes (see the `commands` skill).
+- **"Effort: …"**: tap to cycle the effort level.
+- **Model pill**: opens the model menu, which ends with a custom model-ID field and "Use".
+- **Slash icon**: opens the slash command menu.
+- **Usage pill**: shows "5h X% · 7d Y%" (Kimi shows monthly), tokens, "ctx N%" and tok/s. A "~" means the value is estimated. Tap it to refresh.
+
+**Sending**
+- On Android, Enter adds a newline. On desktop, Enter sends.
+
+**While a turn runs**
+- "Stop" (the Stop generation button) cancels the turn.
+- With text in the box, "Queue message" sends it when the agent can take it.
+  - Claude receives it inside the running turn.
+  - Other agents receive it after the turn ends.
+- Queued messages show under the chat with an "Edit" button.
+
+**Usage banner**
+- "<Agent> usage at N%" can be dismissed.
+- "usage limit reached" cannot.
+
+**Usage panel**
+- The "Usage · N in / M out" chip above the messages expands to show in, out, cached, context, tok/s and total.
+
+## Connection states
+
+**"Connection lost" banner**
+Shows the error, with these buttons:
+- "Retry".
+- "Set up Termux" / "Start Termux bridge", for a phone target.
+- "Bridge settings", for a PC.
+- "Use Direct API key".
+
+**"The phone bridge disconnected"**
+- Shown after Android kills Termux.
+- Points to "Developer options" and "Termux battery settings" (see the `connections` skill).
+
+## Direct API mode
+
+- Without any bridge, the user can chat through an API key (Settings → Accounts → Direct APIs).
+- Sessions are local to the app, titled "New chat".
+- There are no tools, no workspace and no queueing.

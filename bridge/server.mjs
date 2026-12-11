@@ -36,21 +36,91 @@ const BRIDGE_VERSION = (() => {
     return '0';
   }
 })();
-const ORBIT_CAPABILITIES_PATH = storage.files['ORBIT_CAPABILITIES.md'];
-try {
-  const src = path.join(__dirname, 'ORBIT_CAPABILITIES.md');
-  if (fs.existsSync(src)) {
-    const content = fs.readFileSync(src, 'utf8');
-    let existing = null;
-    try { existing = fs.readFileSync(ORBIT_CAPABILITIES_PATH, 'utf8'); } catch {}
-    if (existing !== content) {
-      fs.mkdirSync(path.dirname(ORBIT_CAPABILITIES_PATH), { recursive: true });
-      fs.writeFileSync(ORBIT_CAPABILITIES_PATH, content, 'utf8');
-    }
+// --- orbit skills ---
+// Guides to Orbit itself for the agents it runs, one skill per part of the UI
+// (bridge/orbit-skills/<name>.md). Every bridge start writes them, stamped with this version,
+// into the state directory as a Claude Code plugin (`--plugin-dir`, so Claude gets /orbit:<name>);
+// the runtime note lists them for every agent. Nothing goes into ~/.claude, ~/.gemini or ~/.codex.
+// The APK build embeds the guides here (android/app/build.gradle.kts): older bridges only accept
+// known file names in an update, so a new file would never reach them.
+const BUNDLED_ORBIT_SKILLS = null;
+
+function readOrbitSkillSources(dir) {
+  const out = {};
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return out; }
+  for (const name of names.sort()) {
+    const m = /^([a-z0-9-]+)\.md$/.exec(name);
+    if (m) out[m[1]] = fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
   }
-} catch {}
-const ORBIT_RUNTIME_NOTE =
-  `[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: /cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, /login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). For full Orbit capabilities (file links, Markdown preview, editor/shell integration, environment), read ${ORBIT_CAPABILITIES_PATH}. Keep mobile replies concise when helpful.`;
+  return out;
+}
+
+/** Splits `---\nname: x\ndescription: y\n---\nbody` into its parts. */
+function parseOrbitSkill(text) {
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+  if (!m) return null;
+  const field = (key) => (new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(m[1])?.[1] || '').trim();
+  return { name: field('name'), description: field('description'), header: m[1], body: m[2] };
+}
+
+function writeIfChanged(file, content) {
+  let existing = null;
+  try { existing = fs.readFileSync(file, 'utf8'); } catch {}
+  if (existing === content) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, 'utf8');
+}
+
+/** Writes the plugin folder and returns [{ name, description, file }]. */
+function installOrbitSkills(sources, root, version) {
+  const skills = [];
+  for (const [name, text] of Object.entries(sources)) {
+    const skill = parseOrbitSkill(text);
+    if (!skill || skill.name !== name || !skill.description) continue;
+    const file = path.join(root, 'skills', name, 'SKILL.md');
+    writeIfChanged(file, `---\n${skill.header}\n---\n\n_Written for Orbit ${version}._\n\n${skill.body.replace(/^\n+/, '')}`);
+    skills.push({ name, description: skill.description, file });
+  }
+  writeIfChanged(path.join(root, '.claude-plugin', 'plugin.json'), `${JSON.stringify({
+    name: 'orbit',
+    version,
+    description: 'How to use Orbit, the app this agent is running in.',
+  }, null, 2)}\n`);
+  // Skills dropped or renamed in this version must not linger.
+  let dirs = [];
+  try { dirs = fs.readdirSync(path.join(root, 'skills')); } catch {}
+  for (const dir of dirs) {
+    if (!skills.some((s) => s.name === dir)) fs.rmSync(path.join(root, 'skills', dir), { recursive: true, force: true });
+  }
+  return skills;
+}
+
+function orbitRuntimeNote(skills, root) {
+  const guides = skills.length
+    ? ` Orbit skills, guides to this app (before answering a question about Orbit or telling the user where something is, read ${
+      path.join(root, 'skills', '<name>', 'SKILL.md')}): ${skills.map((s) => `${s.name}: ${s.description}`).join('; ')}.`
+    : '';
+  return '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: '
+    + '/cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, '
+    + `/login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>).${guides} Keep mobile replies concise when helpful.`;
+}
+// --- end orbit skills ---
+
+const ORBIT_SKILLS_DIR = path.join(storage.state, 'orbit-skills');
+let orbitSkills = [];
+try {
+  orbitSkills = installOrbitSkills(
+    BUNDLED_ORBIT_SKILLS || readOrbitSkillSources(path.join(__dirname, 'orbit-skills')),
+    ORBIT_SKILLS_DIR,
+    BRIDGE_VERSION,
+  );
+  // Replaced by the skills in 3.1.
+  fs.rmSync(storage.files['ORBIT_CAPABILITIES.md'], { force: true });
+} catch (e) {
+  console.error(`[bridge] Orbit skills not installed: ${e.message}`);
+}
+const ORBIT_RUNTIME_NOTE = orbitRuntimeNote(orbitSkills, ORBIT_SKILLS_DIR);
 
 // ---- files changed by agent commands ----
 // File tools name the file they touch; shell commands don't. After a turn that ran commands,
@@ -877,6 +947,7 @@ function fetchAgyModels(force = false) {
 let cachedClaudePermFlag = null;
 let cachedClaudeSupportsAppendPrompt = null;
 let cachedClaudeSupportsReplay = false; // only once --help has confirmed it
+let cachedClaudeSupportsPluginDir = false;
 function detectClaudeHelpFlags() {
   if (cachedClaudePermFlag !== null && cachedClaudeSupportsAppendPrompt !== null) return;
   // Defaults that every supported Claude Code (incl. the Termux 2.1.112 pin) understands. The
@@ -892,12 +963,19 @@ ${res.stderr || ''}`;
     else if (!out.includes('--permission-prompt-tool')) cachedClaudePermFlag = [];
     cachedClaudeSupportsAppendPrompt = out.includes('--append-system-prompt');
     cachedClaudeSupportsReplay = out.includes('--replay-user-messages');
+    cachedClaudeSupportsPluginDir = out.includes('--plugin-dir');
   });
 }
 
 function detectClaudePermArgs() {
   detectClaudeHelpFlags();
   return cachedClaudePermFlag;
+}
+
+/** The Orbit skills as a session plugin, so Claude lists them as /orbit:<name>. */
+function detectClaudePluginArgs() {
+  detectClaudeHelpFlags();
+  return cachedClaudeSupportsPluginDir && orbitSkills.length ? ['--plugin-dir', ORBIT_SKILLS_DIR] : [];
 }
 
 function detectClaudeAppendPromptArgs() {
@@ -3517,6 +3595,7 @@ class AcpManager {
       '--include-partial-messages',
       ...detectClaudePermArgs(),
       ...detectClaudeAppendPromptArgs(),
+      ...detectClaudePluginArgs(),
       ...replayArgs,
     ];
     if (session.claudeSessionId) {
@@ -7942,7 +8021,6 @@ wssAcp.on('connection', (ws, req) => {
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',
-            'ORBIT_CAPABILITIES.md',
             'install-agy.sh',
             'install-claude.sh',
             'install-codex.sh',

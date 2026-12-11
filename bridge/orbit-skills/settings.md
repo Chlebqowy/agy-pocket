@@ -1,0 +1,153 @@
+---
+name: settings
+description: Orbit's Settings sheet tab by tab (Accounts, Bridges, Editor, Keys, Look, Sync, About), every control and what it does. Use when the user asks where a setting is or how to change sign-in, themes, sync or keys.
+---
+
+# Orbit Settings
+
+Settings is a bottom sheet titled "Settings" with an X ("Close settings") at the top. Ways to open it:
+- The drawer's settings entry opens **Accounts**. The drawer's link and cloud-setup entries open **Bridges** and **Sync**.
+- With a hardware keyboard, `Ctrl+,` opens it, and pressing it again closes it.
+- The editor's settings action opens **Editor**.
+- Connection problems offer buttons that open **Accounts**, **Bridges** or **Keys**.
+
+The tab strip scrolls sideways. In order: **Accounts, Bridges, Editor, Keys, Look, Sync, About**.
+
+How changes are saved:
+- **Bridges, Editor and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL is invalid, Save jumps to Bridges and shows the error under "Bridge URL".
+- **Look** applies changes immediately.
+- **Accounts and About** have no Save button.
+
+## Accounts
+
+**"Agent accounts (Sign in)"** has one row each for "Antigravity (agy)", "Claude Code", "OpenAI Codex" and "Kimi Code". Each row shows:
+- the sign-in status: "Signed in", "Not signed in" or "Signing in…"
+- whether the agent is installed: "Installed · v…" or "Not installed"
+- the account's model
+
+Each row has two buttons, which need a bridge connection:
+- **"Install" / "Update"**. It first shows a Terms of Service and AI notice. The user ticks "I agree…" and taps "Agree & continue". Install progress appears in a log box.
+- **"Sign in" / "Re-auth"**. For Kimi, this switches to Kimi and opens the Shell tab with Kimi's own TUI so the user can sign in there.
+
+While a sign-in runs, a sign-in box appears with:
+- "Copy code" (a device code)
+- "Open sign-in page" and "Copy link"
+- a toggle between "Use a code instead" and "Auto sign-in link"
+- a "Paste auth code (if prompted)…" field with "Send" and "Stop"
+- for Claude only: "Use default theme", "Use Claude subscription" and "Retry Claude sign-in"
+
+A bridge on this phone prefers the auto link. A PC bridge prefers the manual link.
+
+**"Direct APIs (no CLI or bridge)"** lets Orbit talk to an API without an agent CLI.
+- Providers: "Gemini", "Anthropic", "OpenAI", "Kimi" and "Custom" (any OpenAI-compatible API). "●" marks enabled providers.
+- Fields: "API key", "Model ID", and "Base URL" (required for Custom).
+- Buttons: "Enable direct API" (later "Save API settings"), "Test & fetch models", "Disable" and "Terms". A successful test adds the models to the chat model picker.
+- Keys stay on the device and never go to a bridge.
+- Remote URLs must use https. http works only for localhost.
+
+## Bridges
+
+This tab controls where agents run and how devices link up. See the `connections` skill for step-by-step flows.
+
+- **"Where agents run"**: "This phone (Termux)" (default) or "A PC bridge".
+- **Peer pills**: Phone, PC and any saved peers. "+ PC" and "+ Phone" add more.
+- **"Link type"**:
+  - "Orbit bridge" shows "Quick pair": paste an `orbit://pair?...` link and tap "Apply". Both devices then show a code to confirm.
+  - "Claude Remote Control" takes a `https://claude.ai/code/…` link and has a "Join session" button.
+- **Per-peer fields**:
+  - "Peer name"
+  - "Bridge URL" (phone default `http://127.0.0.1:8787`)
+  - auth token (hidden once paired)
+  - "Default workspace path"
+  - "Hide this address in the sidebar"
+  - "Remove peer"
+- **Termux box** (phone peer on Android): "Restart bridge", "Set up Termux", "Open Termux", "Termux battery settings" and "Developer options".
+- **Connection box**:
+  - For the peer in use, it shows "In use · Connected / Starting Termux… / Connecting… / Offline", host and version, and a "Reconnect" button.
+  - For any other peer, it shows "Not in use" with a "Use <peer>" button.
+- **Sharing**:
+  - "Share this device (LAN active / Localhost only)", with a QR code in LAN mode.
+  - "Copy pairing link", "Copy token" and "Enable LAN hosting (auto-generate token)".
+  - "Forget phones" revokes every paired phone.
+  - An incoming request shows "A device wants to pair. Code: …" with "Codes match" and "Reject".
+- **"Claude Remote Control on PC (claude rc)"** appears when the bridge has it: "Start claude rc", "Stop claude rc", "Join session" and "Copy URL", plus a log.
+
+## Editor
+
+- **"Terminal editor"** picks the program used by the Editor's Term mode and by Edit on file cards: "Auto", "micro", "nano", "nvim" or "vim".
+- A custom command can also be typed. "auto" follows Termux's `$VISUAL` / `$EDITOR`.
+
+## Keys
+
+This tab is read-only. It shows whether a hardware keyboard is detected and lists the shortcuts:
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Shift+Space` | Composer |
+| `Ctrl+Shift+M` | Conversation |
+| `Ctrl+B` | Sessions drawer |
+| `Ctrl+Shift+F` / `E` / `J` | Files / Editor / Terminal (Shell) |
+| `Ctrl+,` | Settings |
+| `Ctrl+Shift+O` | Workspace picker |
+| `Ctrl+S` / `Ctrl+F` / `Ctrl+Q` | Save, find in, or close the editor file |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+M` / `Ctrl+O` / `Ctrl+E` | Model / mode / effort picker |
+| `Alt+1` … `Alt+5` | Switch agent |
+| `Page Up` / `Page Down` | Scroll the conversation |
+
+## Look
+
+**"Appearance & Typography"**
+- **"Color theme"**: "Orbit (Dark)" (default), "Black Hole", "Starlight (Light)", "Aurora Light", "Slate (Dark Gray)" or "Custom".
+  - Custom adds hex fields for Background, Surface, Accent and Text.
+  - Custom also adds "Agent colour schemes": accent, ink, fill and sky shades for each agent.
+- **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.
+- **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon.
+- **"Font"**: "Orbit (Default)" or "System font".
+- **"Effects"**: "Full" (default) or "Fast". Fast turns off blur and animated decoration, which saves battery.
+
+**"Chat messages"** sets how much of a message starts open:
+- "Skills & tools used": "Collapsed" or "Expanded"
+- "Finished sub-agents": "Collapsed" or "Expanded". Running sub-agents always show.
+- "File list": "Collapsed" (default), "Changed" or "Expanded"
+
+**"Termux appearance (optional)"** shows for a Termux bridge.
+- "Install & apply rice" installs Starship, ble.sh and shell tools, and matches the colours to the theme.
+- "Restore backup" goes back to "Original configuration" or to the state "Before last reapply".
+
+## Sync
+
+**"Global cloud conversations"** syncs chats through private Git repositories.
+- Turn on "Enable cloud conversation sync" first.
+- Then add one or more locations with "+ Location". Each location has:
+  - name, branch and "Private Git repository URL"
+  - an optional local folder
+  - "Location enabled"
+  - "Auto-save & sync in background" (on startup, after turns, every 5 minutes)
+- Buttons: "Sync now", "Initialize repo", "Status" and "Remove".
+
+**"Config sync"** keeps agent setup folders (`~/.claude`, `~/.gemini`, `~/.codex`…) in one Git repo.
+- "Sync agent setup directories with Git" turns it on, and "Git repository URL" sets the repo.
+- "Base config agent": the other enabled agents are forks of it, and each gets its own instruction file name.
+- Each agent row has a checkbox, its folder, a role ("Base", "Fork" or "Skipped") and a branch.
+- "Auto-sync enabled configs in background" (startup and every 5 minutes).
+- Buttons: "Pull & Apply", "Commit & Push" and "Status".
+- "Sync base branch" has "Merge into base", "Sync to branch" and "Two-way sync". They need another branch name, such as `main-laptop`.
+
+## About
+
+- **"Diagnostics"**:
+  - "Record terminal sessions to a separate log" (off by default).
+  - Log viewers "Event log", "Terminal log" and "Crash log", with "Copy". Ask the user for these when debugging Orbit.
+- **"SYSTEM & VERSIONS"** has a "Refresh" button. It lists:
+  - Orbit app and Bridge versions (or "Offline")
+  - "Termux setup" or "Host runtime"
+  - "Micro editor"
+  - "Renderer" FPS
+  - every agent CLI's version
+- **"Acrux on desktop"**: a link to the desktop app.
+
+## Not in Settings
+
+- **Bridge updates** are automatic. When the app's bundled bridge differs from the one installed, Orbit pushes it to Termux and restarts it. To force an update, use `/update-bridge` or "Set up Termux".
+- **Usage and limits** are in the composer (see the `chat` skill).

@@ -1,0 +1,84 @@
+---
+name: commands
+description: Every slash command Orbit handles itself (/cd, /new, /mode, /run, !cmd, /edit, /cloud…), what it does, and which ones pass through to the agent; plus modes and effort levels per agent. Use when the user asks about a command or a mode.
+---
+
+# Orbit slash commands
+
+Typing `/` in the composer opens a slash menu, filtered as you type. The slash icon among the composer pills opens the same menu.
+- A menu entry that takes arguments inserts `<cmd> ` into the draft.
+- Any other entry runs at once.
+
+Orbit handles the commands below itself, so they never reach the agent. Any other `/…` text is sent to the agent as an ordinary prompt. That is how the agent's own commands and skills arrive.
+
+## Handled by Orbit
+
+| Command | Effect |
+|---|---|
+| `!<cmd>`, `/run <cmd>`, `/sh <cmd>` | Runs a shell command on the bridge in the session's folder. Output appears in the chat with "Exit N · Xms". The agent does **not** see it. |
+| `/new` | New session for the current agent, in the bridge's default folder |
+| `/rename [title]` | Renames the session. With no title, opens the rename field in the top bar. |
+| `/cd [path]`, `/workspace [path]` | Changes the session's working folder (the folder must exist). With no path, opens the folder picker. |
+| `/pwd` | Shows the current folder |
+| `/clear` | Clears the transcript **on screen only**. Nothing is deleted, and the agent keeps its context. |
+| `/halt`, `/stop` | Stops the running turn, like the Stop button |
+| `/backend <agy\|claude\|codex\|kimi\|local>` | Switches agent. With no argument, cycles to the next one. |
+| `/claude [prompt]`, `/codex [prompt]`, `/local [prompt]` | Switches to that agent, and sends the prompt if one is given. There is no `/kimi`; use `/backend kimi`. `/local` works only on a PC bridge or with a Direct API key. |
+| `/agy [args]` | Switches to agy. If agy is already active, runs `agy <args>` (with no args, `agy help`). |
+| `/models`, `/agents`, `/mcp [sub]`, `/plugins [sub]` | Run `agy models`, `agy agents`, `agy mcp list` or `agy plugins list` |
+| `/model <id>` | Sets the model. The model pill is easier. |
+| `/mode <id>` | Sets the approval mode (see below). Shortcuts: `/auto`, `/manual`, `/accept-edits`. |
+| `/effort <level>` | Sets reasoning effort |
+| `/edit <path>`, `/open <path>` | Opens a file in the Editor tab (Vis mode) |
+| `/files`, `/shell` | Switches to the Files or Shell tab |
+| `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
+| `/login` | Opens Settings → Accounts and starts sign-in for the current agent |
+| `/theme` | Cycles to the next colour theme |
+| `/reconnect` | Restarts the bridge if connected. Otherwise starts the Termux bridge or reconnects. |
+| `/update-bridge`, `/termux-setup` | Reruns `termux-setup.sh` on the bridge and restarts it. Needs a connection. |
+| `/sync`, `/rc` | Open Settings → Bridges. Despite the menu hints, they don't run anything. Config sync is in Settings → Sync, and Claude Remote Control is in Settings → Bridges. |
+
+## Listed in the menu but passed to the agent
+
+`/plan`, `/goal`, `/compact`, `/boost`, `/grill-me`, `/teamwork`, `/swarm`, `/browser`, `/schedule`, `/learn`, `/handoff`, `/pickup`
+
+Orbit only shows these as shortcuts. Each agent interprets them its own way, as one of its own commands or skills, or as plain text.
+
+Agent-native commands with a TUI of their own, such as `/usage`, `/config` or `/permissions`, work best in the agent's TUI. To open it, go to the Shell tab and tap "Shell" → "<Agent> TUI".
+
+## Approval modes
+
+Set a mode with the "Mode: …" pill (tap cycles) or with `/mode`.
+
+| Agent | Modes |
+|---|---|
+| agy, Claude, Kimi | `auto` (approve everything), `manual` (ask for each tool call with an approval card), `accept-edits` (file edits allowed, others asked), `plan` (plan only, no changes) |
+| Codex | `suggest` (read-only sandbox), `auto-edit` (may write in the workspace), `full-auto` (no sandbox, web search on) |
+| Local | `code`, `chat` |
+
+The first switch to `auto` asks for a one-time confirmation: "Enable Auto mode (bypass approvals)?".
+
+## Effort
+
+Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
+
+| Agent | Levels |
+|---|---|
+| agy, Claude, Kimi | low, medium, high, xhigh, max |
+| Codex | low, medium, high |
+| Local | none |
+
+- The live model list can narrow these levels.
+- The pill is hidden when the model has no effort levels.
+- For Claude, a change restarts the agent process, and the session carries on.
+
+## Keyboard (hardware)
+
+| Shortcut | Opens |
+|---|---|
+| `Ctrl+M` | Model picker |
+| `Ctrl+O` | Mode |
+| `Ctrl+E` | Effort |
+| `Alt+1`…`Alt+5` | Switch agent |
+
+The `settings` skill (Keys tab) has the full list.

@@ -80,11 +80,11 @@ val copyOrbitFonts by tasks.registering(Copy::class) {
 val bridgeFiles = listOf(
     "package.json", "server.mjs", "pty-helper.py", "termux-setup.sh",
     "install-agy.sh", "install-claude.sh", "install-codex.sh",
-    "ORBIT_CAPABILITIES.md",
 )
 val bundleBridge by tasks.registering {
     val src = rootProject.file("../bridge")
     inputs.files(bridgeFiles.map { src.resolve(it) } + listOf("tls-identity.mjs", "storage.mjs").map { src.resolve(it) })
+    inputs.dir(src.resolve("orbit-skills"))
     outputs.dir(orbitBridgeAssets)
     doLast {
         val out = orbitBridgeAssets.resolve("bridge")
@@ -108,8 +108,15 @@ val bundleBridge by tasks.registering {
                     .filterNot { it.startsWith("import ") }
                     .joinToString("\n")
                     .replace("export function ", "function ")
+                // The Orbit skills too (bridge/orbit-skills, see "orbit skills" in server.mjs).
+                val skillsDecl = "const BUNDLED_ORBIT_SKILLS = null;"
+                check(source.contains(skillsDecl))
+                val skills = src.resolve("orbit-skills").listFiles { f -> f.name.matches(Regex("[a-z0-9-]+\\.md")) }!!
+                    .sortedBy { it.name }
+                    .associate { it.name.removeSuffix(".md") to it.readText().replace("\r\n", "\n") }
                 source.replace(identityImport, "import forge from 'node-forge';\n$helper")
                     .replace(storageImport, storage)
+                    .replace(skillsDecl, "const BUNDLED_ORBIT_SKILLS = ${groovy.json.JsonOutput.toJson(skills)};")
             } else source
             out.resolve(name).writeText(text)
             digest.update(name.toByteArray())
