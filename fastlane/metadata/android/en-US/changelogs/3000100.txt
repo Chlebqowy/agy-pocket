@@ -1,0 +1,7 @@
+* Hex mode in the editor for files that are not text
+* Binary files no longer crash the editor
+* orbit-edit <file> opens a file in Orbit's editor, also from the Termux app
+* Files: icon buttons on rows; tap a code or text file to edit it
+* Crash logs under Diagnostics
+* About shows compatibility numbers
+* Includes the 3.0+1 fixes for the bridge freezing and dropping connections

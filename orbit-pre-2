@@ -1,0 +1,14 @@
+Fix editor bottom bar cutting off again
+Fix hex UI cutting
+Put save and reload into the same row as previous
+Make close editor go to previous screen
+Add to terminal button
+Remove extra buttons from term edit that aren't in vis or term (maybe some less useful ones from vis can be removed), name important ones
+Make app icon changing smoother and not need a reload
+Add keys menu to settings, even without a keyboard plugged in, but make it obvious that one is needed
+(also acrux and meissa) kimi support with yellow
+Make it so that quick actions don\'t appear with a keyboard and instead use keybinds
+Inform of keybinds when key board plugged in and redirect to settings with a button but only on the plug in, disappear shortly later
+Add acrux ad in options if chlebqowy.github.io/acrux exists (it doesn\'t yet but it will in the future and I want to activate it instantly. It should go to the url.
+
+(Add to plan, acrux and meissa too) color files through ls colors in file manager
