@@ -1,7 +1,7 @@
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use orbit_egui::backdrop::Agent;
 use orbit_egui::chat_fold::summarize_tool_indices;
-use orbit_egui::chat_subagents::{ToolPartition, show_subagents_fold_header};
+use orbit_egui::chat_subagents::{SubagentVisibility, ToolPartition, show_subagents_fold_header};
 use orbit_egui::fx::Fx;
 use orbit_egui::Effects;
 use orbit_egui::settings::{CustomPalette, Settings, ThemeMode};
@@ -77,23 +77,23 @@ fn make_call(id: &str, title: &str, kind: Option<&str>, status: ToolStatus, pare
 }
 
 #[test]
-fn active_only_subagents_are_always_visible_and_not_collapsible() {
+fn active_and_idle_subagents_stay_visible_in_the_default_mode() {
     let ctx = egui::Context::default();
     let pal = Palette::of(ThemeMode::Dark, Agent::Agy, &CustomPalette::default());
     let calls = [
         make_call("s1", "Sub-agent (Explore): scan repo", Some("agent"), ToolStatus::InProgress, None),
         make_call("s2", "Sub-agent (Review): audit diff", Some("agent"), ToolStatus::Pending, None),
     ];
-    let part = ToolPartition::partition(&calls);
-    let summary = part.subagents_summary(&calls);
-    assert_eq!(summary.label, "2 active sub-agents");
-    assert!(!summary.has_collapsible());
+    let part = ToolPartition::partition(&calls, &[]);
+    let mode = SubagentVisibility::default();
+    assert_eq!(part.active_subagents, [0]);
+    assert_eq!(part.idle_subagents, [1]);
 
     let draw = |ui: &mut egui::Ui| -> (Vec<usize>, Rect) {
         let mut visible = Vec::new();
         let resp = ui.vertical(|ui| {
-            let finished_open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::at(0.0, Effects::Fast));
-            visible = part.visible_subagents(finished_open);
+            let finished_open = show_subagents_fold_header(ui, &pal, &part, mode, Fx::at(0.0, Effects::Fast));
+            visible = part.visible_subagents(mode, finished_open).collect();
         });
         (visible, resp.response.rect)
     };
@@ -118,46 +118,47 @@ fn mixed_active_and_finished_subagents_collapse_only_finished_ones() {
         make_call("s2-c", "Run python3 verify.py", Some("execute"), ToolStatus::InProgress, Some("s2")),
         make_call("s3", "Sub-agent (Design): logo 3", Some("agent"), ToolStatus::Failed, None),
     ];
-    let part = ToolPartition::partition(&calls);
+    let part = ToolPartition::partition(&calls, &[]);
     // Regular tools only include r1 (subagents and their children are separated).
     assert_eq!(part.regular_roots, [0]);
     let regular_summary = summarize_tool_indices(&calls, &part.regular_all);
     assert_eq!((regular_summary.total, regular_summary.label.as_str()), (1, "1 tool used"));
 
-    let summary = part.subagents_summary(&calls);
-    assert_eq!((summary.total, summary.active, summary.finished, summary.failed), (3, 1, 2, 1));
-    assert_eq!(summary.label, "3 sub-agents (1 active)");
-    assert!(summary.has_collapsible());
+    assert_eq!(part.active_subagents, [3]);
+    assert_eq!(part.finished_subagents, [1, 5]);
+    assert_eq!(part.status(5), ToolStatus::Failed);
 
-    let draw = |ui: &mut egui::Ui, default_open: bool| -> (bool, Vec<usize>, Rect) {
+    let draw = |ui: &mut egui::Ui, mode: SubagentVisibility| -> (bool, Vec<usize>, Rect) {
         let mut finished_open = false;
         let mut visible = Vec::new();
         let resp = ui.vertical(|ui| {
-            finished_open = show_subagents_fold_header(ui, &pal, &summary, default_open, Fx::at(0.5, Effects::Fast));
-            visible = part.visible_subagents(finished_open);
+            finished_open = show_subagents_fold_header(ui, &pal, &part, mode, Fx::at(0.5, Effects::Fast));
+            visible = part.visible_subagents(mode, finished_open).collect();
         });
         (finished_open, visible, resp.response.rect)
     };
 
-    // 1. Default collapsed: ONLY the active sub-agent (index 3) is visible.
-    let (open, visible, rect) = render_once(&ctx, 360.0, 0.0, |ui| draw(ui, false));
+    // The visibility mode shows the active card until the pill is expanded.
+    let (open, visible, rect) = render_once(&ctx, 360.0, 0.0, |ui| draw(ui, SubagentVisibility::ActiveOnly));
     assert!(!open);
     assert_eq!(visible, [3]);
 
     // 2. Clicking the pill expands finished sub-agents while keeping the active one first.
-    let (open, visible, rect) = click_at(&ctx, rect.center(), 360.0, 1.0, |ui| draw(ui, false));
+    let (open, visible, rect) = click_at(&ctx, rect.center(), 360.0, 1.0, |ui| draw(ui, SubagentVisibility::ActiveOnly));
     assert!(open);
     assert_eq!(visible, [3, 1, 5]);
 
     // 3. Clicking again collapses ONLY the finished sub-agents; active stays visible!
-    let (open, visible, _) = click_at(&ctx, rect.center(), 360.0, 2.0, |ui| draw(ui, false));
+    let (open, visible, _) = click_at(&ctx, rect.center(), 360.0, 2.0, |ui| draw(ui, SubagentVisibility::ActiveOnly));
     assert!(!open);
     assert_eq!(visible, [3]);
 
-    // 4. Changing global default to Expanded resets the per-message override.
-    let (open, visible, _) = render_once(&ctx, 360.0, 3.0, |ui| draw(ui, true));
+    let (open, _, _) = click_at(&ctx, rect.center(), 360.0, 3.0, |ui| draw(ui, SubagentVisibility::ActiveOnly));
     assert!(open);
-    assert_eq!(visible, [3, 1, 5]);
+    // Changing the visibility mode resets manual expansion and can hide active cards too.
+    let (open, visible, _) = render_once(&ctx, 360.0, 4.0, |ui| draw(ui, SubagentVisibility::Collapsed));
+    assert!(!open);
+    assert!(visible.is_empty());
 }
 
 #[test]
@@ -168,10 +169,9 @@ fn finished_only_subagents_collapse_completely_and_clamp_on_narrow_screens() {
         make_call("s1", "Sub-agent (Explore): scan", Some("agent"), ToolStatus::Completed, None),
         make_call("s2", "Sub-agent (Test): cargo test", Some("agent"), ToolStatus::Failed, None),
     ];
-    let part = ToolPartition::partition(&calls);
-    let summary = part.subagents_summary(&calls);
-    assert_eq!(summary.label, "2 sub-agents");
-    assert_eq!(summary.failed, 1);
+    let part = ToolPartition::partition(&calls, &[]);
+    let mode = SubagentVisibility::default();
+    assert_eq!(part.finished_subagents, [0, 1]);
 
     let max_w = 110.0;
     let mut pill_rect = Rect::NOTHING;
@@ -179,8 +179,8 @@ fn finished_only_subagents_collapse_completely_and_clamp_on_narrow_screens() {
     let mut out = ctx.run_ui(frame_input(0.0, 200.0, vec![]), |ui| {
         ui.allocate_ui_with_layout(vec2(max_w, 120.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             let resp = ui.vertical(|ui| {
-                let open = show_subagents_fold_header(ui, &pal, &summary, false, Fx::at(0.0, Effects::Fast));
-                visible = part.visible_subagents(open);
+                let open = show_subagents_fold_header(ui, &pal, &part, mode, Fx::at(0.0, Effects::Fast));
+                visible = part.visible_subagents(mode, open).collect();
             });
             pill_rect = resp.response.rect;
         });
@@ -194,12 +194,14 @@ fn finished_only_subagents_collapse_completely_and_clamp_on_narrow_screens() {
 #[test]
 fn settings_subagent_fold_default_round_trips_and_loads_legacy_json() {
     let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-    assert!(!legacy.expand_subagents_by_default);
+    assert_eq!(legacy.subagent_visibility, SubagentVisibility::ActiveOrIdle);
 
-    let mut s = Settings::default();
-    s.expand_subagents_by_default = true;
+    let s = Settings {
+        subagent_visibility: SubagentVisibility::ActiveOnly,
+        ..Settings::default()
+    };
     let json = serde_json::to_string(&s).unwrap();
-    assert!(json.contains("\"expandSubagentsByDefault\":true"));
+    assert!(json.contains("\"subagentVisibility\":\"active-only\""));
     let decoded: Settings = serde_json::from_str(&json).unwrap();
-    assert!(decoded.expand_subagents_by_default);
+    assert_eq!(decoded.subagent_visibility, SubagentVisibility::ActiveOnly);
 }

@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Orbit's Settings sheet tab by tab (Accounts, Bridges, Editor, Keys, Look, Sync, About), every control and what it does. Use when the user asks where a setting is or how to change sign-in, themes, sync or keys.
+description: Orbit's Settings sheet tab by tab (Accounts, Bridges, Editor, Keys, Look, Conversation UI, Sync, About), every control and what it does. Use when the user asks where a setting is or how to change sign-in, themes, conversation display, sync or keys.
 ---
 
 # Orbit Settings
@@ -11,11 +11,11 @@ Settings is a bottom sheet titled "Settings" with an X ("Close settings") at the
 - The editor's settings action opens **Editor**.
 - Connection problems offer buttons that open **Accounts**, **Bridges** or **Keys**.
 
-The tab strip scrolls sideways. In order: **Accounts, Bridges, Editor, Keys, Look, Sync, About**.
+The tab strip scrolls sideways. In order: **Accounts, Bridges, Editor, Keys, Look, Conversation UI, Sync, About**.
 
 How changes are saved:
 - **Bridges, Editor and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL is invalid, Save jumps to Bridges and shows the error under "Bridge URL".
-- **Look** applies changes immediately.
+- **Look** and **Conversation UI** apply changes immediately.
 - **Accounts and About** have no Save button.
 
 ## Accounts
@@ -106,14 +106,15 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 - **"Font"**: "Orbit (Default)" or "System font".
 - **"Effects"**: "Full" (default) or "Fast". Fast turns off blur and animated decoration, which saves battery.
 
-**"Chat messages"** sets how much of a message starts open:
-- "Skills & tools used": "Collapsed" or "Expanded"
-- "Finished sub-agents": "Collapsed" or "Expanded". Running sub-agents always show.
-- "File list": "Collapsed" (default), "Changed" or "Expanded"
-
 **"Termux appearance (optional)"** shows for a Termux bridge.
 - "Install & apply rice" installs Starship, ble.sh and shell tools, and matches the colours to the theme.
 - "Restore backup" goes back to "Original configuration" or to the state "Before last reapply".
+
+## Conversation UI
+
+- **"Skills & tools used"** starts collapsed or expanded.
+- **"Sub-agents"** offers "Active only", "Active or idle" (default), and "Always collapsed". A sub-agent is idle while queued or waiting. Tap the sub-agent pill in chat to show all sub-agents.
+- **"File list"** offers "Collapsed, changed only" (default), "Collapsed", "Changed only", and "Expanded". Both collapsed options hide the rows initially. When opened, "Collapsed, changed only" filters to changed files, and "Collapsed" shows all touched files.
 
 ## Sync
 

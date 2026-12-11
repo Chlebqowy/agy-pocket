@@ -1,9 +1,12 @@
 //! Selected session history, live updates and transcript rendering (Z4 U3).
 //! Styled 1:1 against `web/src/components/ChatView.tsx` and `web/src/styles.css`.
 
-use crate::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
+#[path = "chat_files.rs"]
+mod files;
+
+use crate::chat_fold::{self, FoldBadge, FoldDefaults, FoldPill};
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
-use crate::chat_subagents::{self, ToolPartition};
+use crate::chat_subagents::{self, SubagentVisibility, ToolPartition};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
 use crate::icons::{Icon, paint_icon};
@@ -748,7 +751,7 @@ fn message_view(
                     thinking_block(ui, pal, &message.thinking, connected && message.streaming && message.text.is_empty(), msg_key, sel);
                 }
 
-                let tool_part = (!message.tool_calls.is_empty()).then(|| ToolPartition::partition(&message.tool_calls));
+                let tool_part = (!message.tool_calls.is_empty()).then(|| ToolPartition::partition(&message.tool_calls, &model.permissions));
                 if let Some(part) = &tool_part
                     && part.has_regular_tools()
                 {
@@ -778,11 +781,10 @@ fn message_view(
                     }
                 }
 
-                // Sub-agents section: active sub-agents always stay visible; finished ones fold like files.
                 if let Some(part) = &tool_part
                     && part.has_subagents()
                 {
-                    subagents_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel, fold.subagents_expanded);
+                    subagents_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel, fold.subagents);
                 }
 
                 // .file-list
@@ -798,7 +800,7 @@ fn message_view(
                         .collect();
                     let touched = orbit_core::files::extract(&calls, &message.text, &message.changed_files);
                     if !touched.is_empty()
-                        && let Some(req) = files_block(ui, pal, &touched, fold.files_mode)
+                        && let Some(req) = files::files_block(ui, pal, &touched, fold.files_mode)
                     {
                         open_file = Some(req);
                     }
@@ -958,14 +960,13 @@ fn tools_block(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             for &index in &part.regular_roots {
-                show_tool(ui, pal, calls, &part.tree, index, fx_clock, msg_key, sel);
+                show_tool(ui, pal, calls, part, index, fx_clock, msg_key, sel);
             }
         });
     }
 }
 
-/// Sub-agents section for an assistant message: active sub-agents are always visible, while
-/// finished sub-agents collapse under the pill header.
+/// Sub-agents section for an assistant message.
 #[allow(clippy::too_many_arguments)]
 fn subagents_block(
     ui: &mut Ui,
@@ -975,45 +976,19 @@ fn subagents_block(
     fx_clock: Fx,
     msg_key: MessageKey,
     sel: &mut ChatSelection,
-    default_finished_open: bool,
+    mode: SubagentVisibility,
 ) {
-    let summary = part.subagents_summary(calls);
-    let finished_open = chat_subagents::show_subagents_fold_header(ui, pal, &summary, default_finished_open, fx_clock);
-    let visible = part.visible_subagents(finished_open);
-    if !visible.is_empty() {
+    let expanded = chat_subagents::show_subagents_fold_header(ui, pal, part, mode, fx_clock);
+    let mut visible = part.visible_subagents(mode, expanded).peekable();
+    if visible.peek().is_some() {
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             for index in visible {
-                show_tool(ui, pal, calls, &part.tree, index, fx_clock, msg_key, sel);
+                show_tool(ui, pal, calls, part, index, fx_clock, msg_key, sel);
             }
         });
     }
-}
-
-/// Collapsible files modified/touched section for an assistant message.
-fn files_block(
-    ui: &mut Ui,
-    pal: &Palette,
-    touched: &[orbit_core::files::FileTouch],
-    default_mode: FilesFoldMode,
-) -> Option<FileOpenRequest> {
-    let summary = chat_fold::summarize_files(touched);
-    let mode = chat_fold::show_files_fold_header(ui, pal, &summary, default_mode);
-
-    let mut open_file = None;
-    if mode.shows_any(&summary) {
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
-            for f in touched.iter().filter(|f| mode.shows_file(f)) {
-                if let Some(req) = file_row(ui, pal, f) {
-                    open_file = Some(req);
-                }
-            }
-        });
-    }
-    open_file
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1067,20 +1042,16 @@ fn show_tool(
     ui: &mut Ui,
     pal: &Palette,
     calls: &[ToolCallItem],
-    tree: &[Vec<usize>],
+    part: &ToolPartition,
     index: usize,
     fx_clock: Fx,
     msg_key: MessageKey,
     sel: &mut ChatSelection,
 ) {
     let tool = &calls[index];
-    let children = &tree[index];
+    let children = &part.tree[index];
     let sub_agent = tool.is_sub_agent();
-    let effective_status = if sub_agent && !tool.status.is_active() && chat_subagents::is_subtree_active(calls, tree, index) {
-        ToolStatus::InProgress
-    } else {
-        tool.status
-    };
+    let effective_status = part.status(index);
     let cat = tool_category(tool);
     let (tone_col, icon) = category_tone_and_icon(cat, pal);
     let display_title = if tool.title.is_empty() { "Tool call" } else { &tool.title };
@@ -1107,7 +1078,12 @@ fn show_tool(
 
         let cy = hrect.center().y;
         // Status chip on right
-        let status_text = status_label(effective_status);
+        let status_text = match (sub_agent, effective_status) {
+            (true, ToolStatus::Pending) => "Idle",
+            (true, ToolStatus::InProgress) => "Active",
+            (true, ToolStatus::Completed) => "Finished",
+            _ => status_label(effective_status),
+        };
         let (chip_fg, chip_bg, chip_border) = match effective_status {
             ToolStatus::Completed => (pal.success, pal.success_tint, theme::fade(pal.success, 0.30)),
             ToolStatus::Failed => (pal.danger, pal.danger_tint, theme::fade(pal.danger, 0.30)),
@@ -1186,13 +1162,13 @@ fn show_tool(
                             .show(ui);
                             if show_earlier {
                                 for &child in &split.earlier_finished {
-                                    show_tool(ui, pal, calls, tree, child, fx_clock, msg_key, sel);
+                                    show_tool(ui, pal, calls, part, child, fx_clock, msg_key, sel);
                                 }
                             }
                         });
                     }
                     for &child in &split.visible_direct {
-                        show_tool(ui, pal, calls, tree, child, fx_clock, msg_key, sel);
+                        show_tool(ui, pal, calls, part, child, fx_clock, msg_key, sel);
                     }
                     if let Some(text) = tool.agent_text.as_deref().filter(|s| !s.is_empty()) {
                         let trimmed = trim_tail_chars(text, 600);
@@ -1265,111 +1241,6 @@ fn trim_tail_chars(text: &str, max_chars: usize) -> String {
 
 /// `.file-row`: badge + name/diff + path on left, Edit button on right.
 /// Scrolls horizontally inside the pill when the filename/path and action exceed available width.
-fn file_row(ui: &mut Ui, pal: &Palette, f: &orbit_core::files::FileTouch) -> Option<FileOpenRequest> {
-    let mut req = None;
-    let slot = ui.painter().add(Shape::Noop);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let avail_w = ui.available_width().max(1.0);
-        let row_h = 44.0;
-
-        // Pre-measure text so the row can expand beyond `avail_w` inside a horizontal ScrollArea.
-        let (badge_bg, badge_fg) = match f.action {
-            "Written" => (pal.success_tint, pal.success),
-            "Edited" | "Changed" => (pal.warning_tint, pal.warning),
-            _ => (pal.info_tint, pal.info),
-        };
-        let badge_g = TextStyle::web(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);
-        let bw = badge_g.size().x + 14.0;
-        let bh = badge_g.size().y + 4.0;
-
-        let name_g = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &f.name, pal.text);
-        let added_g = (f.added > 0).then(|| TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("+{}", f.added), pal.success));
-        let removed_g = (f.removed > 0).then(|| TextStyle::web(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("-{}", f.removed), pal.danger));
-        let path_g = TextStyle::web(Family::Mono, Weight::W400, 11.0).galley(ui, &f.path, pal.text_muted);
-
-        let mut top_w = name_g.size().x;
-        if let Some(ag) = &added_g {
-            top_w += 6.0 + ag.size().x;
-        }
-        if let Some(dg) = &removed_g {
-            top_w += if added_g.is_some() { 5.0 } else { 6.0 } + dg.size().x;
-        }
-        let meta_w = top_w.max(path_g.size().x);
-
-        let edit_w = 54.0;
-        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + edit_w);
-
-        let (viewport, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
-        egui::ScrollArea::horizontal()
-            .id_salt(("file-row-scroll", &f.path))
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .auto_shrink([false, true])
-            .show(&mut child, |ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
-
-                let edit_rect = Rect::from_min_max(pos2(rect.right() - edit_w, rect.top()), rect.max);
-                let open_rect = Rect::from_min_max(rect.min, pos2(edit_rect.left(), rect.bottom()));
-
-                let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
-                let edit_resp = ui.interact(edit_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
-
-                let p = ui.painter();
-                let inner_r = (RADIUS_SM - 1.0) as u8;
-                if open_resp.hovered() {
-                    p.rect_filled(open_rect, CornerRadius { nw: inner_r, sw: inner_r, ne: 0, se: 0 }, pal.surface_raised);
-                }
-
-                // .file-badge
-                let brect = Rect::from_min_size(pos2(open_rect.left() + 10.0, open_rect.center().y - bh / 2.0), vec2(bw, bh));
-                p.rect_filled(brect, bh / 2.0, badge_bg);
-                p.galley(brect.center() - badge_g.size() / 2.0, badge_g, badge_fg);
-
-                // .file-meta: name + diffs on top line, path on bottom line
-                let meta_left = brect.right() + 8.0;
-                let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
-
-                p.galley(pos2(meta_left, top_y), name_g.clone(), pal.text);
-                let mut dx = meta_left + name_g.size().x + 6.0;
-                if let Some(ag) = added_g {
-                    let aw = ag.size().x;
-                    let ah = ag.size().y;
-                    p.galley(pos2(dx, top_y + (name_g.size().y - ah) / 2.0), ag, pal.success);
-                    dx += aw + 5.0;
-                }
-                if let Some(dg) = removed_g {
-                    let dh = dg.size().y;
-                    p.galley(pos2(dx, top_y + (name_g.size().y - dh) / 2.0), dg, pal.danger);
-                }
-                p.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, pal.text_muted);
-
-                // Edit button (opens Editor; users can switch Vis/View/Hex/Term inside the editor)
-                let edit_bg = if edit_resp.hovered() { pal.surface_hover } else { theme::mix(pal.agent[1], 0.14, pal.surface) };
-                p.rect_filled(edit_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, edit_bg);
-                p.vline(edit_rect.left(), edit_rect.y_range(), Stroke::new(1.0, pal.line()));
-                let eg = TextStyle::web(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Edit", pal.ink);
-                p.galley(edit_rect.center() - eg.size() / 2.0, eg, pal.ink);
-
-                if open_resp.clicked() {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
-                } else if edit_resp.clicked() {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
-                }
-            });
-    });
-
-    let rect = inner.response.rect;
-    ui.painter().set(
-        slot,
-        Shape::Vec(vec![
-            Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface),
-            Shape::rect_stroke(rect, CornerRadius::same(RADIUS_SM as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
-        ]),
-    );
-    req
-}
-
 fn status_label(status: ToolStatus) -> &'static str {
     match status {
         ToolStatus::Pending => "Queued",

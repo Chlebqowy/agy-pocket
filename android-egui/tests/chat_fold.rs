@@ -343,7 +343,7 @@ fn tools_and_files_summaries_cover_counts_and_states() {
 fn settings_fold_defaults_and_json_round_trip() {
     let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
     assert!(!legacy.expand_tools_by_default);
-    assert_eq!(legacy.files_fold_default, FilesFoldMode::Collapsed);
+    assert_eq!(legacy.files_fold_default, FilesFoldMode::CollapsedChangedOnly);
 
     let legacy_expanded: Settings = serde_json::from_str(r#"{"expandFilesByDefault":true}"#).unwrap();
     assert_eq!(legacy_expanded.files_fold_default, FilesFoldMode::Expanded);

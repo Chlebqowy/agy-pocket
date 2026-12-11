@@ -19,6 +19,7 @@ mod direct_api_ui;
 mod termux_appearance;
 mod tos_modal;
 
+use crate::chat_subagents::SubagentVisibility;
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Motion};
@@ -49,17 +50,19 @@ pub enum SettingsTab {
     Editor,
     Keys,
     Look,
+    ConversationUi,
     Sync,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 7] = [
+    pub const ALL: [SettingsTab; 8] = [
         Self::Accounts,
         Self::Bridges,
         Self::Editor,
         Self::Keys,
         Self::Look,
+        Self::ConversationUi,
         Self::Sync,
         Self::About,
     ];
@@ -71,6 +74,7 @@ impl SettingsTab {
             Self::Editor => "Editor",
             Self::Keys => "Keys",
             Self::Look => "Look",
+            Self::ConversationUi => "Conversation UI",
             Self::Sync => "Sync",
             Self::About => "About",
         }
@@ -79,6 +83,9 @@ impl SettingsTab {
     /// Hash / CLI name (`settings-tab=`); `diagnostics` is the old name of About.
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
+        if name == "conversation-ui" {
+            return Some(Self::ConversationUi);
+        }
         if name == "diagnostics" {
             return Some(Self::About);
         }
@@ -1087,10 +1094,11 @@ impl OrbitApp {
             SettingsTab::Editor => self.editor_tab(ui, s, pal),
             SettingsTab::Keys => self.keys_tab(ui, pal),
             SettingsTab::Look => self.look_tab(ui, s, pal),
+            SettingsTab::ConversationUi => self.conversation_ui_tab(ui, pal),
             SettingsTab::Sync => self.sync_tab(ui, s, pal),
             SettingsTab::About => self.about_tab(ui, s, pal),
         }
-        if !matches!(s.tab, SettingsTab::Accounts | SettingsTab::About) {
+        if !matches!(s.tab, SettingsTab::Accounts | SettingsTab::ConversationUi | SettingsTab::About) {
             // .modal-actions with subtle top divider
             ui.add_space(4.0);
             let sep_y = ui.cursor().top();
@@ -2554,14 +2562,23 @@ impl OrbitApp {
             });
         });
 
+        self.termux_appearance_section(ui, s, pal);
+
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    fn conversation_ui_tab(&mut self, ui: &mut Ui, pal: &Palette) {
+        let mut changed = false;
         section(ui, pal, |ui| {
             section_head(
                 ui,
                 pal,
                 Tone::Other,
                 Icon::Chat,
-                "Chat messages",
-                Some("Choose how collapsible message sections start by default"),
+                "Conversation UI",
+                Some("Choose what appears by default in each message"),
             );
             field(ui, pal, &[("Skills & tools used", false)], |ui| {
                 let cur = usize::from(self.settings.expand_tools_by_default);
@@ -2570,52 +2587,49 @@ impl OrbitApp {
                     changed = true;
                 }
             });
-            field(ui, pal, &[("Finished sub-agents", false)], |ui| {
-                let cur = usize::from(self.settings.expand_subagents_by_default);
-                if let Some(i) = segmented(ui, pal, "expand-subagents", &["Collapsed", "Expanded"], cur) {
-                    self.settings.expand_subagents_by_default = i == 1;
-                    changed = true;
-                }
-                hint(ui, pal, "Active sub-agents always stay visible.");
+            field(ui, pal, &[("Sub-agents", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for (mode, label) in [
+                        (SubagentVisibility::ActiveOnly, "Active only"),
+                        (SubagentVisibility::ActiveOrIdle, "Active or idle"),
+                        (SubagentVisibility::Collapsed, "Always collapsed"),
+                    ] {
+                        let selected = self.settings.subagent_visibility == mode;
+                        if peer_pill(ui, pal, label, None, selected).clicked() && !selected {
+                            self.settings.subagent_visibility = mode;
+                            changed = true;
+                        }
+                    }
+                });
+                hint(ui, pal, "Tap the sub-agent pill in chat to show all sub-agents.");
             });
             field(ui, pal, &[("File list", false)], |ui| {
-                let cur = match self.settings.files_fold_default {
-                    FilesFoldMode::Collapsed => 0,
-                    FilesFoldMode::ChangedOnly => 1,
-                    FilesFoldMode::Expanded => 2,
-                };
-                if let Some(i) =
-                    segmented(ui, pal, "files-fold", &["Collapsed", "Changed", "Expanded"], cur)
-                {
-                    self.settings.files_fold_default = match i {
-                        0 => FilesFoldMode::Collapsed,
-                        1 => FilesFoldMode::ChangedOnly,
-                        _ => FilesFoldMode::Expanded,
-                    };
-                    changed = true;
-                }
+                pills_row(ui, |ui| {
+                    for (mode, label) in [
+                        (FilesFoldMode::CollapsedChangedOnly, "Collapsed, changed only"),
+                        (FilesFoldMode::Collapsed, "Collapsed"),
+                        (FilesFoldMode::ChangedOnly, "Changed only"),
+                        (FilesFoldMode::Expanded, "Expanded"),
+                    ] {
+                        let selected = self.settings.files_fold_default == mode;
+                        if peer_pill(ui, pal, label, None, selected).clicked() && !selected {
+                            self.settings.files_fold_default = mode;
+                            changed = true;
+                        }
+                    }
+                });
                 hint(
                     ui,
                     pal,
                     match self.settings.files_fold_default {
-                        FilesFoldMode::Collapsed => "Hide all files until you tap the pill.",
-                        FilesFoldMode::ChangedOnly => {
-                            "Partially collapse to show only written, edited, or changed files."
-                        }
-                        FilesFoldMode::Expanded => {
-                            "Show every touched file, including read-only references."
-                        }
+                        FilesFoldMode::CollapsedChangedOnly => "Hide all files until tapped, then show changed files only.",
+                        FilesFoldMode::Collapsed => "Hide all files until tapped, then show every touched file.",
+                        FilesFoldMode::ChangedOnly => "Start with only written, edited, or changed files visible.",
+                        FilesFoldMode::Expanded => "Start with every touched file visible.",
                     },
                 );
             });
-            hint(
-                ui,
-                pal,
-                "You can still tap any section pill in chat to expand, filter, or collapse it individually.",
-            );
         });
-
-        self.termux_appearance_section(ui, s, pal);
 
         if changed {
             self.mark_dirty();

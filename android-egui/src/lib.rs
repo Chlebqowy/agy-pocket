@@ -1125,7 +1125,7 @@ impl OrbitApp {
                 ViewTab::Chat => {
                     let fold = chat_fold::FoldDefaults {
                         tools_expanded: self.settings.expand_tools_by_default,
-                        subagents_expanded: self.settings.expand_subagents_by_default,
+                        subagents: self.settings.subagent_visibility,
                         files_mode: self.settings.files_fold_default,
                     };
                     if self.settings.direct_api.is_ready(self.settings.agent) {

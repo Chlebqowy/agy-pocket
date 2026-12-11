@@ -75,9 +75,9 @@ User messages are bubbles on the right. An agent reply shows these parts, in ord
    - Each tool card shows a category icon (read, edit, exec, search, web, agent), a title and a status: Queued, Running, Done or Failed.
    - Tap a card to see its INPUT and OUTPUT.
 3. **The reply text**, rendered as Markdown: headings, lists, tables, quotes, and code blocks with syntax highlighting. **Keep replies concise and well structured for a phone screen.**
-4. **Sub-agents**: running sub-agents are always shown. Finished ones fold under "N sub-agents".
-5. **File list**: shows "N files (M modified)" and +/- line counts. It has three views: collapsed, "Changed only" and expanded.
-   - Each row shows a badge (Written, Edited, Changed, Read or File) plus the name and path.
+4. **Sub-agents** show Active, Idle while queued or waiting, or Finished. Failures are marked. By default, active and idle cards are visible. Tap the summary pill to reveal the rest.
+5. **File list** shows "N files (M modified)" and line counts. It starts collapsed by default and opens to changed files. Toggle "Changed only" to see read-only or referenced files.
+   - Swipe across the filename and path to read long text. The action tag, line counts and Edit button stay in place.
    - Tapping a row opens previewable files (such as Markdown) in Editor's View. Other files open in the device's default app.
    - "Edit" opens the file in the Vis editor.
 
@@ -97,7 +97,7 @@ User messages are bubbles on the right. An agent reply shows these parts, in ord
 - This works on every kind of message text.
 
 **Default folding**
-- How tools, sub-agents and file lists start (folded or open) is set in Settings → Look → "Chat messages".
+- Choose what starts visible under Settings → **Conversation UI**.
 
 ## Approval and question cards
 

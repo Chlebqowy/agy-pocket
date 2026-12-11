@@ -23,7 +23,7 @@ pub enum ToolStatus {
 impl ToolStatus {
     pub fn parse(s: &str) -> ToolStatus {
         match s {
-            "pending" => ToolStatus::Pending,
+            "pending" | "idle" | "waiting" => ToolStatus::Pending,
             "completed" | "done" | "success" => ToolStatus::Completed,
             "failed" | "error" | "cancelled" => ToolStatus::Failed,
             _ => ToolStatus::InProgress,

@@ -1190,6 +1190,8 @@ function normalizeAgyUpdate(session, rawUpdate, emitExtra) {
     const rawStatus = String(rawUpdate.status || '').toLowerCase();
     if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled') {
       entry.status = rawStatus;
+    } else if (['pending', 'idle', 'waiting'].includes(rawStatus)) {
+      entry.status = 'pending';
     } else if (entry.status !== 'completed') {
       entry.status = 'in_progress';
     }
@@ -1234,7 +1236,7 @@ function normalizeAgyUpdate(session, rawUpdate, emitExtra) {
         });
       }
       const childStatus = String(rawUpdate.status || '').toLowerCase();
-      if ((childStatus === 'in_progress' || childStatus === 'pending') && entry.status === 'completed') {
+      if (['in_progress', 'pending', 'idle', 'waiting'].includes(childStatus) && entry.status === 'completed') {
         entry.status = 'in_progress';
         emitExtra({
           sessionUpdate: 'tool_call_update',
@@ -3787,7 +3789,7 @@ class AcpManager {
             suggestions,
             questions: questions || undefined,
             toolCall: {
-              toolCallId: toolName,
+              toolCallId: ev.request.tool_use_id || toolName,
               title: questions ? 'Claude has a question' : `${toolName}: ${summary}`,
               rawInput: questions ? undefined : inputVal,
             },

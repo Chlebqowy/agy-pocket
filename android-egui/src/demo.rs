@@ -101,18 +101,7 @@ impl DemoOptions {
                 "effects" => o.fast = Some(v == "fast"),
                 "unavailable" => o.unavailable = v.split(',').filter_map(Backend::parse).collect(),
                 "perf" => o.perf_stream = v == "stream",
-                "settings-tab" => {
-                    o.settings_tab = match v.as_str() {
-                        "accounts" => Some(SettingsTab::Accounts),
-                        "bridges" => Some(SettingsTab::Bridges),
-                        "look" => Some(SettingsTab::Look),
-                        "editor" => Some(SettingsTab::Editor),
-                        "keys" => Some(SettingsTab::Keys),
-                        "sync" => Some(SettingsTab::Sync),
-                        "about" | "diagnostics" => Some(SettingsTab::About),
-                        _ => None,
-                    }
-                }
+                "settings-tab" => o.settings_tab = SettingsTab::from_name(&v),
                 "acrux" => o.acrux = matches!(v.as_str(), "1" | "true" | "yes"),
                 "editor" => o.editor_hex = v == "hex",
                 "time" => o.time = v.parse().ok(),

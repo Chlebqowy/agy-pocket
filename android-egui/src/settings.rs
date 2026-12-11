@@ -7,6 +7,7 @@
 use crate::Effects;
 use crate::backdrop::{Agent, Link};
 pub use crate::chat_fold::FilesFoldMode;
+use crate::chat_subagents::SubagentVisibility;
 use orbit_proto::direct_api::ApiProvider;
 use orbit_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
@@ -454,10 +455,9 @@ pub struct Settings {
     pub run_on_phone: bool,
     /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
     pub expand_tools_by_default: bool,
-    /// Whether finished sub-agents in chat messages start expanded (`true`) or collapsed (`false`).
-    /// Active sub-agents are always visible regardless of this setting.
-    pub expand_subagents_by_default: bool,
-    /// Default collapse mode for file lists in chat messages (`collapsed`, `changed-only`, or `expanded`).
+    /// Which sub-agents are visible before expanding the section in chat.
+    pub subagent_visibility: SubagentVisibility,
+    /// Default collapse mode for file lists in chat messages.
     #[serde(alias = "expandFilesByDefault")]
     pub files_fold_default: FilesFoldMode,
     /// Terms of Service keys the user has accepted (`cli:agy`, `api:anthropic`, ...).
@@ -486,8 +486,8 @@ impl Default for Settings {
             editor_pref: "auto".into(),
             run_on_phone: true,
             expand_tools_by_default: false,
-            expand_subagents_by_default: false,
-            files_fold_default: FilesFoldMode::Collapsed,
+            subagent_visibility: SubagentVisibility::default(),
+            files_fold_default: FilesFoldMode::default(),
             accepted_tos: Vec::new(),
             direct_api: DirectApiSettings::default(),
         }
@@ -1110,7 +1110,8 @@ mod tests {
     fn chat_fold_defaults_and_json_round_trip() {
         let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(!legacy.expand_tools_by_default);
-        assert_eq!(legacy.files_fold_default, FilesFoldMode::Collapsed);
+        assert_eq!(legacy.files_fold_default, FilesFoldMode::CollapsedChangedOnly);
+        assert_eq!(legacy.subagent_visibility, SubagentVisibility::ActiveOrIdle);
 
         let legacy_bool_true: Settings = serde_json::from_str(r#"{"expandFilesByDefault":true}"#).unwrap();
         assert_eq!(legacy_bool_true.files_fold_default, FilesFoldMode::Expanded);
