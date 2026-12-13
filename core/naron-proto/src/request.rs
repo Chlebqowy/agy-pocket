@@ -300,6 +300,24 @@ pub fn sync_all() -> Value {
     obj("sync:all", json!({}))
 }
 
+/// `config_host:push`: uploads portable app settings JSON to a dedicated Git branch.
+/// Reply: `config_host:result`.
+pub fn config_host_push(repo_url: &str, branch: &str, content: &str) -> Value {
+    obj(
+        "config_host:push",
+        json!({"repoUrl": repo_url, "branch": branch, "content": content}),
+    )
+}
+
+/// `config_host:pull`: downloads portable app settings JSON from a dedicated Git branch.
+/// Reply: `config_host:result`.
+pub fn config_host_pull(repo_url: &str, branch: &str) -> Value {
+    obj(
+        "config_host:pull",
+        json!({"repoUrl": repo_url, "branch": branch}),
+    )
+}
+
 // ---- cloud conversations ----
 
 fn cloud_fields(loc: &crate::sync::CloudLocation, with_repo: bool) -> Value {

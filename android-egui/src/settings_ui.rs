@@ -170,6 +170,8 @@ pub struct SettingsSheet {
     /// Drafts for Settings > Keys.
     pub shortcuts: crate::keyboard::ShortcutOverrides,
     pub keys_error: String,
+    /// Draft for Settings > Sync > Naron config in Git.
+    pub config_host: crate::config_host::AppConfigSync,
 }
 
 struct DeckPair {
@@ -244,6 +246,9 @@ pub struct SettingsLive {
     cloud_req: Option<u64>,
     /// (action, location name) of the running cloud request.
     cloud_job: (String, String),
+    pub config_host_busy: bool,
+    pub config_host_log: String,
+    config_host_req: Option<u64>,
     toasts: Vec<String>,
 }
 
@@ -427,6 +432,11 @@ impl SettingsLive {
                     } else if is(self.cloud_req) {
                         self.cloud_busy = false;
                         self.cloud_log = message.clone();
+                        self.toasts.push(message.clone());
+                    } else if is(self.config_host_req) {
+                        self.config_host_busy = false;
+                        self.config_host_req = None;
+                        self.config_host_log = message.clone();
                         self.toasts.push(message.clone());
                     }
                 }
@@ -701,6 +711,7 @@ impl NaronApp {
             agents: s.agents.clone(),
             shortcuts: s.shortcuts.clone(),
             keys_error: String::new(),
+            config_host: s.config_host.clone(),
         });
     }
 
@@ -747,6 +758,34 @@ impl NaronApp {
                             t.token = tok;
                             self.mark_dirty();
                         }
+                    }
+                }
+                ServerEvent::ConfigHostResult(r)
+                    if req_id.is_some() && *req_id == self.settings_live.config_host_req =>
+                {
+                    self.settings_live.config_host_busy = false;
+                    self.settings_live.config_host_req = None;
+                    if r.action == "pull" && r.ok {
+                        match r
+                            .content
+                            .as_deref()
+                            .ok_or_else(|| "Bridge returned empty config payload.".to_owned())
+                            .and_then(crate::config_host::PortableSettings::from_json)
+                        {
+                            Ok(portable) => {
+                                portable.apply_to(&mut self.settings);
+                                self.apply_reloaded_settings();
+                                self.settings_live.config_host_log = r.message.clone();
+                                self.toast(r.message.clone());
+                            }
+                            Err(err) => {
+                                self.settings_live.config_host_log = err.clone();
+                                self.toast(err);
+                            }
+                        }
+                    } else {
+                        self.settings_live.config_host_log = r.message.clone();
+                        self.toast(r.message.clone());
                     }
                 }
                 _ => {}
@@ -1239,6 +1278,9 @@ impl NaronApp {
         self.settings.agents = agents;
         self.settings.shortcuts = crate::keyboard::shortcuts::clean(&s.shortcuts);
         crate::keyboard::set_shortcuts(&self.settings.shortcuts);
+        let mut ch = s.config_host.clone();
+        ch.clean();
+        self.settings.config_host = ch;
         self.mark_dirty();
         self.save_if_due(ctx, true);
         self.toast("Saved settings");
@@ -3335,6 +3377,165 @@ impl NaronApp {
         if let Some((a, dir)) = sync_act {
             self.run_setup_sync(a, dir, s);
         }
+
+        // ---- Naron config in Git
+        let mut config_host_act: Option<bool> = None;
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Web,
+                Icon::Globe,
+                "Naron config in Git",
+                Some("Upload or download settings, themes, look overrides, defaults, and shortcuts"),
+            );
+            let busy = self.settings_live.config_host_busy;
+            col(ui, 12.0, |ui| {
+                field(ui, pal, &[("Config repository", false)], |ui| {
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        "config-host-repo",
+                        &mut s.config_host.repo_url,
+                        "Uses Config sync / ~/.claude repo when blank",
+                        FieldKind::Url,
+                        true,
+                    );
+                });
+                field(ui, pal, &[("Config branch", false)], |ui| {
+                    input(
+                        ui,
+                        pal,
+                        live,
+                        "config-host-branch",
+                        &mut s.config_host.branch,
+                        crate::config_host::DEFAULT_BRANCH,
+                        FieldKind::Url,
+                        true,
+                    );
+                });
+                actions(ui, |ui| {
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Secondary,
+                        Size::Sm,
+                        None,
+                        if busy { "Working…" } else { "Upload" },
+                        connected && !busy,
+                    )
+                    .clicked()
+                    {
+                        config_host_act = Some(false);
+                    }
+                    if btn(
+                        ui,
+                        pal,
+                        Kind::Ghost,
+                        Size::Sm,
+                        None,
+                        "Download & apply",
+                        connected && !busy,
+                    )
+                    .clicked()
+                    {
+                        config_host_act = Some(true);
+                    }
+                });
+                hint(
+                    ui,
+                    pal,
+                    "Use a private repository and a dedicated branch (not main/master). Bridge tokens, Direct API keys, and machine-local targets are never uploaded.",
+                );
+                if !self.settings_live.config_host_log.is_empty() {
+                    pre(
+                        ui,
+                        pal,
+                        "config-host-log",
+                        &self.settings_live.config_host_log.clone(),
+                        120.0,
+                        12.0,
+                    );
+                }
+            });
+        });
+        if let Some(is_pull) = config_host_act {
+            self.run_config_host(is_pull, s);
+        }
+    }
+
+    fn run_config_host(&mut self, is_pull: bool, s: &mut SettingsSheet) {
+        s.config_host.clean();
+        self.settings.config_host = s.config_host.clone();
+        self.mark_dirty();
+        let repo = if s.config_host.repo_url.is_empty() {
+            s.sync.repo_url.trim().to_owned()
+        } else {
+            s.config_host.repo_url.clone()
+        };
+        let branch = s.config_host.branch.clone();
+        if self.conn.is_demo() {
+            self.toast(if is_pull {
+                "Downloaded Naron config (demo)"
+            } else {
+                "Uploaded Naron config (demo)"
+            });
+            return;
+        }
+        let req = if is_pull {
+            request::config_host_pull(&repo, &branch)
+        } else {
+            match crate::config_host::PortableSettings::from_settings(&self.settings).to_json() {
+                Ok(content) => request::config_host_push(&repo, &branch, &content),
+                Err(err) => {
+                    self.settings_live.config_host_log = err.clone();
+                    self.toast(err);
+                    return;
+                }
+            }
+        };
+        self.settings_live.config_host_busy = true;
+        self.settings_live.config_host_log = if is_pull {
+            format!("Downloading Naron config from {branch}…")
+        } else {
+            format!("Uploading Naron config to {branch}…")
+        };
+        self.settings_live.config_host_req = self.conn.send(req);
+    }
+
+    fn apply_reloaded_settings(&mut self) {
+        self.backdrop
+            .set_theme(self.settings.theme, &self.settings.custom_palette, false);
+        self.backdrop.set_accent_preset(self.settings.look.accent, false);
+        self.backdrop.set_follow_agent(self.settings.follow_agent, false);
+        crate::keyboard::set_shortcuts(&self.settings.shortcuts);
+        for b in Backend::ALL {
+            if let Some(m) = self.settings.agents.default_model(b) {
+                self.composer.set_model_pref(b, m);
+            }
+        }
+        let active_model = self.composer.selected_model(self.settings.agent, None).to_owned();
+        self.composer.effort_pref = self.settings.agents.effective_effort(&active_model).to_owned();
+        let fallback_mode = self.composer.mode_pref.clone();
+        self.composer.mode_pref = self
+            .settings
+            .agents
+            .effective_mode(self.settings.agent, &fallback_mode)
+            .to_owned();
+        if let Some(sheet) = self.sheet.as_mut() {
+            sheet.sync = settings::ensure_sync_targets(&self.settings.sync);
+            sheet.cloud = settings::ensure_cloud_locations(&self.settings.cloud);
+            sheet.palette = self.settings.custom_palette.clone();
+            sheet.editor = self.settings.editor_pref.clone();
+            sheet.default_agent = self.settings.agent;
+            sheet.agents = self.settings.agents.clone();
+            sheet.shortcuts = self.settings.shortcuts.clone();
+            sheet.keys_error.clear();
+        }
+        self.conn.send(self.settings.sync.configure_request());
+        self.conn.send(self.settings.cloud.configure_request());
+        self.mark_dirty();
     }
 
     /// web Sync now / Initialize repo / Status (save first, except Status).

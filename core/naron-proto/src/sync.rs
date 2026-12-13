@@ -306,6 +306,16 @@ pub struct SyncBranchResult {
     pub conflicts: Vec<String>,
 }
 
+/// Reply to `config_host:push` / `config_host:pull` (`config_host:result`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConfigHostResult {
+    pub action: String,
+    pub ok: bool,
+    pub message: String,
+    pub content: Option<String>,
+}
+
 /// Reply to `sync:all` (`sync:all_result`) and the broadcast `sync:auto_report` (same shape;
 /// the broadcast is only sent when `summary` is non-empty).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

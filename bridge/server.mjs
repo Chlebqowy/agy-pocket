@@ -22,6 +22,7 @@ import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
 import { migrateStorage } from './storage.mjs';
 import { discoverSkills } from './skills.mjs';
+import { pushAppConfig, pullAppConfig } from './config-host.mjs';
 
 const storage = migrateStorage();
 
@@ -5499,6 +5500,8 @@ const GIT_JOBS = {
   cloudInit: initCloudRepo,
   cloud: syncCloudConversations,
   cloudSave: saveCloudConversation,
+  configHostPush: (input) => pushAppConfig({ stateDir: storage.stateDir, ...input }),
+  configHostPull: (input) => pullAppConfig({ stateDir: storage.stateDir, ...input }),
 };
 let gitJobTail = Promise.resolve();
 let syncAllJob = null;
@@ -8331,6 +8334,7 @@ wssAcp.on('connection', (ws, req) => {
             'package.json',
             'server.mjs',
             'skills.mjs',
+            'config-host.mjs',
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',
@@ -8453,6 +8457,33 @@ wssAcp.on('connection', (ws, req) => {
           const rep = await syncAllInBackground();
           broadcastSyncReport(rep);
           reply({ type: 'sync:all_result', ...rep });
+          break;
+        }
+        case 'config_host:push': {
+          const cfg = readNaronConfig();
+          const res = await runGitJob('configHostPush', {
+            repoUrl: typeof msg.repoUrl === 'string' ? msg.repoUrl : '',
+            fallbackRepoUrl: typeof cfg.setupRepoUrl === 'string' ? cfg.setupRepoUrl : '',
+            branch: typeof msg.branch === 'string' && msg.branch.trim() ? msg.branch : 'naron-config',
+            content: typeof msg.content === 'string' ? msg.content : '',
+          });
+          reply({ type: 'config_host:result', action: 'push', ok: Boolean(res.ok), message: res.message || res.details || '' });
+          break;
+        }
+        case 'config_host:pull': {
+          const cfg = readNaronConfig();
+          const res = await runGitJob('configHostPull', {
+            repoUrl: typeof msg.repoUrl === 'string' ? msg.repoUrl : '',
+            fallbackRepoUrl: typeof cfg.setupRepoUrl === 'string' ? cfg.setupRepoUrl : '',
+            branch: typeof msg.branch === 'string' && msg.branch.trim() ? msg.branch : 'naron-config',
+          });
+          reply({
+            type: 'config_host:result',
+            action: 'pull',
+            ok: Boolean(res.ok),
+            message: res.message || res.details || '',
+            ...(typeof res.content === 'string' ? { content: res.content } : {}),
+          });
           break;
         }
         case 'cloud:init': {

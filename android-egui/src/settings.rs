@@ -601,6 +601,8 @@ pub struct Settings {
     pub agents: AgentDefaults,
     /// Custom hardware-keyboard shortcut overrides (canonical default chord -> new chord).
     pub shortcuts: BTreeMap<String, String>,
+    /// Naron app config in Git (`config_host`): repository URL and dedicated branch.
+    pub config_host: crate::config_host::AppConfigSync,
 }
 
 impl Default for Settings {
@@ -632,6 +634,7 @@ impl Default for Settings {
             direct_api: DirectApiSettings::default(),
             agents: AgentDefaults::default(),
             shortcuts: BTreeMap::new(),
+            config_host: crate::config_host::AppConfigSync::default(),
         }
     }
 }

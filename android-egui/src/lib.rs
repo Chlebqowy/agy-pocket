@@ -14,6 +14,7 @@ pub mod chat_fold;
 pub mod chat_select;
 pub mod chat_subagents;
 mod composer;
+pub mod config_host;
 pub mod connection;
 mod crash;
 mod demo;

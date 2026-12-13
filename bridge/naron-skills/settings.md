@@ -162,6 +162,11 @@ Default highlights:
 - Buttons: "Pull & Apply", "Commit & Push" and "Status".
 - "Sync base branch" has "Merge into base", "Sync to branch" and "Two-way sync". They need another branch name, such as `main-laptop`.
 
+**"Naron config in Git"** uploads or downloads Naron's own portable settings (`naron-settings.json`: theme, custom palette, look overrides, fonts, agent defaults, keyboard shortcuts, and sync/cloud repo coordinates) on a dedicated branch (default `naron-config`; `main`/`master` are rejected).
+- Leave **"Config repository"** blank to reuse the Config sync repository or `~/.claude`'s Git origin.
+- **"Upload"** commits and pushes portable settings; **"Download & apply"** pulls and applies them immediately.
+- Bridge tokens, Direct API keys, local folder overrides, and machine-local bridge targets are never uploaded and stay intact on download.
+
 ## About
 
 - **"Diagnostics"**:

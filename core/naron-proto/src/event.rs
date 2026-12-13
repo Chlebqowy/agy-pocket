@@ -147,6 +147,8 @@ pub enum ServerEvent {
     SyncAllResult(SyncReport),
     /// `sync:auto_report` broadcast (background auto-sync finished; show `summary`).
     SyncAutoReport(SyncReport),
+    /// `config_host:result` (reply to `config_host:push` / `config_host:pull`).
+    ConfigHostResult(ConfigHostResult),
     /// `cloud:inited`.
     CloudInited(CloudInited),
     /// `cloud:result` (status/sync).
@@ -282,6 +284,7 @@ impl ServerEvent {
             "sync:configured" => ServerEvent::SyncConfigured(Box::new(serde_json::from_value(v.clone()).ok()?)),
             "sync:all_result" => ServerEvent::SyncAllResult(serde_json::from_value(v.clone()).ok()?),
             "sync:auto_report" => ServerEvent::SyncAutoReport(serde_json::from_value(v.clone()).ok()?),
+            "config_host:result" => ServerEvent::ConfigHostResult(serde_json::from_value(v.clone()).ok()?),
             "cloud:inited" => ServerEvent::CloudInited(serde_json::from_value(v.clone()).ok()?),
             "cloud:result" => ServerEvent::CloudResult(serde_json::from_value(v.clone()).ok()?),
             "cloud:list" => ServerEvent::CloudList(serde_json::from_value(de("conversations")).unwrap_or_default()),
