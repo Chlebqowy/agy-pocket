@@ -99,13 +99,21 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 
 **"Appearance & Typography"**
 - **"Color theme"**: "Naron (Dark)" (default), "Black Hole", "Starlight (Light)", "Aurora Light", "Slate (Dark Gray)", "Laptop" (warm parchment) or "Custom".
-- **"Corners"**: "Theme" follows the selected theme. "Sharp", "Crisp (4 px)", "Rounded" and "Soft" override the shape of surfaces and controls.
   - Custom adds hex fields for Background, Surface, Accent and Text.
   - Custom also adds "Agent colour schemes": accent, ink, fill and sky shades for each agent.
 - **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.
+- **"Quick accent override"**: "Theme", "Gold", "Cyan", "Ember", "Violet", "Emerald", "Rust" or "Cobalt" — picks one accent ramp across the whole app without editing custom hex colours.
 - **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon. Changing it restarts Naron; save an unsaved file first.
 - **"Font"**: "Naron (Default)" or "System font".
-- **"Effects"**: "Full" (default) or "Fast". Fast turns off blur and animated decoration, which saves battery.
+- **"Effects"**: "Full" (default), "Fast" (still decoration, no blur) or "None" (flat solid colours with no gradients, blur or decorative motion).
+
+**"Shapes, surfaces & backdrop"**
+- **"Corners"**: "Theme" follows the selected theme; "Sharp", "Crisp (4 px)", "Rounded" and "Soft" override surface and control radii.
+- **"Surface finish"**: "Theme", "Glass", "Solid" or "Framed" (crisp framed trim and offset shadow).
+- **"Borders"**: "Theme", "1 px", "2 px" or "3 px".
+- **"Backdrop"**: "Theme", "Vivid", "Subtle", "Mesh only" or "Flat".
+- **"Interface scale"**: "90%", "100%", "110%" or "120%".
+- **"Reset shape & backdrop overrides"** restores all of the above to their theme defaults.
 
 **"Termux appearance (optional)"** shows for a Termux bridge.
 - "Install & apply rice" installs Starship, ble.sh and shell tools, and matches the colours to the theme.

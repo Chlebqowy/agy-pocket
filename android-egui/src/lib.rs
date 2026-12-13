@@ -25,6 +25,7 @@ mod guide;
 pub mod icons;
 mod keep_running;
 pub mod keyboard;
+pub mod look;
 mod markdown;
 pub mod native_text_overlay;
 pub mod permissions;
@@ -56,11 +57,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use style::{ButtonKind, Chip, Icon, Palette, alpha, button};
 
 /// Full = decorations move (blobs drift); Fast = everything parked, repaint only on input or
-/// while a colour transition runs. Same meaning as `<html data-effects>` in the web UI.
+/// while a colour transition runs; None = flat solid colours with no gradients or decorative motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effects {
     Full,
     Fast,
+    None,
 }
 
 /// The command that lets other apps run Termux commands (web `TERMUX_ALLOW_CMD`).
@@ -207,6 +209,7 @@ impl NaronApp {
         style::install_fonts(&cc.egui_ctx);
         let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
         backdrop.set_theme(settings.theme, &settings.custom_palette, true);
+        backdrop.set_accent_preset(settings.look.accent, true);
         backdrop.set_follow_agent(settings.follow_agent, true);
         let direct_chat = direct_chat::DirectChatManager::load(store.clone());
         Self {
@@ -409,21 +412,37 @@ impl eframe::App for NaronApp {
             .and_then(|s| self.direct_chat.history_for(&s.id));
         self.chat.sync(&self.conn, selected.as_ref(), direct_history, &events, &ctx);
 
-        // Colours follow the theme, agent and target (theme switches snap; Fast mode snaps all).
-        let snap = self.effects() == Effects::Fast;
+        // Apply the user's quick UI scale before measuring layout/safe area.
+        let target_zoom = self.settings.look.ui_scale.factor();
+        if (ctx.zoom_factor() - target_zoom).abs() > 1e-3 {
+            ctx.set_zoom_factor(target_zoom);
+        }
+        // Install Fx early so gradient helpers know whether Effects::None is active.
+        fx::Fx::install(&ctx, self.effects(), self.demo_clock.map(f64::from));
+
+        // Colours follow the theme, agent and target (theme switches snap; Fast/None snap all).
+        let snap = self.effects() != Effects::Full;
         self.backdrop.set_theme(self.settings.theme, &self.settings.custom_palette, true);
+        self.backdrop.set_accent_preset(self.settings.look.accent, snap);
         self.backdrop.set(agent_of(self.settings.agent), self.settings.active().link(), snap);
         if self.backdrop.follow_agent() != self.settings.follow_agent {
             self.backdrop.set_follow_agent(self.settings.follow_agent, snap);
         }
         let moving = self.backdrop.step(dt);
         let screen = ctx.content_rect();
-        self.backdrop.paint(&ctx, &ctx.layer_painter(egui::LayerId::background()), screen);
+        let mut pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
+        pal.apply_look(&self.settings.look);
+        self.backdrop.paint_with_style(
+            &ctx,
+            &ctx.layer_painter(egui::LayerId::background()),
+            screen,
+            self.settings.look.sky,
+            self.effects(),
+            pal.bg_base,
+        );
         if moving || self.effects() == Effects::Full {
             ctx.request_repaint();
         }
-        let mut pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
-        pal.corners = theme::Corners::resolve(pal.mode, self.settings.corners);
         // Drain the hidden PTY as well so output stays bounded by its scrollback.
         self.shells.poll(&pal);
         if let Some(path) = self.shells.take_open_file() {
@@ -436,7 +455,6 @@ impl eframe::App for NaronApp {
         }
         style::apply_visuals(&ctx, &pal, self.settings.theme.is_light());
         fonts::set_mode(&ctx, self.settings.font);
-        fx::Fx::install(&ctx, self.effects(), self.demo_clock.map(f64::from));
         if self.conn.status() == Status::Connected {
             if !self.conn.is_demo() {
                 let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;

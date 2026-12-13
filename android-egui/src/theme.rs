@@ -21,7 +21,8 @@
 //! feed the same role map into [`base_tokens`] + a `Chezmoi` arm in [`Theme::resolve`]).
 
 use crate::backdrop::Agent;
-use crate::settings::{CornerStyle, CustomPalette, ThemeMode};
+use crate::look::{AccentPreset, CornerStyle, LookPrefs, SurfaceStyle};
+use crate::settings::{CustomPalette, ThemeMode};
 use egui::epaint::{Mesh, PathStroke, RectShape, Tessellator};
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
 
@@ -283,6 +284,28 @@ pub fn fill_gradient(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gr
 /// [`fill_gradient`] as a `Shape` (a mesh), for `painter.set(slot, ..)` / `Shape::Vec` layering.
 /// `painter` only supplies pixels-per-point and tessellation options.
 pub fn gradient_shape(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gradient) -> Shape {
+    if crate::fx::flat(painter.ctx()) {
+        let solid = g.average();
+        return match shape {
+            Shape::Rect(mut r) => {
+                r.fill = solid;
+                Shape::Rect(r)
+            }
+            Shape::Circle(mut c) => {
+                c.fill = solid;
+                Shape::Circle(c)
+            }
+            other => {
+                let mut mesh = Mesh::default();
+                tessellator(painter).tessellate_shape(other, &mut mesh);
+                for v in &mut mesh.vertices {
+                    let coverage = v.color.a() as f32 / 255.0;
+                    v.color = solid.gamma_multiply(coverage);
+                }
+                Shape::mesh(mesh)
+            }
+        };
+    }
     let mut mesh = Mesh::default();
     tessellator(painter).tessellate_shape(shape, &mut mesh);
     let d = g.direction();
@@ -443,21 +466,18 @@ pub struct Corners {
 
 impl Corners {
     pub fn resolve(mode: ThemeMode, style: CornerStyle) -> Self {
-        let (card, control, composer, sheet, pill_roundness) = match style {
-            CornerStyle::Theme => match mode {
-                ThemeMode::BlackHole => (8.0, 6.0, 12.0, 14.0, 0.55),
-                ThemeMode::Slate => (10.0, 6.0, 14.0, 16.0, 0.7),
-                ThemeMode::LightColor => (16.0, 10.0, 22.0, 24.0, 1.0),
-                ThemeMode::Laptop => (4.0, 4.0, 4.0, 6.0, 0.0),
-                ThemeMode::Custom => (12.0, 8.0, 18.0, 20.0, 0.9),
-                ThemeMode::Dark | ThemeMode::Light => (14.0, 8.0, 20.0, 22.0, 1.0),
-            },
-            CornerStyle::Sharp => (2.0, 2.0, 2.0, 4.0, 0.0),
-            CornerStyle::Crisp => (4.0, 4.0, 4.0, 6.0, 0.0),
-            CornerStyle::Rounded => (14.0, 8.0, 20.0, 22.0, 1.0),
-            CornerStyle::Soft => (18.0, 12.0, 24.0, 26.0, 1.0),
-        };
-        Self { card, control, composer, sheet, pill_roundness }
+        let prefs = LookPrefs { corners: style, ..Default::default() };
+        Self::from_surface(SurfaceStyle::resolve(mode, &prefs))
+    }
+
+    pub fn from_surface(surface: SurfaceStyle) -> Self {
+        Self {
+            card: surface.card_radius,
+            control: surface.ctrl_radius,
+            composer: surface.composer_radius,
+            sheet: surface.sheet_radius,
+            pill_roundness: surface.pill_roundness,
+        }
     }
 
     pub fn pill(self, height: f32) -> f32 {
@@ -474,6 +494,7 @@ pub struct Theme {
     /// `data-theme`.
     pub mode: ThemeMode,
     pub corners: Corners,
+    pub surface_style: SurfaceStyle,
     /// Starlight / Aurora Light (egui light visuals, no starfield).
     pub light: bool,
 
@@ -572,6 +593,26 @@ pub struct Theme {
     pub shadow_card: BoxShadow,
     /// `--ve-*`
     pub editor: EditorTokens,
+}
+
+/// Like [`base_tokens`], with an optional quick [`AccentPreset`] override applied.
+pub fn base_tokens_with_accent(
+    mode: ThemeMode,
+    agent: Agent,
+    custom: &CustomPalette,
+    accent: AccentPreset,
+) -> [Color32; 10] {
+    let mut t = base_tokens(mode, agent, custom);
+    if let (Some(ramp), Some(fill), Some(ink)) = (accent.ramp(), accent.fill_ramp(), accent.ink(mode.is_light())) {
+        t[0] = ramp[0];
+        t[1] = ramp[1];
+        t[2] = ramp[2];
+        t[3] = ink;
+        t[4] = fill[0];
+        t[5] = fill[1];
+        t[6] = fill[2];
+    }
+    t
 }
 
 /// The ten animated tokens' CSS values for `agent` in `mode`, exactly as `theme.css` declares
@@ -717,6 +758,24 @@ impl Theme {
         Self::from_token_array(mode, custom, base_tokens(mode, agent, custom))
     }
 
+    /// Applies visual customisation overrides (`LookPrefs`) onto this resolved theme.
+    pub fn apply_look(&mut self, look: &LookPrefs) {
+        self.surface_style = SurfaceStyle::resolve(self.mode, look);
+        self.corners = Corners::from_surface(self.surface_style);
+        if let Some(tint) = self.surface_style.shadow_tint {
+            self.shadow_card = BoxShadow {
+                x: self.surface_style.shadow_offset[0],
+                y: self.surface_style.shadow_offset[1],
+                blur: if self.surface_style.paper_trim { 6.0 } else { 24.0 },
+                spread: 0.0,
+                color: tint,
+            };
+        }
+        if self.surface_style.paper_trim && self.mode != ThemeMode::Laptop {
+            self.border_strong = self.agent[1];
+        }
+    }
+
     /// This theme with a fixed agent's ramp (`.tile-*`, `.agent-*`, `.tag-*`: they re-declare
     /// `--agent-1..3`, `--agent-ink`, `--fill-1..3` and the derived gradients; `--bg-*` and all
     /// surfaces stay the page's).
@@ -724,15 +783,17 @@ impl Theme {
         let mut t = base_tokens(self.mode, agent, custom);
         t[7..].copy_from_slice(&self.bg);
         let fixed = Self::from_token_array(self.mode, custom, t);
-        Self { bg: self.bg, corners: self.corners, ..fixed }
+        Self { bg: self.bg, corners: self.corners, surface_style: self.surface_style, ..fixed }
     }
 
     fn from_token_array(mode: ThemeMode, custom: &CustomPalette, tokens: [Color32; 10]) -> Self {
         let [a1, a2, a3, ink, f1, f2, f3, b1, b2, b3] = tokens;
         let light = mode.is_light();
+        let surface_style = SurfaceStyle::for_theme(mode);
         let mut th = Theme {
             mode,
-            corners: Corners::resolve(mode, CornerStyle::Theme),
+            corners: Corners::from_surface(surface_style),
+            surface_style,
             light,
             agent: [a1, a2, a3],
             ink,

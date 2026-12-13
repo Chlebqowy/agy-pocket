@@ -2432,17 +2432,6 @@ impl NaronApp {
                     }
                 });
             });
-            field(ui, pal, &[("Corners", false)], |ui| {
-                pills_row(ui, |ui| {
-                    for choice in crate::settings::CornerStyle::ALL {
-                        let selected = self.settings.corners == choice;
-                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
-                            self.settings.corners = choice;
-                            changed = true;
-                        }
-                    }
-                });
-            });
             if self.settings.theme == ThemeMode::Custom {
                 // .custom-color-grid of .color-field (hex fields: Android has no colour input)
                 let live = s.fields_live;
@@ -2508,6 +2497,22 @@ impl NaronApp {
                     &format!("When off, every agent uses this theme's base palette: {base}."),
                 );
             });
+            field(ui, pal, &[("Quick accent override", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for preset in crate::look::AccentPreset::ALL {
+                        let selected = self.settings.look.accent == preset;
+                        if peer_pill(ui, pal, preset.label(), None, selected).clicked() && !selected {
+                            self.settings.look.accent = preset;
+                            changed = true;
+                        }
+                    }
+                });
+                hint(
+                    ui,
+                    pal,
+                    "Pick one accent ramp across the whole app without editing custom hex colours.",
+                );
+            });
             field(ui, pal, &[("App icon", false)], |ui| {
                 pills_row(ui, |ui| {
                     for icon in LauncherIcon::ALL {
@@ -2558,22 +2563,109 @@ impl NaronApp {
                 }
             });
             field(ui, pal, &[("Effects", false)], |ui| {
-                let cur = usize::from(self.settings.effects() == Effects::Fast);
-                if let Some(i) = segmented(ui, pal, "effects", &["Full", "Fast"], cur) {
-                    self.settings
-                        .set_effects(if i == 0 { Effects::Full } else { Effects::Fast });
+                let cur = match self.settings.effects() {
+                    Effects::Full => 0,
+                    Effects::Fast => 1,
+                    Effects::None => 2,
+                };
+                if let Some(i) = segmented(ui, pal, "effects", &["Full", "Fast", "None"], cur) {
+                    self.settings.set_effects(match i {
+                        0 => Effects::Full,
+                        1 => Effects::Fast,
+                        _ => Effects::None,
+                    });
                     changed = true;
                 }
                 hint(
                     ui,
                     pal,
-                    if self.settings.effects() == Effects::Full {
-                        "Moving blobs, flowing edges and glass blur."
-                    } else {
-                        "Still decoration and no blur, for smoother scrolling on slower phones."
+                    match self.settings.effects() {
+                        Effects::Full => "Moving blobs, flowing edges and glass blur.",
+                        Effects::Fast => "Still decoration and no blur, for smoother scrolling on slower phones.",
+                        Effects::None => "Flat colours with no gradients, blur or decorative motion.",
                     },
                 );
             });
+        });
+
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Exec,
+                Icon::Spark,
+                "Shapes, surfaces & backdrop",
+                Some("Fine-tune geometry, panel finish, borders, backdrop intensity and interface scale"),
+            );
+            field(ui, pal, &[("Corners", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::CornerStyle::ALL {
+                        let selected = self.settings.look.corners == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.corners = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Surface finish", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::SurfaceFinish::ALL {
+                        let selected = self.settings.look.surface == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.surface = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Borders", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::BorderWeight::ALL {
+                        let selected = self.settings.look.border == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.border = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Backdrop", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::SkyStyle::ALL {
+                        let selected = self.settings.look.sky == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.sky = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Interface scale", false)], |ui| {
+                let labels = crate::look::UiScale::ALL.map(crate::look::UiScale::label);
+                let cur = crate::look::UiScale::ALL
+                    .iter()
+                    .position(|s| *s == self.settings.look.ui_scale)
+                    .unwrap_or(1);
+                if let Some(i) = segmented(ui, pal, "ui-scale", &labels, cur) {
+                    self.settings.look.ui_scale = crate::look::UiScale::ALL[i];
+                    changed = true;
+                }
+            });
+            if self.settings.look.has_overrides()
+                && crate::style::button(
+                    ui,
+                    crate::style::ButtonKind::Secondary,
+                    None,
+                    "Reset shape & backdrop overrides",
+                    pal,
+                    true,
+                )
+                .clicked()
+            {
+                self.settings.look.reset_overrides();
+                changed = true;
+            }
         });
 
         self.termux_appearance_section(ui, s, pal);

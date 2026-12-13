@@ -8,6 +8,7 @@ use crate::Effects;
 use crate::backdrop::{Agent, Link};
 pub use crate::chat_fold::FilesFoldMode;
 use crate::chat_subagents::SubagentVisibility;
+pub use crate::look::{CornerStyle, LookPrefs};
 use naron_proto::direct_api::ApiProvider;
 use naron_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
@@ -429,49 +430,22 @@ impl DirectApiSettings {
     }
 }
 
-/// Corner geometry across cards, panels, controls, tabs, and popups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CornerStyle {
-    /// Follow the active theme's own shape profile.
-    #[default]
-    Theme,
-    /// Razor-sharp 2 px corners.
-    Sharp,
-    /// Crisp 4 px corners (dotfiles Paper standard).
-    Crisp,
-    /// Naron's signature rounded glass (14 px cards, 20 px composer, full pills).
-    Rounded,
-    /// Extra-soft pill geometry (18 px cards, 24 px composer).
-    Soft,
-}
-
-impl CornerStyle {
-    pub const ALL: [Self; 5] = [Self::Theme, Self::Sharp, Self::Crisp, Self::Rounded, Self::Soft];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Theme => "Theme",
-            Self::Sharp => "Sharp",
-            Self::Crisp => "Crisp (4 px)",
-            Self::Rounded => "Rounded",
-            Self::Soft => "Soft",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub targets: Vec<BridgeTarget>,
     pub active_target: String,
     pub agent: Backend,
-    /// `"full"` / `"fast"` like `<html data-effects>`.
+    /// `"full"` / `"fast"` / `"none"` like `<html data-effects>`.
     pub effects: String,
     /// Agent colours on (the palette follows the agent) or off (the theme's base palette).
     pub follow_agent: bool,
     pub theme: ThemeMode,
+    /// Legacy pre-`look` corners setting; migrated into `look.corners` on load.
+    #[serde(skip_serializing)]
     pub corners: CornerStyle,
+    /// Visual customisation overrides (corners, surface finish, borders, backdrop, accent, scale, speech bubble).
+    pub look: LookPrefs,
     pub font: FontMode,
     pub launcher_icon: LauncherIcon,
     pub custom_palette: CustomPalette,
@@ -514,6 +488,7 @@ impl Default for Settings {
             follow_agent: true,
             theme: ThemeMode::Dark,
             corners: CornerStyle::Theme,
+            look: LookPrefs::default(),
             font: FontMode::Default,
             launcher_icon: LauncherIcon::default(),
             custom_palette: CustomPalette::default(),
@@ -612,9 +587,13 @@ impl Settings {
         if !self.targets.iter().any(|t| t.id == self.active_target) {
             self.active_target = self.home_target().into();
         }
-        if self.effects != "fast" {
+        if !matches!(self.effects.as_str(), "fast" | "none") {
             self.effects = "full".into();
         }
+        if self.corners != CornerStyle::Theme && self.look.corners == CornerStyle::Theme {
+            self.look.corners = self.corners;
+        }
+        self.corners = CornerStyle::Theme;
     }
 
     /// The target to fall back to: Phone, or PC when agents run on a PC bridge.
@@ -623,13 +602,18 @@ impl Settings {
     }
 
     pub fn effects(&self) -> Effects {
-        if self.effects == "fast" { Effects::Fast } else { Effects::Full }
+        match self.effects.as_str() {
+            "fast" => Effects::Fast,
+            "none" => Effects::None,
+            _ => Effects::Full,
+        }
     }
 
     pub fn set_effects(&mut self, e: Effects) {
         self.effects = match e {
             Effects::Full => "full",
             Effects::Fast => "fast",
+            Effects::None => "none",
         }
         .into();
     }
@@ -1171,5 +1155,26 @@ mod tests {
         let decoded: Settings = serde_json::from_str(&json).unwrap();
         assert!(decoded.expand_tools_by_default);
         assert_eq!(decoded.files_fold_default, FilesFoldMode::ChangedOnly);
+    }
+
+    #[test]
+    fn effects_none_and_legacy_corners_migrate_into_look() {
+        let mut legacy: Settings = serde_json::from_str(r#"{"effects":"none","corners":"crisp"}"#).unwrap();
+        legacy.repair();
+        assert_eq!(legacy.effects(), Effects::None);
+        assert_eq!(legacy.look.corners, CornerStyle::Crisp);
+
+        let mut custom = Settings::default();
+        custom.set_effects(Effects::None);
+        custom.look.surface = crate::look::SurfaceFinish::Framed;
+        custom.look.accent = crate::look::AccentPreset::PaperBlue;
+        custom.look.ui_scale = crate::look::UiScale::S110;
+        let json = serde_json::to_string(&custom).unwrap();
+        let mut decoded: Settings = serde_json::from_str(&json).unwrap();
+        decoded.repair();
+        assert_eq!(decoded.effects(), Effects::None);
+        assert_eq!(decoded.look.surface, crate::look::SurfaceFinish::Framed);
+        assert_eq!(decoded.look.accent, crate::look::AccentPreset::PaperBlue);
+        assert_eq!(decoded.look.ui_scale, crate::look::UiScale::S110);
     }
 }

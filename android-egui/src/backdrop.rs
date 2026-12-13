@@ -13,7 +13,9 @@
 //! `naron_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
 //! mid-flight with no cooldown. The nebula texture is re-rendered only while the springs move.
 
+use crate::Effects;
 use crate::fx as efx;
+use crate::look::{AccentPreset, SkyStyle};
 use crate::settings::{CustomPalette, ThemeMode};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2, vec2};
 use naron_core::color::Rgb;
@@ -66,8 +68,17 @@ pub fn agent_tokens(agent: Agent) -> [&'static str; 10] {
 
 /// Theme-aware 10 `fx::TOKENS` for an agent, matching `web/src/theme.css`.
 pub fn theme_tokens(theme: ThemeMode, agent: Agent, custom: &CustomPalette) -> [String; 10] {
-    // one source of truth: theme.rs resolves theme.css (incl. the Custom colour-mixes)
-    crate::theme::base_tokens(theme, agent, custom)
+    theme_tokens_with_accent(theme, agent, custom, AccentPreset::Theme)
+}
+
+pub fn theme_tokens_with_accent(
+    theme: ThemeMode,
+    agent: Agent,
+    custom: &CustomPalette,
+    accent: AccentPreset,
+) -> [String; 10] {
+    // one source of truth: theme.rs resolves theme.css (incl. Custom mixes and quick accent presets)
+    crate::theme::base_tokens_with_accent(theme, agent, custom, accent)
         .map(|c| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
 }
 
@@ -113,7 +124,7 @@ const STAR_TILE: egui::Vec2 = vec2(340.0, 420.0);
 /// `.app-shell::before` opacity per theme (0 = hidden).
 fn star_opacity(theme: ThemeMode) -> f32 {
     match theme {
-        ThemeMode::Light => 0.0,
+        ThemeMode::Light | ThemeMode::Laptop => 0.0,
         ThemeMode::BlackHole => 0.22,
         _ => 0.8,
     }
@@ -125,6 +136,9 @@ pub struct Backdrop {
     link: Link,
     theme: ThemeMode,
     custom: CustomPalette,
+    accent: AccentPreset,
+    sky: SkyStyle,
+    flat: bool,
     /// Colours follow the active agent (user setting; off = the theme's base palette for all).
     follow_agent: bool,
     /// The theme's base palette, shown when colours don't follow the agent (Naron: agy's
@@ -150,6 +164,9 @@ impl Backdrop {
             link,
             theme: ThemeMode::Dark,
             custom: CustomPalette::default(),
+            accent: AccentPreset::Theme,
+            sky: SkyStyle::Theme,
+            flat: false,
             follow_agent: true,
             base_agent: Agent::Agy,
             texture: None,
@@ -189,11 +206,19 @@ impl Backdrop {
         }
     }
 
+    /// Updates the quick accent override (`AccentPreset::Theme` restores normal agent/theme colours).
+    pub fn set_accent_preset(&mut self, accent: AccentPreset, snap: bool) {
+        if accent != self.accent {
+            self.accent = accent;
+            self.retarget(snap);
+        }
+    }
+
     fn retarget(&mut self, snap: bool) {
         let agent = self.colour_agent();
         // the link shift is by the agent shown, so Local's "never shifted" stays true
         let (h, s) = link_shift(agent, self.link);
-        let owned = theme_tokens(self.theme, agent, &self.custom);
+        let owned = theme_tokens_with_accent(self.theme, agent, &self.custom, self.accent);
         let refs: [&str; 10] = std::array::from_fn(|i| owned[i].as_str());
         self.tr.set_targets(&refs, h, s, snap);
         self.dirty = true;
@@ -251,6 +276,30 @@ impl Backdrop {
 
     /// Paints nebula, stars and the orbit arc behind everything in `rect`.
     pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect) {
+        self.paint_with_style(ctx, painter, rect, SkyStyle::Theme, Effects::Full, self.token(7));
+    }
+
+    /// Paints the backdrop honouring [`SkyStyle`] and [`Effects`].
+    pub fn paint_with_style(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &Painter,
+        rect: Rect,
+        sky: SkyStyle,
+        effects: Effects,
+        flat_bg: Color32,
+    ) {
+        if sky != self.sky {
+            self.sky = sky;
+            self.dirty = true;
+        }
+        let flat = effects == Effects::None || sky == SkyStyle::Solid;
+        self.flat = flat;
+        if flat {
+            painter.rect_filled(rect, 0.0, flat_bg);
+            self.painted = rect;
+            return;
+        }
         let size = [((rect.width() / SCALE).ceil() as usize).max(1), ((rect.height() / SCALE).ceil() as usize).max(1)];
         if self.dirty || size != self.tex_size || self.texture.is_none() {
             self.render_nebula(ctx, size);
@@ -259,19 +308,43 @@ impl Backdrop {
             painter.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         self.painted = rect;
-        self.paint_stars(painter, rect);
-        self.paint_orbit(painter, rect);
+        if sky != SkyStyle::Minimal {
+            let star_scale = match sky {
+                SkyStyle::Vivid => 1.25,
+                SkyStyle::Subtle => 0.45,
+                _ => 1.0,
+            };
+            self.paint_stars(painter, rect, star_scale);
+            if self.theme != ThemeMode::Laptop || sky == SkyStyle::Vivid {
+                let arc_scale = match sky {
+                    SkyStyle::Vivid => 1.35,
+                    SkyStyle::Subtle => 0.45,
+                    _ => 1.0,
+                };
+                self.paint_orbit(painter, rect, arc_scale);
+            }
+        }
     }
 
     /// The nebula as a `backdrop-filter` source for `crate::fx::glass` (after the first [`Self::paint`]).
     pub fn frost(&self) -> Option<efx::Frost> {
+        if self.flat {
+            return None;
+        }
         let tex = self.texture.as_ref()?;
         self.painted.is_positive().then(|| efx::Frost { texture: tex.id(), screen: self.painted, tint: None })
     }
 
     fn render_nebula(&mut self, ctx: &egui::Context, size: [usize; 2]) {
         let pick = |idx: [usize; 3]| idx.map(|i| self.tr.rgb(i).unwrap_or(Rgb(0.0, 0.0, 0.0)));
-        let pal = NebulaPalette { agent: pick(fx::NEBULA_AGENT), bg: pick(fx::NEBULA_BG), glow: theme_glow(self.theme) };
+        let mult = match self.sky {
+            SkyStyle::Vivid => 1.45,
+            SkyStyle::Subtle => 0.55,
+            SkyStyle::Minimal => 0.35,
+            _ => 1.0,
+        };
+        let glow = theme_glow(self.theme).map(|g| (g * mult).clamp(0.0, 1.0));
+        let pal = NebulaPalette { agent: pick(fx::NEBULA_AGENT), bg: pick(fx::NEBULA_BG), glow };
         fx::render_nebula(size[0] as u32, size[1] as u32, &pal, &mut self.buf);
         let image = egui::ColorImage::from_rgba_unmultiplied(size, &self.buf);
         match &mut self.texture {
@@ -282,8 +355,8 @@ impl Backdrop {
         self.dirty = false;
     }
 
-    fn paint_stars(&self, painter: &Painter, rect: Rect) {
-        let opacity = star_opacity(self.theme);
+    fn paint_stars(&self, painter: &Painter, rect: Rect, scale: f32) {
+        let opacity = (star_opacity(self.theme) * scale).clamp(0.0, 1.0);
         if opacity <= 0.0 {
             return;
         }
@@ -303,7 +376,7 @@ impl Backdrop {
         efx::fill_cones(painter, &efx::rrect_path(rect, 0.0), &cones);
     }
 
-    fn paint_orbit(&self, painter: &Painter, rect: Rect) {
+    fn paint_orbit(&self, painter: &Painter, rect: Rect, scale: f32) {
         // 140vmax x 46vmax ellipse, right edge at -62vmax, top at -14vmax, rotated -24deg
         let vmax = rect.width().max(rect.height()) / 100.0;
         let (rx, ry) = (70.0 * vmax, 23.0 * vmax);
@@ -318,7 +391,8 @@ impl Backdrop {
             })
             .collect();
         let a2 = self.token(1);
-        let strength = if self.theme == ThemeMode::BlackHole { 0.18 } else { 0.26 };
+        let base_strength = if self.theme == ThemeMode::BlackHole { 0.18 } else { 0.26 };
+        let strength = (base_strength * scale).clamp(0.0, 1.0);
         let col = Color32::from_rgba_unmultiplied(a2.r(), a2.g(), a2.b(), (strength * 255.0f32).round() as u8);
         painter.add(Shape::line(pts, Stroke::new(1.0, col)));
     }

@@ -90,13 +90,18 @@ pub struct Fx {
     pub effects: Effects,
 }
 
+/// Whether `Effects::None` (flat mode: solid fills, no gradients or decorative effects) is active.
+pub fn flat(ctx: &Context) -> bool {
+    Fx::of(ctx).effects == Effects::None
+}
+
 impl Fx {
     /// `ctx.input(|i| i.time)` and the user's mode.
     pub fn new(ctx: &Context, effects: Effects) -> Self {
         Self { time: ctx.input(|i| i.time), effects }
     }
     /// This frame's clock as installed by the app ([`Fx::install`]): use this in every surface,
-    /// so the Full/Fast mode and the (screenshot-fixable) clock are the same everywhere.
+    /// so the Full/Fast/None mode and the (screenshot-fixable) clock are the same everywhere.
     pub fn of(ctx: &Context) -> Self {
         ctx.data(|d| d.get_temp::<Fx>(egui::Id::unique("naron-fx-frame")))
             .unwrap_or_else(|| Self::new(ctx, Effects::Full))
@@ -112,6 +117,9 @@ impl Fx {
     }
     pub fn full(self) -> bool {
         self.effects == Effects::Full
+    }
+    pub fn none(self) -> bool {
+        self.effects == Effects::None
     }
     /// Clock for decorative loops: real time in Full, 0 (= parked on the first frame) in Fast.
     pub fn deco(self) -> f64 {
@@ -297,6 +305,7 @@ impl FxTheme {
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
     pub corners: crate::theme::Corners,
+    pub surface: crate::look::SurfaceStyle,
     pub agent: [Color32; 3],
     pub glass: Color32,
     pub glass_strong: Color32,
@@ -334,6 +343,7 @@ impl Tokens {
             tone_edit_2: pal.tone_2(crate::theme::Tone::Edit),
             fx: FxTheme::of(pal.mode),
             corners: pal.corners,
+            surface: pal.surface_style,
         }
     }
 
@@ -416,6 +426,7 @@ impl Tokens {
             tone_edit_2: Color32::from_rgb(0xf0, 0x8a, 0x5a),
             fx: FxTheme::of(theme),
             corners: pal.corners,
+            surface: pal.surface_style,
         }
     }
 }
@@ -637,6 +648,10 @@ pub enum Fill<'a> {
 /// Fills a rounded rect with `fill`, anti-aliased (1 physical pixel feather like egui's own).
 pub fn fill_rrect(painter: &Painter, rect: Rect, corners: impl Into<Corners>, fill: Fill<'_>) {
     let corners = corners.into();
+    let fill = match fill {
+        Fill::Linear(angle, stops) if flat(painter.ctx()) => Fill::Solid(Linear { area: rect, angle, stops }.at(0.5)),
+        other => other,
+    };
     match fill {
         Fill::Solid(c) => {
             if c.a() == 0 {
@@ -706,6 +721,11 @@ pub fn ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f
 /// `background: linear-gradient(fill) padding-box, <gradient> border-box` with a transparent
 /// border of `width`: the gradient shows as the border (`.toast`, `.permission-card`).
 pub fn gradient_border(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, angle: f32, stops: &[(f32, Color32)]) {
+    if flat(painter.ctx()) {
+        let c = Linear { area: rect, angle, stops }.at(0.5);
+        ring(painter, rect, corners, width, |_| c);
+        return;
+    }
     let lin = Linear { area: rect, angle, stops };
     ring(painter, rect, corners, width, |p| lin.at(lin.t(p)));
 }
@@ -854,6 +874,9 @@ fn blurred(p: Pos2, rect: Rect, corners: Corners, sigma: f32) -> f32 {
 /// Paints outer box-shadows of a rounded rect (CSS order: the first one is on top). Like CSS,
 /// nothing is drawn inside the box, so translucent glass never shows its shadow.
 pub fn box_shadows(painter: &Painter, rect: Rect, corners: impl Into<Corners>, shadows: &[BoxShadow]) {
+    if flat(painter.ctx()) || shadows.is_empty() {
+        return;
+    }
     let corners = corners.into();
     let mut mesh = Mesh::default();
     for s in shadows.iter().rev() {
@@ -906,7 +929,7 @@ fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: 
 /// `box-shadow: inset 0 <y>px 0 colour` (the glass top highlight): a band `y` tall following
 /// the top contour of the (padding) box.
 pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners>, y: f32, colour: Color32) {
-    if colour.a() == 0 {
+    if flat(painter.ctx()) || colour.a() == 0 {
         return;
     }
     let corners: Corners = corners.into();
@@ -932,6 +955,9 @@ pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners
 
 /// A soft round glow (`box-shadow: 0 0 blur colour` on a circle of `radius`), outside only.
 pub fn glow_circle(painter: &Painter, centre: Pos2, radius: f32, blur: f32, colour: Color32) {
+    if flat(painter.ctx()) {
+        return;
+    }
     let mut mesh = Mesh::default();
     glow_circle_mesh(&mut mesh, centre, radius, blur, colour, feather(painter));
     painter.add(Shape::mesh(mesh));
@@ -1061,6 +1087,9 @@ pub enum BlobMotion {
 /// A CSS `background-image: var(--menu-blobs)` layer (see [`BlobMotion`]) in the padding box
 /// `rect`. `colours` from [`blob_colours`].
 pub fn menu_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, colours: [Color32; 3], motion: BlobMotion, fx: Fx) {
+    if fx.none() || colours.iter().all(|c| c.a() == 0) {
+        return;
+    }
     let clip = rrect_path(rect, corners);
     let (w, h) = (rect.width(), rect.height());
     let layers = if matches!(motion, BlobMotion::Drift4(_)) { 2 } else { 3 };
@@ -1108,6 +1137,9 @@ pub fn menu_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, co
 /// canvas at -35%, moved by `fx-drift 13s ease-in-out infinite alternate` (Full; parked in
 /// Fast). Same pixels as `naron_core::decor::render_blobs`, as three GPU cones.
 pub fn decor_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, colours: [Color32; 3], fx: Fx) {
+    if fx.none() || colours.iter().all(|c| c.a() == 0) {
+        return;
+    }
     let clip = rrect_path(rect, corners);
     let p = cycle(fx.deco(), 13.0, 0.0, true);
     let [dx, dy, s] = keyframes(p, &[(0.0, [0.08, 0.06, 1.0]), (0.5, [-0.06, 0.02, 1.06]), (1.0, [0.02, -0.08, 1.0])], Ease::IN_OUT);
@@ -1131,7 +1163,7 @@ pub fn decor_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, c
 /// 84% of a 220%-wide strip, +-14%) at `--ribbon-a/b/c`, swaying (`fx-sway 7s ease-in-out
 /// infinite alternate`, translate 0 -> -54.545%) while `busy` in Full. Clipped to the padding box.
 pub fn ribbons(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: [Color32; 3], strength: [f32; 3], busy: bool, fx: Fx) {
-    if strength.iter().all(|s| *s <= 0.0) {
+    if fx.none() || strength.iter().all(|s| *s <= 0.0) {
         return;
     }
     let moving = busy && fx.full();
@@ -1177,6 +1209,10 @@ fn slide(busy: bool, fx: Fx, ctx: &Context) -> f32 {
 /// `FxDecor kind="edge"` as a horizontal hairline (`.fx-edge-bottom`: the top bar's bottom 2 px,
 /// `opacity` .9). Flows left (`fx-slide`, one box width per 2.4 s) while `busy` in Full.
 pub fn edge_h(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.none() {
+        painter.rect_filled(strip_rect, 0.0, agent[1].gamma_multiply(opacity));
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, ph, opacity);
     let mut mesh = Mesh::default();
@@ -1188,6 +1224,10 @@ pub fn edge_h(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity:
 /// (`fx-slide-v`) while `busy` in Full. At rest it shows the tile's second half (translate -50%),
 /// which is the same period.
 pub fn edge_v(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.none() {
+        painter.rect_filled(strip_rect, 0.0, agent[1].gamma_multiply(opacity));
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, -ph, opacity);
     let mut mesh = Mesh::default();
@@ -1200,6 +1240,10 @@ pub fn edge_v(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity:
 /// focused). Colour follows x like the tile; flows while `busy` in Full.
 #[allow(clippy::too_many_arguments)]
 pub fn edge_ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.none() {
+        ring(painter, rect, corners, width, |_| agent[1].gamma_multiply(opacity));
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, ph, opacity);
     let lin = Linear { area: rect, angle: 90.0, stops: &stops };
@@ -1231,6 +1275,9 @@ pub fn filter_colour(c: Color32, saturate: f32, brightness: f32) -> Color32 {
 /// `extra` adds the drawer's corner glow (`.drawer::before`). Nothing in Black Hole except its
 /// own drawer glow.
 pub fn sheen(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: [Color32; 3], theme: &FxTheme, drawer: bool) {
+    if flat(painter.ctx()) {
+        return;
+    }
     let clip = rrect_path(rect, corners);
     let mut cones = Vec::new();
     if drawer {
@@ -1253,6 +1300,9 @@ pub fn sheen(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: 
 /// agent-3 75%, transparent)` on a 220% image sliding 0% -> 100% (4.5 s ease-in-out alternate;
 /// parked in Fast). `line` is the 2 px rect, `clip` the menu's shape (convex) it sits in.
 pub fn prism_line(painter: &Painter, line: Rect, clip: &[Pos2], agent: [Color32; 3], fx: Fx) {
+    if fx.none() {
+        return;
+    }
     let p = Ease::IN_OUT.y(cycle(fx.deco(), 4.5, 0.0, true));
     let w = line.width() * 2.2;
     let image = Rect::from_min_size(pos2(line.left() - (w - line.width()) * p, line.top()), vec2(w, line.height()));
@@ -1274,6 +1324,9 @@ pub fn prism_line(painter: &Painter, line: Rect, clip: &[Pos2], agent: [Color32;
 /// sweeping from -120% to 120% of the pill (`transition: transform 520ms (.22,1,.36,1)`) while
 /// `pressed`, and back when released. Keyed by `id`.
 pub fn pill_glint(painter: &Painter, id: Id, rect: Rect, corners: impl Into<Corners>, pressed: bool) {
+    if flat(painter.ctx()) {
+        return;
+    }
     let p = tween(painter.ctx(), id, if pressed { 1.0 } else { 0.0 }, 0.52, Ease::GLINT);
     pill_glint_at(painter, rect, corners, p);
 }
@@ -1294,6 +1347,9 @@ pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>,
 /// agent-tinted white) orbiting smoothly 360° around the full composer perimeter while `busy`
 /// in Full mode (`2.4 s`, zero snapping), and parked cleanly when idle or in Fast mode.
 pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, busy: bool, fx: Fx) {
+    if fx.none() {
+        return;
+    }
     let corners = corners.into();
     let p = if busy && fx.full() { cycle(fx.deco(), 2.4, 0.0, false) } else { 0.0 };
     let theta = p * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
@@ -1474,6 +1530,9 @@ struct PresenceMem {
 /// for 220 ms (`PRESENCE_EXIT_MS`). Reopening during the exit snaps back (the entry animation
 /// doesn't replay, like the web). Plays in Fast too.
 pub fn presence(ctx: &Context, id: Id, open: bool, motion: Motion) -> Presence {
+    if flat(ctx) {
+        return Presence { mounted: open, animating: false, exiting: false, ..Presence::SHOWN };
+    }
     let now = ctx.input(|i| i.time);
     let mem = ctx.data(|d| d.get_temp::<PresenceMem>(id));
     let mut m = match mem {
@@ -1563,6 +1622,9 @@ struct TweenMem {
 /// A CSS `transition: <prop> <dur> <ease>` of one number keyed by `id`: changing `target` starts
 /// from the current value (retargetable, no cooldown). Starts at `target` the first time.
 pub fn tween(ctx: &Context, id: Id, target: f32, dur: f32, ease: Ease) -> f32 {
+    if flat(ctx) {
+        return target;
+    }
     let now = ctx.input(|i| i.time);
     let value = |m: &TweenMem| {
         let x = if dur <= 0.0 { 1.0 } else { ((now - m.since) as f32 / dur).clamp(0.0, 1.0) };
@@ -1606,21 +1668,33 @@ pub struct Env<'a> {
 /// while `launching` and not `busy`). Paint before the bar's content.
 pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
     let Env { t, frost, busy, launching, fx } = *env;
-    glass(painter, rect, 0.0, &Glass { frost, ..Glass::new(Fill::Solid(t.glass)) }, fx);
-    sheen(painter, rect, 0.0, t.agent, &t.fx, false);
-    ribbons(painter, rect, 0.0, t.agent, t.fx.ribbon, busy, fx);
-    let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max);
-    let mut glow = 0.9;
-    let (mut sat, mut bright) = (1.0, 1.0);
-    if launching && !busy {
-        let (o, s, b) = edge_breathe(fx);
-        glow *= o;
-        (sat, bright) = (s, b);
-        painter.ctx().request_repaint();
+    let glass_on = t.surface.glass_strength > 0.0;
+    let frost = frost.filter(|_| glass_on);
+    let fill = if glass_on { t.glass } else { t.glass_strong };
+    glass(painter, rect, 0.0, &Glass { frost, ..Glass::new(Fill::Solid(fill)) }, fx);
+    if glass_on {
+        sheen(painter, rect, 0.0, t.agent, &t.fx, false);
+        ribbons(painter, rect, 0.0, t.agent, t.fx.ribbon, busy, fx);
     }
-    let gc = filter_colour(alpha(t.agent[1], 0.45), sat, bright).gamma_multiply(glow);
-    box_shadows(painter, line, 0.0, &[BoxShadow::new(0.0, 0.0, 10.0, 0.0, gc)]);
-    edge_h(painter, line, t.agent, 0.9, busy, fx);
+    let bw = t.surface.border_width.max(2.0);
+    let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - bw), rect.max);
+    if t.surface.paper_trim {
+        painter.rect_filled(line, 0.0, t.border_strong);
+    } else {
+        let mut glow = 0.9;
+        let (mut sat, mut bright) = (1.0, 1.0);
+        if launching && !busy && !fx.none() {
+            let (o, s, b) = edge_breathe(fx);
+            glow *= o;
+            (sat, bright) = (s, b);
+            painter.ctx().request_repaint();
+        }
+        let gc = filter_colour(alpha(t.agent[1], 0.45), sat, bright).gamma_multiply(glow);
+        if glass_on {
+            box_shadows(painter, line, 0.0, &[BoxShadow::new(0.0, 0.0, 10.0, 0.0, gc)]);
+        }
+        edge_h(painter, line, t.agent, 0.9, busy, fx);
+    }
 }
 
 /// `.composer` (radius 20): shadows (idle / focused / busy; Aurora Light's own), the
@@ -1628,27 +1702,43 @@ pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
 /// `::after` sheen and the flowing `.fx-ring`. Paint before the composer's content.
 pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option<Color32>) {
     let Env { t, frost, busy, fx, .. } = *env;
+    let glass_on = t.surface.glass_strength > 0.0;
+    let frost = frost.filter(|_| glass_on);
     let light_color = t.fx.light_color;
     let a2 = t.agent[1];
     let focused = focus_line.is_some();
-    let base = BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_black_alpha(64));
-    let shadows = if light_color {
-        vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
-    } else if busy {
-        vec![base, BoxShadow::new(0.0, 0.0, 26.0, 0.0, alpha(a2, 0.28))]
-    } else if focused {
-        vec![base, BoxShadow::new(0.0, 0.0, 22.0, 0.0, alpha(a2, 0.25))]
+    let bw = t.surface.border_width;
+    let shadows = if let Some(tint) = t.surface.shadow_tint {
+        vec![BoxShadow::new(t.surface.shadow_offset[0], t.surface.shadow_offset[1], 0.0, 0.0, tint)]
+    } else if !glass_on {
+        Vec::new()
     } else {
-        vec![base, BoxShadow::new(0.0, 0.0, 0.0, 1.0, alpha(a2, 0.10))]
+        let base = BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_black_alpha(64));
+        if light_color {
+            vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
+        } else if busy {
+            vec![base, BoxShadow::new(0.0, 0.0, 26.0, 0.0, alpha(a2, 0.28))]
+        } else if focused {
+            vec![base, BoxShadow::new(0.0, 0.0, 22.0, 0.0, alpha(a2, 0.25))]
+        } else {
+            vec![base, BoxShadow::new(0.0, 0.0, 0.0, 1.0, alpha(a2, 0.10))]
+        }
     };
-    let border = focus_line.map(|colour| (1.0, colour));
+    let border = if t.surface.paper_trim {
+        Some((bw, if focused { t.border_strong } else { t.border }))
+    } else {
+        focus_line.map(|colour| (bw, colour)).or_else(|| (!glass_on).then_some((bw, t.border_strong)))
+    };
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    glass(painter, rect, t.corners.composer, &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
-    let (pr, pc) = padding_box(rect, t.corners.composer, 1.0);
-    ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
-    sheen(painter, pr, pc, t.agent, &t.fx, false);
-    edge_ring(painter, rect.expand(1.0), t.corners.composer + 1.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
-    ring_glint(painter, rect.expand(1.0), t.corners.composer + 1.0, 1.5, t.agent[0], busy, fx);
+    let fill = if glass_on { Fill::Linear(150.0, &stops) } else { Fill::Solid(t.glass_strong) };
+    glass(painter, rect, t.corners.composer, &Glass { border, shadows: &shadows, frost, ..Glass::new(fill) }, fx);
+    if glass_on {
+        let (pr, pc) = padding_box(rect, t.corners.composer, bw);
+        ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
+        sheen(painter, pr, pc, t.agent, &t.fx, false);
+        edge_ring(painter, rect.expand(1.0), t.corners.composer + 1.0, bw.max(1.5), t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+        ring_glint(painter, rect.expand(1.0), t.corners.composer + 1.0, bw.max(1.5), t.agent[0], busy, fx);
+    }
 }
 
 /// `.drawer` (304 px, right border): open shadow, `--glass-strong-grad` + blur(20) saturate(150)
@@ -1657,20 +1747,26 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option
 /// closed (nothing animates inside the closed drawer).
 pub fn drawer(painter: &Painter, rect: Rect, env: &Env<'_>, open: bool) {
     let Env { t, frost, busy, fx, .. } = *env;
+    let glass_on = t.surface.glass_strength > 0.0;
     let light_color = t.fx.light_color;
     let shadow = [BoxShadow::new(12.0, 0.0, 40.0, 0.0, if light_color { Color32::from_rgba_unmultiplied(34, 48, 120, 51) } else { Color32::from_black_alpha(102) })];
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    let frost = frost.map(|f| Frost { tint: f.tint.or(Some(t.scrim)), ..f });
+    let frost = frost.filter(|_| glass_on).map(|f| Frost { tint: f.tint.or(Some(t.scrim)), ..f });
     let shadows: &[BoxShadow] = if open { &shadow } else { &[] };
-    glass(painter, rect, 0.0, &Glass { shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
-    // border-right 1px
-    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - 1.0, rect.top()), rect.max), 0.0, t.border);
-    let pr = Rect::from_min_max(rect.min, pos2(rect.right() - 1.0, rect.bottom()));
-    decor_blobs(painter, pr, 0.0, blob_colours(t.agent, t.fx.blob), fx);
-    ribbons(painter, pr, 0.0, t.agent, t.fx.ribbon, busy, fx);
-    sheen(painter, pr, 0.0, t.agent, &t.fx, true);
-    let edge = Rect::from_min_max(pos2(pr.right() - 2.0, pr.top()), pr.max);
-    edge_v(painter, edge, t.agent, 0.8, busy, fx);
+    let fill = if glass_on { Fill::Linear(150.0, &stops) } else { Fill::Solid(t.glass_strong) };
+    glass(painter, rect, 0.0, &Glass { shadows, frost, ..Glass::new(fill) }, fx);
+    // border-right
+    let bw = t.surface.border_width;
+    let border_col = if t.surface.paper_trim { t.border_strong } else { t.border };
+    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - bw, rect.top()), rect.max), 0.0, border_col);
+    if glass_on {
+        let pr = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
+        decor_blobs(painter, pr, 0.0, blob_colours(t.agent, t.fx.blob), fx);
+        ribbons(painter, pr, 0.0, t.agent, t.fx.ribbon, busy, fx);
+        sheen(painter, pr, 0.0, t.agent, &t.fx, true);
+        let edge = Rect::from_min_max(pos2(pr.right() - 2.0, pr.top()), pr.max);
+        edge_v(painter, edge, t.agent, 0.8, busy, fx);
+    }
 }
 
 /// The floating surfaces (one look per web class).
@@ -1702,71 +1798,83 @@ pub enum Floating {
 /// Draw it inside the popup's transformed layer ([`presence`]); paint content after it.
 pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
     let Env { t, frost, fx, .. } = *env;
+    let glass_on = t.surface.glass_strength > 0.0;
+    let frost = frost.filter(|_| glass_on);
+    let bw = t.surface.border_width;
     let light_color = t.fx.light_color;
     let white = |a: f32| Color32::from_white_alpha((a * 255.0).round() as u8);
     let black = |a: f32| Color32::from_black_alpha((a * 255.0).round() as u8);
-    let blobs = blob_colours(t.agent, t.fx.blob);
+    let blobs = if glass_on { blob_colours(t.agent, t.fx.blob) } else { [Color32::TRANSPARENT; 3] };
     match kind {
         Floating::SlashMenu | Floating::WorkspacePopover => {
             let menu = kind == Floating::SlashMenu;
-            let shadows = if light_color && menu {
+            let shadows = if let Some(tint) = t.surface.shadow_tint {
+                vec![BoxShadow::new(t.surface.shadow_offset[0], t.surface.shadow_offset[1], 0.0, 0.0, tint)]
+            } else if light_color && menu {
                 vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
             } else {
                 vec![BoxShadow::new(0.0, 16.0, 46.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 28.0, 0.0, alpha(t.agent[0], 0.2))]
             };
-            let highlight = (!menu).then_some(white(0.2));
-            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
+            let highlight = (!menu && glass_on).then_some(white(0.2));
+            glass(painter, rect, t.corners.card, &Glass { border: Some((bw, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, bw);
             menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift(12.0), fx);
         }
         Floating::ModalSheet => {
-            let shadows = if t.fx.light {
+            let shadows = if let Some(tint) = t.surface.shadow_tint {
+                vec![BoxShadow::new(t.surface.shadow_offset[0], t.surface.shadow_offset[1], 0.0, 0.0, tint)]
+            } else if t.fx.light {
                 vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(40, 50, 110, 36))]
             } else {
                 vec![BoxShadow::new(0.0, -14.0, 48.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 36.0, 0.0, alpha(t.agent[1], 0.18))]
             };
             let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.55, t.bg) };
             let c = Corners::top(t.corners.sheet);
-            glass(painter, rect, c, &Glass { shadows: &shadows, highlight: Some(white(if t.fx.light { 0.5 } else { 0.2 })), ..Glass::new(Fill::Solid(fill)) }, fx);
-            // border 1px --border-strong without the bottom side
-            let (pr, pc) = padding_box(rect, c, 1.0);
-            ring(painter, rect, c, 1.0, |p| if p.y > pr.bottom() - 0.5 { Color32::TRANSPARENT } else { t.border_strong });
+            let highlight = glass_on.then_some(white(if t.fx.light { 0.5 } else { 0.2 }));
+            glass(painter, rect, c, &Glass { shadows: &shadows, highlight, ..Glass::new(Fill::Solid(fill)) }, fx);
+            // border --border-strong without the bottom side
+            let (pr, pc) = padding_box(rect, c, bw);
+            ring(painter, rect, c, bw, |p| if p.y > pr.bottom() - 0.5 { Color32::TRANSPARENT } else { t.border_strong });
             menu_blobs(painter, Rect::from_min_max(pr.min, pos2(pr.right(), rect.bottom())), pc, blobs, BlobMotion::SheetTiles, fx);
         }
         Floating::DirPicker => {
             glass(painter, rect, 0.0, &Glass::new(Fill::Solid(t.glass)), fx);
             menu_blobs(painter, rect, 0.0, blobs, BlobMotion::Drift(13.0), fx);
-            painter.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 1.0)), 0.0, t.border);
+            painter.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), bw)), 0.0, t.border);
         }
         Floating::Toast | Floating::PermissionCard => {
             let toast = kind == Floating::Toast;
             let r = if toast { t.corners.pill(32.0) } else { t.corners.card };
-            let shadows = if toast {
+            let shadows = if let Some(tint) = t.surface.shadow_tint {
+                vec![BoxShadow::new(t.surface.shadow_offset[0], t.surface.shadow_offset[1], 0.0, 0.0, tint)]
+            } else if toast {
                 vec![BoxShadow::new(0.0, 10.0, 30.0, 0.0, black(0.4))]
             } else {
                 vec![BoxShadow::new(0.0, 10.0, 34.0, 0.0, black(0.36)), BoxShadow::new(0.0, 0.0, 32.0, 0.0, alpha(t.warning, 0.26))]
             };
             box_shadows(painter, rect, r, &shadows);
+            let ring_w = bw.max(1.5);
             if toast {
-                gradient_border(painter, rect, r, 1.5, 120.0, &[(0.0, t.agent[0]), (1.0, t.agent[1])]);
+                gradient_border(painter, rect, r, ring_w, 120.0, &[(0.0, t.agent[0]), (1.0, t.agent[1])]);
             } else {
-                gradient_border(painter, rect, r, 1.5, 120.0, &[(0.0, t.warning), (0.6, t.danger), (1.0, t.tone_search)]);
+                gradient_border(painter, rect, r, ring_w, 120.0, &[(0.0, t.warning), (0.6, t.danger), (1.0, t.tone_search)]);
             }
-            let (pr, pc) = padding_box(rect, r, 1.5);
-            glass(painter, pr, pc, &Glass { highlight: Some(white(if toast { 0.22 } else { 0.16 })), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, r, ring_w);
+            let highlight = glass_on.then_some(white(if toast { 0.22 } else { 0.16 }));
+            glass(painter, pr, pc, &Glass { highlight, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
             menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift4(if toast { 11.0 } else { 13.0 }), fx);
         }
         Floating::UsageNotice { tone } => {
             let stops = [(0.0, alpha(tone, 0.18)), (1.0, alpha(t.tone_edit_2, 0.10))];
-            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
+            glass(painter, rect, t.corners.card, &Glass { border: Some((bw, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, bw);
             fill_rrect(painter, pr, pc, Fill::Linear(120.0, &stops));
         }
         Floating::UnavailableCallout | Floating::EditorHomeCard => {
             let callout = kind == Floating::UnavailableCallout;
             let (fill, border) = if callout { (t.glass, color_mix(t.warning, 0.36, t.border)) } else { (t.glass_strong, t.border_strong) };
-            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
-            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
+            glass(painter, rect, t.corners.card, &Glass { border: Some((bw, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, bw);
             decor_blobs(painter, pr, pc, blobs, fx);
         }
     }
@@ -1779,16 +1887,23 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
     let c = Corners::top(t.corners.sheet);
     let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.4, t.bg) };
     fill_rrect(painter, rect, c, Fill::Solid(fill));
-    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, t.border);
+    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - t.surface.border_subtle), rect.max), 0.0, t.border);
 }
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
 /// The wash alphas match Acrux's `fx::work_surface`; change both together.
 pub(crate) fn work_surface(painter: &Painter, rect: Rect, pal: &Palette, frost: Option<Frost>, fx: Fx) {
     let (colour, _) = crate::theme::work_area_colors(pal);
-    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
+    let glass_on = pal.surface_style.glass_strength > 0.0;
+    let frost = frost.filter(|_| glass_on);
+    let surface = if glass_on && !fx.none() {
+        alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 })
+    } else {
+        colour
+    };
+    let border_col = if pal.surface_style.paper_trim { pal.border_strong } else { pal.border };
     glass(painter, rect, pal.corners.card, &Glass {
-        border: Some((1.0, pal.border)),
+        border: Some((pal.surface_style.border_width, border_col)),
         frost,
         ..Glass::new(Fill::Solid(surface))
     }, fx);
