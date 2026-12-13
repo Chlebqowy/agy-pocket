@@ -96,6 +96,36 @@ impl HexEditorState {
         self.apply(command, &input).unwrap_or_else(|error| error)
     }
 
+    /// The editor's `>` bar, with Acrux's command words. None for a word it does not know.
+    pub(crate) fn command(&mut self, word: &str, arg: &str) -> Option<String> {
+        let command = match word {
+            "goto" => Command::Goto,
+            "find" => Command::Find,
+            "insert" => Command::Insert,
+            "fill" => Command::Fill,
+            "truncate" => Command::Truncate,
+            "findnext" | "findprevious" | "findprev" => {
+                let input = std::mem::take(&mut self.command_input);
+                let message = if self.last_command == Command::Find && !input.is_empty() {
+                    self.apply(Command::Find, &input).unwrap_or_else(|error| error)
+                } else {
+                    "No search yet: find first".into()
+                };
+                self.command_input = input;
+                return Some(message);
+            }
+            "delete" => {
+                let count = arg.parse().unwrap_or(1).min(self.bytes.len() - self.cursor.min(self.bytes.len()));
+                self.bytes.drain(self.cursor..self.cursor + count);
+                self.commit();
+                return Some(format!("Deleted {count} B"));
+            }
+            _ => return None,
+        };
+        self.command_input = arg.to_owned();
+        Some(self.run(command))
+    }
+
     fn apply(&mut self, command: Command, input: &str) -> Result<String, String> {
         let len = self.bytes.len();
         match command {
@@ -185,6 +215,18 @@ mod tests {
         assert_eq!(parse_pattern("\"dead\""), Some((b"dead".to_vec(), true)));
         assert_eq!(parse_pattern("abc"), Some((b"abc".to_vec(), true)));
         assert_eq!(parse_pattern(""), None);
+    }
+
+    #[test]
+    fn the_command_bar_words_run_on_the_bytes() {
+        let mut h = editor(&[1, 2, 3, 2]);
+        assert_eq!(h.command("delete", "2").unwrap(), "Deleted 2 B");
+        assert_eq!(h.bytes, [3, 2]);
+        assert_eq!(h.command("findnext", "").unwrap(), "No search yet: find first");
+        h.command("find", "02").unwrap();
+        assert_eq!(h.cursor, 1);
+        assert_eq!(h.command("delete", "9").unwrap(), "Deleted 1 B");
+        assert_eq!(h.command("set", "tabsize 2"), None);
     }
 
     #[test]

@@ -65,7 +65,9 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Modes** (segmented control `Vis | View | Hex | Term`; View shows only for Markdown):
 - **Vis:** the text editor.
-  - Line numbers, find, undo/redo (100 steps), Indent/Dedent, Dup (duplicate line), Wrap.
+  - Line numbers, find, undo/redo (100 steps), Indent/Dedent, Dup (duplicate line), Wrap, "> Cmd" and "$ Shell".
+  - The gutter marks changes against git's last commit (without git, against the saved file): added, modified, and a short tick where lines were deleted.
+  - A new line keeps the previous line's indentation.
   - Syntax highlighting is always on while editing (first 4000 lines). Wrap is on by default; turning it off scrolls long lines sideways.
   - "A−"/"A+" zoom (8–24 pt); pinch also zooms.
 - **View:** rendered Markdown. Text can be selected and copied.
@@ -85,7 +87,19 @@ With nothing open it shows "No file open". Files can be opened from:
   - Text typed in the input bar goes to the editor. "Kbd" types directly.
   - Tapping the editor badge opens Settings → Editor.
 
-**Toolbar:** "Close", mode switch, filename (● when unsaved), Find, Undo/Redo, the text tools, zoom, "Reload", and "Save" (shows "Saving…", then "Saved").
+**Toolbar:** "Close", mode switch, filename (● when unsaved), Find, "> Cmd", "$ Shell", Undo/Redo, the text tools, zoom, "Reload", and "Save" (shows "Saving…", then "Saved").
+
+**Command bar ("> Cmd"):** micro's commands. Tap a suggestion or type, then "Run" (or the keyboard's Done). ↑ recalls earlier lines.
+- `save [path]`, `quit`, `wq`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
+- `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence).
+- `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.
+- `run <command>` or `term` (opens the shell bar). micro action names such as `togglecomment` also work.
+- In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`.
+- There are no splits or multiple cursors.
+
+**Shell bar ("$ Shell"):** runs one command in the file's folder and shows its output (60 s limit, no interactive programs; use the Shell tab for those).
+
+**micro config:** the bridge machine's `~/.config/micro/settings.json` (`tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`, `ft:` overrides) and `bindings.json` apply. Without them: tabs of width 4, auto-indent and the diff gutter. Saving either file in the editor applies it at once.
 
 **Find bar:**
 - "Find or :line". Type text, or a number (or `:N`) to jump to that line.
@@ -102,7 +116,7 @@ With nothing open it shows "No file open". Files can be opened from:
 - Naron won't open another file, or switch to or from Hex or Term, until the current one is saved ("Save the current file before…").
 - The **"Close" button discards unsaved changes without asking**. Tell users to Save first. Ctrl+Q is guarded.
 
-**Keys:** `Ctrl+S` save, `Ctrl+F` find, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl++`/`-`/`0` zoom, `Ctrl+Q` close.
+**Keys** (hardware keyboard; `bindings.json` can change them): `Ctrl+S` save, `Ctrl+F` find, `Ctrl+N`/`Ctrl+P` next/previous match, `Ctrl+L` go to line, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl+K` cut line, `Alt+Up`/`Down` move line, `Alt+/` comment, `Shift+Tab` dedent, `Alt+Z` wrap, `Ctrl+E` command bar, `Alt+E` shell bar, `Ctrl+G` help, `Ctrl++`/`-`/`0` zoom, `Ctrl+R` reload, `Ctrl+O` Files, `Ctrl+Q` close (refused with unsaved changes). In a bar: Tab completes, Up/Down recall, Esc closes.
 
 ## Shell
 

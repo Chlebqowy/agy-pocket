@@ -12,6 +12,7 @@ mod cursor;
 pub(crate) use actions::KeyState;
 pub(crate) use cursor::{cursor_row, fold_request, menu_row, scroll_here, set_fold_request};
 
+use crate::editor::micro::{self, MicroAction};
 use egui::{Key, Modifiers};
 
 /// Where the keyboard is, read from the app's state.
@@ -60,13 +61,7 @@ pub enum Cmd {
     Page(i32),
     ShellOrTui,
     SettingsTab(i32),
-    Save,
-    Find,
-    Match(i32),
-    Duplicate,
-    Undo,
-    Redo,
-    CloseFile,
+    Micro(MicroAction),
 }
 
 /// The shortcut for a key chord in `mode`. Plain keys of a mode are read in `actions.rs`.
@@ -115,18 +110,8 @@ pub fn shortcut(mode: Mode, key: Key, m: Modifiers) -> Option<Cmd> {
     let chat = matches!(mode, In::Composer | In::Conversation | In::Sidebar);
     let reading = matches!(mode, In::Composer | In::Conversation);
     match mode {
-        In::Editor => match key {
-            Key::S if c => Some(Cmd::Save),
-            Key::F if c => Some(Cmd::Find),
-            Key::N if c => Some(Cmd::Match(1)),
-            Key::P if c => Some(Cmd::Match(-1)),
-            Key::D if c => Some(Cmd::Duplicate),
-            Key::Z if c => Some(Cmd::Undo),
-            Key::Y if c => Some(Cmd::Redo),
-            Key::Z if cs => Some(Cmd::Redo),
-            Key::Q if c => Some(Cmd::CloseFile),
-            _ => None,
-        },
+        // micro's bindings, with the host's `bindings.json` on top.
+        In::Editor => micro::with_bindings(|bindings| bindings.lookup(key, m)).map(Cmd::Micro),
         In::Settings => match key {
             Key::Tab if c => Some(Cmd::SettingsTab(1)),
             Key::Tab if cs => Some(Cmd::SettingsTab(-1)),
@@ -172,6 +157,8 @@ pub struct FieldContext {
     pub history: bool,
     /// A composer menu is open: it takes Up, Down and Enter.
     pub menu: bool,
+    /// The editor's `>` / `$` bar has the cursor: it takes Up, Down, Tab and Enter.
+    pub bar: bool,
 }
 
 /// Whether the app takes this key from a focused text field. Everything else stays with the
@@ -179,6 +166,9 @@ pub struct FieldContext {
 pub fn takes_from_field(c: FieldContext, key: Key, m: Modifiers) -> bool {
     let plain = !(m.ctrl || m.alt || m.command);
     if key == Key::Escape || shortcut(c.mode, key, m).is_some() {
+        return true;
+    }
+    if plain && !m.shift && c.bar && matches!(key, Key::Enter | Key::Tab | Key::ArrowUp | Key::ArrowDown) {
         return true;
     }
     plain
@@ -307,7 +297,7 @@ mod tests {
         assert_eq!(shortcut(Mode::Terminal, Key::T, CTRL), None);
         assert_eq!(shortcut(Mode::Terminal, Key::L, CTRL), None);
         assert_eq!(shortcut(Mode::Composer, Key::L, CTRL), Some(Cmd::ComposerMode));
-        assert_eq!(shortcut(Mode::Editor, Key::S, CTRL), Some(Cmd::Save));
+        assert_eq!(shortcut(Mode::Editor, Key::S, CTRL), Some(Cmd::Micro(MicroAction::Save)));
         assert_eq!(shortcut(Mode::Composer, Key::S, CTRL), Some(Cmd::Resume));
     }
 

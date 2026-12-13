@@ -5239,6 +5239,35 @@ function resolveUserFilePath(rawPath, cwd) {
   return p;
 }
 
+/** micro's `settings.json` / `bindings.json` as text, from where Acrux looks for them; null without one. */
+function readMicroConfig(name) {
+  const dirs = [
+    process.env.MICRO_CONFIG_HOME,
+    path.join(os.homedir(), '.config', 'micro'),
+    path.join(os.homedir(), '.config', 'acrux-ai'),
+  ];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    try {
+      return fs.readFileSync(path.join(dir, name), 'utf8');
+    } catch {}
+  }
+  return null;
+}
+
+/** The text of `file` at git's HEAD, or null (untracked, no repository, binary or too large). */
+function gitHeadContent(file) {
+  if (!file) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      ['-C', path.dirname(file), 'show', `HEAD:./${path.basename(file)}`],
+      { maxBuffer: 2 * 1024 * 1024, encoding: 'buffer', timeout: 10000 },
+      (error, stdout) => resolve(error || stdout.includes(0) || !isUtf8(stdout) ? null : stdout.toString('utf8')),
+    );
+  });
+}
+
 function resolveUserDirPath(rawPath, baseCwd) {
   const s = String(rawPath || '').trim();
   if (!s) return path.resolve(baseCwd || config.workspaceRoot || os.homedir());
@@ -8225,6 +8254,16 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'file:opened', path: full });
           break;
         }
+        case 'editor:config': // the editor's micro settings and bindings
+          reply({ type: 'editor:config', settings: readMicroConfig('settings.json'), bindings: readMicroConfig('bindings.json') });
+          break;
+
+        case 'file:baseline': { // the diff gutter: the file as committed
+          const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);
+          reply({ type: 'file:baseline', path: full, content: await gitHeadContent(full) });
+          break;
+        }
+
         case 'file:read_bytes': // hex mode: any file, as base64
         case 'file:read': {
           const full = resolveUserFilePath(msg.path, msg.cwd || config.workspaceRoot);

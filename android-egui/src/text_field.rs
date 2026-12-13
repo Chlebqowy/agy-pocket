@@ -82,6 +82,20 @@ pub struct TextFieldOptions<'a> {
     /// Code editors on Android: the line-number column's fill and the editor's corner radius
     /// (points), so the column follows the surface it sits on.
     pub gutter: Option<(egui::Color32, f32)>,
+    /// What only the code editor has.
+    pub code: Option<CodeExtras<'a>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CodeExtras<'a> {
+    /// One diff gutter mark per line: 0 none, 1 added, 2 modified, 3 deleted below.
+    pub marks: &'a [u8],
+    /// Colours of added, modified and deleted.
+    pub mark_colours: [egui::Color32; 3],
+    /// A new line starts with the previous one's indentation (Android).
+    pub auto_indent: bool,
+    /// Line and column (1-based) to put the caret on and scroll to; set for one frame.
+    pub reveal: Option<(usize, usize)>,
 }
 
 impl Default for TextFieldOptions<'_> {
@@ -100,6 +114,7 @@ impl Default for TextFieldOptions<'_> {
             accent: egui::Color32::from_rgb(0x2f, 0x8f, 0xff),
             wrap: true,
             gutter: None,
+            code: None,
         }
     }
 }
@@ -154,11 +169,22 @@ pub struct FieldSpec {
     pub system_font: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeState {
+    pub marks: Vec<u8>,
+    pub mark_colours: [i32; 3],
+    pub auto_indent: bool,
+}
+
 /// The native side (Android: `EguiActivity` over JNI; tests: a fake).
 pub trait FieldHost {
     fn update(&self, key: i32, spec: &FieldSpec);
     fn set_text(&self, key: i32, text: &str);
     fn focus(&self, key: i32);
+    /// The gutter's diff marks, their ARGB colours and auto-indent; sent when they change.
+    fn set_code(&self, _key: i32, _code: &CodeState) {}
+    /// Puts the caret on a 1-based line and column and scrolls there.
+    fn reveal(&self, _key: i32, _line: usize, _column: usize) {}
     fn remove(&self, key: i32);
     fn take_events(&self, key: i32) -> FieldEvents;
 }
@@ -167,6 +193,7 @@ pub trait FieldHost {
 struct Field {
     key: i32,
     sent: Option<FieldSpec>,
+    sent_code: Option<CodeState>,
     /// Text both sides agree on.
     known_text: String,
     focused: bool,
@@ -293,7 +320,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
             fields.next_key += 1;
             let key = fields.next_key;
             let heights = fields.last_heights.get(&id).copied();
-            fields.by_id.insert(id, Field { key, sent: None, known_text: String::new(), focused: false, heights, seen_pass: 0 });
+            fields.by_id.insert(id, Field { key, sent: None, sent_code: None, known_text: String::new(), focused: false, heights, seen_pass: 0 });
         }
         fields.by_id[&id].clone()
     });
@@ -348,6 +375,17 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         host.update(field.key, &spec);
         field.sent = Some(spec);
     }
+    if let Some(code) = opts.code {
+        let state = CodeState { marks: code.marks.to_vec(), mark_colours: code.mark_colours.map(argb), auto_indent: code.auto_indent };
+        if field.sent_code.as_ref() != Some(&state) {
+            host.set_code(field.key, &state);
+            field.sent_code = Some(state);
+        }
+        // After `update`, so a field created this frame is there to move in.
+        if let Some((line, column)) = code.reveal {
+            host.reveal(field.key, line, column);
+        }
+    }
     if opts.request_focus {
         host.focus(field.key);
     }
@@ -363,6 +401,18 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line, zoom: ev.zoom }
 }
 
+/// The character offset of a 1-based line and column, clamped to the text.
+fn char_index(text: &str, line: usize, column: usize) -> usize {
+    let mut at = 0;
+    for (number, content) in text.split('\n').enumerate() {
+        if number + 1 == line {
+            return at + (column.max(1) - 1).min(content.chars().count());
+        }
+        at += content.chars().count() + 1;
+    }
+    text.chars().count()
+}
+
 /// The desktop path: an egui `TextEdit` with the same options.
 pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &mut String, opts: &TextFieldOptions) -> TextFieldOutput {
     let id = ui.make_persistent_id(id_salt);
@@ -372,12 +422,20 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
         egui::FontId::proportional(opts.font_size)
     };
     let rows = opts.fixed_height.map(|h| ((h / (opts.font_size * 1.35)).floor() as usize).max(opts.min_rows)).unwrap_or(opts.min_rows);
+    let edit_text_snapshot = opts.code.and_then(|code| code.reveal).map(|_| text.clone()).unwrap_or_default();
     let edit = if opts.multiline { egui::TextEdit::multiline(text).desired_rows(rows) } else { egui::TextEdit::singleline(text) };
     let mut unwrapped = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _: f32| {
         let job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), font.clone(), opts.text_colour, f32::INFINITY);
         ui.fonts_mut(|f| f.layout_job(job))
     };
     let edit = if opts.multiline && !opts.wrap { edit.layouter(&mut unwrapped) } else { edit };
+    let reveal = opts.code.and_then(|code| code.reveal);
+    if let Some((line, column)) = reveal {
+        let index = char_index(edit_text_snapshot.as_str(), line, column);
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(index))));
+        state.store(ui.ctx(), id);
+    }
     let response = ui.add(
         edit.id(id)
             .font(font.clone())
@@ -389,6 +447,13 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
     );
     if opts.request_focus {
         response.request_focus();
+    }
+    if let Some((line, _)) = reveal {
+        let rows = text.split('\n').count().max(1);
+        let row_h = response.rect.height() / rows as f32;
+        let top = response.rect.top() + line.saturating_sub(1) as f32 * row_h;
+        let row = egui::Rect::from_x_y_ranges(response.rect.left()..=response.rect.left() + 1.0, top..=top + row_h);
+        ui.scroll_to_rect(row, Some(egui::Align::Center));
     }
     let cursor_line = if opts.multiline {
         egui::TextEdit::load_state(ui.ctx(), id)

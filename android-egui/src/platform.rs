@@ -242,7 +242,7 @@ pub use android::*;
 #[cfg(target_os = "android")]
 mod android {
     use super::{FONT_SCALE, FONT_WEIGHT_ADJUSTMENT, IME_BOTTOM, set_insets, wake};
-    use crate::text_field::{FieldEvents, FieldHost, FieldSpec};
+    use crate::text_field::{FieldEvents, FieldHost, CodeState, FieldSpec};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
     use jni::sys::{jboolean, jint};
@@ -514,6 +514,29 @@ mod android {
                     JValue::Bool(s.wrap.into()),
                 ];
                 env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIIIZIFZ)V", &args)?;
+                Ok(())
+            });
+        }
+        fn set_code(&self, key: i32, code: &CodeState) {
+            with_activity("setFieldCode", |env, activity| {
+                let marks = env.byte_array_from_slice(&code.marks)?;
+                let [added, modified, deleted] = code.mark_colours;
+                let args = [
+                    JValue::Int(key),
+                    JValue::Object(&marks),
+                    JValue::Int(added),
+                    JValue::Int(modified),
+                    JValue::Int(deleted),
+                    JValue::Bool(code.auto_indent.into()),
+                ];
+                env.call_method(activity, "setFieldCode", "(I[BIIIZ)V", &args)?;
+                Ok(())
+            });
+        }
+        fn reveal(&self, key: i32, line: usize, column: usize) {
+            with_activity("revealLine", |env, activity| {
+                let args = [JValue::Int(key), JValue::Int(line as i32), JValue::Int(column as i32)];
+                env.call_method(activity, "revealLine", "(III)V", &args)?;
                 Ok(())
             });
         }

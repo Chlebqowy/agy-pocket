@@ -52,6 +52,7 @@ impl NaronApp {
             composer_focused: self.composer.is_focused(),
             history: self.composer.draft.is_empty() || self.recalled().is_some(),
             menu: self.composer.has_popup(),
+            bar: self.editor.tools.bar.as_ref().is_some_and(|bar| bar.focused),
         }
     }
 
@@ -151,7 +152,7 @@ impl NaronApp {
         }
     }
 
-    fn leave_field(&mut self, ctx: &Context) {
+    pub(crate) fn leave_field(&mut self, ctx: &Context) {
         platform::hide_keyboard();
         self.composer.focus_draft = false;
         ctx.memory_mut(|m| {
@@ -305,30 +306,10 @@ impl NaronApp {
                     sheet.tab = SettingsTab::ALL[(at + step).rem_euclid(n) as usize];
                 }
             }
-            Cmd::Save => {
-                if self.editor.is_dirty() {
-                    self.save_editor_file();
+            Cmd::Micro(action) => {
+                if let Some(message) = self.micro_action(ctx, action) {
+                    self.editor.tools.message = message;
                 }
-            }
-            Cmd::Find => {
-                self.editor.find_open = !self.editor.find_open;
-                self.editor.focus_find = self.editor.find_open;
-                self.editor.focus_text = !self.editor.find_open;
-            }
-            Cmd::Match(step) => {
-                let n = crate::editor::find_matches(&self.editor.draft, &self.editor.find_query).len() as i32;
-                if n > 0 {
-                    self.editor.match_idx = (self.editor.match_idx as i32 + step).rem_euclid(n) as usize;
-                }
-            }
-            Cmd::Duplicate => self.editor.duplicate_line(self.editor.active_line),
-            Cmd::Undo => self.editor.undo(),
-            Cmd::Redo => self.editor.redo(),
-            // Unsaved changes are never dropped by a key.
-            Cmd::CloseFile if self.editor.is_dirty() => self.toast("Unsaved changes: Ctrl+S saves"),
-            Cmd::CloseFile => {
-                self.leave_field(ctx);
-                self.editor.close_file();
             }
         }
         ctx.request_repaint();
@@ -606,9 +587,17 @@ impl NaronApp {
     }
 
     fn editor_key(&mut self, ctx: &Context, key: Key) -> bool {
-        // Esc leaves the find bar or the text, never the file (it may hold unsaved changes).
+        if self.bar_key(ctx, key) {
+            return true;
+        }
+        // Esc leaves the bars or the text, never the file (it may hold unsaved changes).
         if key != Key::Escape || self.editor.open_path.is_none() {
             return false;
+        }
+        if self.editor.tools.dismiss() {
+            platform::hide_keyboard();
+            ctx.request_repaint();
+            return true;
         }
         self.editor.find_open = false;
         self.leave_field(ctx);

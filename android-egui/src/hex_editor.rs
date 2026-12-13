@@ -59,7 +59,7 @@ impl Columns {
 }
 
 /// A one-line field of the edit bar.
-fn bar_field(
+pub(super) fn bar_field(
     ui: &mut Ui,
     pal: &Palette,
     id: &str,

@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.Spannable
 import android.text.TextWatcher
@@ -360,6 +361,11 @@ class EguiActivity : GameActivity() {
         var gutterRadius: Float = 0f
         private val gutterPath = Path()
         private var wraps = true
+        /** Diff gutter: one mark per logical line (1 added, 2 modified, 3 deleted below). */
+        var marks = ByteArray(0)
+        var markColours = intArrayOf(Color.GREEN, Color.YELLOW, Color.RED)
+        var autoIndent = false
+        private val markPaint = Paint()
         private var lastReportedLine: Int = -1
         private var highlighting = false
         private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -641,13 +647,71 @@ class EguiActivity : GameActivity() {
                         val base = lay.getLineBaseline(vLine) + totalPaddingTop.toFloat()
                         canvas.drawText(logicalLine.toString(), sx + gutterW - dp(4f), base, gutterPaint)
                     }
+                    val mark = marks.getOrNull(logicalLine - 1)?.toInt() ?: 0
+                    if (mark in 1..3) {
+                        markPaint.color = markColours[mark - 1]
+                        val top = (lay.getLineTop(vLine) + totalPaddingTop).toFloat()
+                        val bottom = (lay.getLineBottom(vLine) + totalPaddingTop).toFloat()
+                        // A deletion has no line of its own: a short tick under the one above it.
+                        val lastRow = vLine + 1 >= lay.lineCount || lay.getLineEnd(vLine).let { it > 0 && src[it - 1] == '\n' }
+                        if (mark != 3) {
+                            canvas.drawRect(sx + gutterW - dp(2.5f), top, sx + gutterW, bottom, markPaint)
+                        } else if (lastRow) {
+                            canvas.drawRect(sx + gutterW - dp(8f), bottom - dp(2.5f), sx + gutterW, bottom, markPaint)
+                        }
+                    }
                 }
             }
         }
     }
 
+    /** A new line starts with the indentation of the line it breaks (micro's `autoindent`). */
+    private fun autoIndentFilter(field: NaronCodeEditText) = InputFilter { source, start, end, dest, dstart, _ ->
+        if (!field.codeMode || !field.autoIndent || end - start != 1 || source[start] != '\n') {
+            null
+        } else {
+            var from = dstart
+            while (from > 0 && dest[from - 1] != '\n') from--
+            var to = from
+            while (to < dstart && (dest[to] == ' ' || dest[to] == '\t')) to++
+            if (to == from) null else "\n" + dest.subSequence(from, to)
+        }
+    }
+
+    /** Rust: the diff gutter's marks and auto-indent of code field [key]. */
+    @Suppress("unused") // called through JNI
+    fun setFieldCode(key: Int, marks: ByteArray, added: Int, modified: Int, deleted: Int, autoIndent: Boolean) {
+        runOnUiThread {
+            val field = fields[key] as? NaronCodeEditText ?: return@runOnUiThread
+            field.marks = marks
+            field.markColours = intArrayOf(added, modified, deleted)
+            field.autoIndent = autoIndent
+            field.invalidate()
+        }
+    }
+
+    /** Rust: put the caret on a 1-based line and column and scroll there. */
+    @Suppress("unused") // called through JNI
+    fun revealLine(key: Int, line: Int, column: Int) {
+        runOnUiThread {
+            val field = fields[key] ?: return@runOnUiThread
+            val text = field.text
+            var at = 0
+            var left = line - 1
+            while (left > 0 && at < text.length) {
+                if (text[at++] == '\n') left--
+            }
+            var to = at
+            while (to < text.length && to - at < column - 1 && text[to] != '\n') to++
+            field.setSelection(to)
+            // Posted: a field made this frame has no layout yet.
+            field.post { field.bringPointIntoView(to) }
+        }
+    }
+
     private fun createField(key: Int): EditText = NaronCodeEditText(this).apply {
         fieldKey = key
+        filters = arrayOf(autoIndentFilter(this))
         background = null
         setPadding(0, 0, 0, 0)
         gravity = Gravity.TOP or Gravity.START
@@ -781,10 +845,31 @@ class EguiActivity : GameActivity() {
         runOnUiThread {
             val field = fields.getOrPut(key) { createField(key) }
             if (field.text.toString() != text) {
+                // An edit to the open file (indent, replace, undo) leaves the caret where it was.
+                val keep = if ((field as? NaronCodeEditText)?.codeMode == true && field.length() > 0) {
+                    movedCaret(field.text, text, field.selectionStart)
+                } else {
+                    -1
+                }
+                // The app's own text is not typing: no auto-indent.
+                val filters = field.filters
+                field.filters = emptyArray()
                 field.setText(text)
-                field.setSelection(text.length)
+                field.filters = filters
+                field.setSelection(if (keep >= 0) keep else text.length)
             }
         }
+    }
+
+    /** Where [caret] belongs once [old] has become [new]: after the change it follows its text. */
+    private fun movedCaret(old: CharSequence, new: String, caret: Int): Int {
+        val shortest = minOf(old.length, new.length)
+        var prefix = 0
+        while (prefix < shortest && old[prefix] == new[prefix]) prefix++
+        var suffix = 0
+        while (suffix < shortest - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+        val moved = if (caret >= old.length - suffix && caret > prefix) caret + new.length - old.length else caret
+        return moved.coerceIn(0, new.length)
     }
 
     /** Rust: focus the new inline rename field and open the Android keyboard. */

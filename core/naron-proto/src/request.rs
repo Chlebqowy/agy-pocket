@@ -109,6 +109,16 @@ pub fn file_write_bytes(path: &str, cwd: Option<&str>, content_base64: &str) -> 
     obj("file:write_bytes", json!({"path": path, "cwd": cwd, "contentBase64": content_base64}))
 }
 
+/// The host's micro config. Reply: `editor:config {settings, bindings}`, each text or null.
+pub fn editor_config() -> Value {
+    obj("editor:config", json!({}))
+}
+
+/// The file as git's HEAD has it. Reply: `file:baseline {content}`, null when untracked.
+pub fn file_baseline(path: &str, cwd: Option<&str>) -> Value {
+    obj("file:baseline", json!({"path": path, "cwd": cwd}))
+}
+
 /// Answer a permission request. `rpc_id` exactly as received.
 pub fn permission(rpc_id: &Value, option_id: &str) -> Value {
     obj("permission:respond", json!({"rpcId": rpc_id, "optionId": option_id}))

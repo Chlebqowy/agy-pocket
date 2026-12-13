@@ -44,6 +44,8 @@ pub struct DemoOptions {
     pub settings_tab: Option<SettingsTab>,
     pub acrux: bool,
     pub editor_hex: bool,
+    /// The editor bar to open: `cmd` or `shell`.
+    pub editor_bar: String,
     /// Fixed animation clock in seconds (reproducible animated shots).
     pub time: Option<f32>,
 }
@@ -66,6 +68,7 @@ impl DemoOptions {
             settings_tab: None,
             acrux: false,
             editor_hex: false,
+            editor_bar: String::new(),
             time: None,
         };
         let mut have_state = false;
@@ -110,6 +113,7 @@ impl DemoOptions {
                 "settings-tab" => o.settings_tab = SettingsTab::from_name(&v),
                 "acrux" => o.acrux = matches!(v.as_str(), "1" | "true" | "yes"),
                 "editor" => o.editor_hex = v == "hex",
+                "bar" => o.editor_bar = v,
                 "time" => o.time = v.parse().ok(),
                 _ => {}
             }
@@ -469,6 +473,7 @@ impl NaronApp {
         }
         if let Some((path, content)) = &snap.editing_file {
             app.editor.demo_open(path, if opts.editor_hex { EditorMode::Hex } else { EditorMode::Visual }, content);
+            app.editor.demo_tools(&opts.editor_bar);
         } else if matches!(snap.tab, ViewTab::Files | ViewTab::Editor) {
             app.editor.initialized_browser_demo();
         }

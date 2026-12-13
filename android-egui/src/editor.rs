@@ -17,11 +17,17 @@ use crate::fx::{self, Fx};
 mod file_manager;
 #[path = "hex_editor.rs"]
 mod hex_editor;
+mod bars;
+mod buffer;
+mod commands;
+mod lines;
+pub(crate) mod micro;
+mod tools;
 use crate::markdown;
 use crate::settings_ui::SettingsTab;
 use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
-use crate::text_field::{FieldKind, TextFieldOptions, text_field};
+use crate::text_field::{CodeExtras, FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
 use file_manager::ls_colors::EntryKind;
 use hex_editor::{HexEditorState, MAX_HEX_BYTES};
@@ -219,6 +225,13 @@ pub struct EditorState {
     md_cache: Option<PreviewCache>,
     preview_selection: ChatSelection,
 
+    /// Command and shell bars, micro config and the diff gutter.
+    pub tools: tools::Tools,
+    /// `wq`: close once the host has confirmed the write.
+    close_when_saved: bool,
+    /// The find query and match the text was last scrolled to.
+    find_shown: (String, usize),
+
     // Virtualized hex + ASCII editor
     hex: HexEditorState,
 
@@ -261,6 +274,9 @@ impl Default for EditorState {
             unreadable: false,
             read_req: None,
             write_req: None,
+            tools: tools::Tools::default(),
+            close_when_saved: false,
+            find_shown: Default::default(),
             history: Vec::new(),
             history_idx: 0,
             find_open: false,
@@ -280,6 +296,10 @@ impl Default for EditorState {
 }
 
 pub enum EditorEvent {
+    /// The open file's content arrived.
+    Loaded,
+    /// The `$` command finished; it may have committed or changed something.
+    ShellDone,
     CreatedFile(String),
     CreatedDir(String),
     Trashed(String),
@@ -333,6 +353,9 @@ impl EditorState {
         self.md_cache = None;
         self.preview_selection.clear();
         self.hex.clear();
+        self.tools.clear_document();
+        self.close_when_saved = false;
+        self.find_shown = Default::default();
     }
 
     pub(crate) fn clear_preview_selection(&mut self) {
@@ -379,39 +402,6 @@ impl EditorState {
         }
     }
 
-    /// Micro-style indent / dedent on a 1-based line (2 spaces).
-    pub fn indent_line(&mut self, line_1based: usize, dedent: bool) {
-        let mut lines: Vec<String> = self.draft.split('\n').map(str::to_owned).collect();
-        let idx = line_1based.saturating_sub(1).min(lines.len().saturating_sub(1));
-        if let Some(line) = lines.get_mut(idx) {
-            if dedent {
-                if let Some(rest) = line.strip_prefix("  ") {
-                    *line = rest.to_owned();
-                } else if let Some(rest) = line.strip_prefix('\t') {
-                    *line = rest.to_owned();
-                }
-            } else {
-                line.insert_str(0, "  ");
-            }
-            self.draft = lines.join("\n");
-            let snap = self.draft.clone();
-            self.record_edit(&snap);
-        }
-    }
-
-    /// Micro-style duplicate line (`Ctrl+D`) on a 1-based line.
-    pub fn duplicate_line(&mut self, line_1based: usize) {
-        let mut lines: Vec<String> = self.draft.split('\n').map(str::to_owned).collect();
-        let idx = line_1based.saturating_sub(1).min(lines.len().saturating_sub(1));
-        if let Some(copy) = lines.get(idx).cloned() {
-            lines.insert(idx + 1, copy);
-            self.draft = lines.join("\n");
-            self.active_line = idx + 2;
-            let snap = self.draft.clone();
-            self.record_edit(&snap);
-        }
-    }
-
     pub(crate) fn cancel_trash_confirmation(&mut self) {
         self.confirm_trash = None;
     }
@@ -432,6 +422,7 @@ impl EditorState {
         self.new_name.clear();
         self.browse_req = None;
         self.create_req = None;
+        self.tools.reset_for_connection();
         self.term.disconnect();
     }
 
@@ -482,6 +473,13 @@ impl EditorState {
     pub fn ingest(&mut self, events: &[ClientEvent]) -> Vec<EditorEvent> {
         let mut out = Vec::new();
         for ev in events {
+            let running = self.tools.shell_running();
+            if let Some(wrap) = self.tools.ingest(ev) {
+                self.wrap = wrap;
+            }
+            if running && !self.tools.shell_running() {
+                out.push(EditorEvent::ShellDone);
+            }
             match ev {
                 ClientEvent::Event { event, req_id } => {
                     if self.trash_req.as_ref().is_some_and(|(id, _)| Some(*id) == *req_id)
@@ -572,6 +570,7 @@ impl EditorState {
                                 self.reset_history(&self.saved_content.clone());
                                 self.unreadable = refused.is_some();
                                 self.file_error = refused;
+                                out.push(EditorEvent::Loaded);
                             }
                             ServerEvent::Error { message } => {
                                 self.unreadable = true;
@@ -855,8 +854,19 @@ impl NaronApp {
                     }
                     self.toast(format!("Moved {} to .naron-trash", leaf_name(&p)));
                 }
+                EditorEvent::Loaded => {
+                    self.load_micro_config();
+                    if self.editor.mode != EditorMode::Hex {
+                        self.load_baseline();
+                    }
+                }
+                EditorEvent::ShellDone => self.load_baseline(),
                 EditorEvent::Saved(p) => {
                     self.toast(format!("Saved {}", leaf_name(&p)));
+                    self.reload_micro_config_after(&p);
+                    if std::mem::take(&mut self.editor.close_when_saved) && !self.editor.is_dirty() {
+                        self.close_editor();
+                    }
                 }
             }
         }
@@ -943,37 +953,16 @@ impl NaronApp {
         let mut want_reload = false;
         let mut want_save = false;
 
-        // Desktop shortcuts (Ctrl+S, Ctrl+Z, Ctrl+Y, Ctrl+F, Ctrl+D duplicate line)
         let total_lines = self.editor.draft.split('\n').count().max(1);
         if self.editor.active_line == 0 || self.editor.active_line > total_lines {
             self.editor.active_line = 1;
         }
+        // Keys come through `keyboard::shortcut`; only egui's own pinch is read here.
         if !locked && !preview {
-            ui.input(|i| {
-                let z = i.zoom_delta();
-                if (z - 1.0).abs() > 0.01 {
-                    self.editor.zoom_scale(z);
-                }
-                if i.modifiers.command {
-                    if i.key_pressed(egui::Key::S) {
-                        want_save = true;
-                    } else if i.key_pressed(egui::Key::F) {
-                        self.editor.find_open = !self.editor.find_open;
-                    } else if i.key_pressed(egui::Key::D) {
-                        self.editor.duplicate_line(self.editor.active_line);
-                    } else if i.key_pressed(egui::Key::Z) && !i.modifiers.shift {
-                        self.editor.undo();
-                    } else if i.key_pressed(egui::Key::Y) || (i.key_pressed(egui::Key::Z) && i.modifiers.shift) {
-                        self.editor.redo();
-                    } else if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
-                        self.editor.zoom_by(1.0);
-                    } else if i.key_pressed(egui::Key::Minus) {
-                        self.editor.zoom_by(-1.0);
-                    } else if i.key_pressed(egui::Key::Num0) {
-                        self.editor.reset_zoom();
-                    }
-                }
-            });
+            let zoom = ui.input(|i| i.zoom_delta());
+            if (zoom - 1.0).abs() > 0.01 {
+                self.editor.zoom_scale(zoom);
+            }
         }
 
         // `.tui-toolbar` in VisualEditorView.tsx shares the terminal controls.
@@ -1025,6 +1014,11 @@ impl NaronApp {
                     {
                         self.editor.find_open = !self.editor.find_open;
                     }
+                    for (label, kind) in [("> Cmd", tools::BarKind::Command), ("$ Shell", tools::BarKind::Shell)] {
+                        if TuiKey::new(label, toggle(self.editor.tools.is_open(kind))).show(ui, pal).clicked() {
+                            self.editor.tools.toggle_bar(kind);
+                        }
+                    }
                     if TuiKey::new("Undo", KeyLook::Tone(Tone::Web))
                         .enabled(!locked && self.editor.can_undo())
                         .show(ui, pal)
@@ -1040,29 +1034,15 @@ impl NaronApp {
                         self.editor.redo();
                     }
                     if !hex {
-                        if TuiKey::new("Indent", KeyLook::Tone(Tone::Other))
-                            .enabled(!locked)
-                            .show(ui, pal)
-                            .on_hover_text("Indent active line (2 spaces)")
-                            .clicked()
-                        {
-                            self.editor.indent_line(self.editor.active_line, false);
-                        }
-                        if TuiKey::new("Dedent", KeyLook::Tone(Tone::Other))
-                            .enabled(!locked)
-                            .show(ui, pal)
-                            .on_hover_text("Dedent active line")
-                            .clicked()
-                        {
-                            self.editor.indent_line(self.editor.active_line, true);
-                        }
-                        if TuiKey::new("Dup", KeyLook::Tone(Tone::Other))
-                            .enabled(!locked)
-                            .show(ui, pal)
-                            .on_hover_text("Duplicate active line (Ctrl+D)")
-                            .clicked()
-                        {
-                            self.editor.duplicate_line(self.editor.active_line);
+                        use micro::MicroAction as A;
+                        for (label, action, tip) in [
+                            ("Indent", A::IndentLine, "Indent the active line"),
+                            ("Dedent", A::OutdentLine, "Dedent the active line"),
+                            ("Dup", A::DuplicateLine, "Duplicate the active line (Ctrl+D)"),
+                        ] {
+                            if TuiKey::new(label, KeyLook::Tone(Tone::Other)).enabled(!locked).show(ui, pal).on_hover_text(tip).clicked() {
+                                self.micro_action(ui.ctx(), action);
+                            }
                         }
                         if TuiKey::new("Wrap", toggle(self.editor.wrap))
                             .show(ui, pal)
@@ -1132,20 +1112,14 @@ impl NaronApp {
         if !matches.is_empty() && self.editor.match_idx >= matches.len() {
             self.editor.match_idx = 0;
         }
-        if let Some(ln) = goto_line {
-            self.editor.active_line = ln;
-        } else if let Some(&(ln, _, _)) = matches.get(self.editor.match_idx) {
-            self.editor.active_line = ln;
+        let target = goto_line.map(|ln| (ln, 1)).or_else(|| matches.get(self.editor.match_idx).map(|&(ln, col, _)| (ln, col)));
+        let shown = (self.editor.find_query.clone(), self.editor.match_idx);
+        if let Some((ln, col)) = target.filter(|_| !preview && self.editor.find_open && shown != self.editor.find_shown) {
+            self.editor.find_shown = shown;
+            self.editor.goto_line(ln, col);
         }
         if !preview && self.editor.find_open {
-            egui::Frame::new()
-                .fill(pal.glass_strong)
-                .stroke(Stroke::new(1.0, pal.border_strong))
-                .corner_radius(CornerRadius::same(pal.corners.control as u8))
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            bars::bar_card(ui, pal, |ui| {
                     let count = if let Some(ln) = goto_line {
                         format!("Ln {ln}")
                     } else if self.editor.find_query.trim().is_empty() {
@@ -1201,8 +1175,12 @@ impl NaronApp {
                     if let Some((ln, col, snippet)) = matches.get(self.editor.match_idx) {
                         ui.add(egui::Label::new(RichText::new(format!("Ln {ln}, Col {col}: {snippet}")).size(11.0).monospace().color(pal.ink)).truncate());
                     }
-                });
+            });
             ui.add_space(gap);
+        }
+
+        if !preview {
+            self.editor_bars(ui, pal, show_native_fields, gap);
         }
 
         // 3. Error / warning banner (styled like the bridge connection-lost banner)
@@ -1304,8 +1282,15 @@ impl NaronApp {
                 } else if hex && !self.editor.unreadable {
                     self.editor.hex.show(ui, pal, inner_h, font_size, show_native_fields, locked);
                 } else if show_native_fields && !self.editor.unreadable {
+                    let marks = self.editor.tools.marks(&self.editor.saved_content, &self.editor.draft).to_vec();
                     let opts = TextFieldOptions {
                         hint: "Empty file",
+                        code: Some(CodeExtras {
+                            marks: &marks,
+                            mark_colours: tools::mark_colours(pal),
+                            auto_indent: self.editor.tools.settings.autoindent,
+                            reveal: self.editor.tools.reveal.take(),
+                        }),
                         request_focus: std::mem::take(&mut self.editor.focus_text),
                         kind: FieldKind::Code,
                         multiline: true,
@@ -1333,7 +1318,7 @@ impl NaronApp {
                         .show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, font_size, gutter_bg) {
+                                if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, font_size, gutter_bg, &marks) {
                                     self.editor.active_line = ln;
                                 }
                                 egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 8)).show(ui, |ui| {
@@ -1550,7 +1535,7 @@ fn status_pill_button(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32, b
 
 #[cfg(not(target_os = "android"))]
 /// `.ve-gutter`: right-aligned line number column with `.is-current` bold `--agent-ink` highlight.
-fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usize, font_size: f32, bg: Color32) -> Option<usize> {
+fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usize, font_size: f32, bg: Color32, marks: &[u8]) -> Option<usize> {
     let shown = lines.clamp(1, MAX_HIGHLIGHT_LINES);
     let mut job = egui::text::LayoutJob::default();
     let normal = TextFormat { font_id: FontId::monospace(font_size), color: pal.text_muted, ..Default::default() };
@@ -1569,21 +1554,26 @@ fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usi
     let rect = inner.response.rect;
     let column = Rect::from_x_y_ranges(rect.x_range(), ui.clip_rect().y_range());
     let radius = (pal.corners.card as u8).saturating_sub(1);
-    ui.painter().set(
-        slot,
-        Shape::Vec(vec![
-            // The column follows the editor surface: its full height, with its rounded corners.
-            Shape::rect_filled(column, CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, bg),
-            Shape::line_segment([column.right_top(), column.right_bottom()], Stroke::new(1.0, pal.border)),
-        ]),
-    );
+    let mut shapes = vec![
+        // The column follows the editor surface: its full height, with its rounded corners.
+        Shape::rect_filled(column, CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, bg),
+        Shape::line_segment([column.right_top(), column.right_bottom()], Stroke::new(1.0, pal.border)),
+    ];
+    let row_h = (rect.height() - 16.0).max(1.0) / shown as f32;
+    for (row, &mark) in marks.iter().take(shown).enumerate() {
+        if let Some(colour) = tools::mark_colour(pal, mark) {
+            let top = rect.top() + 8.0 + row as f32 * row_h;
+            // A deletion has no line of its own: a short tick under the one above it.
+            let y = if mark == lines::mark::DELETED_BELOW { top + row_h - 2.0..=top + row_h + 1.0 } else { top..=top + row_h };
+            shapes.push(Shape::rect_filled(Rect::from_x_y_ranges(column.right() - 3.0..=column.right(), y), 0.0, colour));
+        }
+    }
+    ui.painter().set(slot, Shape::Vec(shapes));
     let resp = ui.interact(rect, ui.scope_id().with("ve-gutter"), Sense::click());
     if resp.clicked()
         && let Some(pos) = resp.interact_pointer_pos()
     {
         let content_top = rect.top() + 8.0;
-        let content_h = (rect.height() - 16.0).max(1.0);
-        let row_h = content_h / (shown as f32);
         let idx = ((pos.y - content_top) / row_h).floor().max(0.0) as usize;
         return Some((idx + 1).clamp(1, shown));
     }
@@ -1700,9 +1690,9 @@ mod tests {
 
         let mut ed = EditorState { draft: "a\nb".into(), saved_content: "a\nb".into(), open_path: Some("x.rs".into()), ..Default::default() };
         ed.reset_history("a\nb");
-        ed.indent_line(2, false);
-        assert_eq!(ed.draft, "a\n  b");
-        ed.indent_line(2, true);
+        ed.change_line(2, |line| format!("\t{line}"));
+        assert_eq!(ed.draft, "a\n\tb");
+        ed.change_line(2, |line| lines::outdent(line, 4).to_owned());
         assert_eq!(ed.draft, "a\nb");
         ed.duplicate_line(1);
         assert_eq!(ed.draft, "a\na\nb");
