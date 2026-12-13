@@ -234,6 +234,7 @@ pub const BINDINGS: &[BindingDef] = &[
     BindingDef { group: Group::Navigation, label: "Workspace", slash: "/cd", default_key: "Ctrl+Shift+O", scope: Scope::Always, cmd: Cmd::Workspace, editable: true },
     BindingDef { group: Group::Navigation, label: "Shell / Agent TUI", slash: "", default_key: "Alt+Shift+J", scope: Scope::Terminal, cmd: Cmd::ShellOrTui, editable: true },
     BindingDef { group: Group::Navigation, label: "Sessions (alt)", slash: "", default_key: "Ctrl+Shift+B", scope: Scope::Global, cmd: Cmd::SidebarMode, editable: true },
+    BindingDef { group: Group::Navigation, label: "Usage analytics", slash: "/usage", default_key: "F3", scope: Scope::Global, cmd: Cmd::Usage, editable: true },
     BindingDef { group: Group::Navigation, label: "Editor (alt)", slash: "", default_key: "F4", scope: Scope::Global, cmd: Cmd::EditorMode, editable: true },
     BindingDef { group: Group::Navigation, label: "Terminal (alt)", slash: "", default_key: "F5", scope: Scope::Global, cmd: Cmd::TerminalMode, editable: true },
     BindingDef { group: Group::Navigation, label: "Files (alt)", slash: "", default_key: "Alt+F", scope: Scope::Global, cmd: Cmd::FilesMode, editable: true },

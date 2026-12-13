@@ -6,6 +6,8 @@
 //! Android: `EguiActivity` (GameActivity) loads `libnaron_egui.so` and calls [`android_main`].
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
+mod analytics;
+mod analytics_ui;
 pub mod backdrop;
 mod chat;
 mod changes;
@@ -165,6 +167,7 @@ pub struct NaronApp {
     bridge_update_pushed: bool,
     last_termux_sync: Option<(settings::ThemeMode, Backend, bool, settings::CustomPalette)>,
     workspace: workspace::WorkspacePicker,
+    analytics: analytics::UsageAnalytics,
     toast: Option<Toast>,
     keyboard_hint_until: Option<Instant>,
     keys: keyboard::KeyState,
@@ -269,6 +272,7 @@ impl NaronApp {
             bridge_update_pushed: false,
             last_termux_sync: None,
             workspace: workspace::WorkspacePicker::default(),
+            analytics: analytics::UsageAnalytics::default(),
             toast: None,
             keyboard_hint_until: None,
             keys: Default::default(),
@@ -415,6 +419,7 @@ impl eframe::App for NaronApp {
         self.poll_external_open(&ctx);
         self.handle_session_result();
         self.ingest_skills(&events, &ctx);
+        self.ingest_usage_analytics(&events, &ctx);
         self.handle_composer_events(&events);
         self.handle_editor_events(&events);
         self.ingest_settings(&events);
@@ -549,6 +554,8 @@ impl eframe::App for NaronApp {
                 self.topbar_rename_focus = false;
             } else if self.composer.has_popup() {
                 self.composer.close_popups();
+            } else if self.analytics.open {
+                self.analytics.open = false;
             } else if self.changes.open {
                 self.changes.open = false;
             } else if self.workspace.open {
@@ -606,6 +613,7 @@ impl eframe::App for NaronApp {
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
         } else if !self.workspace_modal(&ctx, main_screen, main_safe, &pal)
+            && !self.analytics_modal(&ctx, main_screen, main_safe, &pal)
             && !self.changes_modal(&ctx, main_screen, main_safe, &pal)
             && !docked
         {
@@ -784,7 +792,7 @@ impl NaronApp {
                 self.topbar_rename_focus = false;
             }
             let show_native_rename =
-                (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.changes.open && !self.composer.has_popup();
+                (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.changes.open && !self.analytics.open && !self.composer.has_popup();
             let col_layout = if landscape {
                 egui::Layout::left_to_right(egui::Align::Center)
             } else {
@@ -1026,7 +1034,7 @@ impl NaronApp {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
         let drawer_mounted = !docked && self.drawer_mounted(ui.ctx());
-        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open && !self.changes.open && self.auto_mode_prompt.is_none();
+        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open && !self.changes.open && !self.analytics.open && self.auto_mode_prompt.is_none();
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
@@ -1419,19 +1427,26 @@ impl NaronApp {
     }
 
     pub(crate) fn send_prompt_to_session(&mut self, session_id: &str, backend: Backend, text: &str) {
+        let req = request::prompt_with_title(
+            session_id,
+            text,
+            backend,
+            self.settings.agents.auto_title,
+            Some(self.settings.agents.effective_title_prompt()),
+        );
         if self.chat.is_streaming_session(session_id) {
             // The bridge queues it and reports the queue back (`acp:queue`)
             if !self.can_queue() {
                 self.toast("Update the bridge to send messages during a turn");
                 self.composer.set_draft(text);
-            } else if self.conn.send(request::prompt(session_id, text, backend)).is_none() {
+            } else if self.conn.send(req).is_none() {
                 self.toast("Could not reach the bridge");
                 self.composer.set_draft(text);
             }
             return;
         }
         self.chat.send_optimistic(self.conn.origin, session_id, backend, text);
-        self.pending_prompt_req = self.conn.send(request::prompt(session_id, text, backend));
+        self.pending_prompt_req = self.conn.send(req);
     }
 
     fn send_prompt(&mut self, text: String, override_backend: Option<Backend>, ctx: &egui::Context) {
@@ -1459,7 +1474,13 @@ impl NaronApp {
                 return;
             }
             self.chat.send_optimistic(self.conn.origin, &sid, backend, &text);
-            self.direct_chat.send(&sid, backend, &entry, &text, ctx);
+            let title_prompt = self
+                .settings
+                .agents
+                .auto_title
+                .then(|| self.settings.agents.effective_title_prompt().to_owned());
+            self.direct_chat
+                .send(&sid, backend, &entry, &text, title_prompt.as_deref(), ctx);
             return;
         }
         if self.conn.status() != Status::Connected {
@@ -1672,6 +1693,7 @@ impl NaronApp {
             "/new" => self.new_session(),
             "/skills" => self.open_skills(ctx),
             "/changes" => self.open_changes(),
+            "/usage" => self.open_usage(ctx),
             "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
             "/rename" => {
                 if rest_text.is_empty() {

@@ -19,6 +19,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/new` | New session for the current agent, in the bridge's default folder |
 | `/skills` | Discover project and user skills on the bridge and open the picker. `Ctrl+Shift+S` also opens it. Selecting a skill inserts the agent's native invocation. |
 | `/changes` | Opens the Changes sheet. Switch between the whole conversation and the latest turn to see skills and tools used, files modified, diff counts, and Open/Edit actions. |
+| `/usage` | Opens the Usage analytics sheet (`F3` on a hardware keyboard) showing token counts, cache hit rate, and estimated API cost across Claude, Antigravity, Gemini CLI, Codex, and Direct API sessions, filterable by provider, project, and UTC date range. |
 | `/rename [title]` | Renames the session. With no title, opens the rename field in the top bar. |
 | `/cd [path]`, `/workspace [path]` | Changes the session's working folder (the folder must exist). With no path, opens the folder picker. |
 | `/pwd` | Shows the current folder |
@@ -46,7 +47,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 
 Naron only shows these as shortcuts. Each agent interprets them its own way, as one of its own commands or skills, or as plain text.
 
-Agent-native commands with a TUI of their own, such as `/usage`, `/config` or `/permissions`, work best in the agent's TUI. To open it, go to the Shell tab and tap "Shell" → "<Agent> TUI".
+Agent-native commands with a TUI of their own, such as `/config` or `/permissions`, work best in the agent's TUI. To open it, go to the Shell tab and tap "Shell" → "<Agent> TUI".
 
 ## Approval modes
 

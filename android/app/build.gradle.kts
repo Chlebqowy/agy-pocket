@@ -85,7 +85,7 @@ val copyNaronFonts by tasks.registering(Copy::class) {
 // bash on the phone) and a build tag `<bridge version>-<content hash>`: deterministic, and it
 // changes whenever a file does, which is what makes the app push an update to Termux.
 val bridgeFiles = listOf(
-    "package.json", "server.mjs", "skills.mjs", "config-host.mjs", "pty-helper.py", "termux-setup.sh",
+    "package.json", "server.mjs", "skills.mjs", "title.mjs", "config-host.mjs", "telemetry.mjs", "pty-helper.py", "termux-setup.sh",
     "install-agy.sh", "install-claude.sh", "install-codex.sh", "install-kimi.sh",
 )
 val bundleBridge by tasks.registering {
@@ -121,9 +121,22 @@ val bundleBridge by tasks.registering {
                     .filterNot { it.startsWith("import ") }
                     .joinToString("\n")
                     .replace("export function ", "function ")
+                val titleImport = "import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from './title.mjs';"
+                check(source.contains(titleImport))
+                val titleHelper = src.resolve("title.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function ", "function ")
+                    .replace("export const ", "const ")
                 val configHostImport = "import { pushAppConfig, pullAppConfig } from './config-host.mjs';"
                 check(source.contains(configHostImport))
                 val configHost = src.resolve("config-host.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function ", "function ")
+                val telemetryImport = "import { scanUsageAnalytics } from './telemetry.mjs';"
+                check(source.contains(telemetryImport))
+                val telemetry = src.resolve("telemetry.mjs").readText().lineSequence()
                     .filterNot { it.startsWith("import ") }
                     .joinToString("\n")
                     .replace("export function ", "function ")
@@ -136,7 +149,9 @@ val bundleBridge by tasks.registering {
                 source.replace(identityImport, "import forge from 'node-forge';\n$helper")
                     .replace(storageImport, storage)
                     .replace(discoveryImport, discovery)
+                    .replace(titleImport, titleHelper)
                     .replace(configHostImport, configHost)
+                    .replace(telemetryImport, telemetry)
                     .replace(skillsDecl, "const BUNDLED_NARON_SKILLS = ${groovy.json.JsonOutput.toJson(skills)};")
             } else source
             out.resolve(name).writeText(text)

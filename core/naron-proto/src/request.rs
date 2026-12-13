@@ -39,6 +39,27 @@ pub fn prompt(session_id: &str, text: &str, backend: Backend) -> Value {
     obj("session:prompt", json!({"sessionId": session_id, "text": text, "backend": backend.as_str()}))
 }
 
+/// Sends a prompt with optional model-generated title settings (ignored by older bridges).
+pub fn prompt_with_title(
+    session_id: &str,
+    text: &str,
+    backend: Backend,
+    auto_title: bool,
+    title_prompt: Option<&str>,
+) -> Value {
+    let custom_prompt = title_prompt.map(str::trim).filter(|s| !s.is_empty());
+    obj(
+        "session:prompt",
+        json!({
+            "sessionId": session_id,
+            "text": text,
+            "backend": backend.as_str(),
+            "autoTitle": auto_title,
+            "titlePrompt": custom_prompt,
+        }),
+    )
+}
+
 pub fn edit_queued(session_id: &str, id: &str, text: &str) -> Value {
     json!({ "type": "session:edit_queued", "sessionId": session_id, "queueId": id, "text": text })
 }
@@ -140,6 +161,11 @@ pub fn skip_questions(rpc_id: &Value) -> Value {
 
 pub fn usage_refresh() -> Value {
     obj("usage:refresh", json!({}))
+}
+
+/// Reply: `usage:analytics {calls, files, badLines, badFiles}`.
+pub fn usage_analytics() -> Value {
+    obj("usage:analytics", json!({}))
 }
 
 /// Reply: `skills:list {skills}` with the project and user skills visible to this agent.

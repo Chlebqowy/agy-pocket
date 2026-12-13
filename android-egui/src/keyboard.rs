@@ -41,6 +41,7 @@ pub enum Cmd {
     TerminalMode,
     EditorMode,
     Settings,
+    Usage,
     Workspace,
     Theme(i32),
     Fold,

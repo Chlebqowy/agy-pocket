@@ -30,7 +30,7 @@ impl NaronApp {
     pub(crate) fn key_mode(&self) -> Mode {
         if self.sheet.is_some() {
             Mode::Settings
-        } else if self.workspace.open || self.changes.open || self.auto_mode_prompt.is_some() {
+        } else if self.workspace.open || self.changes.open || self.analytics.open || self.auto_mode_prompt.is_some() {
             Mode::Overlay
         } else if self.drawer_open || self.keys.side.is_some() {
             Mode::Sidebar
@@ -228,6 +228,14 @@ impl NaronApp {
             Cmd::Settings => {
                 self.leave_field(ctx);
                 self.open_settings(SettingsTab::Accounts);
+            }
+            Cmd::Usage => {
+                self.leave_field(ctx);
+                if self.analytics.open {
+                    self.analytics.open = false;
+                } else {
+                    self.open_usage(ctx);
+                }
             }
             Cmd::Workspace => {
                 self.go_view(ctx, ViewTab::Chat);

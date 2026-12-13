@@ -26,6 +26,7 @@ pub enum DemoOpen {
     Settings,
     Skills,
     Changes,
+    Usage,
 }
 
 /// What `#state=...&...` selects.
@@ -94,6 +95,7 @@ impl DemoOptions {
                         "settings" => Some(DemoOpen::Settings),
                         "skills" => Some(DemoOpen::Skills),
                         "changes" => Some(DemoOpen::Changes),
+                        "usage" => Some(DemoOpen::Usage),
                         _ => None,
                     }
                 }
@@ -490,6 +492,7 @@ impl NaronApp {
                 ])).unwrap_or_default();
             }
             Some(DemoOpen::Changes) => app.open_changes(),
+            Some(DemoOpen::Usage) => app.analytics = crate::analytics::UsageAnalytics::demo(),
             None => {
                 if let Some(tab) = opts.settings_tab {
                     app.open_settings(tab);

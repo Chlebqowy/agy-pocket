@@ -22,7 +22,9 @@ import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
 import { migrateStorage } from './storage.mjs';
 import { discoverSkills } from './skills.mjs';
+import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from './title.mjs';
 import { pushAppConfig, pullAppConfig } from './config-host.mjs';
+import { scanUsageAnalytics } from './telemetry.mjs';
 
 const storage = migrateStorage();
 
@@ -3215,7 +3217,7 @@ class AcpManager {
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .slice(0, 100)
         .map((session) => {
-          const { _needsAgyLoad, _naronContextSent, ...s } = session;
+          const { _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, ...s } = session;
           const queued = this.queuedTexts(session);
           const out = {
             ...s,
@@ -3511,12 +3513,59 @@ class AcpManager {
     }
   }
 
-  _pushAgyUpdate(session, update) {
+  _isPlaceholderTitle(session) {
+    return (
+      !session.title ||
+      session.title === path.basename(session.cwd) ||
+      session.title === 'New session' ||
+      session.title === 'Claude session' ||
+      session.title === 'Codex session' ||
+      session.title === 'Kimi session' ||
+      session.title === 'Local LLM'
+    );
+  }
+
+  _applyModelTitle(session, rawTitle) {
+    const clean = cleanGeneratedTitle(rawTitle);
+    if (!clean || session.customTitle) return;
+    session.title = clean;
     session.updatedAt = Date.now();
-    session.events.push({ ts: Date.now(), update });
+    this._saveSessionsNow();
+    this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
+  }
+
+  _emitSessionUpdate(session, update) {
+    let out = update;
+    if (
+      session._titleFilter &&
+      update?.sessionUpdate === 'agent_message_chunk' &&
+      typeof update.content?.text === 'string'
+    ) {
+      const filtered = session._titleFilter.push(update.content.text);
+      if (filtered.title) this._applyModelTitle(session, filtered.title);
+      if (!filtered.text) return '';
+      out = { ...update, content: { ...update.content, text: filtered.text } };
+    }
+    session.updatedAt = Date.now();
+    session.events.push({ ts: Date.now(), update: out });
     if (session.events.length > 1500) session.events.shift();
     this._scheduleSaveSessions();
-    this.broadcast({ type: 'acp:update', sessionId: session.id, update });
+    this.broadcast({ type: 'acp:update', sessionId: session.id, update: out });
+    return typeof out?.content?.text === 'string' ? out.content.text : '';
+  }
+
+  _flushTitleFilter(session) {
+    if (!session?._titleFilter) return '';
+    const tail = session._titleFilter.finish();
+    session._titleFilter = null;
+    if (tail) {
+      this._emitSessionUpdate(session, { sessionUpdate: 'agent_message_chunk', content: { text: tail } });
+    }
+    return tail;
+  }
+
+  _pushAgyUpdate(session, update) {
+    return this._emitSessionUpdate(session, update);
   }
 
   _sendRaw(obj, backend = 'agy') {
@@ -3777,13 +3826,7 @@ class AcpManager {
     };
     this.claudeClients.set(session.id, client);
 
-    const pushClaudeUpdate = (update) => {
-      session.updatedAt = Date.now();
-      session.events.push({ ts: Date.now(), update });
-      if (session.events.length > 1500) session.events.shift();
-      this._scheduleSaveSessions();
-      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
-    };
+    const pushClaudeUpdate = (update) => this._emitSessionUpdate(session, update);
 
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk) => {
@@ -3988,6 +4031,7 @@ class AcpManager {
             this._clearQueue(session);
             client.restartAfterTurn = true;
           }
+          this._flushTitleFilter(session);
           this.broadcast({
             type: 'acp:prompt_finished',
             sessionId: session.id,
@@ -4073,7 +4117,7 @@ class AcpManager {
     return client;
   }
 
-  async _sendClaudePrompt(session, text) {
+  async _sendClaudePrompt(session, text, titleNote = '') {
     const client = this._ensureClaudeClient(session);
     client.sawStreamDeltas = false;
     client.stderrTail = [];
@@ -4083,7 +4127,10 @@ class AcpManager {
       client.pendingTurn = { resolve, reject };
       try {
         const useInlineNote = detectClaudeAppendPromptArgs().length === 0 && !session._naronContextSent && !session.claudeSessionId;
-        const promptContent = useInlineNote ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+        const prefixes = [];
+        if (useInlineNote) prefixes.push(NARON_RUNTIME_NOTE);
+        if (titleNote) prefixes.push(titleNote);
+        const promptContent = prefixes.length ? `${prefixes.join('\n\n')}\n\n${text}` : text;
         session._naronContextSent = true;
         this._sendClaudeJson(client, {
           type: 'user',
@@ -4094,24 +4141,26 @@ class AcpManager {
         });
       } catch (err) {
         client.pendingTurn = null;
+        this._flushTitleFilter(session);
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
         reject(err);
       }
     });
   }
 
-  async sendPrompt({ sessionId, text, backend = 'agy' }) {
+  async sendPrompt({ sessionId, text, backend = 'agy', autoTitle, titlePrompt }) {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
     }
+    const titleOpts = { autoTitle, titlePrompt };
     if (this.activeTurns.has(session)) return this._enqueue(session, text);
     if (this.queuedTexts(session).length) {
       const pending = this._enqueue(session, text);
       this._drainQueue(session);
       return pending;
     }
-    return this._runPrompt(session, text);
+    return this._runPrompt(session, text, titleOpts);
   }
 
   /**
@@ -4225,17 +4274,17 @@ class AcpManager {
     this._saveSessionsNow();
   }
 
-  async _runPrompt(session, text) {
-    if (
-      !session.customTitle &&
-      (session.title === path.basename(session.cwd) ||
-        session.title === 'New session' ||
-        session.title === 'Claude session' ||
-        session.title === 'Codex session' ||
-        session.title === 'Kimi session' ||
-        session.title === 'Local LLM')
-    ) {
+  async _runPrompt(session, text, titleOpts = {}) {
+    const isPlaceholder = !session.customTitle && this._isPlaceholderTitle(session);
+    const autoTitle = titleOpts.autoTitle !== undefined ? Boolean(titleOpts.autoTitle) : true;
+    const wantModelTitle = autoTitle && isPlaceholder && !session._modelTitleRequested;
+    if (isPlaceholder) {
       session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
+    }
+    const titleNote = wantModelTitle ? buildTitleInstruction(titleOpts.titlePrompt) : '';
+    if (wantModelTitle) {
+      session._modelTitleRequested = true;
+      session._titleFilter = createTitleFilter();
     }
     this._recordUserMessage(session, text);
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
@@ -4244,7 +4293,7 @@ class AcpManager {
     this.activeTurns.set(session, (this.activeTurns.get(session) || 0) + 1);
     let drainAfter = false;
     try {
-      const res = await this._dispatchPrompt(session, text);
+      const res = await this._dispatchPrompt(session, text, titleNote);
       drainAfter = res?.stopReason !== 'error' && res?.stopReason !== 'cancelled';
       return res;
     } catch (err) {
@@ -4259,6 +4308,7 @@ ${msg}`);
       }
       throw err;
     } finally {
+      this._flushTitleFilter(session);
       const remaining = this.activeTurns.get(session) - 1;
       if (remaining) this.activeTurns.set(session, remaining);
       else {
@@ -4270,16 +4320,16 @@ ${msg}`);
     }
   }
 
-  async _dispatchPrompt(session, text) {
+  async _dispatchPrompt(session, text, titleNote = '') {
     let sessionId = session.id;
     if (session.backend === 'claude') {
-      return this._sendClaudePrompt(session, text);
+      return this._sendClaudePrompt(session, text, titleNote);
     }
     if (session.backend === 'codex') {
-      return this._sendCodexPrompt(session, text);
+      return this._sendCodexPrompt(session, text, titleNote);
     }
     if (session.backend === 'local') {
-      return this._sendLocalPrompt(session, text);
+      return this._sendLocalPrompt(session, text, titleNote);
     }
 
     const backend = session.backend === 'kimi' ? 'kimi' : 'agy';
@@ -4315,7 +4365,10 @@ ${msg}`);
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     if (backend === 'agy') ensureAgySubagentState(session, { seekEnd: true });
-    const acpPromptText = !session._naronContextSent ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+    const acpPrefixes = [];
+    if (!session._naronContextSent) acpPrefixes.push(NARON_RUNTIME_NOTE);
+    if (titleNote) acpPrefixes.push(titleNote);
+    const acpPromptText = acpPrefixes.length ? `${acpPrefixes.join('\n\n')}\n\n${text}` : text;
     session._naronContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId: acpSessionId,
@@ -4330,13 +4383,14 @@ ${msg}`);
         this.broadcast({ type: 'session:usage', sessionId, usage: agyUsage });
       }
     }
+    this._flushTitleFilter(session);
     this._saveSessionsNow();
     this.broadcast({ type: 'acp:prompt_finished', sessionId, stopReason });
     broadcastUsageLimits();
     return res;
   }
 
-  async _sendCodexPrompt(session, text) {
+  async _sendCodexPrompt(session, text, titleNote = '') {
     const prev = this.auxProcs.get(session.id);
     if (prev) {
       try { prev.kill(); } catch {}
@@ -4374,21 +4428,16 @@ ${msg}`);
     if (sandboxMode === 'danger-full-access') {
       args.push('-c', 'tools.web_search=true');
     }
-    const codexPromptText = !session._naronContextSent && !session.codexThreadId
-      ? `${NARON_RUNTIME_NOTE}\n\n${text}`
-      : text;
+    const codexPrefixes = [];
+    if (!session._naronContextSent && !session.codexThreadId) codexPrefixes.push(NARON_RUNTIME_NOTE);
+    if (titleNote) codexPrefixes.push(titleNote);
+    const codexPromptText = codexPrefixes.length ? `${codexPrefixes.join('\n\n')}\n\n${text}` : text;
     session._naronContextSent = true;
     args.push(codexPromptText);
 
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
 
-    const pushUpdate = (update) => {
-      session.updatedAt = Date.now();
-      session.events.push({ ts: Date.now(), update });
-      if (session.events.length > 1500) session.events.shift();
-      this._scheduleSaveSessions();
-      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
-    };
+    const pushUpdate = (update) => this._emitSessionUpdate(session, update);
 
     return new Promise((resolve, reject) => {
       const proc = spawn(config.codexBin, args, {
@@ -4483,6 +4532,7 @@ ${msg}`);
 
       proc.on('close', (code) => {
         this.auxProcs.delete(session.id);
+        this._flushTitleFilter(session);
         const ok = code === 0 && !turnError;
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: ok ? 'end_turn' : 'error' });
         if (ok) resolve({ stopReason: 'end_turn' });
@@ -4495,7 +4545,7 @@ ${msg}`);
     });
   }
 
-  async _sendLocalPrompt(session, text) {
+  async _sendLocalPrompt(session, text, titleNote = '') {
     if (isTermuxEnv) {
       throw new Error('Local LLM is only available when connected to PC.');
     }
@@ -4512,13 +4562,7 @@ ${msg}`);
 
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
 
-    const pushUpdate = (update) => {
-      session.updatedAt = Date.now();
-      session.events.push({ ts: Date.now(), update });
-      if (session.events.length > 1500) session.events.shift();
-      this._scheduleSaveSessions();
-      this.broadcast({ type: 'acp:update', sessionId: session.id, update });
-    };
+    const pushUpdate = (update) => this._emitSessionUpdate(session, update);
 
     const startedAt = Date.now();
 
@@ -4529,7 +4573,7 @@ ${msg}`);
       session.model === 'coder' ||
       session.model === 'qwen2.5-coder-14b'
     ) {
-      return this._runCoderAgent(session, text, pushUpdate);
+      return this._runCoderAgent(session, text, pushUpdate, titleNote);
     }
 
     // Mode 2: Ollama streaming /api/chat
@@ -4549,10 +4593,15 @@ ${msg}`);
       const found = cachedLocalModels.find((m) => /^gemma4/i.test(m.id));
       model = found ? found.id : 'gemma4:12b';
     }
+    const systemParts = [
+      "You are a helpful, concise local coding & research assistant running on the user's PC GPU.",
+      NARON_RUNTIME_NOTE,
+    ];
+    if (titleNote) systemParts.push(titleNote);
     const messages = [
       {
         role: 'system',
-        content: `You are a helpful, concise local coding & research assistant running on the user's PC GPU.\n${NARON_RUNTIME_NOTE}`,
+        content: systemParts.join('\n'),
       },
       ...session.localHistory,
     ];
@@ -4591,13 +4640,13 @@ ${msg}`);
             pushUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: v.message.thinking } });
           }
           if (v.message?.content) {
-            fullReply += v.message.content;
-            pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: v.message.content } });
+            fullReply += pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: v.message.content } });
           }
           if (v.done) finalStats = v;
         }
       }
 
+      fullReply += this._flushTitleFilter(session);
       session.localHistory.push({ role: 'assistant', content: fullReply });
       const evalCount = Number(finalStats?.eval_count || Math.round(fullReply.length / 4));
       const evalDurationNs = Number(finalStats?.eval_duration || 0);
@@ -4629,7 +4678,7 @@ ${msg}`);
    * per message. The prompt and earlier conversation go in over stdin; status, plan, tool calls,
    * approval requests and the answer come back as JSON lines. Closing stdin cancels the run without
    * stopping the model server. */
-  _runCoderAgent(session, text, pushUpdate) {
+  _runCoderAgent(session, text, pushUpdate, titleNote = '') {
     const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
     const startedAt = Date.now();
     this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
@@ -4712,8 +4761,8 @@ ${msg}`);
             rawOutput: coderToolOutput(call.diff, Boolean(event.ok), String(event.output || '')),
           });
         } else if (event.event === 'answer') {
-          answer = String(event.content || '');
-          pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: answer } });
+          const emitted = pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: String(event.content || '') } });
+          answer = emitted + this._flushTitleFilter(session);
           proc.stdin.end(); // it waits on the pipe until closed
         }
       };
@@ -4763,7 +4812,8 @@ ${msg}`);
       });
 
       // The bare request, as Acrux sends it: the model's context is too small for the runtime note.
-      send({ prompt: text, history: session.localHistory.slice(0, -1), exit_on_eof: true });
+      const coderPrompt = titleNote ? `${titleNote}\n\n${text}` : text;
+      send({ prompt: coderPrompt, history: session.localHistory.slice(0, -1), exit_on_eof: true });
     });
   }
 
@@ -4968,7 +5018,7 @@ ${msg}`);
   }
 
   _sessionMeta(session) {
-    const { events, _needsAgyLoad, _naronContextSent, ...meta } = session;
+    const { events, _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, ...meta } = session;
     return { ...meta, eventCount: Array.isArray(events) ? events.length : 0 };
   }
 
@@ -7801,7 +7851,13 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'session:prompt': {
-          const res = await acp.sendPrompt({ sessionId: msg.sessionId, text: msg.text, backend: msg.backend || 'agy' });
+          const res = await acp.sendPrompt({
+            sessionId: msg.sessionId,
+            text: msg.text,
+            backend: msg.backend || 'agy',
+            autoTitle: msg.autoTitle,
+            titlePrompt: msg.titlePrompt,
+          });
           reply({ type: 'session:prompt_result', result: res });
           break;
         }
@@ -7926,6 +7982,15 @@ wssAcp.on('connection', (ws, req) => {
           const limits = await scanUsageLimits(true);
           acp.broadcast({ type: 'usage:limits', limits });
           reply({ type: 'usage:limits', limits });
+          break;
+        }
+        case 'usage:analytics': {
+          try {
+            const report = scanUsageAnalytics();
+            reply({ type: 'usage:analytics', ...report });
+          } catch (err) {
+            reply({ type: 'bridge:error', message: err?.message || String(err) });
+          }
           break;
         }
         case 'bridge:restart': {
@@ -8334,7 +8399,9 @@ wssAcp.on('connection', (ws, req) => {
             'package.json',
             'server.mjs',
             'skills.mjs',
+            'title.mjs',
             'config-host.mjs',
+            'telemetry.mjs',
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',

@@ -4,6 +4,7 @@
 //! in `direct_sessions.json` inside the app's private data directory.
 
 use crate::settings::DirectApiEntry;
+use naron_core::title::{TitleFilter, build_instruction, clean_title};
 use naron_proto::direct_api::{ApiEvent, ApiMessage, ApiProvider, ApiRequest, DirectApiStream};
 use naron_proto::types::Usage;
 use naron_proto::{AcpUpdate, Backend, ClientEvent, ServerEvent, SessionMeta};
@@ -15,6 +16,20 @@ pub const DIRECT_PREFIX: &str = "direct-";
 
 pub fn is_direct_session(id: &str) -> bool {
     id.starts_with(DIRECT_PREFIX)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectUsageRecord {
+    pub timestamp: i64,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +52,8 @@ pub struct DirectSession {
     pub total_output_tokens: u64,
     #[serde(default)]
     pub turns: u64,
+    #[serde(default)]
+    pub usage_log: Vec<DirectUsageRecord>,
 }
 
 impl DirectSession {
@@ -89,6 +106,7 @@ struct ActiveStream {
     session_id: String,
     stream: DirectApiStream,
     reply_text: String,
+    title_filter: Option<TitleFilter>,
 }
 
 #[derive(Default)]
@@ -154,6 +172,7 @@ impl DirectChatManager {
             total_input_tokens: 0,
             total_output_tokens: 0,
             turns: 0,
+            usage_log: Vec::new(),
         });
         self.save();
         id
@@ -197,6 +216,7 @@ impl DirectChatManager {
         backend: Backend,
         entry: &DirectApiEntry,
         text: &str,
+        title_prompt: Option<&str>,
         ctx: &egui::Context,
     ) {
         self.stop();
@@ -205,7 +225,11 @@ impl DirectChatManager {
         let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {
             return;
         };
-        if !session.custom_title && session.messages.is_empty() {
+        let is_first_turn = session.messages.is_empty();
+        let title_instruction = title_prompt
+            .filter(|_| !session.custom_title && is_first_turn)
+            .map(build_instruction);
+        if !session.custom_title && is_first_turn {
             let short: String = text.trim().chars().take(48).collect();
             if !short.is_empty() {
                 session.title = short;
@@ -217,12 +241,18 @@ impl DirectChatManager {
             role: "user".into(),
             text: text.to_owned(),
         });
+        let mut wire_messages = session.messages.clone();
+        if let Some(instruction) = &title_instruction
+            && let Some(first) = wire_messages.last_mut()
+        {
+            first.text = format!("{instruction}\n\n{}", first.text);
+        }
         let req = ApiRequest {
             provider,
             api_key: entry.api_key.clone(),
             base_url: entry.effective_base_url(provider),
             model,
-            messages: session.messages.clone(),
+            messages: wire_messages,
         };
         self.save();
 
@@ -232,12 +262,16 @@ impl DirectChatManager {
             session_id: session_id.to_owned(),
             stream,
             reply_text: String::new(),
+            title_filter: title_instruction.is_some().then(TitleFilter::new),
         });
     }
 
     pub fn stop(&mut self) {
         if let Some(mut active) = self.active.take() {
             active.stream.cancel();
+            if let Some(filter) = active.title_filter.as_mut() {
+                active.reply_text.push_str(&filter.finish());
+            }
             if !active.reply_text.is_empty() {
                 self.append_assistant(&active.session_id, active.reply_text);
             }
@@ -254,15 +288,27 @@ impl DirectChatManager {
         let mut finished = false;
         let mut completed_text: Option<String> = None;
         let mut usage_update: Option<Usage> = None;
+        let mut generated_title: Option<String> = None;
 
         for ev in raw {
             match ev {
                 ApiEvent::AgentChunk(text) => {
-                    active.reply_text.push_str(&text);
-                    out.push(wrap(ServerEvent::Update {
-                        session_id: sid.clone(),
-                        update: AcpUpdate::AgentChunk { text },
-                    }));
+                    let clean = if let Some(filter) = active.title_filter.as_mut() {
+                        let res = filter.push(&text);
+                        if res.title.is_some() {
+                            generated_title = res.title;
+                        }
+                        res.text
+                    } else {
+                        text
+                    };
+                    if !clean.is_empty() {
+                        active.reply_text.push_str(&clean);
+                        out.push(wrap(ServerEvent::Update {
+                            session_id: sid.clone(),
+                            update: AcpUpdate::AgentChunk { text: clean },
+                        }));
+                    }
                 }
                 ApiEvent::ThoughtChunk(text) => {
                     out.push(wrap(ServerEvent::Update {
@@ -274,6 +320,16 @@ impl DirectChatManager {
                     usage_update = Some(u);
                 }
                 ApiEvent::Done => {
+                    if let Some(filter) = active.title_filter.as_mut() {
+                        let tail = filter.finish();
+                        if !tail.is_empty() {
+                            active.reply_text.push_str(&tail);
+                            out.push(wrap(ServerEvent::Update {
+                                session_id: sid.clone(),
+                                update: AcpUpdate::AgentChunk { text: tail },
+                            }));
+                        }
+                    }
                     finished = true;
                     completed_text = Some(std::mem::take(&mut active.reply_text));
                     out.push(wrap(ServerEvent::PromptFinished {
@@ -282,6 +338,16 @@ impl DirectChatManager {
                     }));
                 }
                 ApiEvent::Error(message) => {
+                    if let Some(filter) = active.title_filter.as_mut() {
+                        let tail = filter.finish();
+                        if !tail.is_empty() {
+                            active.reply_text.push_str(&tail);
+                            out.push(wrap(ServerEvent::Update {
+                                session_id: sid.clone(),
+                                update: AcpUpdate::AgentChunk { text: tail },
+                            }));
+                        }
+                    }
                     finished = true;
                     if !active.reply_text.is_empty() {
                         completed_text = Some(std::mem::take(&mut active.reply_text));
@@ -298,6 +364,17 @@ impl DirectChatManager {
         if finished {
             self.active = None;
         }
+        if let Some(raw_title) = generated_title {
+            let clean = clean_title(&raw_title);
+            if !clean.is_empty()
+                && let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid)
+                && !s.custom_title
+            {
+                s.title = clean;
+                s.updated_at = now_ms();
+                self.save();
+            }
+        }
         if let Some(text) = completed_text
             && !text.is_empty()
         {
@@ -308,6 +385,13 @@ impl DirectChatManager {
                 s.total_input_tokens += u.input_tokens;
                 s.total_output_tokens += u.output_tokens;
                 s.turns += 1;
+                s.usage_log.push(DirectUsageRecord {
+                    timestamp: (now_ms() / 1000.0) as i64,
+                    model: s.model.clone(),
+                    input_tokens: u.input_tokens,
+                    cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
+                    output_tokens: u.output_tokens,
+                });
                 u.total_input_tokens = s.total_input_tokens;
                 u.total_output_tokens = s.total_output_tokens;
                 u.turns = s.turns;
@@ -317,6 +401,42 @@ impl DirectChatManager {
                 session_id: sid,
                 usage: u,
             }));
+        }
+        out
+    }
+
+    pub(crate) fn telemetry_calls(&self) -> Vec<crate::analytics::TelemetryCall> {
+        let mut out = Vec::new();
+        for s in &self.sessions {
+            let title = if s.title.is_empty() { s.id.clone() } else { s.title.clone() };
+            if !s.usage_log.is_empty() {
+                for rec in &s.usage_log {
+                    out.push(crate::analytics::TelemetryCall {
+                        timestamp: rec.timestamp,
+                        provider: crate::analytics::Provider::DirectApi,
+                        project: "Direct API".into(),
+                        session_id: s.id.clone(),
+                        title: title.clone(),
+                        model: if rec.model.is_empty() { s.model.clone() } else { rec.model.clone() },
+                        input_tokens: rec.input_tokens,
+                        cache_read_tokens: rec.cache_read_tokens,
+                        output_tokens: rec.output_tokens,
+                        ..Default::default()
+                    });
+                }
+            } else if s.total_input_tokens > 0 || s.total_output_tokens > 0 {
+                out.push(crate::analytics::TelemetryCall {
+                    timestamp: (s.updated_at / 1000.0) as i64,
+                    provider: crate::analytics::Provider::DirectApi,
+                    project: "Direct API".into(),
+                    session_id: s.id.clone(),
+                    title,
+                    model: s.model.clone(),
+                    input_tokens: s.total_input_tokens,
+                    output_tokens: s.total_output_tokens,
+                    ..Default::default()
+                });
+            }
         }
         out
     }
