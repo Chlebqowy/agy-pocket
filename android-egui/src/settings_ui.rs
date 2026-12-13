@@ -2668,6 +2668,101 @@ impl NaronApp {
             }
         });
 
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Edit,
+                Icon::Chat,
+                "Speech bubble",
+                Some("Customise the shape, fill, alignment and colour of your messages"),
+            );
+            pbox(ui, pal, |ui| {
+                crate::chat::show_user_bubble_preview(
+                    ui,
+                    pal,
+                    "Can you refactor this module and add tests?",
+                );
+            });
+            field(ui, pal, &[("Bubble shape", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::BubbleShape::ALL {
+                        let selected = self.settings.look.bubble.shape == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.bubble.shape = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Bubble style", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::look::BubbleStyle::ALL {
+                        let selected = self.settings.look.bubble.style == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.look.bubble.style = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, pal, &[("Alignment", false)], |ui| {
+                let labels = crate::look::BubbleAlign::ALL.map(crate::look::BubbleAlign::label);
+                let cur = crate::look::BubbleAlign::ALL
+                    .iter()
+                    .position(|a| *a == self.settings.look.bubble.align)
+                    .unwrap_or(0);
+                if let Some(i) = segmented(ui, pal, "bubble-align", &labels, cur) {
+                    self.settings.look.bubble.align = crate::look::BubbleAlign::ALL[i];
+                    changed = true;
+                }
+            });
+            field(ui, pal, &[("Bubble colour", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for (label, hex) in crate::look::BUBBLE_SWATCHES {
+                        let selected = self
+                            .settings
+                            .look
+                            .bubble
+                            .color
+                            .trim()
+                            .eq_ignore_ascii_case(hex);
+                        if peer_pill(ui, pal, label, None, selected).clicked() && !selected {
+                            self.settings.look.bubble.color = hex.to_owned();
+                            changed = true;
+                        }
+                    }
+                });
+                let default_hex = {
+                    let c = pal.user_grad.first();
+                    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+                };
+                let mut cells = [("Custom hex", &mut self.settings.look.bubble.color, default_hex)];
+                if color_grid(ui, pal, s.fields_live, "bubble-color", &mut cells) {
+                    changed = true;
+                }
+                hint(
+                    ui,
+                    pal,
+                    "Leave empty for the theme's own bubble colour. Text contrast adjusts automatically.",
+                );
+            });
+            if !self.settings.look.bubble.is_default()
+                && crate::style::button(
+                    ui,
+                    crate::style::ButtonKind::Secondary,
+                    None,
+                    "Reset speech bubble",
+                    pal,
+                    true,
+                )
+                .clicked()
+            {
+                self.settings.look.bubble = Default::default();
+                changed = true;
+            }
+        });
+
         self.termux_appearance_section(ui, s, pal);
 
         if changed {

@@ -115,6 +115,14 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 - **"Interface scale"**: "90%", "100%", "110%" or "120%".
 - **"Reset shape & backdrop overrides"** restores all of the above to their theme defaults.
 
+**"Speech bubble"**
+- Shows a live preview of your user message bubble.
+- **"Bubble shape"**: "Theme", "Chat", "Pill", "Card", "Sharp" or "Minimal".
+- **"Bubble style"**: "Theme", "Gradient", "Agent", "Soft glass", "Outlined" or "Solid".
+- **"Alignment"**: "Right", "Left" or "Full width".
+- **"Bubble colour"**: quick swatches ("Theme", "Indigo", "Slate", "Rust", "Amber", "Cobalt", "Emerald", "Plum") or a custom `#rrggbb` hex override (text contrast adjusts automatically).
+- **"Reset speech bubble"** restores bubble defaults.
+
 **"Termux appearance (optional)"** shows for a Termux bridge.
 - "Install & apply rice" installs Starship, ble.sh and shell tools, and matches the colours to the theme.
 - "Restore backup" goes back to "Original configuration" or to the state "Before last reapply".

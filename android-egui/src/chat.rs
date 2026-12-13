@@ -9,6 +9,7 @@ use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::chat_subagents::{self, SubagentVisibility, ToolPartition};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
+use crate::look::{BubbleAlign, BubbleShape, BubbleStyle};
 use crate::icons::{Icon, paint_icon};
 use crate::style::{self, Palette};
 use crate::text_field::{TextFieldOptions, text_field};
@@ -483,7 +484,12 @@ impl Chat {
                                             }
                                         } else {
                                             show_user_message(ui, pal, message, MessageKey::Queued(q_idx), &mut self.selection);
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let q_layout = if pal.surface_style.bubble_align == BubbleAlign::Left {
+                                                egui::Layout::left_to_right(egui::Align::Center)
+                                            } else {
+                                                egui::Layout::right_to_left(egui::Align::Center)
+                                            };
+                                            ui.with_layout(q_layout, |ui| {
                                                 if let Some(id) = edit_id.filter(|_| connected && allow_selection_overlay)
                                                     && ui.add_enabled(self.queue_edit.is_none(), egui::Button::new("Edit").min_size(vec2(44.0, 44.0))).clicked()
                                                 {
@@ -855,28 +861,143 @@ fn message_view(
     open_file
 }
 
-/// `.msg.msg-user` + `.bubble`: right-aligned, max 88% width, radius `18 18 6 18`, `--user-grad`,
-/// drop shadow + top inset highlight, white text.
+/// Readable ink colour (`#f6f7fb` or `#0a050f`) over `bg` using WCAG relative luminance.
+fn ink_on(bg: Color32) -> Color32 {
+    let lin = |c: u8| {
+        let s = c as f32 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    let lum = 0.2126 * lin(bg.r()) + 0.7152 * lin(bg.g()) + 0.0722 * lin(bg.b());
+    let contrast = |l1: f32, l2: f32| (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+    if contrast(lum, 0.93) >= contrast(lum, 0.002) {
+        Color32::from_rgb(0xf6, 0xf7, 0xfb)
+    } else {
+        Color32::from_rgb(0x0a, 0x05, 0x0f)
+    }
+}
+
+/// Paints the user bubble container and returns `(bubble_rect, text_pos, text_color, galley, on_accent_bg)`.
+fn paint_user_bubble(ui: &mut Ui, pal: &Palette, text: &str) -> (Rect, egui::Pos2, Color32, std::sync::Arc<egui::Galley>, bool) {
+    let surface = pal.surface_style;
+    let shape = surface.bubble_shape;
+    let style = surface.bubble_style;
+    let align = surface.bubble_align;
+    let custom = surface.bubble_color;
+
+    let accent = custom.unwrap_or(if surface.paper_trim { pal.border_strong } else { pal.agent[1] });
+    let is_light_fill = shape == BubbleShape::Minimal || matches!(style, BubbleStyle::Soft | BubbleStyle::Outlined);
+    let (stops, text_color): (Vec<(f32, Color32)>, Color32) = if is_light_fill {
+        (Vec::new(), pal.text)
+    } else if let Some(c) = custom {
+        let c2 = theme::mix(c, 0.72, Color32::from_rgb(0x14, 0x12, 0x1c));
+        let ink = ink_on(c);
+        match style {
+            BubbleStyle::Solid => (vec![(0.0, c), (1.0, c)], ink),
+            _ => (vec![(0.0, c), (1.0, c2)], ink),
+        }
+    } else {
+        match style {
+            BubbleStyle::Agent => (vec![(0.0, pal.fill[0]), (1.0, pal.fill[1])], pal.on_fill),
+            BubbleStyle::Solid => {
+                let c = pal.user_grad.first();
+                (vec![(0.0, c), (1.0, c)], ink_on(c))
+            }
+            _ => {
+                let s: Vec<(f32, Color32)> = pal.user_grad.stops().iter().map(|s| (s.pos, s.color)).collect();
+                let ink = if surface.paper_trim { Color32::from_rgb(0xe7, 0xe3, 0xe0) } else { Color32::WHITE };
+                (s, ink)
+            }
+        }
+    };
+
+    let avail_w = ui.available_width().max(80.0);
+    let pad_x = if shape == BubbleShape::Minimal { 14.0 } else { 16.0 };
+    let pad_y = if shape == BubbleShape::Minimal { 10.0 } else { 12.0 };
+    let max_bubble_w = match align {
+        BubbleAlign::Full => avail_w,
+        BubbleAlign::Right | BubbleAlign::Left => (avail_w * 0.88).max(120.0).min(avail_w),
+    };
+    let text_style = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).line_height(1.5);
+    let galley = text_style.galley_wrapped(ui, text, text_color, (max_bubble_w - 2.0 * pad_x).max(40.0));
+    let bubble_w = match align {
+        BubbleAlign::Full => avail_w,
+        BubbleAlign::Right | BubbleAlign::Left => (galley.size().x + 2.0 * pad_x).min(max_bubble_w),
+    };
+    let bubble_h = galley.size().y + 2.0 * pad_y;
+    let (row_rect, _) = ui.allocate_exact_size(vec2(avail_w, bubble_h), Sense::hover());
+    let bx = match align {
+        BubbleAlign::Right => row_rect.right() - bubble_w,
+        BubbleAlign::Left | BubbleAlign::Full => row_rect.left(),
+    };
+    let bubble = Rect::from_min_size(pos2(bx, row_rect.top()), vec2(bubble_w, bubble_h));
+    let corners = match shape {
+        BubbleShape::Theme | BubbleShape::Chat => match align {
+            BubbleAlign::Right => Corners { nw: 18.0, ne: 18.0, se: 6.0, sw: 18.0 },
+            BubbleAlign::Left => Corners { nw: 18.0, ne: 18.0, se: 18.0, sw: 6.0 },
+            BubbleAlign::Full => Corners::from(14.0),
+        },
+        BubbleShape::Pill => Corners::from(20.0),
+        BubbleShape::Card => Corners::from(10.0),
+        BubbleShape::Sharp => Corners::from(4.0),
+        BubbleShape::Minimal => Corners::from(surface.ctrl_radius.min(6.0)),
+    };
+
+    let p = ui.painter();
+    let bw = surface.border_width.max(1.5);
+    if shape == BubbleShape::Minimal {
+        let wash = theme::fade(accent, if !pal.light { 0.14 } else { 0.11 });
+        fx::fill_rrect(p, bubble, corners, Fill::Solid(wash));
+        let bar = match align {
+            BubbleAlign::Right => Rect::from_min_max(pos2(bubble.right() - 3.5, bubble.top()), bubble.max),
+            BubbleAlign::Left | BubbleAlign::Full => Rect::from_min_max(bubble.min, pos2(bubble.left() + 3.5, bubble.bottom())),
+        };
+        p.rect_filled(bar, 1.5, accent);
+    } else if style == BubbleStyle::Soft {
+        fx::fill_rrect(p, bubble, corners, Fill::Solid(pal.glass));
+        fx::fill_rrect(p, bubble, corners, Fill::Solid(theme::fade(accent, if !pal.light { 0.18 } else { 0.12 })));
+        fx::ring(p, bubble, corners, bw, |_| theme::fade(accent, 0.55));
+    } else if style == BubbleStyle::Outlined {
+        fx::fill_rrect(p, bubble, corners, Fill::Solid(theme::fade(pal.glass_strong, 0.72)));
+        fx::ring(p, bubble, corners, bw, |_| accent);
+    } else {
+        let shadow = if let Some(tint) = surface.shadow_tint {
+            let [ox, oy] = surface.shadow_offset;
+            BoxShadow::new(ox, oy, 14.0, 0.0, tint)
+        } else {
+            let glow = custom.unwrap_or_else(|| {
+                if style == BubbleStyle::Agent { pal.agent[1] } else { Color32::from_rgb(70, 50, 210) }
+            });
+            BoxShadow::new(0.0, 6.0, 20.0, 0.0, theme::fade(glow, 0.30))
+        };
+        fx::box_shadows(p, bubble, corners, &[shadow]);
+        if style == BubbleStyle::Solid || stops.len() < 2 {
+            let fill = stops.first().map_or(accent, |s| s.1);
+            fx::fill_rrect(p, bubble, corners, Fill::Solid(fill));
+        } else {
+            fx::fill_rrect(p, bubble, corners, Fill::Linear(pal.user_grad.angle, &stops));
+        }
+        if surface.paper_trim && matches!(shape, BubbleShape::Sharp | BubbleShape::Card) {
+            fx::ring(p, bubble, corners, bw, |_| pal.border_strong);
+        } else if surface.glass_strength > 0.05 {
+            fx::inset_highlight(p, bubble, corners, 1.0, Color32::from_white_alpha(46));
+        }
+    }
+
+    let text_pos = pos2(bubble.left() + pad_x, bubble.top() + pad_y);
+    (bubble, text_pos, text_color, galley, !is_light_fill)
+}
+
+/// Non-interactive user bubble preview for Settings > Look.
+pub(crate) fn show_user_bubble_preview(ui: &mut Ui, pal: &Palette, text: &str) {
+    let (_, text_pos, text_color, galley, _) = paint_user_bubble(ui, pal, text);
+    ui.painter().galley(text_pos, galley, text_color);
+}
+
+/// `.msg.msg-user` + `.bubble`: customisable via `pal.surface_style` (shape, style, alignment, colour).
 // FONT PARITY: conversation text styled in this file is redrawn by the native overlay on
 // selection; see `native_text_overlay.rs` before changing fonts or `TextFormat`s.
 fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key: MessageKey, sel: &mut ChatSelection) {
-    let avail_w = ui.available_width();
-    let max_bubble_w = (avail_w * 0.88).max(120.0);
-    let text_style = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM).line_height(1.5);
-    let galley = text_style.galley_wrapped(ui, &message.text, Color32::WHITE, (max_bubble_w - 32.0).max(40.0));
-    let bubble_w = (galley.size().x + 32.0).min(max_bubble_w);
-    let bubble_h = galley.size().y + 24.0;
-    let (row_rect, _) = ui.allocate_exact_size(vec2(avail_w, bubble_h), Sense::hover());
-    let bubble = Rect::from_min_size(pos2(row_rect.right() - bubble_w, row_rect.top()), vec2(bubble_w, bubble_h));
-    let corners = Corners { nw: 18.0, ne: 18.0, se: 6.0, sw: 18.0 };
-    let p = ui.painter();
-
-    fx::box_shadows(p, bubble, corners, &[BoxShadow::new(0.0, 6.0, 20.0, 0.0, Color32::from_rgba_unmultiplied(70, 50, 210, 77))]);
-    let stops: Vec<(f32, Color32)> = pal.user_grad.stops().iter().map(|s| (s.pos, s.color)).collect();
-    fx::fill_rrect(p, bubble, corners, Fill::Linear(pal.user_grad.angle, &stops));
-    fx::inset_highlight(p, bubble, corners, 1.0, Color32::from_white_alpha(46));
-
-    let text_pos = pos2(bubble.left() + 16.0, bubble.top() + 12.0);
+    let (bubble, text_pos, text_color, galley, on_accent_bg) = paint_user_bubble(ui, pal, &message.text);
     let sel_id = ui.make_persistent_id(("user-bubble-text", msg_key));
     sel.show_galley_at(
         ui,
@@ -886,8 +1007,8 @@ fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key:
         bubble,
         text_pos,
         galley,
-        Color32::WHITE,
-        SelectableOptions { on_accent_bg: true, suppress_tap_select: false },
+        text_color,
+        SelectableOptions { on_accent_bg, suppress_tap_select: false },
     );
 }
 
