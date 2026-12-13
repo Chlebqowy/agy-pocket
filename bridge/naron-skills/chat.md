@@ -122,6 +122,7 @@ These cards appear above the composer, one request at a time (the oldest first).
 - **"Effort: …"**: tap to cycle the effort level.
 - **Model pill**: opens the model menu, which ends with a custom model-ID field and "Use".
 - **Slash icon**: opens the slash command menu.
+- **`/skills` or `Ctrl+Shift+S`**: opens the bridge-discovered project and user skill picker. Selecting a skill inserts its native invocation at the start of the draft; Claude and agy use `/name`, Codex uses `$name`, and a collision or unsupported native form uses the skill's path in an instruction.
 - **Usage pill**: shows "5h X% · 7d Y%" (Kimi shows monthly), tokens, "ctx N%" and tok/s. A "~" means the value is estimated. Tap it to refresh.
 
 **Sending**

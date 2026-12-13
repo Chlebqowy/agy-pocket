@@ -32,6 +32,7 @@ drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 | `file:read_bytes` / `file:write_bytes` | `path`, `cwd` (+ `contentBase64` to write) | `file:content {path, contentBase64}` / `file:saved` | Hex mode; same size limits as `file:read` / `file:write`. |
 | `file:trash` | `path` (absolute bridge file path) | `file:trashed {path, trashPath}` | Moves to a unique subdirectory of `~/.naron-trash`. |
 | `versions:refresh` / `usage:refresh` | - | `bridge:versions` / `usage:limits` | same |
+| `skills:list` | `backend, cwd` | `skills:list {skills:[{name,description,path,project}]}` | Scans the active project and bridge user's skill roots. |
 
 Prompt to an unknown session id creates a session. Modes: claude `auto|manual|accept-edits|plan`;
 codex `workspace-write|read-only|danger-full-access`; local `chat|coder-verify`; agy: its own list.

@@ -85,7 +85,7 @@ val copyNaronFonts by tasks.registering(Copy::class) {
 // bash on the phone) and a build tag `<bridge version>-<content hash>`: deterministic, and it
 // changes whenever a file does, which is what makes the app push an update to Termux.
 val bridgeFiles = listOf(
-    "package.json", "server.mjs", "pty-helper.py", "termux-setup.sh",
+    "package.json", "server.mjs", "skills.mjs", "pty-helper.py", "termux-setup.sh",
     "install-agy.sh", "install-claude.sh", "install-codex.sh", "install-kimi.sh",
 )
 val bundleBridge by tasks.registering {
@@ -115,6 +115,12 @@ val bundleBridge by tasks.registering {
                     .filterNot { it.startsWith("import ") }
                     .joinToString("\n")
                     .replace("export function ", "function ")
+                val discoveryImport = "import { discoverSkills } from './skills.mjs';"
+                check(source.contains(discoveryImport))
+                val discovery = src.resolve("skills.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function ", "function ")
                 // The Naron skills too (bridge/naron-skills, see "naron skills" in server.mjs).
                 val skillsDecl = "const BUNDLED_NARON_SKILLS = null;"
                 check(source.contains(skillsDecl))
@@ -123,6 +129,7 @@ val bundleBridge by tasks.registering {
                     .associate { it.name.removeSuffix(".md") to it.readText().replace("\r\n", "\n") }
                 source.replace(identityImport, "import forge from 'node-forge';\n$helper")
                     .replace(storageImport, storage)
+                    .replace(discoveryImport, discovery)
                     .replace(skillsDecl, "const BUNDLED_NARON_SKILLS = ${groovy.json.JsonOutput.toJson(skills)};")
             } else source
             out.resolve(name).writeText(text)

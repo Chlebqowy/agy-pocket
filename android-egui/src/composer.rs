@@ -337,6 +337,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/plugins", description: "Run `agy plugins list`", hint: None },
     // App & session commands
     SlashCommand { name: "/new", description: "Start a new session", hint: None },
+    SlashCommand { name: "/skills", description: "Choose a project or user skill", hint: None },
     SlashCommand { name: "/rename", description: "Rename the current session", hint: Some("/rename My session title") },
     SlashCommand { name: "/cd", description: "Change working directory", hint: Some("/cd ~/projects") },
     SlashCommand { name: "/clear", description: "Clear chat stream", hint: None },
@@ -498,6 +499,7 @@ const DISABLED_OPACITY: f32 = 0.42;
 enum ComposerMenu {
     Slash,
     Models,
+    Skills,
 }
 
 pub struct ComposerState {
@@ -507,6 +509,9 @@ pub struct ComposerState {
     pub press: Option<&'static str>,
     pub show_slash: bool,
     pub show_models: bool,
+    pub show_skills: bool,
+    pub skills_loading: bool,
+    pub skills: Vec<crate::skills::Skill>,
     pub custom_model: String,
     pub dismissed_notice: String,
     pub mode_pref: String,
@@ -516,6 +521,7 @@ pub struct ComposerState {
     last_notice: Option<UsageNotice>,
     /// `lastCommands`: the last non-empty slash list, kept while the menu sinks out.
     last_commands: Vec<&'static SlashCommand>,
+    last_skills: Vec<crate::skills::Skill>,
     mounted_menu: Option<ComposerMenu>,
     /// The textarea's height last frame (the composer box is painted before its content).
     input_h: f32,
@@ -537,6 +543,9 @@ impl Default for ComposerState {
             press: None,
             show_slash: false,
             show_models: false,
+            show_skills: false,
+            skills_loading: false,
+            skills: Vec::new(),
             custom_model: String::new(),
             dismissed_notice: String::new(),
             mode_pref: "auto".into(),
@@ -544,6 +553,7 @@ impl Default for ComposerState {
             model_prefs,
             last_notice: None,
             last_commands: Vec::new(),
+            last_skills: Vec::new(),
             mounted_menu: None,
             input_h: CONTROL_H,
             focused: false,
@@ -592,12 +602,13 @@ impl ComposerState {
     }
 
     pub fn has_popup(&self) -> bool {
-        self.show_models || self.show_slash
+        self.show_models || self.show_slash || self.show_skills
     }
 
     pub fn close_popups(&mut self) {
         self.show_models = false;
         self.show_slash = false;
+        self.show_skills = false;
     }
 
     /// The web's `prefill` prop (U4): replaces the draft, closes the slash menu and focuses the
@@ -633,6 +644,12 @@ impl ComposerState {
             .iter()
             .filter(|c| c.name.starts_with(token) || c.description.to_ascii_lowercase().contains(needle))
             .collect()
+    }
+
+    fn insert_skill(&mut self, skill: &crate::skills::Skill, backend: Backend) {
+        self.draft.insert_str(0, &skill.invocation(backend, false));
+        self.show_skills = false;
+        self.focus_draft = true;
     }
 
     fn menu_presence(&mut self, ctx: &egui::Context, requested: Option<ComposerMenu>) -> Option<(ComposerMenu, fx::Presence)> {
@@ -838,7 +855,7 @@ impl ComposerState {
         // The edge ring is drawn just outside `comp`: the panel must not end at its edge (it clips)
         ui.allocate_rect(Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), comp.bottom() + S1)), Sense::hover());
         let painter = ui.painter();
-        let focus_line = (self.focused || self.show_models || self.show_slash).then_some(pal.agent_line);
+        let focus_line = (self.focused || self.show_models || self.show_slash || self.show_skills).then_some(pal.agent_line);
         fx::composer(painter, comp, &env, focus_line);
         let content = comp.shrink(1.0 + pad);
 
@@ -892,10 +909,12 @@ impl ComposerState {
                 "model" => {
                     self.show_models = !self.show_models;
                     self.show_slash = false;
+                    self.show_skills = false;
                 }
                 "slash" => {
                     self.show_slash = !self.show_slash;
                     self.show_models = false;
+                    self.show_skills = false;
                 }
                 _ => actions.push(ComposerAction::RefreshUsage),
             }
@@ -984,6 +1003,7 @@ impl ComposerState {
                 self.draft.clear();
                 self.show_slash = false;
                 self.show_models = false;
+                self.show_skills = false;
                 if trimmed.starts_with('/') || trimmed.starts_with('!') {
                     actions.push(ComposerAction::RunCommand(trimmed));
                 } else {
@@ -995,8 +1015,10 @@ impl ComposerState {
         let menu_w = comp_w.min(MENU_MAX_W);
         let menu_left = comp_left + (comp_w - menu_w) / 2.0;
         let menu_bottom = (wrap_top - S1).max(ctx.content_rect().top() + 104.0);
-        let filtered = if self.show_models { Vec::new() } else { self.filter_commands() };
-        let requested = if self.show_models && !model_options.is_empty() {
+        let filtered = if self.show_models || self.show_skills { Vec::new() } else { self.filter_commands() };
+        let requested = if self.show_skills {
+            Some(ComposerMenu::Skills)
+        } else if self.show_models && !model_options.is_empty() {
             Some(ComposerMenu::Models)
         } else if !filtered.is_empty() {
             self.last_commands = filtered;
@@ -1005,6 +1027,35 @@ impl ComposerState {
             None
         };
         let visible = self.menu_presence(&ctx, requested);
+        if let Some((ComposerMenu::Skills, sp)) = visible {
+            if self.show_skills && !self.skills.is_empty() {
+                self.last_skills = self.skills.clone();
+            }
+            let loading = self.show_skills && self.skills_loading;
+            let skills = if self.show_skills { &self.skills } else { &self.last_skills };
+            let items: Vec<MenuItem> = if loading {
+                vec![MenuItem { key: String::new(), name: "Scanning skills…".into(), desc: String::new(), restricted: false, selected: false }]
+            } else {
+                skills
+                    .iter()
+                    .map(|skill| {
+                        let description = skill.description.split(". ").next().unwrap_or(&skill.description);
+                        let description: String = description.chars().take(64).collect();
+                        MenuItem {
+                            key: skill.name.clone(),
+                            name: skill.name.clone(),
+                            desc: if skill.project { format!("project · {description}") } else { description },
+                            restricted: false,
+                            selected: false,
+                        }
+                    })
+                    .collect()
+            };
+            let (clicked, _) = menu(ui, pal, &env, sp, (menu_left, menu_w, menu_bottom), "skills-menu", &items, None, |_, _| {});
+            if let Some(skill) = (!loading).then(|| clicked.and_then(|i| skills.get(i))).flatten().cloned() {
+                self.insert_skill(&skill, backend);
+            }
+        }
         if let Some((ComposerMenu::Models, mp)) = visible {
             let picked = self.model_menu(ui, pal, &env, mp, (menu_left, menu_w, menu_bottom), model_options, &selected_option_id, props.show_native_fields);
             match picked {
@@ -1642,6 +1693,18 @@ fn build_raw_models(backend: Backend, unavailable: bool, available: &[ModelInfo]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selecting_a_skill_inserts_its_invocation_and_restores_focus() {
+        let mut composer = ComposerState { draft: "continue".into(), show_skills: true, ..Default::default() };
+        composer.insert_skill(
+            &crate::skills::Skill { name: "ship".into(), path: "/tmp/ship/SKILL.md".into(), ..Default::default() },
+            Backend::Codex,
+        );
+        assert_eq!(composer.draft, "$ship continue");
+        assert!(!composer.show_skills);
+        assert!(composer.focus_draft);
+    }
 
     #[test]
     fn switching_menus_finishes_the_exit_before_entering() {

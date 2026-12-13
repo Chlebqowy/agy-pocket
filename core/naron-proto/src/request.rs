@@ -132,6 +132,11 @@ pub fn usage_refresh() -> Value {
     obj("usage:refresh", json!({}))
 }
 
+/// Reply: `skills:list {skills}` with the project and user skills visible to this agent.
+pub fn skills_list(backend: Backend, cwd: &str) -> Value {
+    obj("skills:list", json!({"backend": backend.as_str(), "cwd": cwd}))
+}
+
 pub fn cmd_exec(kind: &str, command: Option<&str>, args: Option<&[String]>, cwd: Option<&str>) -> Value {
     obj("cmd:exec", json!({"kind": kind, "command": command, "args": args, "cwd": cwd}))
 }
@@ -340,6 +345,7 @@ mod tests {
         assert_eq!(prompt("claude-1", "hi", Backend::Claude), json!({"type": "session:prompt", "sessionId": "claude-1", "text": "hi", "backend": "claude"}));
         assert_eq!(new_session(&NewSession { backend: Backend::Codex, ..Default::default() }), json!({"type": "session:new", "backend": "codex"}));
         assert_eq!(permission(&json!(5), "allow_once"), json!({"type": "permission:respond", "rpcId": 5, "optionId": "allow_once"}));
+        assert_eq!(skills_list(Backend::Claude, "/work"), json!({"type": "skills:list", "backend": "claude", "cwd": "/work"}));
         let a = answer_questions(&json!("r"), &[("Which?".into(), vec!["A".into(), "B".into()])]);
         assert_eq!(a["answers"]["Which?"], "A, B");
         assert_eq!(rename("s", &"x".repeat(100))["title"].as_str().unwrap().len(), 80);

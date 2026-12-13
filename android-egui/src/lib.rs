@@ -34,6 +34,7 @@ pub mod platform;
 mod revive;
 pub mod settings;
 mod settings_ui;
+mod skills;
 pub mod style;
 mod terminal;
 pub mod text_field;
@@ -146,6 +147,7 @@ pub struct NaronApp {
     editor: editor::EditorState,
     pending_prompt: Option<(Backend, String)>,
     pending_prompt_req: Option<u64>,
+    skill_request: Option<(u64, Instant)>,
     pending_cmd: Option<(u64, usize)>,
     drawer_open: bool,
     drawer: drawer::DrawerState,
@@ -248,6 +250,7 @@ impl NaronApp {
             editor: editor::EditorState::default(),
             pending_prompt: None,
             pending_prompt_req: None,
+            skill_request: None,
             pending_cmd: None,
             drawer_open: false,
             drawer: drawer::DrawerState::default(),
@@ -404,6 +407,7 @@ impl eframe::App for NaronApp {
         events.extend(self.direct_chat.poll());
         self.poll_external_open(&ctx);
         self.handle_session_result();
+        self.ingest_skills(&events, &ctx);
         self.handle_composer_events(&events);
         self.handle_editor_events(&events);
         self.ingest_settings(&events);
@@ -1652,6 +1656,7 @@ impl NaronApp {
                 self.run_bridge_cmd(trimmed, "agy", None, Some(&args));
             }
             "/new" => self.new_session(),
+            "/skills" => self.open_skills(ctx),
             "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
             "/rename" => {
                 if rest_text.is_empty() {

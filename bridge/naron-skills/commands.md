@@ -17,6 +17,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 |---|---|
 | `!<cmd>`, `/run <cmd>`, `/sh <cmd>` | Runs a shell command on the bridge in the session's folder. Output appears in the chat with "Exit N · Xms". The agent does **not** see it. |
 | `/new` | New session for the current agent, in the bridge's default folder |
+| `/skills` | Discover project and user skills on the bridge and open the picker. `Ctrl+Shift+S` also opens it. Selecting a skill inserts the agent's native invocation. |
 | `/rename [title]` | Renames the session. With no title, opens the rename field in the top bar. |
 | `/cd [path]`, `/workspace [path]` | Changes the session's working folder (the folder must exist). With no path, opens the folder picker. |
 | `/pwd` | Shows the current folder |
@@ -77,6 +78,7 @@ Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
 | Shortcut | Opens |
 |---|---|
 | `Ctrl+M` | Model picker |
+| `Ctrl+Shift+S` | Skill picker |
 | `Ctrl+O` | Mode |
 | `Ctrl+E` | Effort |
 | `Alt+1`…`Alt+5` | Switch agent |

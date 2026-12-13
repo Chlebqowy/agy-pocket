@@ -255,12 +255,19 @@ impl NaronApp {
                 self.ensure_composer(ctx);
                 self.composer.show_models = !self.composer.show_models;
                 self.composer.show_slash = false;
+                self.composer.show_skills = false;
                 ctx.data_mut(|d| d.insert_temp(menu_id(), MenuRow::default()));
             }
             Cmd::Commands => {
                 self.ensure_composer(ctx);
                 self.composer.show_slash = !self.composer.show_slash;
                 self.composer.show_models = false;
+                self.composer.show_skills = false;
+                ctx.data_mut(|d| d.insert_temp(menu_id(), MenuRow::default()));
+            }
+            Cmd::Skills => {
+                self.ensure_composer(ctx);
+                self.open_skills(ctx);
                 ctx.data_mut(|d| d.insert_temp(menu_id(), MenuRow::default()));
             }
             Cmd::Mode => {

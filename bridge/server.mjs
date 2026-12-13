@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
 import { migrateStorage } from './storage.mjs';
+import { discoverSkills } from './skills.mjs';
 
 const storage = migrateStorage();
 
@@ -7506,7 +7507,7 @@ wssAcp.on('connection', (ws, req) => {
     } catch {
       return;
     }
-    const reqId = msg.reqId;
+    const reqId = msg.reqId ?? msg.requestId;
     const reply = (payload) => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ reqId, ...payload }));
     };
@@ -7615,6 +7616,11 @@ wssAcp.on('connection', (ws, req) => {
             backend: msg.backend || 'agy',
           });
           reply({ type: 'session:cwd_updated', session: res.session, cwd: res.cwd });
+          break;
+        }
+        case 'skills:list': {
+          const skills = discoverSkills(msg.backend, msg.cwd);
+          reply({ type: 'skills:list', requestId: msg.requestId ?? msg.reqId, skills });
           break;
         }
         case 'fs:list_dirs': {
@@ -8042,6 +8048,7 @@ wssAcp.on('connection', (ws, req) => {
           const allowed = new Set([
             'package.json',
             'server.mjs',
+            'skills.mjs',
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',

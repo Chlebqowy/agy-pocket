@@ -5,7 +5,7 @@
 //! `naron_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
 //! Hash keys (same as the web): `state=populated|empty|loading|error|permission|question|
 //! launching|shell|files|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
-//! `open=drawer|settings`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
+//! `open=drawer|settings|skills`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
 //! Native-only extras: `settings-tab=accounts|bridges|look|diagnostics`, `time=<secs>`.
 
 use crate::NaronApp;
@@ -24,6 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum DemoOpen {
     Drawer,
     Settings,
+    Skills,
 }
 
 /// What `#state=...&...` selects.
@@ -87,6 +88,7 @@ impl DemoOptions {
                     o.open = match v.as_str() {
                         "drawer" => Some(DemoOpen::Drawer),
                         "settings" => Some(DemoOpen::Settings),
+                        "skills" => Some(DemoOpen::Skills),
                         _ => None,
                     }
                 }
@@ -472,6 +474,14 @@ impl NaronApp {
         match opts.open {
             Some(DemoOpen::Drawer) => app.drawer_open = true,
             Some(DemoOpen::Settings) => app.open_settings(opts.settings_tab.unwrap_or(SettingsTab::Accounts)),
+            Some(DemoOpen::Skills) => {
+                app.composer.show_skills = true;
+                app.composer.skills = serde_json::from_value(json!([
+                    {"name":"handoff", "description":"Continue this work in another session. Includes the project state and next steps.", "path":"/project/.claude/skills/handoff/SKILL.md", "project":true},
+                    {"name":"music", "description":"Compose and render a soundtrack, loop, jingle or stem.", "path":"/home/user/.claude/skills/music/SKILL.md", "project":false},
+                    {"name":"zimage", "description":"Generate images locally with Z-Image Turbo.", "path":"/home/user/.claude/skills/zimage/SKILL.md", "project":false}
+                ])).unwrap_or_default();
+            }
             None => {
                 if let Some(tab) = opts.settings_tab {
                     app.open_settings(tab);
