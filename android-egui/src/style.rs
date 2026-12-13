@@ -201,6 +201,20 @@ pub enum ButtonKind {
     Danger,
 }
 
+/// A [`button`]'s size and label. A label too long for `max_width` (an agent's "don't ask again
+/// for …" option) wraps inside the button, which grows, instead of running off the screen.
+pub fn button_layout(ui: &Ui, icon: Option<Icon>, text: &str, colour: Color32, max_width: f32) -> (egui::Vec2, std::sync::Arc<egui::Galley>) {
+    let lead = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat { font_id: FontId::proportional(12.5), color: colour, ..Default::default() },
+    );
+    job.wrap.max_width = (max_width - 24.0 - lead).max(40.0);
+    job.wrap.max_rows = 3;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    (vec2(24.0 + lead + g.size().x, (g.size().y + 16.0).max(36.0)), g)
+}
+
 /// A button like the web's `.btn-* .btn-sm` (36 pt tall, 12 pt text). `None` width = fit.
 pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal: &Palette, enabled: bool) -> Response {
     let fg = match kind {
@@ -209,10 +223,10 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal
         ButtonKind::Ghost => pal.text_secondary,
         ButtonKind::Danger => pal.danger,
     };
-    let g = galley(ui, text, 12.5, fg);
     let lead = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
-    let size = vec2(24.0 + lead + g.size().x, 36.0);
+    let (size, g) = button_layout(ui, icon, text, fg, ui.max_rect().width());
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     let pressed = enabled && resp.is_pointer_button_down_on();
     let rect_draw = if pressed { rect.shrink2(rect.size() * 0.02) } else { rect };
     let painter = ui.painter();

@@ -60,6 +60,11 @@ pub struct TextFieldOptions<'a> {
     pub hint_colour: egui::Color32,
     /// Cursor, selection handles and (translucent) selection highlight.
     pub accent: egui::Color32,
+    /// Multiline: break long lines (else they run on and the field scrolls sideways).
+    pub wrap: bool,
+    /// Code editors on Android: the line-number column's fill and the editor's corner radius
+    /// (points), so the column follows the surface it sits on.
+    pub gutter: Option<(egui::Color32, f32)>,
 }
 
 impl Default for TextFieldOptions<'_> {
@@ -76,6 +81,8 @@ impl Default for TextFieldOptions<'_> {
             text_colour: egui::Color32::from_rgb(0xec, 0xee, 0xfa),
             hint_colour: egui::Color32::from_rgb(0x8a, 0x8f, 0xab),
             accent: egui::Color32::from_rgb(0x2f, 0x8f, 0xff),
+            wrap: true,
+            gutter: None,
         }
     }
 }
@@ -90,6 +97,8 @@ pub struct TextFieldOutput {
     pub focused: bool,
     /// 1-based logical line of the caret when known (multiline editors).
     pub cursor_line: Option<usize>,
+    /// Native code editors: a pinch's scale factor.
+    pub zoom: Option<f32>,
 }
 
 /// What the native side reported since the last frame.
@@ -102,6 +111,8 @@ pub struct FieldEvents {
     pub submitted: bool,
     /// 1-based logical line of the caret when the selection moved.
     pub cursor_line: Option<usize>,
+    /// Pinch over a code editor: the scale factor since the last frame.
+    pub zoom: Option<f32>,
 }
 
 /// Where a native field is and how it looks, in physical pixels (surface coordinates).
@@ -111,6 +122,7 @@ pub struct FieldSpec {
     /// Visible part (top, bottom) when the field is partly scrolled out; equal = hidden.
     pub visible_y: [i32; 2],
     pub multiline: bool,
+    pub wrap: bool,
     pub kind: FieldKind,
     pub hint: String,
     pub text_size_px: f32,
@@ -118,6 +130,9 @@ pub struct FieldSpec {
     pub text_colour: i32,
     pub hint_colour: i32,
     pub accent: i32,
+    /// Line-number column (ARGB fill) and its corner radius in pixels; transparent when unused.
+    pub gutter_colour: i32,
+    pub gutter_radius_px: f32,
     /// System fonts (Roboto / monospace) instead of the bundled Inter / JetBrains Mono.
     pub system_font: bool,
 }
@@ -301,12 +316,15 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         rect: [px(rect.left()), px(rect.top()), px(rect.width()), px(rect.height())],
         visible_y: [px(vis_top), px(vis_bottom)],
         multiline: opts.multiline,
+        wrap: opts.wrap,
         kind: opts.kind,
         hint: opts.hint.to_owned(),
         text_size_px: opts.font_size * ppp,
         text_colour: argb(opts.text_colour),
         hint_colour: argb(opts.hint_colour),
         accent: argb(opts.accent),
+        gutter_colour: opts.gutter.map_or(0, |(colour, _)| argb(colour)),
+        gutter_radius_px: opts.gutter.map_or(0.0, |(_, radius)| radius * ppp),
         system_font: system_font(),
     };
     if field.sent.as_ref() != Some(&spec) {
@@ -325,7 +343,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     if changed {
         ctx.request_repaint();
     }
-    TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line }
+    TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line, zoom: ev.zoom }
 }
 
 /// The desktop path: an egui `TextEdit` with the same options.
@@ -338,9 +356,14 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
     };
     let rows = opts.fixed_height.map(|h| ((h / (opts.font_size * 1.35)).floor() as usize).max(opts.min_rows)).unwrap_or(opts.min_rows);
     let edit = if opts.multiline { egui::TextEdit::multiline(text).desired_rows(rows) } else { egui::TextEdit::singleline(text) };
+    let mut unwrapped = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _: f32| {
+        let job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), font.clone(), opts.text_colour, f32::INFINITY);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let edit = if opts.multiline && !opts.wrap { edit.layouter(&mut unwrapped) } else { edit };
     let response = ui.add(
         edit.id(id)
-            .font(font)
+            .font(font.clone())
             .text_color(opts.text_colour)
             .hint_text(egui::RichText::new(opts.hint).color(opts.hint_colour))
             .frame(egui::Frame::NONE)
@@ -361,7 +384,8 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
         None
     };
     let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), cursor_line, response }
+    // egui sees its own pinch and Ctrl+scroll; only the native field has to report one.
+    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), cursor_line, zoom: None, response }
 }
 
 #[cfg(test)]

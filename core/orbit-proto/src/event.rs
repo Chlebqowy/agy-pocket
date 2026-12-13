@@ -74,6 +74,8 @@ pub struct Hello {
     pub version: String,
     pub platform: String,
     pub multiple_shells: bool,
+    /// Name of the host's default shell (`fish`, `zsh`…); empty from older bridges.
+    pub shell: String,
     /// Prompts sent during a turn are queued (older bridges would run them over it).
     pub prompt_queue: bool,
     pub host: String,
@@ -202,6 +204,7 @@ impl ServerEvent {
                     version: s("version"),
                     platform: s("platform"),
                     multiple_shells: v["multipleShells"].as_bool().unwrap_or_default(),
+                    shell: s("shell"),
                     prompt_queue: v["promptQueue"].as_bool().unwrap_or_default(),
                     host: s("host"),
                     sessions: serde_json::from_value(de("sessions")).unwrap_or_default(),

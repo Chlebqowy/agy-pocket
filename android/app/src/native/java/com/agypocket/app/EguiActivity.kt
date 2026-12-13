@@ -1,7 +1,9 @@
 package com.agypocket.app
 
+import android.view.ScaleGestureDetector
+import android.view.MotionEvent
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -10,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -18,6 +21,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.text.Editable
 import android.text.InputType
 import android.text.Spannable
@@ -85,6 +89,7 @@ class EguiActivity : GameActivity() {
         @JvmStatic external fun nativeFieldSubmit(key: Int)
         /** 1-based logical cursor line in code mode. */
         @JvmStatic external fun nativeFieldCursorLine(key: Int, line: Int)
+        @JvmStatic external fun nativeFieldZoom(key: Int, factor: Float)
 
         private var recordingCrashes = false
 
@@ -348,6 +353,10 @@ class EguiActivity : GameActivity() {
         var codeMode: Boolean = false
         var accentColor: Int = Color.rgb(0x4f, 0xa8, 0xff)
         var isLightTheme: Boolean = false
+        var gutterColor: Int = Color.TRANSPARENT
+        var gutterRadius: Float = 0f
+        private val gutterPath = Path()
+        private var wraps = true
         private var lastReportedLine: Int = -1
         private var highlighting = false
         private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -365,6 +374,40 @@ class EguiActivity : GameActivity() {
             gutterPaint.textSize = textSize * 0.90f
             gutterPaint.typeface = typeface
             return maxOf(dp(24f), gutterPaint.measureText("999") + dp(8f))
+        }
+
+        /** Pinch: the editor's text size, which Rust owns (the field consumes the touches egui would need). */
+        private val pinch = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (fieldKey >= 0) nativeFieldZoom(fieldKey, detector.scaleFactor)
+                return true
+            }
+        })
+        private var pinching = false
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!codeMode) return super.onTouchEvent(event)
+            pinch.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) pinching = false
+            if (event.pointerCount > 1 && !pinching) {
+                // The gesture is a zoom: end the field's own drag or selection.
+                pinching = true
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(cancel)
+                cancel.recycle()
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            return pinching || super.onTouchEvent(event)
+        }
+
+        /** Editor Wrap toggle: unwrapped lines run on and the field scrolls sideways. */
+        fun setWrap(wrap: Boolean) {
+            if (wraps == wrap) return
+            wraps = wrap
+            setHorizontallyScrolling(!wrap)
+            if (wrap) scrollTo(0, scrollY)
+            invalidate()
         }
 
         fun updateCodePadding() {
@@ -551,12 +594,22 @@ class EguiActivity : GameActivity() {
                 }
             }
 
-            // 2. Draw native text, selection, and cursor
+            // 2. Draw native text, selection, and cursor (sideways scrolling stays clear of the gutter)
+            canvas.save()
+            canvas.clipRect(sx + gutterW, sy, sx + width.toFloat(), sy + height.toFloat())
             super.onDraw(canvas)
+            canvas.restore()
 
             // 3. Draw scroll-locked gutter + line numbers on top of the left margin
-            gutterBgPaint.color = if (isLightTheme) Color.argb(235, 0xe8, 0xec, 0xf7) else Color.argb(235, 0x0f, 0x13, 0x24)
-            canvas.drawRect(sx, sy, sx + gutterW, sy + height.toFloat(), gutterBgPaint)
+            // Rounded on the outer side like the editor surface under it.
+            gutterBgPaint.color = gutterColor
+            gutterPath.rewind()
+            gutterPath.addRoundRect(
+                sx, sy, sx + gutterW, sy + height.toFloat(),
+                floatArrayOf(gutterRadius, gutterRadius, 0f, 0f, 0f, 0f, gutterRadius, gutterRadius),
+                Path.Direction.CW,
+            )
+            canvas.drawPath(gutterPath, gutterBgPaint)
             dividerPaint.color = if (isLightTheme) Color.argb(45, 0x16, 0x1a, 0x33) else Color.argb(38, 0xff, 0xff, 0xff)
             dividerPaint.strokeWidth = dp(1f)
             canvas.drawLine(sx + gutterW, sy, sx + gutterW, sy + height.toFloat(), dividerPaint)
@@ -631,7 +684,7 @@ class EguiActivity : GameActivity() {
     fun updateField(
         key: Int, left: Int, top: Int, width: Int, height: Int, visibleTop: Int, visibleBottom: Int,
         multiline: Boolean, hint: String, textSizePx: Float, textColour: Int, hintColour: Int, accent: Int,
-        kind: Int, systemFont: Boolean,
+        kind: Int, systemFont: Boolean, gutterColour: Int, gutterRadius: Float, wrap: Boolean,
     ) {
         runOnUiThread {
             val field = fields.getOrPut(key) { createField(key) }
@@ -670,6 +723,12 @@ class EguiActivity : GameActivity() {
                 field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
             }
             if (field is OrbitCodeEditText) {
+                field.setWrap(wrap || !multiline)
+                if (field.gutterColor != gutterColour || field.gutterRadius != gutterRadius) {
+                    field.gutterColor = gutterColour
+                    field.gutterRadius = gutterRadius
+                    field.invalidate()
+                }
                 field.configureCodeMode(kind == 3 && multiline, accent, textColour)
             }
             // Settings -> Font: Orbit (Inter / JetBrains Mono) or System (Roboto / monospace)
@@ -783,36 +842,18 @@ class EguiActivity : GameActivity() {
     @Suppress("unused") // called through JNI
     fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
 
-    /** Rust: switch the Android launcher icon alias (`claude`, `agy`, `codex`, `kimi`, `local`). */
+    /** Rust: restart under another launcher icon (`claude`, `agy`, `codex`, `kimi`, `local`). */
     @Suppress("unused") // called through JNI
-    fun setLauncherIcon(iconId: String, previousId: String): Boolean {
-        val aliases = mapOf(
-            "claude" to "com.agypocket.app.LauncherClaude",
-            "agy" to "com.agypocket.app.LauncherAgy",
-            "codex" to "com.agypocket.app.LauncherCodex",
-            "kimi" to "com.agypocket.app.LauncherKimi",
-            "local" to "com.agypocket.app.LauncherLocal",
-        )
-        val target = aliases[iconId] ?: aliases.getValue("claude")
-        return try {
-            val pm = packageManager
-            // Enable the chosen alias first so there is always an active launcher entry.
-            pm.setComponentEnabledSetting(
-                ComponentName(packageName, target),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP,
-            )
-            aliases[previousId]?.takeIf { it != target }?.let { previous ->
-                pm.setComponentEnabledSetting(
-                    ComponentName(packageName, previous),
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP,
-                )
-            }
-            true
-        } catch (_: Throwable) {
-            false
-        }
+    fun setLauncherIcon(iconId: String): Boolean =
+        runCatching { RestartActivity.switchIcon(this, iconId) }.isSuccess
+
+    /**
+     * The Rust event loop can only be created once per process: a process kept alive after its
+     * activity is gone would open a blank app the next time.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        Process.killProcess(Process.myPid())
     }
 
     /**

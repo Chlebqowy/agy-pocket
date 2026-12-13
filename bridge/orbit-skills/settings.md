@@ -103,7 +103,7 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
   - Custom adds hex fields for Background, Surface, Accent and Text.
   - Custom also adds "Agent colour schemes": accent, ink, fill and sky shades for each agent.
 - **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.
-- **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon.
+- **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon. Changing it restarts Orbit; save an unsaved file first.
 - **"Font"**: "Orbit (Default)" or "System font".
 - **"Effects"**: "Full" (default) or "Fast". Fast turns off blur and animated decoration, which saves battery.
 

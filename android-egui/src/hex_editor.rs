@@ -5,12 +5,76 @@
 //! simultaneously in both the hex and ASCII columns.
 
 use crate::fonts::{Family, TextStyle, Weight};
-use crate::style::{ButtonKind, Palette, button, field_box};
-use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{fade};
+use crate::style::Palette;
+use crate::terminal::{KeyLook, TuiKey};
+use crate::text_field::{FieldKind, TextFieldOptions, TextFieldOutput, text_field};
+use crate::theme::{Tone, fade};
 use egui::{CornerRadius, Key, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 const MAX_HEX_HISTORY: usize = 100;
+
+const EDIT_BAR_H: f32 = 38.0;
+const HEX_PAD_L: f32 = 6.0;
+const MID_GAP: f32 = 6.0;
+const DIV_GAP: f32 = 8.0;
+const HEX_PAD_R: f32 = 6.0;
+
+/// Column widths of the byte table for one character width.
+struct Columns {
+    /// Bytes per row.
+    cols: usize,
+    offset_w: f32,
+    byte_w: f32,
+    ascii_w: f32,
+}
+
+impl Columns {
+    /// 16 bytes per row where they fit, else 8, else 4, so the ASCII preview is never cut off.
+    fn fit(avail_w: f32, char_w: f32, offset_chars: usize) -> Self {
+        let at = |cols| Self {
+            cols,
+            offset_w: offset_chars as f32 * char_w + 8.0,
+            byte_w: (char_w * 2.0 + 5.0).ceil(),
+            ascii_w: (char_w + 1.5).ceil(),
+        };
+        [16, 8].into_iter().map(at).find(|c| c.width() <= avail_w).unwrap_or_else(|| at(4))
+    }
+
+    fn hex_w(&self) -> f32 {
+        self.cols as f32 * self.byte_w + MID_GAP
+    }
+
+    fn width(&self) -> f32 {
+        HEX_PAD_L + self.offset_w + self.hex_w() + DIV_GAP + self.cols as f32 * self.ascii_w + HEX_PAD_R
+    }
+}
+
+/// A one-line field of the selected-byte bar, sized to its one or two characters.
+fn byte_field(
+    ui: &mut Ui,
+    pal: &Palette,
+    id: &str,
+    value: &mut String,
+    hint: &str,
+    focused: bool,
+    width: f32,
+) -> TextFieldOutput {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+    let radius = CornerRadius::same(pal.corners.control.min(8.0) as u8);
+    ui.painter().rect_filled(rect, radius, pal.surface);
+    let line = if focused { pal.agent[1] } else { pal.border };
+    ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
+    let opts = TextFieldOptions {
+        hint,
+        kind: FieldKind::Code,
+        accent: pal.agent[1],
+        font_size: 12.0,
+        ..Default::default()
+    };
+    let inner = egui::Rect::from_center_size(rect.center(), vec2(width - 10.0, 18.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(id));
+    text_field(&mut child, id, value, &opts)
+}
 
 /// Printable ASCII byte -> character; `0x00` and all non-printable bytes render as `.`.
 pub(crate) fn byte_to_ascii(byte: u8) -> char {
@@ -211,10 +275,8 @@ impl HexEditorState {
         self.sync_inputs();
 
         let avail_w = ui.available_width().max(120.0);
-        let narrow = avail_w < 430.0;
-        let edit_bar_h = if narrow { 72.0 } else { 38.0 };
         let bar_gap = 6.0;
-        let grid_h = (inner_h - edit_bar_h - bar_gap).max(40.0);
+        let grid_h = (inner_h - EDIT_BAR_H - bar_gap).max(40.0);
         let hex_font = font_size.clamp(9.0, 20.0);
         let char_w = TextStyle::web(Family::Mono, Weight::W400, hex_font)
             .galley(ui, "0", pal.text)
@@ -223,13 +285,9 @@ impl HexEditorState {
             .max(5.0);
         let row_h = (hex_font * 1.65).max(20.0);
 
-        // Choose 16 bytes/row on wide screens, 8 bytes/row on phone/narrow screens.
         let offset_chars = if self.bytes.len() > 0xFFFF { 8 } else { 6 };
-        let offset_w = (offset_chars as f32 * char_w) + 12.0;
-        let byte_cell_w = (char_w * 2.0 + 7.0).ceil();
-        let ascii_cell_w = (char_w + 4.0).ceil();
-        let needed_16 = offset_w + 16.0 * byte_cell_w + 10.0 + 14.0 + 16.0 * ascii_cell_w + 20.0;
-        let cols: usize = if avail_w >= needed_16 { 16 } else { 8 };
+        let columns = Columns::fit(avail_w, char_w, offset_chars);
+        let cols = columns.cols;
         let mid_col = cols / 2;
 
         // Keyboard navigation & direct typing when the grid has focus (desktop / hardware keyboard).
@@ -304,13 +362,7 @@ impl HexEditorState {
         } else {
             self.bytes.len().div_ceil(cols)
         };
-        let hex_pad_l = 8.0;
-        let mid_gap = 6.0;
-        let div_gap = 10.0;
-        let hex_block_w = cols as f32 * byte_cell_w + mid_gap;
-        let ascii_block_w = cols as f32 * ascii_cell_w;
-        let content_w =
-            (hex_pad_l + offset_w + hex_block_w + div_gap + ascii_block_w + 10.0).max(avail_w);
+        let content_w = columns.width().max(avail_w);
 
         let mut clicked: Option<(usize, bool)> = None;
 
@@ -361,16 +413,16 @@ impl HexEditorState {
                         .galley(ui, &off_str, off_col);
                     p.galley(
                         pos2(
-                            rect.left() + hex_pad_l,
+                            rect.left() + HEX_PAD_L,
                             rect.center().y - off_g.size().y / 2.0,
                         ),
                         off_g,
                         off_col,
                     );
 
-                    let hex_x0 = rect.left() + hex_pad_l + offset_w;
-                    let div_x = hex_x0 + hex_block_w + div_gap * 0.5;
-                    let ascii_x0 = hex_x0 + hex_block_w + div_gap;
+                    let hex_x0 = rect.left() + HEX_PAD_L + columns.offset_w;
+                    let div_x = hex_x0 + columns.hex_w() + DIV_GAP * 0.5;
+                    let ascii_x0 = hex_x0 + columns.hex_w() + DIV_GAP;
 
                     // Vertical separator between hex bytes and ASCII letters.
                     p.vline(
@@ -386,13 +438,13 @@ impl HexEditorState {
                         }
                         let byte = self.bytes[idx];
                         let is_selected = idx == self.cursor;
-                        let extra_mid = if col >= mid_col { mid_gap } else { 0.0 };
+                        let extra_mid = if col >= mid_col { MID_GAP } else { 0.0 };
 
                         // Hex cell rect
-                        let hx = hex_x0 + col as f32 * byte_cell_w + extra_mid;
+                        let hx = hex_x0 + col as f32 * columns.byte_w + extra_mid;
                         let hrect = egui::Rect::from_min_size(
                             pos2(hx, rect.top() + 1.0),
-                            vec2(byte_cell_w - 1.0, row_h - 2.0),
+                            vec2(columns.byte_w - 1.0, row_h - 2.0),
                         );
                         let hresp = ui.interact(hrect, grid_id.with(("h", idx)), Sense::click());
                         if hresp.clicked() {
@@ -400,10 +452,10 @@ impl HexEditorState {
                         }
 
                         // ASCII cell rect
-                        let ax = ascii_x0 + col as f32 * ascii_cell_w;
+                        let ax = ascii_x0 + col as f32 * columns.ascii_w;
                         let arect = egui::Rect::from_min_size(
                             pos2(ax, rect.top() + 1.0),
-                            vec2(ascii_cell_w, row_h - 2.0),
+                            vec2(columns.ascii_w, row_h - 2.0),
                         );
                         let aresp = ui.interact(arect, grid_id.with(("a", idx)), Sense::click());
                         if aresp.clicked() {
@@ -496,143 +548,91 @@ impl HexEditorState {
             .fill(fade(pal.surface, 0.85))
             .stroke(Stroke::new(1.0, pal.border))
             .corner_radius(CornerRadius::same(pal.corners.control as u8))
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .outer_margin(egui::Margin { left: 4, right: 4, top: 0, bottom: 4 })
+            .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.set_width((avail_w - 2.0).max(120.0));
-                if narrow {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                // margins and the 1 pt stroke on both sides
+                let w = (avail_w - 26.0).max(120.0);
+                ui.allocate_ui_with_layout(
+                    vec2(w, 30.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                         self.byte_controls(ui, pal, show_native_fields, locked);
-                    });
-                } else {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        self.byte_controls(ui, pal, show_native_fields, locked);
-                    });
-                }
+                    },
+                );
             });
     }
 
-    fn byte_controls(
-        &mut self,
-        ui: &mut Ui,
-        pal: &Palette,
-        show_native_fields: bool,
-        locked: bool,
-    ) {
-                    if let Some(&b) = self.bytes.get(self.cursor) {
-                        let off_label = format!("0x{:04X}", self.cursor);
-            ui.label(
-                egui::RichText::new(off_label)
-                    .size(11.0)
-                    .monospace()
-                    .color(pal.ink),
-            );
-
-                        if show_native_fields && !locked {
-                            let hex_opts = TextFieldOptions {
-                                hint: "00",
-                                kind: FieldKind::Code,
-                                accent: pal.agent[1],
-                                font_size: 12.0,
-                                ..Default::default()
-                            };
-                            let hex_out = ui
-                                .allocate_ui_with_layout(
-                                    vec2(46.0, 26.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            field_box(ui, !self.focus_ascii, pal, |ui| {
-                                text_field(ui, "hex-byte-edit", &mut self.hex_input, &hex_opts)
-                            })
-                        },
-                                )
-                                .inner;
-                            if hex_out.changed {
-                                self.focus_ascii = false;
-                                if let Some(val) = parse_hex_byte(&self.hex_input) {
-                                    let idx = self.cursor;
-                                    self.set_byte(idx, val);
-                                }
-                            }
-                            if hex_out.submitted && self.cursor + 1 < self.bytes.len() {
-                                self.select(self.cursor + 1, false);
-                            }
-
-                            let asc_opts = TextFieldOptions {
-                                hint: ".",
-                                kind: FieldKind::Code,
-                                accent: pal.agent[1],
-                                font_size: 12.0,
-                                ..Default::default()
-                            };
-                            let asc_out = ui
-                                .allocate_ui_with_layout(
-                                    vec2(34.0, 26.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            field_box(ui, self.focus_ascii, pal, |ui| {
-                                text_field(ui, "hex-ascii-edit", &mut self.ascii_input, &asc_opts)
-                            })
-                        },
-                                )
-                                .inner;
-                            if asc_out.changed {
-                                self.focus_ascii = true;
-                                if let Some(ch) = self.ascii_input.chars().last()
-                                    && ch.is_ascii()
-                                {
-                                    let idx = self.cursor;
-                                    self.set_byte(idx, ch as u8);
-                                    self.ascii_input = ch.to_string();
-                                }
-                            }
-                            if asc_out.submitted && self.cursor + 1 < self.bytes.len() {
-                                self.select(self.cursor + 1, true);
-                            }
-                        } else {
-                            let ch = byte_to_ascii(b);
-                            ui.label(
-                                egui::RichText::new(format!("{b:02X} · '{ch}' · dec {b}"))
-                                    .size(11.0)
-                                    .monospace()
-                                    .color(pal.text_secondary),
-                            );
-                        }
-
-                        ui.label(
-                            egui::RichText::new(format!("dec {b}"))
-                                .size(11.0)
-                                .monospace()
-                                .color(pal.text_muted),
-                        );
-                    } else {
-            ui.label(
-                egui::RichText::new("0 bytes")
-                    .size(11.0)
-                    .monospace()
-                    .color(pal.text_muted),
-            );
+    fn byte_controls(&mut self, ui: &mut Ui, pal: &Palette, show_native_fields: bool, locked: bool) {
+        let mono = |text: String, colour| egui::RichText::new(text).size(11.0).monospace().color(colour);
+        let selected = self.bytes.get(self.cursor).copied();
+        if let Some(b) = selected {
+            ui.label(mono(format!("0x{:04X}", self.cursor), pal.ink));
+            if show_native_fields && !locked {
+                let hex = byte_field(ui, pal, "hex-byte-edit", &mut self.hex_input, "00", !self.focus_ascii, 34.0);
+                if hex.changed {
+                    self.focus_ascii = false;
+                    if let Some(val) = parse_hex_byte(&self.hex_input) {
+                        self.set_byte(self.cursor, val);
                     }
+                }
+                if hex.submitted && self.cursor + 1 < self.bytes.len() {
+                    self.select(self.cursor + 1, false);
+                }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                let ascii = byte_field(ui, pal, "hex-ascii-edit", &mut self.ascii_input, ".", self.focus_ascii, 26.0);
+                if ascii.changed {
+                    self.focus_ascii = true;
+                    if let Some(ch) = self.ascii_input.chars().last()
+                        && ch.is_ascii()
+                    {
+                        self.set_byte(self.cursor, ch as u8);
+                        self.ascii_input = ch.to_string();
+                    }
+                }
+                if ascii.submitted && self.cursor + 1 < self.bytes.len() {
+                    self.select(self.cursor + 1, true);
+                }
+                ui.label(mono(format!("dec {b}"), pal.text_muted));
+            } else {
+                ui.label(mono(format!("{b:02X} '{}' dec {b}", byte_to_ascii(b)), pal.text_secondary));
+            }
+        } else {
+            ui.label(mono("0 bytes".into(), pal.text_muted));
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
             if !locked
                 && !self.bytes.is_empty()
-                && button(ui, ButtonKind::Ghost, None, "Del", pal, true).clicked()
+                && TuiKey::new("Del", KeyLook::Tone(Tone::Other)).show(ui, pal).clicked()
             {
-                            self.delete_selected();
-                        }
-                        if !locked && button(ui, ButtonKind::Secondary, None, "+00", pal, true).clicked() {
-                            self.append_byte(0);
-                        }
-                    });
+                self.delete_selected();
+            }
+            if !locked && TuiKey::new("+00", KeyLook::Tone(Tone::Read)).show(ui, pal).clicked() {
+                self.append_byte(0);
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_never_exceed_the_surface() {
+        for width in [296.0, 336.0, 388.0, 800.0] {
+            for char_w in [6.0, 7.8, 9.0, 12.0] {
+                let c = Columns::fit(width, char_w, 6);
+                assert!(c.cols == 4 || c.width() <= width, "{width} {char_w}");
+            }
+        }
+        assert_eq!(Columns::fit(336.0, 7.8, 6).cols, 8);
+        assert_eq!(Columns::fit(800.0, 7.8, 6).cols, 16);
+    }
 
     #[test]
     fn byte_to_ascii_renders_nul_and_non_printable_as_dot() {

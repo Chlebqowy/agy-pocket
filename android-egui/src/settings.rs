@@ -486,6 +486,8 @@ pub struct Settings {
     pub sync: orbit_proto::sync::SyncConfig,
     /// Preferred terminal editor (web `agy-pocket.editor.v1`): `auto` or a command name.
     pub editor_pref: String,
+    /// Shell tabs run bash on hosts whose default shell is another one.
+    pub shell_bash: bool,
     /// Agents run on this phone in Termux (true) or on a PC bridge (false: the PC is the default
     /// target and the connection card shows the PC bridge guide instead of the Termux setup).
     pub run_on_phone: bool,
@@ -521,6 +523,7 @@ impl Default for Settings {
             session_split: 0.5,
             sync: Default::default(),
             editor_pref: "auto".into(),
+            shell_bash: false,
             run_on_phone: true,
             expand_tools_by_default: false,
             subagent_visibility: SubagentVisibility::default(),

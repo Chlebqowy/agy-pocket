@@ -62,11 +62,11 @@ With nothing open it shows "No file open". Files can be opened from:
 **Modes** (segmented control `Vis | View | Hex | Term`; View shows only for Markdown):
 - **Vis:** the text editor.
   - Line numbers, find, undo/redo (100 steps), Indent/Dedent, Dup (duplicate line), Wrap.
-  - A Highlight/Edit toggle switches between a read-only syntax-highlighted view (first 4000 lines) and editing.
+  - Syntax highlighting is always on while editing (first 4000 lines). Wrap is on by default; turning it off scrolls long lines sideways.
   - "A−"/"A+" zoom (8–24 pt); pinch also zooms.
 - **View:** rendered Markdown. Text can be selected and copied.
   - Vis and View switch live and keep the draft.
-- **Hex:** a byte editor with hex and ASCII columns (16 bytes per row, or 8 when narrow).
+- **Hex:** a byte editor with hex and ASCII columns (16 bytes per row, or 8 or 4 when the screen is too narrow).
   - Tap a cell to edit it.
   - "+00" appends a byte, "Del" deletes one.
   - It has its own undo.
@@ -115,6 +115,7 @@ A real terminal (VT100, 1500 lines of scrollback) on the bridge machine.
   - These keys, plus Kbd and Ctrl, hide when a hardware keyboard is connected.
 - **"A−"/"A+":** zoom; pinch also zooms.
 - **"Restart":** restarts the process.
+- **"Bash"** (shell tabs, only when the default shell is not Bash): switches the shell tabs between the default shell and Bash.
 
 **Scrolling:** drag to scroll back. The "↑ N lines" badge jumps back to the prompt.
 

@@ -79,7 +79,7 @@ val copyOrbitFonts by tasks.registering(Copy::class) {
 // changes whenever a file does, which is what makes the app push an update to Termux.
 val bridgeFiles = listOf(
     "package.json", "server.mjs", "pty-helper.py", "termux-setup.sh",
-    "install-agy.sh", "install-claude.sh", "install-codex.sh",
+    "install-agy.sh", "install-claude.sh", "install-codex.sh", "install-kimi.sh",
 )
 val bundleBridge by tasks.registering {
     val src = rootProject.file("../bridge")

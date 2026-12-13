@@ -36,6 +36,8 @@ pub struct PtySpec {
     pub kind: PtyKind,
     pub cwd: Option<String>,
     pub fresh: bool,
+    /// Shell tabs: run bash instead of the host's default shell.
+    pub bash: bool,
 }
 
 impl PtySpec {
@@ -63,6 +65,9 @@ impl PtySpec {
                     params.push(("editor".into(), ed.to_owned()));
                 }
             }
+        }
+        if self.bash && self.kind.is_shell() {
+            params.push(("shell".into(), "bash".into()));
         }
         if self.fresh {
             params.push(("fresh".into(), "1".into()));
@@ -288,6 +293,7 @@ mod tests {
             kind: PtyKind::Editor { file: "/tmp/a b.rs".into(), editor: Some("micro".into()) },
             cwd: Some("/home/u/proj".into()),
             fresh: true,
+            bash: true,
         };
         let url = spec.ws_url();
         assert!(url.starts_with("ws://127.0.0.1:8787/ws/tui?"));
@@ -298,6 +304,7 @@ mod tests {
 
         let shell = PtySpec { kind: PtyKind::Shell, ..spec.clone() }.ws_url();
         assert!(shell.contains("cmd=shell") && !shell.contains("shellId="));
+        assert!(shell.contains("shell=bash") && !url.contains("shell=bash"), "bash is for shell tabs only");
         let extra = PtySpec { kind: PtyKind::ExtraShell { id: "client-2".into() }, ..spec }.ws_url();
         assert!(extra.contains("cmd=shell&shellId=client-2"));
         assert!(extra.contains("fresh=1"));

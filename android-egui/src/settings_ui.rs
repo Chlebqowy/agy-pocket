@@ -2522,11 +2522,14 @@ impl OrbitApp {
                         .clicked()
                             && !active
                         {
-                            let previous = self.settings.launcher_icon;
-                            self.settings.launcher_icon = icon;
-                            changed = true;
-                            if platform::set_launcher_icon(icon.id(), previous.id()) {
-                                self.toast("App icon updated — launcher may take a moment");
+                            // The switch restarts the app, so save first and lose no edits.
+                            if platform::can_change_launcher_icon() && self.editor.is_dirty() {
+                                self.toast("Save the open file first — changing the icon restarts Orbit");
+                            } else {
+                                self.settings.launcher_icon = icon;
+                                self.mark_dirty();
+                                self.save_if_due(ui.ctx(), true);
+                                platform::set_launcher_icon(icon.id());
                             }
                         }
                     }
@@ -2535,7 +2538,7 @@ impl OrbitApp {
                     ui,
                     pal,
                     if platform::can_change_launcher_icon() {
-                        "Pick an Orbit launcher icon in any agent's colour (Claude orange is the default)."
+                        "Pick an Orbit launcher icon in any agent's colour (Claude orange is the default). Changing it restarts Orbit."
                     } else {
                         "Custom launcher icons apply on Android."
                     },
@@ -3929,7 +3932,8 @@ fn btn(
         Weight::W600
     };
     let st = TextStyle::new(Family::Sans, weight, fs);
-    let w = btn_width(ui, size, icon, text);
+    // Never wider than its row: a long label (a model name) is elided instead.
+    let w = btn_width(ui, size, icon, text).min(ui.max_rect().width());
     let (rect, resp) = ui.allocate_exact_size(
         vec2(w, h),
         if enabled {
@@ -4043,8 +4047,9 @@ fn btn(
             );
         }
     }
-    let g = st.galley(ui, text, fg);
-    let content_w = g.size().x + icon.map_or(0.0, |_| isz + gap);
+    let lead = icon.map_or(0.0, |_| isz + gap);
+    let g = st.galley_ellipsized(ui, text, fg, w - lead - 2.0);
+    let content_w = g.size().x + lead;
     let mut x = r.center().x - content_w / 2.0;
     if let Some(icon) = icon {
         paint_icon(&p, icon, pos2(x + isz / 2.0, r.center().y), isz, fg);
@@ -4338,19 +4343,19 @@ fn input_h(
         ..Default::default()
     };
     if live {
-        ui.scope_builder(
+        // A detached child: `scope_builder` would move the cursor back up to the text's bottom,
+        // so whatever follows would overlap the box.
+        let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(inner)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
-            |ui| {
-                let o = text_field(ui, id, value, &opts);
-                out = InputOut {
-                    changed: o.changed,
-                    submitted: o.submitted,
-                };
-                focused = o.focused;
-            },
         );
+        let o = text_field(&mut child, id, value, &opts);
+        out = InputOut {
+            changed: o.changed,
+            submitted: o.submitted,
+        };
+        focused = o.focused;
     } else {
         crate::text_field::paint_hidden_field(ui, inner, value, &opts, true);
     }
@@ -4504,7 +4509,9 @@ fn color_field(ui: &mut Ui, pal: &Palette, live: bool, (group, label): (&str, &s
     );
     let mut changed = false;
     if fr.width() > 30.0 {
-        ui.scope_builder(UiBuilder::new().max_rect(fr), |ui| {
+        {
+            let mut field_ui = ui.new_child(UiBuilder::new().max_rect(fr));
+            let ui = &mut field_ui;
             let fh = 17.0;
             let inner = Rect::from_min_size(
                 pos2(fr.left(), fr.center().y - fh / 2.0),
@@ -4536,7 +4543,7 @@ fn color_field(ui: &mut Ui, pal: &Palette, live: bool, (group, label): (&str, &s
                     colour,
                 );
             }
-        });
+        }
     }
     changed
 }

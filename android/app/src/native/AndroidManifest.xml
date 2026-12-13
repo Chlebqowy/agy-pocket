@@ -18,6 +18,15 @@
                 android:value="orbit_egui" />
         </activity>
 
+        <!-- Ends the app, switches the launcher icon and reopens it, from a separate process. -->
+        <activity
+            android:name=".RestartActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":restart"
+            android:taskAffinity="io.github.chlebqowy.orbit.restart"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <!-- Customisable launcher icons per agent colour; Claude (ember orange) is the default. -->
         <activity-alias
             android:name=".LauncherClaude"

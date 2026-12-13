@@ -470,13 +470,20 @@ pub(crate) fn toolbar<R>(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 left(ui);
-                if right_w > 0.0 {
-                    let pad = ui.available_width() - right_w - ui.spacing().item_spacing.x;
-                    if pad > 1.0 {
-                        ui.add_space(pad);
-                    }
+                if right_w <= 0.0 {
+                    return right(ui);
                 }
-                right(ui)
+                // The right-hand group stays whole and flush right: after the last keys when it
+                // fits there, else on a line of its own.
+                if ui.available_size_before_wrap().x < right_w {
+                    ui.end_row();
+                }
+                let rest = ui.available_size_before_wrap().x;
+                ui.allocate_ui_with_layout(vec2(rest, height), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space((rest - right_w - ui.spacing().item_spacing.x).max(0.0));
+                    right(ui)
+                })
+                .inner
             })
             .inner
         })
@@ -517,6 +524,13 @@ struct BindKey {
     kind: PtyKind,
     backend: Backend,
     cwd: String,
+    bash: bool,
+}
+
+/// A tap on the toolbar's text-size keys.
+enum Zoom {
+    By(f32),
+    Reset,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -541,6 +555,8 @@ pub struct TerminalSession {
     input: String,
     ctrl_next: bool,
     focus_input: bool,
+    /// Shell tabs: ask the host for bash instead of its default shell; set by the caller.
+    pub(crate) bash: bool,
     /// The web's `keyboardOn` (direct keyboard mode): input bar hidden, keys go to the PTY.
     pub direct_kbd: bool,
     /// Output arrived since the last (re)connect (`hasOutput`: hides the empty hint).
@@ -640,6 +656,7 @@ impl TerminalSession {
             input: String::new(),
             ctrl_next: false,
             focus_input: false,
+            bash: false,
             direct_kbd: false,
             has_output: false,
             editor_pref: String::new(),
@@ -689,7 +706,7 @@ impl TerminalSession {
         if self.demo {
             return; // demo
         }
-        let key = bind_key(origin, &kind, backend, cwd);
+        let key = bind_key(origin, &kind, backend, cwd, self.bash);
         if self.bound.as_ref() != Some(&key) {
             self.connect_internal(key, target.clone(), kind, backend, cwd, false, ctx);
         }
@@ -707,7 +724,7 @@ impl TerminalSession {
         if self.demo {
             return; // demo
         }
-        let key = bind_key(origin, &kind, backend, cwd);
+        let key = bind_key(origin, &kind, backend, cwd, self.bash);
         self.connect_internal(key, target.clone(), kind, backend, cwd, true, ctx);
     }
 
@@ -741,6 +758,7 @@ impl TerminalSession {
             kind,
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
             fresh,
+            bash: self.bash,
         };
         let wake = ctx.clone();
         self.client = Some(PtyClient::connect(spec, move || wake.request_repaint()));
@@ -871,7 +889,17 @@ impl TerminalSession {
                 .id_salt((id_prefix, "toolbar")),
         );
         let restart_key = TuiKey::new("Restart", KeyLook::Tone(Tone::Edit));
-        let restart_w = restart_key.width(&tb);
+        let zoom_out = TuiKey::new("A−", KeyLook::Tone(Tone::Read));
+        let zoom_in = TuiKey::new("A+", KeyLook::Tone(Tone::Read));
+        let pct = format!("{}%", ((self.font_size / FONT_SIZE) * 100.0).round() as i32);
+        let zoom_reset = ((self.font_size - FONT_SIZE).abs() > 0.25).then(|| TuiKey::new(&pct, KeyLook::Agent));
+        let spacing = if is_landscape(tb.ctx()) { 8.0 } else { 6.0 };
+        let right_w = [Some(&zoom_out), zoom_reset.as_ref(), Some(&zoom_in), Some(&restart_key)]
+            .into_iter()
+            .flatten()
+            .map(|key| key.width(&tb) + spacing)
+            .sum::<f32>()
+            - spacing;
         let keys = if is_editor {
             EDITOR_KEYS
         } else if is_shell {
@@ -879,11 +907,11 @@ impl TerminalSession {
         } else {
             AGENT_KEYS
         };
-        let restart_clicked = toolbar(
+        let (zoomed, restart_clicked) = toolbar(
             &mut tb,
             id_prefix,
             tb_h,
-            restart_w,
+            right_w,
             |ui| {
                 match kind {
                     PtyKind::Shell | PtyKind::ExtraShell { .. } => {
@@ -1005,39 +1033,31 @@ impl TerminalSession {
                     }
                 }
                 }
-                // Terminal font zoom controls (A- / size / A+)
-                if TuiKey::new("A−", KeyLook::Tone(Tone::Read))
-                    .show(ui, pal)
-                    .on_hover_text("Zoom out terminal text")
-                    .clicked()
-                {
-                    self.zoom_by(-1.0);
-                }
-                if (self.font_size - FONT_SIZE).abs() > 0.25 {
-                    let pct = format!("{}%", ((self.font_size / FONT_SIZE) * 100.0).round() as i32);
-                    if TuiKey::new(&pct, KeyLook::Agent)
-                        .show(ui, pal)
-                        .on_hover_text("Reset terminal zoom to 100%")
-                        .clicked()
-                    {
-                        self.reset_zoom();
-                    }
-                }
-                if TuiKey::new("A+", KeyLook::Tone(Tone::Read))
-                    .show(ui, pal)
-                    .on_hover_text("Zoom in terminal text")
-                    .clicked()
-                {
-                    self.zoom_by(1.0);
-                }
             },
             |ui| {
-                restart_key
-                    .show(ui, pal)
-                    .on_hover_text("Restart the process")
-                    .clicked()
+                let (mut zoom, mut restart) = (None, false);
+                for (key, tip, choice) in [
+                    (Some(zoom_out), "Zoom out terminal text", Zoom::By(-1.0)),
+                    (zoom_reset, "Reset terminal zoom to 100%", Zoom::Reset),
+                    (Some(zoom_in), "Zoom in terminal text", Zoom::By(1.0)),
+                ] {
+                    if let Some(key) = key
+                        && key.show(ui, pal).on_hover_text(tip).clicked()
+                    {
+                        zoom = Some(choice);
+                    }
+                }
+                if restart_key.show(ui, pal).on_hover_text("Restart the process").clicked() {
+                    restart = true;
+                }
+                (zoom, restart)
             },
         );
+        match zoomed {
+            Some(Zoom::By(delta)) => self.zoom_by(delta),
+            Some(Zoom::Reset) => self.reset_zoom(),
+            None => {}
+        }
 
         // Reserve space for the input bar while direct keyboard mode is off.
         let landscape = is_landscape(ui.ctx());
@@ -1431,13 +1451,14 @@ fn take_control_edit(before: &str, after: &str) -> Option<char> {
         .flatten()
 }
 
-fn bind_key(origin: u64, kind: &PtyKind, backend: Backend, cwd: &str) -> BindKey {
+fn bind_key(origin: u64, kind: &PtyKind, backend: Backend, cwd: &str, bash: bool) -> BindKey {
     let agent = matches!(kind, PtyKind::Agent);
     BindKey {
         origin,
         kind: kind.clone(),
         backend: if agent { backend } else { Backend::Agy },
         cwd: if agent { cwd.to_owned() } else { String::new() },
+        bash: bash && kind.is_shell(),
     }
 }
 

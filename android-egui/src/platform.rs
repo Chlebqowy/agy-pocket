@@ -179,7 +179,7 @@ mod desktop {
     pub fn can_start_termux() -> bool {
         false
     }
-    pub fn set_launcher_icon(_icon_id: &str, _previous_id: &str) -> bool {
+    pub fn set_launcher_icon(_icon_id: &str) -> bool {
         false
     }
     pub fn can_change_launcher_icon() -> bool {
@@ -373,17 +373,11 @@ mod android {
         true
     }
 
-    pub fn set_launcher_icon(icon_id: &str, previous_id: &str) -> bool {
+    /// Restarts the app under another launcher icon.
+    pub fn set_launcher_icon(icon_id: &str) -> bool {
         with_activity("setLauncherIcon", |env, activity| {
             let id = env.new_string(icon_id)?;
-            let previous = env.new_string(previous_id)?;
-            env.call_method(
-                activity,
-                "setLauncherIcon",
-                "(Ljava/lang/String;Ljava/lang/String;)Z",
-                &[JValue::Object(&id), JValue::Object(&previous)],
-            )?
-            .z()
+            env.call_method(activity, "setLauncherIcon", "(Ljava/lang/String;)Z", &[JValue::Object(&id)])?.z()
         })
         .unwrap_or(false)
     }
@@ -499,8 +493,11 @@ mod android {
                     JValue::Int(s.accent),
                     JValue::Int(s.kind as i32),
                     JValue::Bool(s.system_font.into()),
+                    JValue::Int(s.gutter_colour),
+                    JValue::Float(s.gutter_radius_px),
+                    JValue::Bool(s.wrap.into()),
                 ];
-                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIIIZ)V", &args)?;
+                env.call_method(activity, "updateField", "(IIIIIIIZLjava/lang/String;FIIIIZIFZ)V", &args)?;
                 Ok(())
             });
         }
@@ -579,6 +576,11 @@ mod android {
     #[unsafe(no_mangle)]
     extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldCursorLine(_env: JNIEnv, _class: JClass, key: jint, line: jint) {
         with_inbox(key, |ev| ev.cursor_line = Some(line.max(1) as usize));
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldZoom(_env: JNIEnv, _class: JClass, key: jint, factor: jni::sys::jfloat) {
+        with_inbox(key, |ev| ev.zoom = Some(ev.zoom.unwrap_or(1.0) * factor));
     }
 
     /// `EguiActivity.nativeOnInsets` reports system bars separately from the keyboard.

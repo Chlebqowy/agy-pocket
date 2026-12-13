@@ -2,7 +2,7 @@
 //!
 //! The Files tab renders its own browser view in `file_manager.rs`.
 //! - Visual mode: Close, `Vis | View | Hex | Term` toggle, dirty dot, Find bar (prev/next + match count),
-//!   Undo/Redo history, Wrap, Highlight preview (via `syntect`), Reload, Save (`file:write`), status bar.
+//!   Undo/Redo history, Wrap, syntax colours in the text field itself, Reload, Save (`file:write`), status bar.
 //! - Preview mode: rendered preview for supported files (currently Markdown via [`crate::markdown`]).
 //! - Terminal mode: opens the same file in [`crate::terminal::TerminalSession`] (`cmd=editor`), and
 //!   reloads content when switching back to Visual mode.
@@ -24,18 +24,19 @@ use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
 use hex_editor::HexEditorState;
-use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
+use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
+#[cfg(not(target_os = "android"))]
+use egui::{Shape, TextFormat, pos2};
 use orbit_proto::pty::{decode_base64, encode_base64};
 use orbit_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
-use syntect::easy::HighlightLines;
-use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 
 const MAX_HISTORY: usize = 100;
 /// Matches the bridge's 2 MB read limit; virtualized row rendering keeps large files smooth.
 const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(not(target_os = "android"))]
 const MAX_HIGHLIGHT_LINES: usize = 4000;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
 const MIN_FONT_SIZE: f32 = 8.0;
@@ -210,7 +211,6 @@ pub struct EditorState {
     pub match_idx: usize,
     pub active_line: usize,
     pub wrap: bool,
-    pub preview_highlight: bool,
     /// Visual editor font size in points (default 13.0, zoomable 8.0..=24.0).
     pub font_size: f32,
 
@@ -268,8 +268,7 @@ impl Default for EditorState {
             find_query: String::new(),
             match_idx: 0,
             active_line: 1,
-            wrap: false,
-            preview_highlight: false,
+            wrap: true,
             font_size: DEFAULT_FONT_SIZE,
             md_cache: None,
             preview_selection: ChatSelection::default(),
@@ -330,7 +329,6 @@ impl EditorState {
         self.loading_file = false;
         self.saving = false;
         self.find_open = false;
-        self.preview_highlight = false;
         self.md_cache = None;
         self.preview_selection.clear();
         self.hex.clear();
@@ -688,11 +686,6 @@ fn syntax_set() -> &'static SyntaxSet {
     SS.get_or_init(SyntaxSet::load_defaults_newlines)
 }
 
-fn theme_set() -> &'static ThemeSet {
-    static TS: OnceLock<ThemeSet> = OnceLock::new();
-    TS.get_or_init(ThemeSet::load_defaults)
-}
-
 /// Whether the editor has syntax highlighting for this file (plain text doesn't count).
 pub(crate) fn has_syntax_highlighting(path: &str) -> bool {
     detect_filetype(path) != "Plain Text"
@@ -705,70 +698,6 @@ pub fn detect_filetype(path: &str) -> String {
         .or_else(|| ss.find_syntax_by_token(leaf_name(path)))
         .map(|s| s.name.clone())
         .unwrap_or_else(|| "Plain Text".into())
-}
-
-fn build_highlighted_code(path: &str, text: &str, is_light: bool, query: &str, font_size: f32) -> egui::text::LayoutJob {
-    let ss = syntax_set();
-    let ts = theme_set();
-    let theme_name = if is_light { "InspiredGitHub" } else { "base16-ocean.dark" };
-    let theme = ts.themes.get(theme_name).or_else(|| ts.themes.values().next()).unwrap();
-    let ext = path.rsplit('.').next().unwrap_or("");
-    let syntax = ss.find_syntax_by_extension(ext).unwrap_or_else(|| ss.find_syntax_plain_text());
-    let mut hl = HighlightLines::new(syntax, theme);
-
-    let font = FontId::monospace(font_size);
-    let gutter_col = style::TEXT_MUTED;
-    let q_low = query.trim().to_lowercase();
-    let mut job = egui::text::LayoutJob::default();
-
-    for (idx, raw_line) in text.split('\n').enumerate() {
-        let line_no = format!("{:>4} ", idx + 1);
-        job.append(
-            &line_no,
-            0.0,
-            TextFormat {
-                font_id: font.clone(),
-                color: gutter_col,
-                ..Default::default()
-            },
-        );
-        let line_with_nl = format!("{raw_line}\n");
-        let is_match_line = !q_low.is_empty() && raw_line.to_lowercase().contains(&q_low);
-        let line_bg = if is_match_line {
-            Color32::from_rgba_unmultiplied(0xf0, 0xb5, 0x4a, 42)
-        } else {
-            Color32::TRANSPARENT
-        };
-        if idx < MAX_HIGHLIGHT_LINES
-            && let Ok(ranges) = hl.highlight_line(&line_with_nl, ss)
-        {
-            for (st, piece) in ranges {
-                let fg = Color32::from_rgb(st.foreground.r, st.foreground.g, st.foreground.b);
-                job.append(
-                    piece,
-                    0.0,
-                    TextFormat {
-                        font_id: font.clone(),
-                        color: fg,
-                        background: line_bg,
-                        ..Default::default()
-                    },
-                );
-            }
-        } else {
-            job.append(
-                &line_with_nl,
-                0.0,
-                TextFormat {
-                    font_id: font.clone(),
-                    color: if is_light { Color32::from_rgb(0x1b, 0x20, 0x33) } else { style::TEXT },
-                    background: line_bg,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    job
 }
 
 impl OrbitApp {
@@ -1128,20 +1057,6 @@ impl OrbitApp {
                         {
                             self.editor.wrap = !self.editor.wrap;
                         }
-                        if TuiKey::new(
-                            if self.editor.preview_highlight {
-                                "Edit"
-                            } else {
-                                "Highlight"
-                            },
-                            toggle(self.editor.preview_highlight),
-                        )
-                        .show(ui, pal)
-                            .on_hover_text("Toggle syntax-highlighted code preview / native editor")
-                            .clicked()
-                        {
-                            self.editor.preview_highlight = !self.editor.preview_highlight;
-                        }
                     }
                     // Editor font zoom controls (A− / size% / A+)
                     if TuiKey::new("A−", KeyLook::Tone(Tone::Read))
@@ -1296,9 +1211,9 @@ impl OrbitApp {
         let footer_h = if landscape { 28.0 } else { 38.0 };
         let footer_gap = if landscape { 4.0 } else { 8.0 };
         let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(12.0);
-        let is_light = pal.light;
         let gutter_bg = pal.surface;
         let text_col = pal.text;
+        #[cfg(not(target_os = "android"))]
         let active_line = self.editor.active_line;
         let font_size = self.editor.font_size;
 
@@ -1375,29 +1290,6 @@ impl OrbitApp {
                     }
                 } else if hex && !self.editor.unreadable {
                     self.editor.hex.show(ui, pal, inner_h, font_size, show_native_fields, locked);
-                } else if self.editor.preview_highlight {
-                    let query = if self.editor.find_open && goto_line.is_none() { self.editor.find_query.as_str() } else { "" };
-                    let job = build_highlighted_code(file_path, &self.editor.draft, is_light, query, font_size);
-                    let mut scroll = egui::ScrollArea::both().id_salt("editor-highlight-scroll").max_height(inner_h).auto_shrink([false, false]);
-                    if self.editor.wrap {
-                        scroll = egui::ScrollArea::vertical().id_salt("editor-highlight-scroll").max_height(inner_h).auto_shrink([false, false]);
-                    }
-                    scroll.show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            if let Some(ln) = paint_gutter(ui, pal, total_lines, active_line, font_size, gutter_bg) {
-                                self.editor.active_line = ln;
-                            }
-                            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                                paint_focused_line_effect(ui, pal, active_line, font_size);
-                                let mut label = egui::Label::new(job).selectable(true);
-                                if !self.editor.wrap {
-                                    label = label.extend();
-                                }
-                                ui.add(label);
-                            });
-                        });
-                    });
                 } else if show_native_fields && !self.editor.unreadable {
                     let opts = TextFieldOptions {
                         hint: "Empty file",
@@ -1406,21 +1298,22 @@ impl OrbitApp {
                         multiline: true,
                         min_rows: 8,
                         max_rows: 200,
-                        fixed_height: Some((inner_h - 4.0).max(1.0)),
+                        fixed_height: Some((inner_h - if cfg!(target_os = "android") { 0.0 } else { 4.0 }).max(1.0)),
                         font_size,
+                        wrap: self.editor.wrap,
+                        gutter: Some((gutter_bg, (pal.corners.card - 1.0).max(0.0))),
                         text_colour: text_col,
                         hint_colour: pal.text_muted,
                         accent: pal.agent[1],
-                        ..Default::default()
                     };
                     // On Android, OrbitCodeEditText draws its own scroll-locked gutter & orbital focused-line effect flush on the left.
                     #[cfg(target_os = "android")]
                     let out = egui::Frame::new()
-                        .inner_margin(egui::Margin { left: 0, right: 4, top: 2, bottom: 2 })
+                        .inner_margin(egui::Margin { left: 0, right: 4, top: 0, bottom: 0 })
                         .show(ui, |ui| text_field(ui, "editor-code-body", &mut self.editor.draft, &opts))
                         .inner;
                     #[cfg(not(target_os = "android"))]
-                    let out = egui::ScrollArea::vertical()
+                    let out = egui::ScrollArea::new([!self.editor.wrap, true])
                         .id_salt("editor-code-scroll")
                         .max_height(inner_h)
                         .auto_shrink([false, false])
@@ -1439,6 +1332,10 @@ impl OrbitApp {
                         .inner;
                     if let Some(ln) = out.cursor_line {
                         self.editor.active_line = ln.clamp(1, total_lines);
+                    }
+                    if let Some(factor) = out.zoom {
+                        self.editor.zoom_scale(factor);
+                        ui.ctx().request_repaint();
                     }
                     if out.changed {
                         let snapshot = self.editor.draft.clone();
@@ -1588,6 +1485,7 @@ impl OrbitApp {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Paints the same orbital prompt aura used in the terminal behind the editor's focused line.
 fn paint_focused_line_effect(ui: &egui::Ui, pal: &Palette, active_line: usize, font_size: f32) {
     let area = ui.available_rect_before_wrap();
@@ -1637,6 +1535,7 @@ fn status_pill_button(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32, b
     resp.on_hover_text(tip)
 }
 
+#[cfg(not(target_os = "android"))]
 /// `.ve-gutter`: right-aligned line number column with `.is-current` bold `--agent-ink` highlight.
 fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usize, font_size: f32, bg: Color32) -> Option<usize> {
     let shown = lines.clamp(1, MAX_HIGHLIGHT_LINES);
@@ -1655,11 +1554,14 @@ fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usi
         ui.add(egui::Label::new(job).selectable(false))
     });
     let rect = inner.response.rect;
+    let column = Rect::from_x_y_ranges(rect.x_range(), ui.clip_rect().y_range());
+    let radius = (pal.corners.card as u8).saturating_sub(1);
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, 0.0, bg),
-            Shape::line_segment([pos2(rect.right(), rect.top()), pos2(rect.right(), rect.bottom())], Stroke::new(1.0, pal.border)),
+            // The column follows the editor surface: its full height, with its rounded corners.
+            Shape::rect_filled(column, CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, bg),
+            Shape::line_segment([column.right_top(), column.right_bottom()], Stroke::new(1.0, pal.border)),
         ]),
     );
     let resp = ui.interact(rect, ui.scope_id().with("ve-gutter"), Sense::click());

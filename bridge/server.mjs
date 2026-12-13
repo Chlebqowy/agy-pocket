@@ -3179,7 +3179,7 @@ class AcpManager {
     const combined = `${message}\n${stderrText}`.toLowerCase();
     let hint = 'Open the Kimi TUI tab and run /login, or check `kimi acp` in a terminal.';
     if (combined.includes('enoent') || combined.includes('not found')) {
-      hint = 'The `kimi` binary was not found on PATH. Tap Install Kimi Code or run `npm install -g kimi-code`.';
+      hint = 'The `kimi` binary was not found on PATH. Tap Install Kimi Code or run `npm install -g @moonshot-ai/kimi-code`.';
     } else if (combined.includes('login') || combined.includes('unauth') || combined.includes('credential')) {
       hint = 'Kimi Code is not authenticated. Open the Kimi TUI tab and run /login.';
     }
@@ -4806,6 +4806,9 @@ ${msg}`);
 }
 
 const acp = new AcpManager(config.agyBin);
+
+/** Moonshot's official package; `--force` takes `kimi` back from the unscoped `kimi-code`. */
+const KIMI_NPM_INSTALL = ['install', '-g', '--force', '@moonshot-ai/kimi-code@latest'];
 
 function kimiModelList() {
   const models = [];
@@ -7395,6 +7398,8 @@ wssAcp.on('connection', (ws, req) => {
   ws.send(JSON.stringify({
     type: 'bridge:hello',
     multipleShells: process.platform !== 'win32',
+    // Lets the app offer bash next to another default shell (PTY tabs need Linux/Termux).
+    shell: process.platform === 'win32' ? '' : path.basename(userShell()),
     promptQueue: true,
     version: BRIDGE_VERSION,
     bridgeBuildTag: runningBuildTag(),
@@ -7713,12 +7718,14 @@ wssAcp.on('connection', (ws, req) => {
           }
           const bin = target === 'claude' ? config.claudeBin : target === 'codex' ? config.codexBin : target === 'kimi' ? config.kimiBin : config.agyBin;
           const script = path.join(__dirname, `install-${target}.sh`);
-          const cmd = isTermuxEnv && fs.existsSync(script)
+          // Kimi's installer also clears the unrelated package older Orbit versions installed.
+          const useScript = (isTermuxEnv || (target === 'kimi' && process.platform !== 'win32')) && fs.existsSync(script);
+          const cmd = useScript
             ? ['bash', [script]]
             : target === 'codex'
               ? ['npm', ['install', '-g', '@openai/codex@latest']]
               : target === 'kimi'
-                ? ['npm', ['install', '-g', 'kimi-code@latest']]
+                ? ['npm', KIMI_NPM_INSTALL]
                 : [bin, ['update']];
           bridgeLog('setup', `update ${target}: ${cmd[0]} ${cmd[1].join(' ')}`);
           acp.broadcast({ type: 'setup:started', target, update: true });
@@ -7748,11 +7755,9 @@ wssAcp.on('connection', (ws, req) => {
         case 'setup:install_kimi': {
           const script = path.join(__dirname, 'install-kimi.sh');
           acp.broadcast({ type: 'setup:started', target: 'kimi' });
-          const cmd = process.platform === 'win32'
-            ? ['npm', ['install', '-g', 'kimi-code@latest']]
-            : fs.existsSync(script)
-              ? ['bash', [script]]
-              : ['npm', ['install', '-g', 'kimi-code@latest']];
+          const cmd = process.platform !== 'win32' && fs.existsSync(script)
+            ? ['bash', [script]]
+            : ['npm', KIMI_NPM_INSTALL];
           const proc = spawn(cmd[0], cmd[1], {
             stdio: ['ignore', 'pipe', 'pipe'],
             env: agentEnv(),
@@ -8811,7 +8816,13 @@ else
 fi
 `;
 
-function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
+/** The Shell tab's default: $SHELL on a PC, always bash on Termux. */
+function userShell() {
+  if (process.env.PREFIX) return path.join(process.env.PREFIX, 'bin', 'bash');
+  return process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : 'bash';
+}
+
+function buildPtyLaunch({ kind, backend, file, editor, cwd, bash }) {
   const helperPath = path.join(__dirname, 'pty-helper.py');
   const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
   const profile = [
@@ -8819,9 +8830,7 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd }) {
     '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 || true',
   ];
   if (kind === 'shell') {
-    const shellBin = process.env.PREFIX
-      ? bashBin
-      : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : bashBin);
+    const shellBin = bash ? bashBin : userShell();
     if (path.basename(shellBin) === 'bash') {
       const rcfile = storage.files['orbit-shell.rc'];
       const state = path.dirname(rcfile);
@@ -8965,11 +8974,14 @@ wssTui.on('connection', (ws, req) => {
   const kind = cmdKind === 'shell' ? 'shell' : (cmdKind === 'editor' || cmdKind === 'micro') && file ? 'editor' : 'agent';
   const fresh = u.searchParams.get('fresh') === '1';
   const shellId = kind === 'shell' ? u.searchParams.get('shellId') : null;
+  const bash = kind === 'shell' && u.searchParams.get('shell') === 'bash';
   if (shellId !== null && !/^[a-z0-9-]{1,64}$/.test(shellId)) {
     ws.close(1008, 'Invalid shell session ID');
     return;
   }
-  const key = kind === 'shell' ? (shellId ? `shell:${shellId}` : 'shell') : kind === 'editor' ? 'editor' : `tui:${backend}`;
+  // Bash and the default shell are separate processes, so switching between them ends neither.
+  const shellKey = (shellId ? `shell:${shellId}` : 'shell') + (bash ? '+bash' : '');
+  const key = kind === 'shell' ? shellKey : kind === 'editor' ? 'editor' : `tui:${backend}`;
   // The working directory only matters for the agent TUI; a shell keeps running when the chat
   // session (and its folder) changes, and the editor is keyed by its file.
   const sig = JSON.stringify({ kind, backend: kind === 'agent' ? backend : '', file, editor, cwd: kind === 'agent' ? cwd : '' });
@@ -8989,7 +9001,7 @@ wssTui.on('connection', (ws, req) => {
     pty = null;
   }
   const reattached = Boolean(pty);
-  if (!pty) pty = spawnPty(key, sig, { kind, backend, file, editor, cwd }, cols, rows);
+  if (!pty) pty = spawnPty(key, sig, { kind, backend, file, editor, cwd, bash }, cols, rows);
   clearTimeout(pty.idleTimer);
   pty.clients.add(ws);
 

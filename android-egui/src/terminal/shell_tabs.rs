@@ -89,6 +89,8 @@ impl ShellTabs {
                 self.tabs.remove(self.selected);
                 self.selected -= 1;
             }
+            // A setting, so the view handles it.
+            ShellAction::ToggleBash => {}
         }
     }
 }
@@ -97,6 +99,7 @@ enum ShellAction {
     Add,
     Select(usize),
     Close,
+    ToggleBash,
 }
 
 fn shell_tools(
@@ -104,8 +107,19 @@ fn shell_tools(
     pal: &Palette,
     numbers: &[u64],
     selected: usize,
+    bash: Option<bool>,
 ) -> Option<ShellAction> {
     let mut action = None;
+    if let Some(on) = bash {
+        let (look, tip) = if on {
+            (KeyLook::Agent, "Bash shell (tap for the default shell)")
+        } else {
+            (KeyLook::Tone(Tone::Read), "Use bash instead of the default shell")
+        };
+        if TuiKey::new("Bash", look).show(ui, pal).on_hover_text(tip).clicked() {
+            action = Some(ShellAction::ToggleBash);
+        }
+    }
     if TuiKey::new("+ Shell", KeyLook::Tone(Tone::Read))
         .show(ui, pal)
         .on_hover_text("Open a new shell")
@@ -161,11 +175,12 @@ impl OrbitApp {
         if backend == Backend::Local {
             self.show_agent_tui = false;
         }
-        let supports_extra = self
-            .conn
-            .hello
-            .as_ref()
-            .is_some_and(|hello| hello.multiple_shells);
+        let hello = self.conn.hello.as_ref();
+        let supports_extra = hello.is_some_and(|hello| hello.multiple_shells);
+        // Offered only next to another default shell.
+        let bash = hello
+            .is_some_and(|hello| !hello.shell.is_empty() && hello.shell != "bash")
+            .then_some(self.settings.shell_bash);
         let numbers = supports_extra.then(|| self.shells.tab_numbers());
         let selected = self.shells.selected;
         let mut shell_action = None;
@@ -175,6 +190,7 @@ impl OrbitApp {
             self.shells.active(supports_extra)
         };
         terminal.frost = self.backdrop.frost();
+        terminal.bash = bash == Some(true);
         let (action, restart) = terminal.show(
             ui,
             pal,
@@ -184,12 +200,18 @@ impl OrbitApp {
             show_native_fields,
             id,
             |ui| {
-                if let Some(numbers) = &numbers {
-                    shell_action = shell_tools(ui, pal, numbers, selected);
+                if let Some(numbers) = &numbers
+                    && kind.is_shell()
+                {
+                    shell_action = shell_tools(ui, pal, numbers, selected, bash);
                 }
             },
         );
-        if let Some(action) = shell_action {
+        if let Some(ShellAction::ToggleBash) = shell_action {
+            self.settings.shell_bash = !self.settings.shell_bash;
+            self.mark_dirty();
+            ui.ctx().request_repaint();
+        } else if let Some(action) = shell_action {
             self.shells.apply(action);
             self.show_agent_tui = false;
             platform::hide_keyboard();

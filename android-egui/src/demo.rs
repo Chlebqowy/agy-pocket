@@ -420,6 +420,7 @@ impl OrbitApp {
             o.iter().filter_map(|(k, l)| Some((Backend::parse(k)?, serde_json::from_value(l.clone()).ok()?))).collect()
         });
         let hello = Hello {
+            shell: String::new(),
             version: "2.1.0".into(),
             platform: if snap.target == TargetKind::Pc { "win32" } else { "android" }.into(),
             host: String::new(),

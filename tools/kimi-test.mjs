@@ -165,7 +165,14 @@ try {
   const source = fs.readFileSync(path.join(root, 'bridge', 'server.mjs'), 'utf8');
   assert.match(source, /backend === 'kimi' \? config\.kimiBin/);
   assert.match(source, /rawBackend === 'kimi' \? 'kimi'/);
-  assert.ok(fs.existsSync(path.join(root, 'bridge', 'install-kimi.sh')));
+  // Every installer must reach the phone: bundled in the APK, copied by setup, accepted on update
+  const gradle = fs.readFileSync(path.join(root, 'android', 'app', 'build.gradle.kts'), 'utf8');
+  const setup = fs.readFileSync(path.join(root, 'bridge', 'termux-setup.sh'), 'utf8');
+  for (const name of fs.readdirSync(path.join(root, 'bridge')).filter((f) => /^install-.*\.sh$/.test(f))) {
+    assert.ok(gradle.includes(`"${name}"`), `${name} is not bundled in the APK`);
+    assert.ok(setup.includes(name), `${name} is not copied by termux-setup.sh`);
+    assert.ok(source.includes(`'${name}'`), `${name} is not accepted by bridge:update_files`);
+  }
   console.log('ok   Kimi availability and ACP session creation');
   console.log('ok   ACP model/mode requests, permission response, and streaming prompt');
   console.log('ok   monthly quota with null (not invented) percentages');

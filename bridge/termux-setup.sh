@@ -89,7 +89,8 @@ if [ -d "$SCRIPT_DIR/orbit-skills" ] && [ "$SCRIPT_DIR" != "$DEST" ]; then
   cp -r "$SCRIPT_DIR/orbit-skills" "$DEST/orbit-skills"
 fi
 rm -f "$DEST/ORBIT_CAPABILITIES.md"
-chmod +x "$DEST/install-agy.sh" "$DEST/install-claude.sh" "$DEST/install-codex.sh" "$DEST/install-kimi.sh" "$DEST/termux-setup.sh"
+# A bridge older than a script drops it from the update it receives: never fail setup on that
+for f in "$DEST"/*.sh; do chmod +x "$f"; done
 # Reinstall dependencies whenever package.json changed (new optional deps arrive with updates)
 PKG_SUM="$(md5sum "$DEST/package.json" 2>/dev/null | cut -d' ' -f1)"
 if [ ! -d "$DEST/node_modules/ws" ] || [ "$PKG_SUM" != "$(cat "$DEST/.package.sum" 2>/dev/null)" ]; then

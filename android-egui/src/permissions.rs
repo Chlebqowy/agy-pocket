@@ -176,10 +176,8 @@ impl PermissionState {
         let head_h = icon_box.max(head_size.y);
         let head_w = icon_box + 8.0 + head_size.x;
 
-        let widths: Vec<f32> = buttons
-            .iter()
-            .map(|b| 24.0 + style::galley(ui, &b.label, 12.5, pal.text).size().x)
-            .collect();
+        let sizes: Vec<egui::Vec2> = buttons.iter().map(|b| style::button_layout(ui, None, &b.label, pal.text, inner_w).0).collect();
+        let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
         let buttons_row_w = if widths.is_empty() {
             0.0
         } else {
@@ -198,15 +196,17 @@ impl PermissionState {
                 line_x = if line_x > 0.0 { line_x + BUTTON_GAP + w } else { w };
             }
         }
+        // Buttons with wrapped labels are taller than the usual row.
+        let taller: f32 = sizes.iter().map(|s| s.y - BUTTON_HEIGHT).sum();
         let buttons_wrapped_h = if rows == 0 {
             0.0
         } else {
-            rows as f32 * BUTTON_HEIGHT + (rows - 1) as f32 * BUTTON_GAP
+            rows as f32 * BUTTON_HEIGHT + (rows - 1) as f32 * BUTTON_GAP + taller
         };
 
         // In compact wide layouts (e.g. phone landscape), place header and actions on one row
         // so the body gets substantially more vertical space.
-        let inline_actions = compact && !widths.is_empty() && head_w + 16.0 + buttons_row_w <= inner_w;
+        let inline_actions = compact && !widths.is_empty() && taller == 0.0 && head_w + 16.0 + buttons_row_w <= inner_w;
         let chrome_h = if inline_actions {
             2.0 * pad_v as f32 + head_h.max(BUTTON_HEIGHT) + gap_y
         } else {
