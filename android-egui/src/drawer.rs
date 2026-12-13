@@ -207,12 +207,21 @@ impl NaronApp {
             return;
         }
         let cwd = self.settings.active().default_workspace.trim();
-        let mode = crate::composer::agent_mode(backend, &self.composer.mode_pref)
+        let effective_mode = self
+            .settings
+            .agents
+            .effective_mode(backend, &self.composer.mode_pref);
+        let mode = crate::composer::agent_mode(backend, effective_mode)
             .id
             .to_owned();
-        let model = self.composer.selected_model(backend, None).to_owned();
+        let model = self
+            .settings
+            .agents
+            .default_model(backend)
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.composer.selected_model(backend, None).to_owned());
         let effort = crate::composer::default_efforts_for(backend)
-            .map(|_| self.composer.effort_pref.clone());
+            .map(|_| self.settings.agents.effective_effort(&model).to_owned());
         self.conn
             .change_session(request::new_session(&request::NewSession {
                 backend,

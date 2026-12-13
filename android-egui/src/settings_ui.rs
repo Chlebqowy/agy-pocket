@@ -15,6 +15,7 @@
 //! Look -> Agent colours (next to the themes) and the Termux appearance section; About -> renderer
 //! fps row in the versions grid.
 
+mod agents_ui;
 mod direct_api_ui;
 mod search;
 mod termux_appearance;
@@ -47,6 +48,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     Accounts,
+    Agents,
     Bridges,
     Editor,
     Keys,
@@ -57,8 +59,9 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 8] = [
+    pub const ALL: [SettingsTab; 9] = [
         Self::Accounts,
+        Self::Agents,
         Self::Bridges,
         Self::Editor,
         Self::Keys,
@@ -71,6 +74,7 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Accounts => "Accounts",
+            Self::Agents => "Agents",
             Self::Bridges => "Bridges",
             Self::Editor => "Editor",
             Self::Keys => "Keys",
@@ -159,6 +163,9 @@ pub struct SettingsSheet {
     scheme_agent: usize,
     /// Search query in the Settings header; while non-empty, the sheet body shows matching items.
     pub query: String,
+    /// Drafts for Settings > Agents.
+    pub default_agent: Backend,
+    pub agents: settings::AgentDefaults,
 }
 
 struct DeckPair {
@@ -686,6 +693,8 @@ impl NaronApp {
                 .position(|b| *b == s.agent)
                 .unwrap_or(0),
             query: String::new(),
+            default_agent: s.agent,
+            agents: s.agents.clone(),
         });
     }
 
@@ -1115,6 +1124,7 @@ impl NaronApp {
         }
         match s.tab {
             SettingsTab::Accounts => self.accounts_tab(ui, s, pal),
+            SettingsTab::Agents => self.agents_tab(ui, s, pal),
             SettingsTab::Bridges => self.bridges_tab(ui, s, pal),
             SettingsTab::Editor => self.editor_tab(ui, s, pal),
             SettingsTab::Keys => self.keys_tab(ui, pal),
@@ -1201,6 +1211,19 @@ impl NaronApp {
         } else {
             ed.to_owned()
         };
+        self.settings.agent = s.default_agent;
+        let mut agents = s.agents.clone();
+        agents.clean();
+        for b in Backend::ALL {
+            if let Some(m) = agents.default_model(b) {
+                self.composer.set_model_pref(b, m);
+            }
+        }
+        let active_model = self.composer.selected_model(self.settings.agent, None).to_owned();
+        self.composer.effort_pref = agents.effective_effort(&active_model).to_owned();
+        let fallback_mode = self.composer.mode_pref.clone();
+        self.composer.mode_pref = agents.effective_mode(self.settings.agent, &fallback_mode).to_owned();
+        self.settings.agents = agents;
         self.mark_dirty();
         self.save_if_due(ctx, true);
         self.toast("Saved settings");

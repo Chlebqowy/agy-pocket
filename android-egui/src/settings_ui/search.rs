@@ -11,6 +11,10 @@ use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2, vec2};
 const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Accounts, "Agent accounts (Sign in & Install)", "login auth claude codex agy antigravity kimi install update"),
     (SettingsTab::Accounts, "Direct APIs (no CLI or bridge)", "api key gemini anthropic openai kimi custom https models"),
+    (SettingsTab::Agents, "New sessions (Default agent & effort)", "startup default agent effort model remember last mode persist"),
+    (SettingsTab::Agents, "Default modes", "startup mode auto manual accept-edits plan suggest full-auto"),
+    (SettingsTab::Agents, "Default models", "model agy claude codex kimi local"),
+    (SettingsTab::Agents, "Local LLM (Ollama server)", "ollama url address local"),
     (SettingsTab::Bridges, "Where agents run", "phone termux pc bridge target"),
     (SettingsTab::Bridges, "Peers & Quick pair", "pair qr link token url workspace address hide"),
     (SettingsTab::Bridges, "Share this device (LAN)", "lan host qr forget phones revoke"),

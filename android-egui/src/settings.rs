@@ -12,6 +12,7 @@ pub use crate::look::{CornerStyle, LookPrefs};
 use naron_proto::direct_api::ApiProvider;
 use naron_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,6 +456,101 @@ impl DirectApiSettings {
     }
 }
 
+/// Persistent per-agent startup defaults (matching Acrux's Settings > Agents + Startup).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentDefaults {
+    /// Remember the last mode chosen in the composer across restarts.
+    pub persist_mode: bool,
+    /// Last-used mode per backend (`agy`, `claude`, `codex`, `kimi`, `local`).
+    pub last_modes: HashMap<String, String>,
+    /// Explicit per-agent startup mode override; absent = "Use usual mode".
+    pub startup_modes: HashMap<String, String>,
+    /// Global default reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+    pub default_effort: String,
+    /// Optional per-model effort override (`model_id -> effort`).
+    pub model_efforts: HashMap<String, String>,
+    /// Optional default model ID per backend (`agy`, `claude`, `codex`, `kimi`, `local`).
+    pub default_models: HashMap<String, String>,
+    /// Optional Ollama server URL for PC local LLM sessions.
+    pub ollama_url: String,
+}
+
+impl Default for AgentDefaults {
+    fn default() -> Self {
+        Self {
+            persist_mode: true,
+            last_modes: HashMap::new(),
+            startup_modes: HashMap::new(),
+            default_effort: "medium".into(),
+            model_efforts: HashMap::new(),
+            default_models: HashMap::new(),
+            ollama_url: String::new(),
+        }
+    }
+}
+
+impl AgentDefaults {
+    /// Mode a new session for `backend` should start in: explicit startup mode wins, then
+    /// remembered last mode (when `persist_mode` is on), else `fallback`.
+    pub fn effective_mode<'a>(&'a self, backend: Backend, fallback: &'a str) -> &'a str {
+        let key = backend.as_str();
+        if let Some(m) = self.startup_modes.get(key).map(String::as_str).filter(|s| !s.is_empty()) {
+            return m;
+        }
+        if self.persist_mode
+            && let Some(m) = self.last_modes.get(key).map(String::as_str).filter(|s| !s.is_empty())
+        {
+            return m;
+        }
+        fallback
+    }
+
+    pub fn set_last_mode(&mut self, backend: Backend, mode: &str) {
+        if self.persist_mode && !mode.is_empty() {
+            self.last_modes.insert(backend.as_str().to_owned(), mode.to_owned());
+        }
+    }
+
+    /// Reasoning effort for `model`: per-model override if set, else `default_effort`.
+    pub fn effective_effort(&self, model: &str) -> &str {
+        if let Some(e) = self.model_efforts.get(model).map(String::as_str).filter(|s| !s.is_empty()) {
+            return e;
+        }
+        let d = self.default_effort.trim();
+        if d.is_empty() { "medium" } else { d }
+    }
+
+    pub fn default_model(&self, backend: Backend) -> Option<&str> {
+        self.default_models
+            .get(backend.as_str())
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Drop blank entries and trim strings before saving.
+    pub fn clean(&mut self) {
+        self.default_effort = {
+            let e = self.default_effort.trim();
+            if e.is_empty() { "medium".into() } else { e.to_owned() }
+        };
+        self.startup_modes.retain(|_, v| {
+            *v = v.trim().to_owned();
+            !v.is_empty()
+        });
+        self.default_models.retain(|_, v| {
+            *v = v.trim().to_owned();
+            !v.is_empty()
+        });
+        self.model_efforts.retain(|_, v| {
+            *v = v.trim().to_owned();
+            !v.is_empty()
+        });
+        self.ollama_url = self.ollama_url.trim().to_owned();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -501,6 +597,8 @@ pub struct Settings {
     pub accepted_tos: Vec<String>,
     /// Direct HTTPS API keys and endpoints (standalone chat without Termux / bridge / CLIs).
     pub direct_api: DirectApiSettings,
+    /// Per-agent startup defaults (effort, startup/remembered modes, default models, Ollama URL).
+    pub agents: AgentDefaults,
 }
 
 impl Default for Settings {
@@ -530,6 +628,7 @@ impl Default for Settings {
             files_fold_default: FilesFoldMode::default(),
             accepted_tos: Vec::new(),
             direct_api: DirectApiSettings::default(),
+            agents: AgentDefaults::default(),
         }
     }
 }
@@ -1201,5 +1300,23 @@ mod tests {
         assert_eq!(decoded.look.surface, crate::look::SurfaceFinish::Framed);
         assert_eq!(decoded.look.accent, crate::look::AccentPreset::PaperBlue);
         assert_eq!(decoded.look.ui_scale, crate::look::UiScale::S110);
+    }
+
+    #[test]
+    fn agent_defaults_prioritize_startup_mode_and_model_effort() {
+        let mut a = AgentDefaults::default();
+        assert_eq!(a.effective_mode(Backend::Claude, "auto"), "auto");
+        a.set_last_mode(Backend::Claude, "plan");
+        assert_eq!(a.effective_mode(Backend::Claude, "auto"), "plan");
+        a.startup_modes.insert("claude".into(), "manual".into());
+        assert_eq!(a.effective_mode(Backend::Claude, "auto"), "manual");
+        a.startup_modes.clear();
+        a.persist_mode = false;
+        assert_eq!(a.effective_mode(Backend::Claude, "auto"), "auto");
+
+        a.default_effort = "high".into();
+        a.model_efforts.insert("claude-opus-4-6".into(), "max".into());
+        assert_eq!(a.effective_effort("claude-sonnet-4-6"), "high");
+        assert_eq!(a.effective_effort("claude-opus-4-6"), "max");
     }
 }

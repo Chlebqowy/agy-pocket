@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Naron's Settings sheet tab by tab (Accounts, Bridges, Editor, Keys, Look, Conversation UI, Sync, About), every control and what it does. Use when the user asks where a setting is or how to change sign-in, themes, conversation display, sync or keys.
+description: Naron's Settings sheet tab by tab (Accounts, Agents, Bridges, Editor, Keys, Look, Conversation UI, Sync, About). Use when asked where a setting is or how to change sign-in, defaults, themes, sync or keys.
 ---
 
 # Naron Settings
@@ -11,10 +11,10 @@ Settings is a bottom sheet titled "Settings" with a **"Search settings"** field 
 - The editor's settings action opens **Editor**.
 - Connection problems offer buttons that open **Accounts**, **Bridges** or **Keys**.
 
-The tab strip scrolls sideways. In order: **Accounts, Bridges, Editor, Keys, Look, Conversation UI, Sync, About**.
+The tab strip scrolls sideways. In order: **Accounts, Agents, Bridges, Editor, Keys, Look, Conversation UI, Sync, About**.
 
 How changes are saved:
-- **Bridges, Editor and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL is invalid, Save jumps to Bridges and shows the error under "Bridge URL".
+- **Agents, Bridges, Editor and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL is invalid, Save jumps to Bridges and shows the error under "Bridge URL".
 - **Look** and **Conversation UI** apply changes immediately.
 - **Accounts and About** have no Save button.
 
@@ -44,6 +44,13 @@ A bridge on this phone prefers the auto link. A PC bridge prefers the manual lin
 - Buttons: "Enable direct API" (later "Save API settings"), "Test & fetch models", "Disable" and "Terms". A successful test adds the models to the chat model picker.
 - Keys stay on the device and never go to a bridge.
 - Remote URLs must use https. http works only for localhost.
+
+## Agents
+
+- **"New sessions"**: choose the **Default agent**, toggle **"Remember the last agent mode"** across restarts, pick a **Default effort** (`low`–`max`), and optionally set a per-model effort override for the active model.
+- **"Default modes"**: pick `"Use usual mode"` or an explicit startup mode for each agent (`agy`, `Claude`, `Codex`, `Kimi`, `Local`).
+- **"Default models"**: set a default model ID per agent (or tap one of the quick picks; leave blank for the agent's own default).
+- **"Local LLM"**: optional Ollama server address for PC local sessions.
 
 ## Bridges
 

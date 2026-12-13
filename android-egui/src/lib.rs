@@ -212,6 +212,16 @@ impl NaronApp {
         backdrop.set_accent_preset(settings.look.accent, true);
         backdrop.set_follow_agent(settings.follow_agent, true);
         let direct_chat = direct_chat::DirectChatManager::load(store.clone());
+        let mut composer = ComposerState::default();
+        for b in Backend::ALL {
+            if let Some(m) = settings.agents.default_model(b) {
+                composer.set_model_pref(b, m);
+            }
+        }
+        let initial_model = composer.selected_model(settings.agent, None).to_owned();
+        composer.effort_pref = settings.agents.effective_effort(&initial_model).to_owned();
+        let initial_fallback = composer.mode_pref.clone();
+        composer.mode_pref = settings.agents.effective_mode(settings.agent, &initial_fallback).to_owned();
         Self {
             started: Instant::now(),
             demo_clock: None,
@@ -227,7 +237,7 @@ impl NaronApp {
             topbar_rename_focus: false,
             topbar_rename_draft: String::new(),
             chat: chat::Chat::default(),
-            composer: ComposerState::default(),
+            composer,
             composer_panel_height: 144.0,
             composer_only_height: 144.0,
             permissions: permissions::PermissionState::default(),
@@ -1491,6 +1501,10 @@ impl NaronApp {
 
     pub(crate) fn apply_mode(&mut self, mode: &str) {
         self.composer.mode_pref = mode.to_owned();
+        if self.settings.agents.persist_mode {
+            self.settings.agents.set_last_mode(self.settings.agent, mode);
+            self.mark_dirty();
+        }
         if let Some(sid) = self.active_session.clone()
             && self.conn.status() == Status::Connected
         {
@@ -1503,6 +1517,8 @@ impl NaronApp {
 
     fn change_effort(&mut self, effort: &str) {
         self.composer.effort_pref = effort.to_owned();
+        self.settings.agents.default_effort = effort.to_owned();
+        self.mark_dirty();
         if let Some(sid) = self.active_session.clone()
             && self.conn.status() == Status::Connected
         {
@@ -1516,6 +1532,9 @@ impl NaronApp {
     fn change_model(&mut self, model: &str) {
         let backend = self.settings.agent;
         self.composer.set_model_pref(backend, model);
+        if let Some(model_effort) = self.settings.agents.model_efforts.get(model).cloned() {
+            self.composer.effort_pref = model_effort;
+        }
         if self.settings.direct_api.is_ready(backend) {
             let provider = naron_proto::direct_api::ApiProvider::from_backend(backend);
             self.settings.direct_api.entry_mut(provider).model = model.to_owned();
