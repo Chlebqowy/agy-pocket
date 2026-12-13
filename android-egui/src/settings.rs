@@ -218,16 +218,18 @@ pub enum ThemeMode {
     Light,
     LightColor,
     Slate,
+    Laptop,
     Custom,
 }
 
 impl ThemeMode {
-    pub const ALL: [ThemeMode; 6] = [
+    pub const ALL: [ThemeMode; 7] = [
         ThemeMode::Dark,
         ThemeMode::BlackHole,
         ThemeMode::Light,
         ThemeMode::LightColor,
         ThemeMode::Slate,
+        ThemeMode::Laptop,
         ThemeMode::Custom,
     ];
 
@@ -238,6 +240,7 @@ impl ThemeMode {
             ThemeMode::Light => "light",
             ThemeMode::LightColor => "light-color",
             ThemeMode::Slate => "slate",
+            ThemeMode::Laptop => "laptop",
             ThemeMode::Custom => "custom",
         }
     }
@@ -249,12 +252,13 @@ impl ThemeMode {
             ThemeMode::Light => "Starlight (Light)",
             ThemeMode::LightColor => "Aurora Light",
             ThemeMode::Slate => "Slate (Dark Gray)",
+            ThemeMode::Laptop => "Laptop",
             ThemeMode::Custom => "Custom",
         }
     }
 
     pub fn is_light(self) -> bool {
-        matches!(self, ThemeMode::Light | ThemeMode::LightColor)
+        matches!(self, ThemeMode::Light | ThemeMode::LightColor | ThemeMode::Laptop)
     }
 
     /// Base agent palette used when "Agent colours" is off (user: "for aurora the default is local").
@@ -425,6 +429,37 @@ impl DirectApiSettings {
     }
 }
 
+/// Corner geometry across cards, panels, controls, tabs, and popups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CornerStyle {
+    /// Follow the active theme's own shape profile.
+    #[default]
+    Theme,
+    /// Razor-sharp 2 px corners.
+    Sharp,
+    /// Crisp 4 px corners (dotfiles Paper standard).
+    Crisp,
+    /// Orbit's signature rounded glass (14 px cards, 20 px composer, full pills).
+    Rounded,
+    /// Extra-soft pill geometry (18 px cards, 24 px composer).
+    Soft,
+}
+
+impl CornerStyle {
+    pub const ALL: [Self; 5] = [Self::Theme, Self::Sharp, Self::Crisp, Self::Rounded, Self::Soft];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Theme => "Theme",
+            Self::Sharp => "Sharp",
+            Self::Crisp => "Crisp (4 px)",
+            Self::Rounded => "Rounded",
+            Self::Soft => "Soft",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -436,6 +471,7 @@ pub struct Settings {
     /// Agent colours on (the palette follows the agent) or off (the theme's base palette).
     pub follow_agent: bool,
     pub theme: ThemeMode,
+    pub corners: CornerStyle,
     pub font: FontMode,
     pub launcher_icon: LauncherIcon,
     pub custom_palette: CustomPalette,
@@ -475,6 +511,7 @@ impl Default for Settings {
             effects: "full".into(),
             follow_agent: true,
             theme: ThemeMode::Dark,
+            corners: CornerStyle::Theme,
             font: FontMode::Default,
             launcher_icon: LauncherIcon::default(),
             custom_palette: CustomPalette::default(),

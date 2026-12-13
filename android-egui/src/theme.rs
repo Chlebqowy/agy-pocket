@@ -21,7 +21,7 @@
 //! feed the same role map into [`base_tokens`] + a `Chezmoi` arm in [`Theme::resolve`]).
 
 use crate::backdrop::Agent;
-use crate::settings::{CustomPalette, ThemeMode};
+use crate::settings::{CornerStyle, CustomPalette, ThemeMode};
 use egui::epaint::{Mesh, PathStroke, RectShape, Tessellator};
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
 
@@ -30,10 +30,6 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
 
 /// `--space-1..7`: the only spacing values.
 pub const SPACE: [f32; 7] = [4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0];
-/// `--radius-sm` (controls).
-pub const RADIUS_SM: f32 = 8.0;
-/// `--radius-md` (cards).
-pub const RADIUS_MD: f32 = 14.0;
 /// `--radius-pill` (`1rem`: wrapped text keeps round-ish ends).
 pub const RADIUS_PILL: f32 = 16.0;
 /// `--control-h`.
@@ -435,12 +431,49 @@ pub struct EditorTokens {
     pub ambient_2: Color32,
 }
 
+/// Resolved corner radii in egui points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corners {
+    pub card: f32,
+    pub control: f32,
+    pub composer: f32,
+    pub sheet: f32,
+    pill_roundness: f32,
+}
+
+impl Corners {
+    pub fn resolve(mode: ThemeMode, style: CornerStyle) -> Self {
+        let (card, control, composer, sheet, pill_roundness) = match style {
+            CornerStyle::Theme => match mode {
+                ThemeMode::BlackHole => (8.0, 6.0, 12.0, 14.0, 0.55),
+                ThemeMode::Slate => (10.0, 6.0, 14.0, 16.0, 0.7),
+                ThemeMode::LightColor => (16.0, 10.0, 22.0, 24.0, 1.0),
+                ThemeMode::Laptop => (4.0, 4.0, 4.0, 6.0, 0.0),
+                ThemeMode::Custom => (12.0, 8.0, 18.0, 20.0, 0.9),
+                ThemeMode::Dark | ThemeMode::Light => (14.0, 8.0, 20.0, 22.0, 1.0),
+            },
+            CornerStyle::Sharp => (2.0, 2.0, 2.0, 4.0, 0.0),
+            CornerStyle::Crisp => (4.0, 4.0, 4.0, 6.0, 0.0),
+            CornerStyle::Rounded => (14.0, 8.0, 20.0, 22.0, 1.0),
+            CornerStyle::Soft => (18.0, 12.0, 24.0, 26.0, 1.0),
+        };
+        Self { card, control, composer, sheet, pill_roundness }
+    }
+
+    pub fn pill(self, height: f32) -> f32 {
+        let cap = height * 0.5;
+        let base = self.control.min(cap);
+        base + (cap - base) * self.pill_roundness
+    }
+}
+
 /// Every `theme.css` token, resolved for one theme and one frame of the animated palette.
 /// `style::Palette` is this type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     /// `data-theme`.
     pub mode: ThemeMode,
+    pub corners: Corners,
     /// Starlight / Aurora Light (egui light visuals, no starfield).
     pub light: bool,
 
@@ -588,12 +621,18 @@ pub fn base_tokens(mode: ThemeMode, agent: Agent, custom: &CustomPalette) -> [Co
         (ThemeMode::Slate, Agent::Local) => [0x1c2423, 0x1f2726, 0x20262b],
         (ThemeMode::Slate, Agent::Codex) => [0x231e28, 0x28202b, 0x26202a],
         (ThemeMode::Slate, Agent::Kimi) => [0x29251c, 0x2c261b, 0x2f231a],
+        (ThemeMode::Laptop, _) => [0xf3e6ca, 0xf3eada, 0xeadbc0],
         (ThemeMode::Custom, _) => [0; 3], // below
     };
     for (o, v) in t[7..].iter_mut().zip(bg) {
         *o = hex(v);
     }
     match mode {
+        ThemeMode::Laptop => {
+            for (to, color) in t.iter_mut().zip([0xef8528, 0xb25435, 0x8a4526, 0x8a4526, 0xb25435, 0x8a4526, 0x763720]) {
+                *to = hex(color);
+            }
+        }
         ThemeMode::Light => {
             t[3] = hex(match agent {
                 Agent::Agy => 0x14639e,
@@ -685,7 +724,7 @@ impl Theme {
         let mut t = base_tokens(self.mode, agent, custom);
         t[7..].copy_from_slice(&self.bg);
         let fixed = Self::from_token_array(self.mode, custom, t);
-        Self { bg: self.bg, ..fixed }
+        Self { bg: self.bg, corners: self.corners, ..fixed }
     }
 
     fn from_token_array(mode: ThemeMode, custom: &CustomPalette, tokens: [Color32; 10]) -> Self {
@@ -693,6 +732,7 @@ impl Theme {
         let light = mode.is_light();
         let mut th = Theme {
             mode,
+            corners: Corners::resolve(mode, CornerStyle::Theme),
             light,
             agent: [a1, a2, a3],
             ink,
@@ -821,6 +861,30 @@ impl Theme {
                 th.user_grad = Gradient::even(135.0, &[hex(0x3246b8), hex(0x4b3fb5)]);
                 th.editor.bg = hex(0x17181b);
                 th.editor.gutter_bg = hex(0x1c1d22);
+            }
+            ThemeMode::Laptop => {
+                th.apply_light(b1, b3, a2);
+                th.bg_base = hex(0xf3e6ca);
+                th.bg_deep = hex(0xeadbc0);
+                th.glass = b1;
+                th.glass_strong = b2;
+                th.glass_grad = Gradient::even(150.0, &[b1, b3]);
+                th.glass_strong_grad = Gradient::even(150.0, &[b2, b1]);
+                th.surface = hex(0xf3eada);
+                th.surface_raised = hex(0xf8f1e3);
+                th.surface_hover = hex(0xeadbbc);
+                th.code_bg = hex(0xf8f1e3);
+                th.border = hex(0x6f6b60);
+                th.border_strong = hex(0xb25435);
+                th.text = hex(0x221811);
+                th.text_secondary = hex(0x4d382d);
+                th.text_muted = hex(0x654e3e);
+                th.glow = [0.0; 3];
+                th.user_grad = Gradient::even(135.0, &[hex(0x6f6b60), hex(0x5c584e)]);
+                th.editor.bg = th.code_bg;
+                th.editor.gutter_bg = th.surface;
+                th.editor.text = th.text;
+                th.editor.gutter_text = th.text_muted;
             }
             ThemeMode::Custom => {
                 let c = Custom::from(custom);

@@ -18,7 +18,7 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Ease, Floating, Fx, Motion};
 use crate::style::{Icon, Palette, alpha, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{RADIUS_SM, TEXT_SM, TEXT_XS, Tone, mix};
+use crate::theme::{TEXT_SM, TEXT_XS, Tone, mix};
 use crate::usage::{UsageLevel, UsageNotice, describe_usage, usage_colour};
 use egui::emath::TSTransform;
 use egui::{Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -1259,9 +1259,9 @@ fn menu_item(ui: &Ui, pal: &Palette, item: Rect, it: &MenuItem, name: Arc<egui::
     // transition: background var(--ease), padding-left 140ms ease
     let k = fx::tween(ui.ctx(), resp.id.with("active"), if active { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
     if k > 0.0 {
-        fx::fill_rrect(painter, item, RADIUS_SM, fx::Fill::Solid(pal.agent_soft.gamma_multiply(k)));
+        fx::fill_rrect(painter, item, pal.corners.control, fx::Fill::Solid(pal.agent_soft.gamma_multiply(k)));
         // box-shadow: inset 3px 0 0 agent-1 (clipped by the 8 px radius)
-        let bar = fx::clip_to_rect(&fx::rrect_path(item, RADIUS_SM), Rect::from_min_max(item.min, pos2(item.left() + 3.0, item.bottom())));
+        let bar = fx::clip_to_rect(&fx::rrect_path(item, pal.corners.control), Rect::from_min_max(item.min, pos2(item.left() + 3.0, item.bottom())));
         if bar.len() >= 3 {
             painter.add(Shape::convex_polygon(bar, pal.agent[0].gamma_multiply(k), Stroke::NONE));
         }
@@ -1297,11 +1297,11 @@ fn custom_row(ui: &mut Ui, pal: &Palette, row: Rect, value: &mut String, mount: 
     let input = Rect::from_min_max(pos2(inner.left(), cy - 16.0), pos2(use_rect.left() - S2, cy + 16.0));
     // .text-input (min-height 32 here): surface, 1 px border, radius 8; focus: agent-2 + 3 px soft ring
     if focused && mount {
-        fx::box_shadows(&painter, input, RADIUS_SM, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, pal.agent_soft)]);
+        fx::box_shadows(&painter, input, pal.corners.control, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, pal.agent_soft)]);
     }
-    fx::fill_rrect(&painter, input, RADIUS_SM, fx::Fill::Solid(pal.surface));
+    fx::fill_rrect(&painter, input, pal.corners.control, fx::Fill::Solid(pal.surface));
     let bc = if focused && mount { pal.agent[1] } else { pal.border };
-    fx::ring(&painter, input, RADIUS_SM, 1.0, |_| bc);
+    fx::ring(&painter, input, pal.corners.control, 1.0, |_| bc);
     let field = input.shrink2(vec2(1.0 + S3, 1.0));
     let (mut submitted, mut now_focused) = (false, false);
     if mount {
@@ -1588,7 +1588,7 @@ pub(crate) fn send_button(ui: &mut Ui, pal: &Palette, rect: Rect, id: Id, label:
 fn ghost_icon_button(ui: &Ui, pal: &Palette, rect: Rect, icon: Icon, size: f32, resp: &egui::Response) {
     let h = fx::tween(ui.ctx(), resp.id.with("hover"), if resp.hovered() { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
     if h > 0.0 {
-        fx::fill_rrect(ui.painter(), rect, RADIUS_SM, fx::Fill::Solid(pal.surface_raised.gamma_multiply(h)));
+        fx::fill_rrect(ui.painter(), rect, pal.corners.control, fx::Fill::Solid(pal.surface_raised.gamma_multiply(h)));
     }
     paint_icon(ui.painter(), icon, rect.center(), size, crate::theme::lerp(pal.text_secondary, pal.text, h));
 }

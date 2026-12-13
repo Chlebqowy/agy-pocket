@@ -12,7 +12,7 @@ use crate::fx::{self, BoxShadow, Corners, Fill, Fx};
 use crate::icons::{Icon, paint_icon};
 use crate::style::{self, Palette};
 use crate::text_field::{TextFieldOptions, text_field};
-use crate::theme::{self, RADIUS_MD, RADIUS_SM, TEXT_SM, TEXT_XS, Tone};
+use crate::theme::{self, TEXT_SM, TEXT_XS, Tone};
 use crate::{connection::{Connection, Status}, markdown, platform};
 use egui::{Color32, CornerRadius, Id, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use orbit_proto::{Backend, ChatMessage, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, ToolCallItem, ToolStatus, request, types::Usage};
@@ -687,9 +687,9 @@ fn step_checklist(
 
     let rect = inner.response.rect;
     let shapes = vec![
-        pal.shadow_card.to_egui().as_shape(rect, CornerRadius::same(RADIUS_MD as u8)).into(),
-        theme::gradient_rect_shape(ui.painter(), rect, RADIUS_MD, &pal.glass_grad),
-        Shape::rect_stroke(rect, CornerRadius::same(RADIUS_MD as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
+        pal.shadow_card.to_egui().as_shape(rect, CornerRadius::same(pal.corners.card as u8)).into(),
+        theme::gradient_rect_shape(ui.painter(), rect, pal.corners.card, &pal.glass_grad),
+        Shape::rect_stroke(rect, CornerRadius::same(pal.corners.card as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
     ];
     ui.painter().set(slot, Shape::Vec(shapes));
 }
@@ -909,7 +909,7 @@ fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key:
     if open {
         egui::Frame::new()
             .fill(theme::fade(tone, 0.07))
-            .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(pal.corners.control as u8))
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1119,7 +1119,7 @@ fn show_tool(
 
         // Left: 28x28 .tool-icon + truncated mono .tool-title
         let icon_rect = Rect::from_min_size(pos2(hrect.left() + 8.0, cy - 14.0), vec2(28.0, 28.0));
-        p.rect_filled(icon_rect, RADIUS_SM, theme::fade(tone_col, 0.18));
+        p.rect_filled(icon_rect, pal.corners.control, theme::fade(tone_col, 0.18));
         paint_icon(p, icon, icon_rect.center(), 14.0, tone_col);
 
         let title_left = icon_rect.right() + 8.0;
@@ -1201,7 +1201,7 @@ fn show_tool(
                             egui::Frame::new()
                                 .fill(pal.code_bg)
                                 .stroke(Stroke::new(1.0, pal.border))
-                                .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+                                .corner_radius(CornerRadius::same(pal.corners.control as u8))
                                 .inner_margin(egui::Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
@@ -1221,10 +1221,10 @@ fn show_tool(
     let wash = theme::Gradient::new(90.0, &[(0.0, theme::fade(tone_col, 0.12)), (0.60, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)]);
     let strip = Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom()));
     let shapes = vec![
-        Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.glass),
-        theme::gradient_rect_shape(ui.painter(), rect, RADIUS_SM, &wash),
-        Shape::rect_stroke(rect, CornerRadius::same(RADIUS_SM as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
-        Shape::rect_filled(strip, CornerRadius { nw: RADIUS_SM as u8, sw: RADIUS_SM as u8, ne: 0, se: 0 }, tone_col),
+        Shape::rect_filled(rect, CornerRadius::same(pal.corners.control as u8), pal.glass),
+        theme::gradient_rect_shape(ui.painter(), rect, pal.corners.control, &wash),
+        Shape::rect_stroke(rect, CornerRadius::same(pal.corners.control as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
+        Shape::rect_filled(strip, CornerRadius { nw: pal.corners.control as u8, sw: pal.corners.control as u8, ne: 0, se: 0 }, tone_col),
     ];
     ui.painter().set(slot, Shape::Vec(shapes));
 }
@@ -1276,7 +1276,7 @@ fn usage_pill(ui: &mut Ui, pal: &Palette, usage: &Usage) {
         egui::Frame::new()
             .fill(pal.glass)
             .stroke(Stroke::new(1.0, pal.border))
-            .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(pal.corners.control as u8))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 let mut parts = vec![format!("In: {input}"), format!("Out: {output}")];

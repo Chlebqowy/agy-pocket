@@ -1,3 +1,4 @@
 Kimi Code CLI chat and TUI support with yellow themes and launcher icons.
+New Laptop theme (warm parchment) and a Corners setting: Theme, Sharp, Crisp, Rounded, Soft.
 Kimi membership limits are monthly; unavailable percentages show N/A.
 Improved editor, hex, keyboard actions and smoother icon switching.

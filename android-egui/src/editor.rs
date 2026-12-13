@@ -22,7 +22,7 @@ use crate::settings_ui::SettingsTab;
 use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{self, RADIUS_MD, RADIUS_SM, TEXT_SM, TEXT_XS, Tone, fade};
+use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
 use hex_editor::HexEditorState;
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Shape, Stroke, TextFormat, pos2, vec2};
 use orbit_proto::pty::{decode_base64, encode_base64};
@@ -114,7 +114,7 @@ fn error_banner(ui: &mut egui::Ui, pal: &Palette, err: &str, connected: bool, ex
     egui::Frame::new()
         .fill(banner_bg)
         .stroke(Stroke::new(1.0, banner_border))
-        .corner_radius(CornerRadius::same(RADIUS_MD as u8))
+        .corner_radius(CornerRadius::same(pal.corners.card as u8))
         .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_width(inner_w);
@@ -123,7 +123,7 @@ fn error_banner(ui: &mut egui::Ui, pal: &Palette, err: &str, connected: bool, ex
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (ir, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                ui.painter().rect_filled(ir, RADIUS_SM, tint);
+                ui.painter().rect_filled(ir, pal.corners.control, tint);
                 style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 16.0, accent);
 
                 let copy_w = (inner_w - 44.0).max(100.0);
@@ -1213,7 +1213,7 @@ impl OrbitApp {
             egui::Frame::new()
                 .fill(pal.glass_strong)
                 .stroke(Stroke::new(1.0, pal.border_strong))
-                .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+                .corner_radius(CornerRadius::same(pal.corners.control as u8))
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());

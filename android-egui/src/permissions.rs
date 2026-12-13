@@ -7,7 +7,7 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Floating, Fx, Motion};
 use crate::settings::ThemeMode;
 use crate::style::{self, ButtonKind, Icon, Palette, button};
-use crate::theme::{RADIUS_SM, TEXT_MD, TEXT_SM, TEXT_XS};
+use crate::theme::{TEXT_MD, TEXT_SM, TEXT_XS};
 use egui::{CornerRadius, Id, Sense, Shape, Stroke, Ui, pos2, vec2};
 use orbit_proto::types::{Permission, display_value};
 use serde_json::Value;
@@ -372,8 +372,8 @@ impl PermissionState {
             ui.painter().set(
                 slot,
                 Shape::Vec(vec![
-                    Shape::rect_filled(rect, CornerRadius::same(14), pal.glass_strong),
-                    Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, pal.warning), egui::StrokeKind::Inside),
+                    Shape::rect_filled(rect, CornerRadius::same(pal.corners.card as u8), pal.glass_strong),
+                    Shape::rect_stroke(rect, CornerRadius::same(pal.corners.card as u8), Stroke::new(1.5, pal.warning), egui::StrokeKind::Inside),
                 ]),
             );
         }
@@ -496,10 +496,10 @@ impl PermissionState {
                                     pal.border
                                 };
                                 let mut shapes = vec![
-                                    Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), bg),
+                                    Shape::rect_filled(rect, CornerRadius::same(pal.corners.control as u8), bg),
                                     Shape::rect_stroke(
                                         rect,
-                                        CornerRadius::same(RADIUS_SM as u8),
+                                        CornerRadius::same(pal.corners.control as u8),
                                         Stroke::new(1.0, border),
                                         egui::StrokeKind::Inside,
                                     ),
@@ -536,8 +536,8 @@ fn paint_header(
     let icon_box = if compact { 22.0 } else { 32.0 };
     let icon_size = if compact { 13.0 } else { 18.0 };
     let (icon_rect, _) = ui.allocate_exact_size(vec2(icon_box, icon_box), Sense::hover());
-    fx::glow_warn(ui.painter(), icon_rect, RADIUS_SM, pal.warning, fx_clock);
-    ui.painter().rect_filled(icon_rect, RADIUS_SM, pal.warning_tint);
+    fx::glow_warn(ui.painter(), icon_rect, pal.corners.control, pal.warning, fx_clock);
+    ui.painter().rect_filled(icon_rect, pal.corners.control, pal.warning_tint);
     style::paint_icon(
         ui.painter(),
         if is_question { Icon::Spark } else { Icon::Shield },
@@ -590,7 +590,7 @@ fn paint_input_box(
     egui::Frame::new()
         .fill(pal.code_bg)
         .stroke(Stroke::new(1.0, pal.border))
-        .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+        .corner_radius(CornerRadius::same(pal.corners.control as u8))
         .inner_margin(egui::Margin::symmetric(12, pad_v))
         .show(ui, |ui| {
             let inner_w = ui.available_width().max(1.0);

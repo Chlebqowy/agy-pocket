@@ -53,7 +53,7 @@ impl OrbitApp {
                 egui::Frame::new()
                     .fill(theme::mix(pal.warning, 0.14, pal.glass))
                     .stroke(egui::Stroke::new(1.0, theme::mix(pal.warning, 0.40, pal.border)))
-                    .corner_radius(theme::RADIUS_MD as u8)
+                    .corner_radius(pal.corners.card as u8)
                     .inner_margin(egui::Margin::symmetric(16, 12))
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(140.0));

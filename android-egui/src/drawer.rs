@@ -1698,7 +1698,7 @@ impl OrbitApp {
         let icon = match theme {
             ThemeMode::Dark | ThemeMode::Slate | ThemeMode::BlackHole => Icon::Moon,
             ThemeMode::Light | ThemeMode::LightColor => Icon::Sun,
-            ThemeMode::Custom => Icon::Palette,
+            ThemeMode::Laptop | ThemeMode::Custom => Icon::Palette,
         };
         let theme_btn = Rect::from_min_size(row.min, vec2(40.0, 44.0));
         let label = format!("Theme: {}", theme_name(theme));
@@ -2447,6 +2447,7 @@ fn theme_name(t: ThemeMode) -> &'static str {
         ThemeMode::Light => "Starlight",
         ThemeMode::LightColor => "Aurora Light",
         ThemeMode::Slate => "Slate",
+        ThemeMode::Laptop => "Laptop",
         ThemeMode::Custom => "Custom",
     }
 }

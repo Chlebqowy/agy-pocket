@@ -78,6 +78,7 @@ fn theme_glow(theme: ThemeMode) -> [f32; 3] {
         ThemeMode::Light => [0.30, 0.22, 0.16],
         ThemeMode::LightColor => [0.48, 0.38, 0.28],
         ThemeMode::Slate => [0.16, 0.11, 0.08],
+        ThemeMode::Laptop => [0.0; 3],
         ThemeMode::Custom => [0.24, 0.18, 0.12],
     }
 }

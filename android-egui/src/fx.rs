@@ -278,6 +278,11 @@ impl FxTheme {
                 t.ribbon = [0.09, 0.07, 0.06];
                 t.sheen = Some([0.07, 0.06]);
             }
+            ThemeMode::Laptop => {
+                t.blob = [0.0; 3];
+                t.ribbon = [0.0; 3];
+                t.sheen = None;
+            }
             ThemeMode::Custom => {
                 t.ribbon = [0.09, 0.07, 0.06];
                 t.sheen = Some([0.07, 0.06]);
@@ -291,6 +296,7 @@ impl FxTheme {
 /// fill this; [`Tokens::resolve`] computes them from the theme formulas as a fallback.
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
+    pub corners: crate::theme::Corners,
     pub agent: [Color32; 3],
     pub glass: Color32,
     pub glass_strong: Color32,
@@ -327,6 +333,7 @@ impl Tokens {
             tone_search: pal.tone(crate::theme::Tone::Search),
             tone_edit_2: pal.tone_2(crate::theme::Tone::Edit),
             fx: FxTheme::of(pal.mode),
+            corners: pal.corners,
         }
     }
 
@@ -377,6 +384,7 @@ impl Tokens {
                 let s = Color32::from_rgb(0x26, 0x28, 0x2d);
                 (g, s, [g, g], [s, s], rgba(145, 153, 170, 0.2), rgba(145, 153, 170, 0.36), rgba(3, 4, 12, 0.62), Color32::from_rgb(0x1f, 0x20, 0x23))
             }
+            ThemeMode::Laptop => (pal.glass, pal.glass_strong, [b1, b3], [pal.glass_strong, b1], pal.border, pal.border_strong, pal.scrim, pal.bg_base),
             ThemeMode::Custom => {
                 let (surface, cbg) = custom.unwrap_or((Color32::from_rgb(0x42, 0x3f, 0x50), Color32::from_rgb(0x32, 0x30, 0x3c)));
                 let text = Color32::from_rgb(0xf3, 0xef, 0xfa);
@@ -407,6 +415,7 @@ impl Tokens {
             tone_search: Color32::from_rgb(0xb0, 0x8c, 0xff),
             tone_edit_2: Color32::from_rgb(0xf0, 0x8a, 0x5a),
             fx: FxTheme::of(theme),
+            corners: pal.corners,
         }
     }
 }
@@ -1634,12 +1643,12 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option
     };
     let border = focus_line.map(|colour| (1.0, colour));
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    glass(painter, rect, 20.0, &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
-    let (pr, pc) = padding_box(rect, 20.0, 1.0);
+    glass(painter, rect, t.corners.composer, &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
+    let (pr, pc) = padding_box(rect, t.corners.composer, 1.0);
     ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
     sheen(painter, pr, pc, t.agent, &t.fx, false);
-    edge_ring(painter, rect.expand(1.0), 21.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
-    ring_glint(painter, rect.expand(1.0), 21.0, 1.5, t.agent[0], busy, fx);
+    edge_ring(painter, rect.expand(1.0), t.corners.composer + 1.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+    ring_glint(painter, rect.expand(1.0), t.corners.composer + 1.0, 1.5, t.agent[0], busy, fx);
 }
 
 /// `.drawer` (304 px, right border): open shadow, `--glass-strong-grad` + blur(20) saturate(150)
@@ -1706,8 +1715,8 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
                 vec![BoxShadow::new(0.0, 16.0, 46.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 28.0, 0.0, alpha(t.agent[0], 0.2))]
             };
             let highlight = (!menu).then_some(white(0.2));
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
+            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
             menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift(12.0), fx);
         }
         Floating::ModalSheet => {
@@ -1717,7 +1726,7 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
                 vec![BoxShadow::new(0.0, -14.0, 48.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 36.0, 0.0, alpha(t.agent[1], 0.18))]
             };
             let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.55, t.bg) };
-            let c = Corners::top(22.0);
+            let c = Corners::top(t.corners.sheet);
             glass(painter, rect, c, &Glass { shadows: &shadows, highlight: Some(white(if t.fx.light { 0.5 } else { 0.2 })), ..Glass::new(Fill::Solid(fill)) }, fx);
             // border 1px --border-strong without the bottom side
             let (pr, pc) = padding_box(rect, c, 1.0);
@@ -1731,7 +1740,7 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
         }
         Floating::Toast | Floating::PermissionCard => {
             let toast = kind == Floating::Toast;
-            let r = if toast { 16.0 } else { 14.0 };
+            let r = if toast { t.corners.pill(32.0) } else { t.corners.card };
             let shadows = if toast {
                 vec![BoxShadow::new(0.0, 10.0, 30.0, 0.0, black(0.4))]
             } else {
@@ -1749,15 +1758,15 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
         }
         Floating::UsageNotice { tone } => {
             let stops = [(0.0, alpha(tone, 0.18)), (1.0, alpha(t.tone_edit_2, 0.10))];
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
+            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
             fill_rrect(painter, pr, pc, Fill::Linear(120.0, &stops));
         }
         Floating::UnavailableCallout | Floating::EditorHomeCard => {
             let callout = kind == Floating::UnavailableCallout;
             let (fill, border) = if callout { (t.glass, color_mix(t.warning, 0.36, t.border)) } else { (t.glass_strong, t.border_strong) };
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
+            glass(painter, rect, t.corners.card, &Glass { border: Some((1.0, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
+            let (pr, pc) = padding_box(rect, t.corners.card, 1.0);
             decor_blobs(painter, pr, pc, blobs, fx);
         }
     }
@@ -1767,7 +1776,7 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
 /// 22 22 0 0, bottom border).
 pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
     let Env { t, .. } = *env;
-    let c = Corners::top(22.0);
+    let c = Corners::top(t.corners.sheet);
     let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.4, t.bg) };
     fill_rrect(painter, rect, c, Fill::Solid(fill));
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, t.border);
@@ -1778,7 +1787,7 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 pub(crate) fn work_surface(painter: &Painter, rect: Rect, pal: &Palette, frost: Option<Frost>, fx: Fx) {
     let (colour, _) = crate::theme::work_area_colors(pal);
     let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
-    glass(painter, rect, crate::theme::RADIUS_MD, &Glass {
+    glass(painter, rect, pal.corners.card, &Glass {
         border: Some((1.0, pal.border)),
         frost,
         ..Glass::new(Fill::Solid(surface))

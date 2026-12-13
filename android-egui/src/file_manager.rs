@@ -7,7 +7,7 @@ use crate::fx::{self, Fx};
 use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{RADIUS_SM, Tone};
+use crate::theme::{Tone};
 use crate::{OrbitApp, ViewTab};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, pos2, vec2};
 use orbit_proto::request;
@@ -471,7 +471,7 @@ fn action_button(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface_hover);
+            .rect_filled(rect, CornerRadius::same(pal.corners.control as u8), pal.surface_hover);
     }
     let tint = if enabled { tint } else { tint.gamma_multiply(0.42) };
     style::paint_icon(ui.painter(), icon, rect.center(), 17.0, tint);
@@ -492,7 +492,7 @@ fn entry_row(
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
         if !selected && (resp.hovered() || resp.is_pointer_button_down_on()) {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), pal.surface_hover);
+                .rect_filled(rect, CornerRadius::same(pal.corners.control as u8), pal.surface_hover);
         }
         // Left icon
         let icon_c = pos2(rect.left() + 17.0, rect.center().y);

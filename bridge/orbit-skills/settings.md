@@ -98,7 +98,8 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 ## Look
 
 **"Appearance & Typography"**
-- **"Color theme"**: "Orbit (Dark)" (default), "Black Hole", "Starlight (Light)", "Aurora Light", "Slate (Dark Gray)" or "Custom".
+- **"Color theme"**: "Orbit (Dark)" (default), "Black Hole", "Starlight (Light)", "Aurora Light", "Slate (Dark Gray)", "Laptop" (warm parchment) or "Custom".
+- **"Corners"**: "Theme" follows the selected theme. "Sharp", "Crisp (4 px)", "Rounded" and "Soft" override the shape of surfaces and controls.
   - Custom adds hex fields for Background, Surface, Accent and Text.
   - Custom also adds "Agent colour schemes": accent, ink, fill and sky shades for each agent.
 - **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.

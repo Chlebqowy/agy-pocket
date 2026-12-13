@@ -5,7 +5,7 @@
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::style::Palette;
-use crate::theme::{self, RADIUS_MD, TEXT_MD, TEXT_SM, TEXT_XS, Tone};
+use crate::theme::{self, TEXT_MD, TEXT_SM, TEXT_XS, Tone};
 use crate::platform;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, Sense, Shape, Stroke, Ui, pos2, vec2};
@@ -352,7 +352,7 @@ fn show_code_block(
         let header_h = 30.0;
         let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(hrect, CornerRadius { nw: (RADIUS_MD - 1.0) as u8, ne: (RADIUS_MD - 1.0) as u8, sw: 0, se: 0 }, pal.surface);
+        p.rect_filled(hrect, CornerRadius { nw: (pal.corners.card - 1.0) as u8, ne: (pal.corners.card - 1.0) as u8, sw: 0, se: 0 }, pal.surface);
         p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, pal.border));
 
         // Window dots: #ef6b5f, #f0b54a, #5ad08a (8px circles, 13px step, left 12px)
@@ -396,9 +396,9 @@ fn show_code_block(
 
     let rect = inner.response.rect;
     let mut shapes = vec![
-        pal.shadow_card.to_egui().as_shape(rect, CornerRadius::same(RADIUS_MD as u8)).into(),
-        Shape::rect_filled(rect, CornerRadius::same(RADIUS_MD as u8), pal.code_bg),
-        Shape::rect_stroke(rect, CornerRadius::same(RADIUS_MD as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
+        pal.shadow_card.to_egui().as_shape(rect, CornerRadius::same(pal.corners.card as u8)).into(),
+        Shape::rect_filled(rect, CornerRadius::same(pal.corners.card as u8), pal.code_bg),
+        Shape::rect_stroke(rect, CornerRadius::same(pal.corners.card as u8), Stroke::new(1.0, pal.border), egui::StrokeKind::Inside),
     ];
     let _ = &mut shapes;
     ui.painter().set(slot, Shape::Vec(shapes));

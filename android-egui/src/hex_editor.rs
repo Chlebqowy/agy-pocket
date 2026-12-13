@@ -7,7 +7,7 @@
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::style::{ButtonKind, Palette, button, field_box};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
-use crate::theme::{RADIUS_SM, fade};
+use crate::theme::{fade};
 use egui::{CornerRadius, Key, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 const MAX_HEX_HISTORY: usize = 100;
@@ -495,7 +495,7 @@ impl HexEditorState {
         egui::Frame::new()
             .fill(fade(pal.surface, 0.85))
             .stroke(Stroke::new(1.0, pal.border))
-            .corner_radius(CornerRadius::same(RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(pal.corners.control as u8))
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.set_width((avail_w - 2.0).max(120.0));

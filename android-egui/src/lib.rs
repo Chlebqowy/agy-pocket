@@ -422,7 +422,8 @@ impl eframe::App for OrbitApp {
         if moving || self.effects() == Effects::Full {
             ctx.request_repaint();
         }
-        let pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
+        let mut pal = Palette::resolve(self.settings.theme, &self.settings.custom_palette, |i| self.backdrop.token(i));
+        pal.corners = theme::Corners::resolve(pal.mode, self.settings.corners);
         // Drain the hidden PTY as well so output stays bounded by its scrollback.
         self.shells.poll(&pal);
         if let Some(path) = self.shells.take_open_file() {
@@ -1896,7 +1897,7 @@ impl OrbitApp {
                             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                             ui.horizontal(|ui| {
                                 let (ir, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
-                                ui.painter().rect_filled(ir, theme::RADIUS_SM, pal.warning_tint);
+                                ui.painter().rect_filled(ir, pal.corners.control, pal.warning_tint);
                                 style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 15.0, pal.warning);
                                 let head = format!("{name} needs setup on {target_label}");
                                 let hg = fonts::TextStyle::web(fonts::Family::Display, fonts::Weight::W700, theme::TEXT_SM)
@@ -1943,8 +1944,8 @@ impl OrbitApp {
                             ui.painter().set(
                                 slot,
                                 egui::Shape::Vec(vec![
-                                    egui::Shape::rect_filled(rect, egui::CornerRadius::same(14), pal.glass),
-                                    egui::Shape::rect_stroke(rect, egui::CornerRadius::same(14), egui::Stroke::new(1.0, theme::mix(pal.warning, 0.36, pal.border)), egui::StrokeKind::Inside),
+                                    egui::Shape::rect_filled(rect, egui::CornerRadius::same(pal.corners.card as u8), pal.glass),
+                                    egui::Shape::rect_stroke(rect, egui::CornerRadius::same(pal.corners.card as u8), egui::Stroke::new(1.0, theme::mix(pal.warning, 0.36, pal.border)), egui::StrokeKind::Inside),
                                 ]),
                             );
                         }
@@ -2069,7 +2070,7 @@ impl OrbitApp {
         let resp = ui.interact(trigger_rect, egui::Id::unique("workspace-bar-trigger"), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change workspace"));
         if resp.hovered() {
-            p.rect(trigger_rect, theme::RADIUS_SM, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+            p.rect(trigger_rect, pal.corners.control, pal.surface_raised, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         }
 
         let cy = trigger_rect.center().y;
@@ -2129,7 +2130,7 @@ impl OrbitApp {
                     egui::Frame::new()
                         .fill(banner_bg)
                         .stroke(egui::Stroke::new(1.0, banner_border))
-                        .corner_radius(theme::RADIUS_MD as u8)
+                        .corner_radius(pal.corners.card as u8)
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .show(ui, |ui| {
                             ui.set_width(card_inner_w);
@@ -2140,7 +2141,7 @@ impl OrbitApp {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 12.0;
                                 let (ir, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-                                ui.painter().rect_filled(ir, theme::RADIUS_SM, pal.danger_tint);
+                                ui.painter().rect_filled(ir, pal.corners.control, pal.danger_tint);
                                 style::paint_icon(ui.painter(), Icon::Alert, ir.center(), 16.0, pal.danger);
 
                                 let copy_w = (card_inner_w - 44.0).max(100.0);
@@ -2189,7 +2190,7 @@ impl OrbitApp {
                                 egui::Frame::new()
                                     .fill(req_bg)
                                     .stroke(egui::Stroke::new(1.0, req_border))
-                                    .corner_radius(theme::RADIUS_SM as u8)
+                                    .corner_radius(pal.corners.control as u8)
                                     .inner_margin(egui::Margin::symmetric(12, 10))
                                     .show(ui, |ui| {
                                         ui.set_width(req_inner_w);
@@ -2251,7 +2252,7 @@ impl OrbitApp {
                                 egui::Frame::new()
                                     .fill(theme::mix(pal.tone(theme::Tone::Read), 0.08, pal.surface))
                                     .stroke(egui::Stroke::new(1.0, theme::mix(pal.tone(theme::Tone::Read), 0.35, pal.border)))
-                                    .corner_radius(theme::RADIUS_SM as u8)
+                                    .corner_radius(pal.corners.control as u8)
                                     .inner_margin(egui::Margin::symmetric(12, 10))
                                     .show(ui, |ui| {
                                         ui.set_width(req_inner_w);
@@ -2331,7 +2332,7 @@ impl OrbitApp {
                 egui::Frame::new()
                     .fill(pal.glass_strong)
                     .stroke(Stroke::new(1.0, pal.border_strong))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                    .corner_radius(CornerRadius::same(pal.corners.card as u8))
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {

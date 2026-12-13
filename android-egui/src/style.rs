@@ -217,7 +217,7 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, icon: Option<Icon>, text: &str, pal
     let rect_draw = if pressed { rect.shrink2(rect.size() * 0.02) } else { rect };
     let painter = ui.painter();
     let opacity = if enabled { 1.0 } else { 0.42 };
-    let r = 10.0;
+    let r = pal.corners.control;
     match kind {
         ButtonKind::Primary => {
             if enabled {
@@ -254,11 +254,12 @@ pub fn pill(ui: &mut Ui, text: &str, icon: Option<Icon>, selected: bool, pal: &P
     let lead = if icon.is_some() { 12.0 + 6.0 } else { 0.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0 + lead + g.size().x, 34.0), Sense::click());
     let painter = ui.painter();
+    let radius = pal.corners.pill(rect.height());
     if selected {
-        painter.rect_filled(rect.translate(vec2(0.0, 2.0)).expand(1.5), 18.0, alpha(pal.agent[1], 0.2));
-        crate::theme::gradient_rect(painter, rect, 17.0, &pal.fill_grad);
+        painter.rect_filled(rect.translate(vec2(0.0, 2.0)).expand(1.5), radius + 1.0, alpha(pal.agent[1], 0.2));
+        crate::theme::gradient_rect(painter, rect, radius, &pal.fill_grad);
     } else {
-        painter.rect(rect, 17.0, pal.surface, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        painter.rect(rect, radius, pal.surface, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     }
     let mut x = rect.left() + 12.0;
     if let Some(icon) = icon {
@@ -279,13 +280,13 @@ pub fn card<R>(ui: &mut Ui, pal: &Palette, tint: Option<Color32>, add: impl FnOn
     });
     let rect = inner.response.rect;
     let border = tint.map_or(pal.border, |t| alpha(t, 0.4));
-    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::same(14), pal.glass)];
+    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::same(pal.corners.card as u8), pal.glass)];
     if let Some(t) = tint {
         // linear-gradient(120deg, tint at 20 %, transparent 70%)
         let wash = Gradient::new(120.0, &[(0.0, alpha(t, 0.2)), (0.7, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)]);
         shapes.push(crate::theme::gradient_rect_shape(ui.painter(), rect, 14.0, &wash));
     }
-    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, border), egui::StrokeKind::Inside));
+    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(pal.corners.card as u8), Stroke::new(1.0, border), egui::StrokeKind::Inside));
     ui.painter().set(slot, Shape::Vec(shapes));
     inner.inner
 }
@@ -304,10 +305,10 @@ pub fn field_box<R>(ui: &mut Ui, focused: bool, pal: &Palette, add: impl FnOnce(
     if focused {
         // box-shadow: 0 0 0 3px var(--agent-soft) (outside the box only)
         let ring = egui::Shadow { offset: [0, 0], blur: 0, spread: 3, color: pal.agent_soft };
-        shapes.push(ring.as_shape(rect, CornerRadius::same(8)).into());
+        shapes.push(ring.as_shape(rect, CornerRadius::same(pal.corners.control as u8)).into());
     }
-    shapes.push(Shape::rect_filled(rect, CornerRadius::same(8), pal.surface));
-    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if focused { pal.agent[1] } else { pal.border }), egui::StrokeKind::Inside));
+    shapes.push(Shape::rect_filled(rect, CornerRadius::same(pal.corners.control as u8), pal.surface));
+    shapes.push(Shape::rect_stroke(rect, CornerRadius::same(pal.corners.control as u8), Stroke::new(1.0, if focused { pal.agent[1] } else { pal.border }), egui::StrokeKind::Inside));
     ui.painter().set(slot, Shape::Vec(shapes));
     inner.inner
 }

@@ -2432,6 +2432,17 @@ impl OrbitApp {
                     }
                 });
             });
+            field(ui, pal, &[("Corners", false)], |ui| {
+                pills_row(ui, |ui| {
+                    for choice in crate::settings::CornerStyle::ALL {
+                        let selected = self.settings.corners == choice;
+                        if peer_pill(ui, pal, choice.label(), None, selected).clicked() && !selected {
+                            self.settings.corners = choice;
+                            changed = true;
+                        }
+                    }
+                });
+            });
             if self.settings.theme == ThemeMode::Custom {
                 // .custom-color-grid of .color-field (hex fields: Android has no colour input)
                 let live = s.fields_live;
@@ -4080,11 +4091,12 @@ fn peer_pill(
 
 fn pill_bg(ui: &Ui, pal: &Palette, rect: Rect, selected: bool, hover: bool) {
     let p = ui.painter();
+    let radius = pal.corners.pill(rect.height());
     if selected {
         fx::box_shadows(
             p,
             rect,
-            16.0,
+            radius,
             &[fx::BoxShadow::new(
                 0.0,
                 2.0,
@@ -4093,11 +4105,11 @@ fn pill_bg(ui: &Ui, pal: &Palette, rect: Rect, selected: bool, hover: bool) {
                 fade(pal.agent[1], 0.35),
             )],
         );
-        theme::gradient_rect(p, rect, 16.0, &pal.fill_grad);
+        theme::gradient_rect(p, rect, radius, &pal.fill_grad);
     } else {
         p.rect(
             rect,
-            16.0,
+            radius,
             pal.surface,
             Stroke::new(1.0, if hover { pal.border_strong } else { pal.border }),
             egui::StrokeKind::Inside,

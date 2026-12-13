@@ -4,7 +4,7 @@ use super::{FileOpenMode, FileOpenRequest};
 use crate::chat_fold::{self, FilesFoldMode};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::style::Palette;
-use crate::theme::{self, RADIUS_SM, TEXT_XS};
+use crate::theme::{self, TEXT_XS};
 use egui::{CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 use orbit_core::files::FileTouch;
 
@@ -77,8 +77,8 @@ fn file_row(ui: &mut Ui, pal: &Palette, file: &FileTouch) -> Option<FileOpenRequ
     let edit_resp = open(edit_rect, "file-edit");
     edit_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Edit"));
     let paint = ui.painter();
-    paint.rect(outer, RADIUS_SM, pal.surface, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
-    let r = (RADIUS_SM - 1.0) as u8;
+    paint.rect(outer, pal.corners.control, pal.surface, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+    let r = (pal.corners.control - 1.0) as u8;
     let open_rect = Rect::from_min_max(row.min, pos2(edit_rect.left(), row.bottom()));
     if badge_resp.hovered() || counts_resp.hovered() || ui.rect_contains_pointer(text_rect) {
         paint.rect_filled(open_rect, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, pal.surface_raised);
