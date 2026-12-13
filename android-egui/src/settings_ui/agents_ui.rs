@@ -2,7 +2,10 @@
 //! remembered last mode toggle, default models per agent, and local Ollama server address.
 //! Ported from Acrux's `src/ui/menus/settings/agents.rs`.
 
-use super::{SettingsSheet, checkbox_row, field, hint, input, peer_pill, pills_row, section, section_head};
+use super::{
+    SettingsSheet, checkbox_row, field, hint, input, input_multiline, peer_pill, pills_row,
+    section, section_head,
+};
 use crate::NaronApp;
 use crate::composer::{fallback_models_for, modes_for};
 use crate::style::{Icon, Palette};
@@ -78,6 +81,51 @@ impl NaronApp {
                             }
                         }
                     });
+                });
+            }
+        });
+
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Read,
+                Icon::Chat,
+                "Conversation titles",
+                Some("Let the model name new chats on the first reply"),
+            );
+            let mut auto_title = s.agents.auto_title;
+            if checkbox_row(ui, pal, &mut auto_title, "Generate conversation titles", true, true) {
+                s.agents.auto_title = auto_title;
+            }
+            if s.agents.auto_title {
+                field(ui, pal, &[("Title prompt", false)], |ui| {
+                    input_multiline(
+                        ui,
+                        pal,
+                        live,
+                        "agent-title-prompt",
+                        &mut s.agents.title_prompt,
+                        naron_core::title::DEFAULT_TITLE_PROMPT,
+                        3,
+                    );
+                    let customized = !naron_core::title::normalize_prompt_for_storage(
+                        &s.agents.title_prompt,
+                    )
+                    .is_empty();
+                    if customized {
+                        pills_row(ui, |ui| {
+                            if peer_pill(ui, pal, "Reset default", None, false).clicked() {
+                                s.agents.title_prompt =
+                                    naron_core::title::DEFAULT_TITLE_PROMPT.to_owned();
+                            }
+                        });
+                    }
+                    hint(
+                        ui,
+                        pal,
+                        "Sent on the first turn of an unnamed chat. Leave blank or reset for a short title in your language.",
+                    );
                 });
             }
         });

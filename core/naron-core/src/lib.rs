@@ -16,3 +16,4 @@ pub mod decor;
 pub mod diff;
 pub mod files;
 pub mod fx;
+pub mod title;

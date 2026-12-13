@@ -12,6 +12,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Accounts, "Agent accounts (Sign in & Install)", "login auth claude codex agy antigravity kimi install update"),
     (SettingsTab::Accounts, "Direct APIs (no CLI or bridge)", "api key gemini anthropic openai kimi custom https models"),
     (SettingsTab::Agents, "New sessions (Default agent & effort)", "startup default agent effort model remember last mode persist"),
+    (SettingsTab::Agents, "Conversation titles", "auto generate title prompt name chat rename model"),
     (SettingsTab::Agents, "Default modes", "startup mode auto manual accept-edits plan suggest full-auto"),
     (SettingsTab::Agents, "Default models", "model agy claude codex kimi local"),
     (SettingsTab::Agents, "Local LLM (Ollama server)", "ollama url address local"),

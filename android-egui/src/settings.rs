@@ -474,6 +474,10 @@ pub struct AgentDefaults {
     pub default_models: HashMap<String, String>,
     /// Optional Ollama server URL for PC local LLM sessions.
     pub ollama_url: String,
+    /// Ask the model to generate a short title on the first turn of a new conversation.
+    pub auto_title: bool,
+    /// Custom prompt for model-generated titles (blank uses `naron_core::title::DEFAULT_TITLE_PROMPT`).
+    pub title_prompt: String,
 }
 
 impl Default for AgentDefaults {
@@ -486,6 +490,8 @@ impl Default for AgentDefaults {
             model_efforts: HashMap::new(),
             default_models: HashMap::new(),
             ollama_url: String::new(),
+            auto_title: true,
+            title_prompt: String::new(),
         }
     }
 }
@@ -548,6 +554,11 @@ impl AgentDefaults {
             !v.is_empty()
         });
         self.ollama_url = self.ollama_url.trim().to_owned();
+        self.title_prompt = naron_core::title::normalize_prompt_for_storage(&self.title_prompt);
+    }
+
+    pub fn effective_title_prompt(&self) -> &str {
+        naron_core::title::effective_prompt(&self.title_prompt)
     }
 }
 
@@ -1324,5 +1335,15 @@ mod tests {
         a.model_efforts.insert("claude-opus-4-6".into(), "max".into());
         assert_eq!(a.effective_effort("claude-sonnet-4-6"), "high");
         assert_eq!(a.effective_effort("claude-opus-4-6"), "max");
+
+        assert!(a.auto_title);
+        assert_eq!(a.effective_title_prompt(), naron_core::title::DEFAULT_TITLE_PROMPT);
+        a.title_prompt = "  3 words in Polish  ".into();
+        a.clean();
+        assert_eq!(a.title_prompt, "3 words in Polish");
+        assert_eq!(a.effective_title_prompt(), "3 words in Polish");
+        a.title_prompt = naron_core::title::DEFAULT_TITLE_PROMPT.into();
+        a.clean();
+        assert_eq!(a.title_prompt, "");
     }
 }

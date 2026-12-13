@@ -708,7 +708,13 @@ impl NaronApp {
                 .unwrap_or(0),
             query: String::new(),
             default_agent: s.agent,
-            agents: s.agents.clone(),
+            agents: {
+                let mut agents = s.agents.clone();
+                if agents.title_prompt.trim().is_empty() {
+                    agents.title_prompt = naron_core::title::DEFAULT_TITLE_PROMPT.to_owned();
+                }
+                agents
+            },
             shortcuts: s.shortcuts.clone(),
             keys_error: String::new(),
             config_host: s.config_host.clone(),
@@ -3530,6 +3536,9 @@ impl NaronApp {
             sheet.editor = self.settings.editor_pref.clone();
             sheet.default_agent = self.settings.agent;
             sheet.agents = self.settings.agents.clone();
+            if sheet.agents.title_prompt.trim().is_empty() {
+                sheet.agents.title_prompt = naron_core::title::DEFAULT_TITLE_PROMPT.to_owned();
+            }
             sheet.shortcuts = self.settings.shortcuts.clone();
             sheet.keys_error.clear();
         }
@@ -4760,6 +4769,79 @@ fn input_h(
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         let o = text_field(&mut child, id, value, &opts);
+        out = InputOut {
+            changed: o.changed,
+            submitted: o.submitted,
+        };
+        focused = o.focused;
+    } else {
+        crate::text_field::paint_hidden_field(ui, inner, value, &opts, true);
+    }
+    let mut shapes = Vec::new();
+    if focused {
+        let ring = egui::Shadow {
+            offset: [0, 0],
+            blur: 0,
+            spread: 3,
+            color: pal.agent_soft,
+        };
+        shapes.push(ring.as_shape(rect, egui::CornerRadius::same(8)).into());
+    }
+    shapes.push(Shape::rect_filled(rect, 8.0, pal.surface));
+    shapes.push(Shape::rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.0, if focused { pal.agent[1] } else { pal.border }),
+        egui::StrokeKind::Inside,
+    ));
+    ui.painter().set(slot, Shape::Vec(shapes));
+    out
+}
+
+/// A multiline text input using the same field surface as [`input`], wrapping across `rows` lines.
+#[allow(clippy::too_many_arguments)]
+fn input_multiline(
+    ui: &mut Ui,
+    pal: &Palette,
+    live: bool,
+    id: impl Into<String>,
+    value: &mut String,
+    hint_text: &str,
+    rows: usize,
+) -> InputOut {
+    let fs: f32 = 13.5;
+    let line_h = (fs * 1.4).round();
+    let pad_y = 10.0;
+    let h = line_h * rows.max(2) as f32 + pad_y * 2.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = Rect::from_min_size(
+        pos2(rect.left() + 12.0, rect.top() + pad_y),
+        vec2(rect.width() - 24.0, (rect.height() - pad_y * 2.0).max(line_h)),
+    );
+    let mut out = InputOut {
+        changed: false,
+        submitted: false,
+    };
+    let mut focused = false;
+    let opts = TextFieldOptions {
+        hint: hint_text,
+        kind: FieldKind::Text,
+        multiline: true,
+        max_rows: rows.max(2),
+        font_size: fs,
+        text_colour: pal.text,
+        hint_colour: pal.text_muted,
+        accent: pal.agent[1],
+        ..Default::default()
+    };
+    if live {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let o = text_field(&mut child, id.into(), value, &opts);
         out = InputOut {
             changed: o.changed,
             submitted: o.submitted,
