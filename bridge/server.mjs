@@ -758,7 +758,9 @@ function agentEnv(extra = {}) {
 // naron-kimi[bot] GitHub App as co-author, in place of any self-credit line. The hook lives only
 // in the environment (GIT_CONFIG_*, Git 2.54+ config hooks): nothing is written to a repo, its
 // own hooks still run and older Git ignores it. Local mode has no tools, so it never commits.
-const KIMI_CREDIT_HOOK = `f() { sed -i.bak -E '/\\[bot\\]/!{/^[Cc]o-[Aa]uthored-[Bb]y:.*([Kk]imi|[Mm]oonshot)/d;}' "$1" && rm -f "$1.bak" && git interpret-trailers --in-place --if-exists addIfDifferent --trailer 'Co-authored-by: naron-kimi[bot] <368683698+naron-kimi[bot]@users.noreply.github.com>' "$1"; }; f`;
+const KIMI_CREDIT_HOOK = `f() { [ "$GIT_AUTHOR_EMAIL" = '368683698+naron-kimi[bot]@users.noreply.github.com' ] && return 0; sed -i.bak -E '/\\[bot\\]/!{/^[Cc]o-[Aa]uthored-[Bb]y:.*([Kk]imi|[Mm]oonshot)/d;}' "$1" && rm -f "$1.bak" && git interpret-trailers --in-place --if-exists addIfDifferent --trailer 'Co-authored-by: naron-kimi[bot] <368683698+naron-kimi[bot]@users.noreply.github.com>' "$1"; }; f`;
+const KIMI_IDENTITY = 'naron-kimi[bot] <368683698+naron-kimi[bot]@users.noreply.github.com>';
+const KIMI_NOTE = `Your Git identity is ${KIMI_IDENTITY}. If asked to be a commit's author, use git commit --author="${KIMI_IDENTITY}".`;
 function kimiEnv(env = agentEnv()) {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT, 10) || 0;
   return {
@@ -4191,7 +4193,8 @@ ${msg}`);
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     if (backend === 'agy') ensureAgySubagentState(session, { seekEnd: true });
-    const acpPromptText = !session._naronContextSent ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+    const note = backend === 'kimi' ? `${NARON_RUNTIME_NOTE} ${KIMI_NOTE}` : NARON_RUNTIME_NOTE;
+    const acpPromptText = !session._naronContextSent ? `${note}\n\n${text}` : text;
     session._naronContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId: acpSessionId,
