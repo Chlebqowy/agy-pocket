@@ -588,7 +588,15 @@ impl NaronApp {
                 let cwd = self.editor.cwd.clone();
                 self.browse_editor_dir((!cwd.is_empty()).then_some(cwd.as_str()));
             }
-            Key::T => self.go_view(ctx, ViewTab::Shell),
+            // Shift+T: the highlighted folder; T: the folder on show (as in Acrux).
+            Key::T => {
+                let cwd = self.editor.cwd.clone();
+                let target = dir.filter(|_| m.shift).unwrap_or(cwd);
+                if !target.is_empty() {
+                    self.open_shell_in(&target);
+                }
+                self.go_view(ctx, ViewTab::Shell);
+            }
             Key::Escape if self.editor.creating.is_some() => self.editor.creating = None,
             _ => return false,
         }

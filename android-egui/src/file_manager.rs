@@ -1,6 +1,6 @@
 //! Files tab for browsing bridge directories, opening files and linking them in chat.
 
-use super::{CreateKind, EditorMode, has_syntax_highlighting, is_previewable, leaf_name};
+use super::{CreateKind, EditorMode, FsEntry, has_syntax_highlighting, is_previewable, leaf_name};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
@@ -11,6 +11,9 @@ use crate::theme::{Tone};
 use crate::{NaronApp, ViewTab};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, pos2, vec2};
 use naron_proto::request;
+
+#[path = "file_manager/ls_colors.rs"]
+pub(super) mod ls_colors;
 
 impl NaronApp {
     pub(crate) fn browse_editor_dir(&mut self, target: Option<&str>) {
@@ -55,6 +58,7 @@ impl NaronApp {
         let mut link_file: Option<String> = None;
         let mut trash_file: Option<String> = None;
         let mut create_req: Option<(CreateKind, String)> = None;
+        let mut shell_dir: Option<String> = None;
 
         terminal::toolbar(
             ui,
@@ -91,6 +95,15 @@ impl NaronApp {
                         self.editor.creating = (!selected).then_some(kind);
                         self.editor.new_name.clear();
                     }
+                }
+                if !self.editor.cwd.is_empty()
+                    && TuiKey::new("Shell", KeyLook::Tone(Tone::Read))
+                        .icon(Icon::Terminal, 13.0)
+                        .show(ui, pal)
+                        .on_hover_text("Open a shell in this folder")
+                        .clicked()
+                {
+                    shell_dir = Some(self.editor.cwd.clone());
                 }
                 for path in self.settings.recent_files.iter().take(3) {
                     let selected = self.editor.selected_file.as_deref() == Some(path.as_str());
@@ -282,12 +295,22 @@ impl NaronApp {
                         for (index, d) in self.editor.dirs.iter().enumerate() {
                             let on = cursor == Some(index);
                             let scroll = on && std::mem::take(&mut reveal);
-                            let resp = crate::keyboard::cursor_row(ui, pal, "file", on, scroll, |ui| {
-                                entry_row(ui, pal, &d.path, &d.name, true, false)
-                            });
-                            if resp.clicked() {
-                                go_dir = Some(d.path.clone());
-                            }
+                            crate::keyboard::cursor_row(ui, pal, "file", on, scroll, |ui| ui.push_id(&d.path, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    let width = ui.available_width() - ACTION_W - ui.spacing().item_spacing.x;
+                                    ui.allocate_ui(vec2(width, 44.0), |ui| {
+                                        ui.set_width(width);
+                                        if entry_row(ui, pal, d, true, false).clicked() {
+                                            go_dir = Some(d.path.clone());
+                                        }
+                                    });
+                                    let tip = format!("Open a shell in {}", d.name);
+                                    if action_button(ui, pal, Icon::Terminal, &tip, pal.text_secondary, true) {
+                                        shell_dir = Some(d.path.clone());
+                                    }
+                                });
+                            }));
                         }
                         let dirs = self.editor.dirs.len();
                         for (index, f) in self.editor.files.iter().enumerate() {
@@ -320,7 +343,7 @@ impl NaronApp {
                                         - 4.0 * (ACTION_W + ui.spacing().item_spacing.x);
                                     ui.allocate_ui(vec2(entry_width, 44.0), |ui| {
                                         ui.set_width(entry_width);
-                                        if entry_row(ui, pal, &f.path, &f.name, false, selected)
+                                        if entry_row(ui, pal, f, false, selected)
                                             .clicked()
                                         {
                                             if is_previewable(&f.path) {
@@ -366,7 +389,10 @@ impl NaronApp {
                     });
             });
 
-        if let Some(path) = trash_file {
+        if let Some(dir) = shell_dir {
+            self.editor.confirm_trash = None;
+            self.open_shell_in(&dir);
+        } else if let Some(path) = trash_file {
             self.trash_file(path);
         } else if let Some(path) = external_file {
             self.editor.confirm_trash = None;
@@ -481,12 +507,12 @@ fn action_button(
 fn entry_row(
     ui: &mut egui::Ui,
     pal: &Palette,
-    id: &str,
-    name: &str,
+    entry: &FsEntry,
     is_dir: bool,
     selected: bool,
 ) -> egui::Response {
-    ui.push_id(id, |ui| {
+    let name = entry.name.as_str();
+    ui.push_id(&entry.path, |ui| {
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
@@ -494,6 +520,8 @@ fn entry_row(
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(pal.corners.control as u8), pal.surface_hover);
         }
+        let ls = entry.style;
+        let ls_fg = ls.and_then(|s| s.foreground(pal));
         // Left icon
         let icon_c = pos2(rect.left() + 17.0, rect.center().y);
         let (icon, tint) = if is_dir {
@@ -501,7 +529,7 @@ fn entry_row(
         } else {
             (Icon::File, pal.tone(Tone::Edit))
         };
-        style::paint_icon(ui.painter(), icon, icon_c, 14.0, tint);
+        style::paint_icon(ui.painter(), icon, icon_c, 14.0, ls_fg.unwrap_or(tint));
 
         // Show a chevron for folders.
         let mut right_edge = rect.right() - 10.0;
@@ -516,22 +544,37 @@ fn entry_row(
             right_edge -= 18.0;
         }
 
-        // Entry name (`.dir-item` = pal.text for dirs, `.dir-item-file` = pal.text_secondary for files)
-        let fg = if selected {
+        // Entry name (`.dir-item` = pal.text for dirs, `.dir-item-file` = pal.text_secondary for files),
+        // overridden by the host's LS_COLORS.
+        let fg = ls_fg.unwrap_or(if selected {
             pal.ink
         } else if is_dir {
             pal.text
         } else {
             pal.text_secondary
-        };
+        });
         let text_left = rect.left() + 32.0;
         let text_max = (right_edge - text_left).max(24.0);
-        let st = TextStyle::web(Family::Mono, Weight::W400, 13.0);
-        let mut job = st.job(name, fg, text_max);
+        let weight = if ls.is_some_and(|s| s.bold) { Weight::W700 } else { Weight::W400 };
+        let mut job = TextStyle::web(Family::Mono, weight, 13.0).job(name, fg, text_max);
         job.wrap = egui::text::TextWrapping::truncate_at_width(text_max);
+        if let Some(s) = ls {
+            let line = egui::Stroke::new(1.0, fg);
+            let format = &mut job.sections[0].format;
+            format.italics = s.italic;
+            if s.underline {
+                format.underline = line;
+            }
+            if s.strikethrough {
+                format.strikethrough = line;
+            }
+        }
         let ng = ui.fonts_mut(|f| f.layout_job(job));
-        ui.painter()
-            .galley(pos2(text_left, rect.center().y - ng.size().y / 2.0), ng, fg);
+        let at = pos2(text_left, rect.center().y - ng.size().y / 2.0);
+        if let Some(bg) = ls.and_then(|s| s.background(pal)) {
+            ui.painter().rect_filled(Rect::from_min_size(at, ng.size()).expand(2.0), 3.0, bg);
+        }
+        ui.painter().galley(at, ng, fg);
         resp
     })
     .inner

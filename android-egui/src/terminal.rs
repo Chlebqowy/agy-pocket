@@ -1639,7 +1639,7 @@ fn ansi_color(c: vt100::Color, fallback: Color32, pal: &Palette) -> Color32 {
 }
 
 /// The Termux appearance palette for ANSI 0–15; preserve the xterm extended palette.
-fn xterm_256(idx: u8, pal: &Palette) -> Color32 {
+pub(crate) fn xterm_256(idx: u8, pal: &Palette) -> Color32 {
     const DARK: [u32; 16] = [
         0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4, 0x5a6282, 0xf6a98f, 0x6ee7b7,
         0xf8c684, 0, 0, 0, 0xffffff,

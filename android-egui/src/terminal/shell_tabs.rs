@@ -12,6 +12,8 @@ struct ShellTab {
     number: u64,
     id: String,
     terminal: TerminalSession,
+    /// Where the Files tab opened it; else the session's folder.
+    cwd: Option<String>,
 }
 
 pub(crate) struct ShellTabs {
@@ -32,6 +34,7 @@ impl ShellTabs {
                 number: 1,
                 id: "shell".into(),
                 terminal: TerminalSession::new(),
+                cwd: None,
             }],
             selected: 0,
             next_number: 2,
@@ -48,6 +51,33 @@ impl ShellTabs {
             PtyKind::ExtraShell { id: tab.id.clone() }
         };
         (&mut tab.terminal, kind, &tab.id)
+    }
+
+    fn add(&mut self, cwd: Option<String>) {
+        let number = self.next_number;
+        self.next_number += 1;
+        self.tabs.push(ShellTab {
+            number,
+            id: format!("{}-{number:x}", self.seed),
+            terminal: TerminalSession::new(),
+            cwd,
+        });
+        self.selected = self.tabs.len() - 1;
+    }
+
+    /// A shell in `dir`: a new tab where the host has several shells. With only one, it starts
+    /// there, or gets the `cd` typed for the user to send if it is already running.
+    fn open_in(&mut self, dir: &str, supports_extra: bool) {
+        if supports_extra {
+            self.add(Some(dir.to_owned()));
+            return;
+        }
+        let tab = &mut self.tabs[0];
+        if tab.terminal.bound.is_some() {
+            tab.terminal.send(&format!("cd '{}'", dir.replace('\'', r"'\''")));
+        } else {
+            tab.cwd = Some(dir.to_owned());
+        }
     }
 
     pub(crate) fn poll(&mut self, pal: &Palette) {
@@ -74,16 +104,7 @@ impl ShellTabs {
 
     fn apply(&mut self, action: ShellAction) {
         match action {
-            ShellAction::Add => {
-                let number = self.next_number;
-                self.next_number += 1;
-                self.tabs.push(ShellTab {
-                    number,
-                    id: format!("{}-{number:x}", self.seed),
-                    terminal: TerminalSession::new(),
-                });
-                self.selected = self.tabs.len() - 1;
-            }
+            ShellAction::Add => self.add(None),
             ShellAction::Select(index) => self.selected = index,
             ShellAction::Close => {
                 self.tabs.remove(self.selected);
@@ -162,6 +183,13 @@ fn shell_tools(
 }
 
 impl NaronApp {
+    pub(crate) fn open_shell_in(&mut self, dir: &str) {
+        let supports_extra = self.conn.hello.as_ref().is_some_and(|hello| hello.multiple_shells);
+        self.shells.open_in(dir, supports_extra);
+        self.show_agent_tui = false;
+        self.active_tab = crate::ViewTab::Shell;
+    }
+
     pub(crate) fn shell_view(
         &mut self,
         ui: &mut Ui,
@@ -184,6 +212,10 @@ impl NaronApp {
         let numbers = supports_extra.then(|| self.shells.tab_numbers());
         let selected = self.shells.selected;
         let mut shell_action = None;
+        let cwd = match &self.shells.tabs[if supports_extra { selected } else { 0 }].cwd {
+            Some(dir) if !self.show_agent_tui => dir.clone(),
+            _ => cwd,
+        };
         let (terminal, kind, id) = if self.show_agent_tui {
             (&mut self.agent_term, PtyKind::Agent, "agent-tui")
         } else {

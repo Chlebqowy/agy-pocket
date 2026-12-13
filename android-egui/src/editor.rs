@@ -23,6 +23,7 @@ use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
+use file_manager::ls_colors::EntryKind;
 use hex_editor::{HexEditorState, MAX_HEX_BYTES};
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
 #[cfg(not(target_os = "android"))]
@@ -164,6 +165,8 @@ pub enum CreateKind {
 pub struct FsEntry {
     pub name: String,
     pub path: String,
+    /// `LS_COLORS` attributes, when the host sends the string.
+    style: Option<file_manager::ls_colors::EntryStyle>,
 }
 
 pub struct EditorState {
@@ -359,16 +362,19 @@ impl EditorState {
             self.home = Some("~".into());
         }
         if self.dirs.is_empty() && self.files.is_empty() {
-            self.dirs = vec![
-                FsEntry { name: "src".into(), path: "~/projects/metrics-collector/src".into() },
-                FsEntry { name: "tests".into(), path: "~/projects/metrics-collector/tests".into() },
-                FsEntry { name: "docs".into(), path: "~/projects/metrics-collector/docs".into() },
-            ];
+            let ls = file_manager::ls_colors::parse("di=1;34:ex=1;32:ln=36:*.toml=33:*.md=3;38;5;114");
+            let entry = |name: &str, path: &str, kind| FsEntry {
+                name: name.into(),
+                path: format!("~/projects/metrics-collector/{path}"),
+                style: ls.as_ref().and_then(|ls| file_manager::ls_colors::style_for(ls, name, kind)),
+            };
+            self.dirs = ["src", "tests", "docs"].into_iter().map(|d| entry(d, d, EntryKind::Dir)).collect();
             self.files = vec![
-                FsEntry { name: "Cargo.toml".into(), path: "~/projects/metrics-collector/Cargo.toml".into() },
-                FsEntry { name: "README.md".into(), path: "~/projects/metrics-collector/README.md".into() },
-                FsEntry { name: "writer.rs".into(), path: "~/projects/metrics-collector/src/db/writer.rs".into() },
-                FsEntry { name: "schema.sql".into(), path: "~/projects/metrics-collector/src/db/schema.sql".into() },
+                entry("Cargo.toml", "Cargo.toml", EntryKind::File),
+                entry("README.md", "README.md", EntryKind::File),
+                entry("bench.sh", "bench.sh", EntryKind::Executable),
+                entry("writer.rs", "src/db/writer.rs", EntryKind::File),
+                entry("schema.sql", "src/db/schema.sql", EntryKind::File),
             ];
         }
     }
@@ -499,8 +505,9 @@ impl EditorState {
                                 }
                                 self.parent = value.get("parent").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
                                 self.home = value.get("home").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
-                                self.dirs = parse_entries(value.get("dirs"));
-                                self.files = parse_entries(value.get("files"));
+                                let ls = value.get("lsColors").and_then(Value::as_str).and_then(file_manager::ls_colors::parse);
+                                self.dirs = parse_entries(value.get("dirs"), true, ls.as_ref());
+                                self.files = parse_entries(value.get("files"), false, ls.as_ref());
                                 self.dir_error = value.get("error").and_then(Value::as_str).unwrap_or("").to_owned();
                             }
                             ServerEvent::Error { message } => {
@@ -637,14 +644,22 @@ impl EditorState {
     }
 }
 
-fn parse_entries(v: Option<&Value>) -> Vec<FsEntry> {
+fn parse_entries(v: Option<&Value>, dirs: bool, ls: Option<&lscolors::LsColors>) -> Vec<FsEntry> {
     v.and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .filter_map(|item| {
                     let path = item.get("path").and_then(Value::as_str)?.to_owned();
                     let name = item.get("name").and_then(Value::as_str).unwrap_or(&path).to_owned();
-                    Some(FsEntry { name, path })
+                    let flag = |key| item.get(key).and_then(Value::as_bool) == Some(true);
+                    let kind = match () {
+                        () if dirs => EntryKind::Dir,
+                        () if flag("link") => EntryKind::Link,
+                        () if flag("exec") => EntryKind::Executable,
+                        () => EntryKind::File,
+                    };
+                    let style = ls.and_then(|ls| file_manager::ls_colors::style_for(ls, &name, kind));
+                    Some(FsEntry { name, path, style })
                 })
                 .collect()
         })

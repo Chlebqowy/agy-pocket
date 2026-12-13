@@ -5032,6 +5032,28 @@ function resolveUserDirPath(rawPath, baseCwd) {
   return path.resolve(baseCwd || config.workspaceRoot || os.homedir(), s);
 }
 
+/** One file row: `link` and `exec` pick the LS_COLORS type of the app's file list. */
+function fileEntry(dir, entry) {
+  const file = { name: entry.name, path: path.join(dir, entry.name) };
+  if (entry.isSymbolicLink()) file.link = true;
+  else if (process.platform !== 'win32') {
+    try {
+      if (fs.statSync(file.path).mode & 0o111) file.exec = true;
+    } catch {}
+  }
+  return file;
+}
+
+/** The LS_COLORS of the user's shell: Naron's appearance theme when applied, else the bridge's own. */
+function listingColors() {
+  try {
+    const theme = fs.readFileSync(termuxAppearancePaths().themeSh, 'utf8');
+    const set = theme.match(/^export LS_COLORS="([^"]*)"/m);
+    if (set) return set[1];
+  } catch {}
+  return process.env.LS_COLORS || '';
+}
+
 function listDirectories(rawPath, baseCwd, includeFiles = false) {
   const cwd = resolveUserDirPath(rawPath, baseCwd);
   const home = os.homedir();
@@ -5065,9 +5087,9 @@ function listDirectories(rawPath, baseCwd, includeFiles = false) {
           .filter((d) => d.isFile() || d.isSymbolicLink())
           .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
           .slice(0, 300)
-          .map((d) => ({ name: d.name, path: path.join(cwd, d.name) }))
+          .map((d) => fileEntry(cwd, d))
       : undefined;
-    return { cwd, path: cwd, parent, home, dirs, files };
+    return { cwd, path: cwd, parent, home, dirs, files, ...(includeFiles && { lsColors: listingColors() }) };
   } catch (err) {
     return { cwd, path: cwd, parent: null, home, dirs: [], error: err?.message || 'Could not list directory' };
   }

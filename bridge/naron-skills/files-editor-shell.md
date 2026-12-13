@@ -17,6 +17,7 @@ Files browses the folders of the **bridge** machine (Termux or the PC), not the 
 
 **Toolbar:**
 - "Home" goes to the bridge's home folder. "Up" goes to the parent folder.
+- "Shell" opens a shell in the folder on show.
 - "File" and "Folder" open an inline field to create one. "Create" or Enter confirms it.
   - A new file opens in the editor.
   - A new folder is entered.
@@ -28,6 +29,9 @@ Files browses the folders of the **bridge** machine (Termux or the PC), not the 
 - `.git` and `node_modules` are never listed.
 - At most 120 folders and 300 files are shown.
 - There is no hidden-files toggle.
+- Names are coloured by the host's `LS_COLORS` (by type and extension): Naron's Termux appearance colours when applied, else the bridge's own environment.
+
+**Folder rows** have one button, "Open a shell in <folder>": a new shell tab there. On a host with a single shell that is already running, the `cd` command is typed for the user to send.
 
 **Tapping a file name:**
 - Markdown (`.md`, `.markdown`, `.mdx`, `.mkd`) opens Editor in **View** (preview).
@@ -48,7 +52,7 @@ Files browses the folders of the **bridge** machine (Termux or the PC), not the 
 - Enter or `l` opens; Backspace or `h` goes up
 - `e` edit, `o` open, `c` link to chat
 - Delete trashes (press twice)
-- `n` new file, `m` new folder, `r` refresh, `t` go to Shell
+- `n` new file, `m` new folder, `r` refresh, `t` shell in this folder, `T` shell in the highlighted folder
 
 ## Editor
 
