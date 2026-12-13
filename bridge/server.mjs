@@ -754,6 +754,22 @@ function termuxAgentEnv() {
 function agentEnv(extra = {}) {
   return { ...process.env, DISABLE_AUTOUPDATER: '1', ...(isTermuxEnv ? termuxAgentEnv() : {}), ...extra };
 }
+// Kimi doesn't sign its own commits, so its processes get a commit-msg hook that adds the
+// naron-kimi[bot] GitHub App as co-author, in place of any self-credit line. The hook lives only
+// in the environment (GIT_CONFIG_*, Git 2.54+ config hooks): nothing is written to a repo, its
+// own hooks still run and older Git ignores it. Local mode has no tools, so it never commits.
+const KIMI_CREDIT_HOOK = `f() { sed -i.bak -E '/\\[bot\\]/!{/^[Cc]o-[Aa]uthored-[Bb]y:.*([Kk]imi|[Mm]oonshot)/d;}' "$1" && rm -f "$1.bak" && git interpret-trailers --in-place --if-exists addIfDifferent --trailer 'Co-authored-by: naron-kimi[bot] <368683698+naron-kimi[bot]@users.noreply.github.com>' "$1"; }; f`;
+function kimiEnv(env = agentEnv()) {
+  const count = Number.parseInt(env.GIT_CONFIG_COUNT, 10) || 0;
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(count + 2),
+    [`GIT_CONFIG_KEY_${count}`]: 'hook.agent-credit.command',
+    [`GIT_CONFIG_VALUE_${count}`]: KIMI_CREDIT_HOOK,
+    [`GIT_CONFIG_KEY_${count + 1}`]: 'hook.agent-credit.event',
+    [`GIT_CONFIG_VALUE_${count + 1}`]: 'commit-msg',
+  };
+}
 // Codex on Termux is a static musl binary: it finds neither Android's DNS servers (there is no
 // /etc/resolv.conf) nor Termux's CA certificates. Give it the certificate file and a loopback
 // HTTPS proxy, so that this process does the lookups. The password keeps other apps out.
@@ -3201,7 +3217,7 @@ class AcpManager {
     const args = backend === 'kimi' ? ['acp'] : ['acp', '--stdio'];
     const proc = spawn(bin, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: agentEnv(),
+      env: backend === 'kimi' ? kimiEnv() : agentEnv(),
       shell: process.platform === 'win32',
     });
     state.proc = proc;
@@ -8873,7 +8889,7 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd, bash }) {
 function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
   // Agent TUIs get the agent environment ($SHELL, ripgrep); shells and editors keep the user's.
-  const ptyEnv = spec.kind !== 'agent' ? { ...process.env } : spec.backend === 'codex' ? codexEnv() : agentEnv();
+  const ptyEnv = spec.kind !== 'agent' ? { ...process.env } : spec.backend === 'codex' ? codexEnv() : spec.backend === 'kimi' ? kimiEnv() : agentEnv();
   delete ptyEnv.NARON_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') {
     delete ptyEnv.NARON_NO_GREETING;
