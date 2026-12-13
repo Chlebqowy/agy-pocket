@@ -34,6 +34,7 @@ pub mod keyboard;
 pub mod look;
 mod markdown;
 pub mod native_text_overlay;
+mod notify;
 pub mod permissions;
 pub mod planet;
 pub mod platform;
@@ -218,6 +219,7 @@ impl NaronApp {
         platform::attach(&cc.egui_ctx);
         style::install_fonts(&cc.egui_ctx);
         keyboard::set_shortcuts(&settings.shortcuts);
+        notify::set_enabled(settings.notifications_enabled);
         let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
         backdrop.set_theme(settings.theme, &settings.custom_palette, true);
         backdrop.set_accent_preset(settings.look.accent, true);

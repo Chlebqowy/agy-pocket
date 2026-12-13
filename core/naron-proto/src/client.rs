@@ -68,6 +68,7 @@ impl Default for Options {
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
+type EventObserver = Arc<dyn Fn(&ServerEvent) + Send + Sync>;
 
 pub struct BridgeClient {
     out: mpsc::UnboundedSender<(u64, Value)>,
@@ -83,6 +84,25 @@ impl BridgeClient {
     }
 
     pub fn connect_with(target: Target, opts: Options, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::connect_observed(target, opts, wake, None)
+    }
+
+    /// Like [`Self::connect`], plus a callback invoked on the background bridge thread as each
+    /// [`ServerEvent`] arrives (runs even when the Android UI loop is paused in the background).
+    pub fn connect_with_observer(
+        target: Target,
+        wake: impl Fn() + Send + Sync + 'static,
+        observer: impl Fn(&ServerEvent) + Send + Sync + 'static,
+    ) -> Self {
+        Self::connect_observed(target, Options::default(), wake, Some(Arc::new(observer)))
+    }
+
+    fn connect_observed(
+        target: Target,
+        opts: Options,
+        wake: impl Fn() + Send + Sync + 'static,
+        observer: Option<EventObserver>,
+    ) -> Self {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let wake: Wake = Arc::new(wake);
@@ -91,7 +111,7 @@ impl BridgeClient {
             .name("naron-bridge".into())
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
-                rt.block_on(run(t, opts, out_rx, ev_tx, wake));
+                rt.block_on(run(t, opts, out_rx, ev_tx, wake, observer));
             })
             .expect("spawn bridge thread");
         Self { out: out_tx, events: ev_rx, next_id: AtomicU64::new(1), target }
@@ -127,6 +147,7 @@ async fn run(
     mut out: mpsc::UnboundedReceiver<(u64, Value)>,
     events: std::sync::mpsc::Sender<ClientEvent>,
     wake: Wake,
+    observer: Option<EventObserver>,
 ) {
     let emit = |e: ClientEvent| -> bool {
         let ok = events.send(e).is_ok();
@@ -150,6 +171,9 @@ async fn run(
                             Some(Ok(Message::Text(text))) => {
                                 let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
                                 if let Some(event) = ServerEvent::parse(&v) {
+                                    if let Some(obs) = &observer {
+                                        obs(&event);
+                                    }
                                     emit(ClientEvent::Event { req_id: req_id_of(&v), event });
                                 }
                             }

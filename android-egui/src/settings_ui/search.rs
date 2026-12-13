@@ -36,6 +36,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::ConversationUi, "Skills & tools used", "conversation chat tools collapsed expanded"),
     (SettingsTab::ConversationUi, "Sub-agents", "conversation chat subagent active idle finished collapsed"),
     (SettingsTab::ConversationUi, "File list", "conversation chat files changed only fold collapsed expanded"),
+    (SettingsTab::ConversationUi, "Background notifications", "notify alerts android permission finished approval question"),
     (SettingsTab::Sync, "Cloud conversations", "git repo repository location branch auto push save"),
     (SettingsTab::Sync, "Config sync", "agent setup base claude gemini codex pull apply push commit merge branch"),
     (SettingsTab::Sync, "Naron config in Git", "app config settings theme palette shortcuts backup upload download branch"),

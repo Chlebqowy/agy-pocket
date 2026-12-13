@@ -126,7 +126,11 @@ impl Connection {
         self.last_error = None;
         self.termux_sent = termux_sent.then(Instant::now);
         let wake_ctx = ctx.clone();
-        self.client = Some(BridgeClient::connect(key.1.clone(), move || wake_ctx.request_repaint()));
+        self.client = Some(BridgeClient::connect_with_observer(
+            key.1.clone(),
+            move || wake_ctx.request_repaint(),
+            crate::notify::on_server_event,
+        ));
         self.key = Some(key);
         self.url = target.url.clone();
         self.kind = Some(target.kind);

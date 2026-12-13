@@ -143,6 +143,7 @@ Default highlights:
 - **"Skills & tools used"** starts collapsed or expanded.
 - **"Sub-agents"** offers "Active only", "Active or idle" (default), and "Always collapsed". A sub-agent is idle while queued or waiting. Tap the sub-agent pill in chat to show all sub-agents.
 - **"File list"** offers "Collapsed, changed only" (default), "Collapsed", "Changed only", and "Expanded". Both collapsed options hide the rows initially. When opened, "Collapsed, changed only" filters to changed files, and "Collapsed" shows all touched files.
+- **"Notifications"**: toggle **"Background notifications"** (on by default) to receive native Android notifications when an agent finishes a turn, asks a question, or requests tool approval while Naron is backgrounded (`POST_NOTIFICATIONS`, with **"Allow notifications"** and **"Notification settings"** buttons on Android). Notifications clear when you return to Naron.
 
 ## Sync
 

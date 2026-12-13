@@ -2,7 +2,12 @@ package io.github.chlebqowy.naron
 
 import android.view.ScaleGestureDetector
 import android.view.MotionEvent
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -73,8 +78,11 @@ class EguiActivity : GameActivity() {
         }
 
         private const val ACTION_EDIT = "io.github.chlebqowy.naron.EDIT"
+        private const val NOTIFY_CHANNEL_ID = "naron_agent_events"
+        private const val REQ_POST_NOTIFICATIONS = 1002
 
         @JvmStatic external fun nativeOpenFile(path: String)
+        @JvmStatic external fun nativeOnForeground(foreground: Boolean)
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
         @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
@@ -159,6 +167,86 @@ class EguiActivity : GameActivity() {
         // Naron is its own app (io.github.chlebqowy.naron): it needs its own RUN_COMMAND grant.
         if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
+        }
+        ensureNotificationChannel()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        nativeOnForeground(true)
+        runCatching { getSystemService(NotificationManager::class.java)?.cancelAll() }
+    }
+
+    override fun onPause() {
+        nativeOnForeground(false)
+        super.onPause()
+    }
+
+    private fun ensureNotificationChannel() {
+        val mgr = getSystemService(NotificationManager::class.java) ?: return
+        if (mgr.getNotificationChannel(NOTIFY_CHANNEL_ID) != null) return
+        val ch = NotificationChannel(NOTIFY_CHANNEL_ID, "Agent alerts", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Alerts when an agent finishes, asks a question, or needs approval"
+        }
+        mgr.createNotificationChannel(ch)
+    }
+
+    /** Rust: whether Naron can post background notifications. */
+    @Suppress("unused") // called through JNI
+    fun hasNotificationPermission(): Boolean {
+        val mgr = getSystemService(NotificationManager::class.java)
+        if (mgr != null && !mgr.areNotificationsEnabled()) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Rust: ask Android 13+ for POST_NOTIFICATIONS, or open system notification settings. */
+    @Suppress("unused") // called through JNI
+    fun requestNotificationPermission() {
+        runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+            } else {
+                openNotificationSettings()
+            }
+        }
+    }
+
+    /** Rust: open Naron's system notification settings screen. */
+    @Suppress("unused") // called through JNI
+    fun openNotificationSettings(): Boolean = openSettings(
+        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+        },
+    )
+
+    /** Rust: post a background notification that brings Naron to the foreground on tap. */
+    @Suppress("unused") // called through JNI
+    fun showNotification(id: Int, title: String, body: String) {
+        if (!hasNotificationPermission()) return
+        runCatching {
+            ensureNotificationChannel()
+            val mgr = getSystemService(NotificationManager::class.java) ?: return
+            val openIntent = Intent(this, EguiActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                this,
+                id,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val note = Notification.Builder(this, NOTIFY_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            mgr.notify(id, note)
         }
     }
 

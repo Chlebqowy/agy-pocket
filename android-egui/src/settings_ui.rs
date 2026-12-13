@@ -2901,6 +2901,64 @@ impl NaronApp {
             });
         });
 
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Exec,
+                Icon::Spark,
+                "Notifications",
+                Some("Alert while Naron is in the background"),
+            );
+            let mut on = self.settings.notifications_enabled;
+            if checkbox_row(
+                ui,
+                pal,
+                &mut on,
+                "Background notifications (finished turn, question, or tool approval)",
+                true,
+                true,
+            ) {
+                self.settings.notifications_enabled = on;
+                crate::notify::set_enabled(on);
+                if on && platform::supports_notifications() && !platform::has_notification_permission() {
+                    platform::request_notification_permission();
+                }
+                changed = true;
+            }
+            if platform::supports_notifications() {
+                let granted = platform::has_notification_permission();
+                hint(
+                    ui,
+                    pal,
+                    if granted {
+                        "Android notification permission is granted. Notifications clear automatically when you return to Naron."
+                    } else {
+                        "Android notification permission is not granted yet. Tap Allow notifications to enable alerts."
+                    },
+                );
+                actions(ui, |ui| {
+                    if !granted
+                        && btn(ui, pal, Kind::Secondary, Size::Sm, None, "Allow notifications", true)
+                            .clicked()
+                    {
+                        platform::request_notification_permission();
+                    }
+                    if btn(ui, pal, Kind::Ghost, Size::Sm, None, "Notification settings", true)
+                        .clicked()
+                    {
+                        platform::open_notification_settings();
+                    }
+                });
+            } else {
+                hint(
+                    ui,
+                    pal,
+                    "Native background notifications are delivered on Android when Naron is not in the foreground.",
+                );
+            }
+        });
+
         if changed {
             self.mark_dirty();
         }

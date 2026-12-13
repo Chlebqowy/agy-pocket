@@ -614,6 +614,8 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, String>,
     /// Naron app config in Git (`config_host`): repository URL and dedicated branch.
     pub config_host: crate::config_host::AppConfigSync,
+    /// Native Android background notifications when an agent finishes, asks, or needs approval.
+    pub notifications_enabled: bool,
 }
 
 impl Default for Settings {
@@ -646,6 +648,7 @@ impl Default for Settings {
             agents: AgentDefaults::default(),
             shortcuts: BTreeMap::new(),
             config_host: crate::config_host::AppConfigSync::default(),
+            notifications_enabled: true,
         }
     }
 }

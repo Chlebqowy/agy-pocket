@@ -42,6 +42,16 @@ pub fn font_weight_adjustment() -> i32 {
 static IME_BOTTOM: AtomicI32 = AtomicI32::new(0);
 static HARDWARE_KEYBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HARDWARE_NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FOREGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn is_foreground() -> bool {
+    FOREGROUND.load(Ordering::Relaxed)
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn set_foreground(foreground: bool) {
+    FOREGROUND.store(foreground, Ordering::Relaxed);
+}
 
 pub fn hardware_keyboard() -> bool {
     HARDWARE_KEYBOARD.load(Ordering::Relaxed)
@@ -201,6 +211,17 @@ mod desktop {
     pub fn can_change_launcher_icon() -> bool {
         false
     }
+    pub fn supports_notifications() -> bool {
+        false
+    }
+    pub fn has_notification_permission() -> bool {
+        true
+    }
+    pub fn request_notification_permission() {}
+    pub fn open_notification_settings() -> bool {
+        false
+    }
+    pub fn show_notification(_id: i32, _title: &str, _body: &str) {}
     pub fn copy_to_clipboard(ctx: &egui::Context, text: &str) {
         ctx.copy_text(text.to_owned());
     }
@@ -387,6 +408,39 @@ mod android {
 
     pub fn can_change_launcher_icon() -> bool {
         true
+    }
+
+    pub fn supports_notifications() -> bool {
+        true
+    }
+
+    pub fn has_notification_permission() -> bool {
+        call_bool("hasNotificationPermission", "()Z", &[])
+    }
+
+    pub fn request_notification_permission() {
+        with_activity("requestNotificationPermission", |env, activity| {
+            env.call_method(activity, "requestNotificationPermission", "()V", &[])?;
+            Ok(())
+        });
+    }
+
+    pub fn open_notification_settings() -> bool {
+        call_bool("openNotificationSettings", "()Z", &[])
+    }
+
+    pub fn show_notification(id: i32, title: &str, body: &str) {
+        with_activity("showNotification", |env, activity| {
+            let title = env.new_string(title)?;
+            let body = env.new_string(body)?;
+            env.call_method(
+                activity,
+                "showNotification",
+                "(ILjava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Int(id), JValue::Object(&title), JValue::Object(&body)],
+            )?;
+            Ok(())
+        });
     }
 
     /// Restarts the app under another launcher icon.
@@ -581,6 +635,15 @@ mod android {
         connected: jboolean,
     ) {
         super::set_hardware_keyboard(connected != 0);
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOnForeground(
+        _env: JNIEnv,
+        _class: JClass,
+        foreground: jboolean,
+    ) {
+        super::set_foreground(foreground != 0);
     }
 
     #[unsafe(no_mangle)]
