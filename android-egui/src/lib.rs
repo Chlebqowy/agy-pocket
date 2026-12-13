@@ -1513,6 +1513,8 @@ impl NaronApp {
     }
 
     pub(crate) fn apply_mode(&mut self, mode: &str) {
+        // `/accept-edits` and the like, on an agent without that mode.
+        let mode = composer::agent_mode(self.settings.agent, mode).id;
         self.composer.mode_pref = mode.to_owned();
         if self.settings.agents.persist_mode {
             self.settings.agents.set_last_mode(self.settings.agent, mode);

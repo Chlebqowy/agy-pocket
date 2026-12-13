@@ -54,7 +54,8 @@ Set a mode with the "Mode: …" pill (tap cycles) or with `/mode`.
 
 | Agent | Modes |
 |---|---|
-| agy, Claude, Kimi | `auto` (approve everything), `manual` (ask for each tool call with an approval card), `accept-edits` (file edits allowed, others asked), `plan` (plan only, no changes) |
+| agy, Claude | `auto` (approve everything), `manual` (ask for each tool call with an approval card), `accept-edits` (file edits allowed, others asked), `plan` (plan only, no changes) |
+| Kimi | `auto` (runs unattended, sensitive operations included), `manual` (asks before edits and commands), `yolo` (Kimi approves routine operations itself and still asks about sensitive ones), `plan` |
 | Codex | `suggest` (read-only sandbox), `auto-edit` (may write in the workspace), `full-auto` (no sandbox, web search on) |
 | Local | `code`, `chat` |
 

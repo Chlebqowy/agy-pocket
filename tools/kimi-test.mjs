@@ -142,6 +142,11 @@ try {
   assert.equal(model.type, 'session:model_updated');
   const mode = await request('session:set_mode', { sessionId: created.session.id, modeId: 'manual', backend: 'kimi' });
   assert.equal(mode.type, 'session:mode_updated');
+  for (const [asked, sent] of [['yolo', 'yolo'], ['auto', 'auto'], ['plan', 'plan'], ['accept-edits', 'default']]) {
+    await request('session:set_mode', { sessionId: created.session.id, modeId: asked, backend: 'kimi' });
+    const calls = fs.readFileSync(requests, 'utf8').trim().split('\n').map(JSON.parse).filter((msg) => msg.method === 'session/set_mode');
+    assert.equal(calls.at(-1).params.modeId, sent, `Kimi mode ${asked}`);
+  }
 
   const prompt = request('session:prompt', { sessionId: created.session.id, text: 'Say hello', backend: 'kimi' });
   const permission = await waitFor((event) => event.type === 'acp:permission_request', 'Kimi permission');

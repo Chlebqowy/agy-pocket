@@ -1310,6 +1310,28 @@ function normalizeNaronMode(mode) {
   return 'auto';
 }
 
+// Kimi's own modes (Acrux's `orbit/modes.rs`): only `auto` is approved by the bridge; `yolo`
+// approves routine operations itself and still asks about sensitive ones.
+const KIMI_MODES = [
+  { id: 'auto', name: 'Auto' },
+  { id: 'manual', name: 'Manual' },
+  { id: 'yolo', name: 'YOLO' },
+  { id: 'plan', name: 'Plan' },
+];
+
+function normalizeKimiMode(mode) {
+  return mode === 'auto' || mode === 'yolo' || mode === 'plan' ? mode : 'manual';
+}
+
+/** For the ACP backends and Claude, whose sessions share `normalizeNaronMode` except Kimi's. */
+const normalizeModeFor = (backend, mode) => (backend === 'kimi' ? normalizeKimiMode(mode) : normalizeNaronMode(mode));
+
+function mapAcpMode(backend, mode) {
+  if (backend !== 'kimi') return mapAgyAcpMode(mode);
+  const m = normalizeKimiMode(mode);
+  return m === 'manual' ? 'default' : m;
+}
+
 const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 function mapClaudePermissionMode(mode) {
   const m = normalizeNaronMode(mode);
@@ -1329,6 +1351,7 @@ function mapAgyAcpMode(mode) {
 /** Naron mode in which tool requests are approved without asking. */
 const isAutoApproveMode = (session) => {
   const m = String(session?.mode || '').trim().toLowerCase();
+  if (session?.backend === 'kimi') return m === 'auto';
   return !m || m === 'auto' || m === 'full-auto' || m === 'yolo' || m === 'bypass' || m === 'bypasspermissions' || m === 'danger-full-access';
 };
 
@@ -3050,10 +3073,10 @@ class AcpManager {
           customTitle: Boolean(s.customTitle),
           cwd: s.cwd || config.workspaceRoot,
           // Older saves stored agent-native mode names (`default`, `acceptEdits`); map onto Naron's modes
-          mode: usesStandardModes ? normalizeNaronMode(s.mode) : s.mode || 'auto',
+          mode: usesStandardModes ? normalizeModeFor(backend, s.mode) : s.mode || 'auto',
           effort: s.effort || 'medium',
           availableModes: usesStandardModes
-            ? STANDARD_NARON_MODES
+            ? backend === 'kimi' ? KIMI_MODES : STANDARD_NARON_MODES
             : Array.isArray(s.availableModes) ? s.availableModes : [],
           model: backend === 'codex'
             ? normalizeCodexModel(s.model)
@@ -3529,8 +3552,8 @@ class AcpManager {
       const res = await this.request('session/new', { cwd: resolvedCwd, mcpServers: [] }, 30000, 'kimi');
       const acpSessionId = res?.sessionId;
       if (!acpSessionId) throw new Error('Kimi ACP did not return a session ID');
-      const naronMode = normalizeNaronMode(mode);
-      const acpMode = mapAgyAcpMode(naronMode);
+      const naronMode = normalizeKimiMode(mode);
+      const acpMode = mapAcpMode('kimi', naronMode);
       if (acpMode !== (res?.modes?.currentModeId || 'default')) {
         try { await this.request('session/set_mode', { sessionId: acpSessionId, modeId: acpMode }, 15000, 'kimi'); } catch {}
       }
@@ -3543,7 +3566,7 @@ class AcpManager {
         cwd: resolvedCwd,
         mode: naronMode,
         effort: effort || 'medium',
-        availableModes: STANDARD_NARON_MODES,
+        availableModes: KIMI_MODES,
         model: model || res?.models?.currentModelId || '',
         availableModels: Array.isArray(res?.models?.availableModels) ? res.models.availableModels : [],
         usage: null,
@@ -4183,7 +4206,7 @@ ${msg}`);
         this._saveSessionsNow();
       }
       session._needsAgyLoad = false;
-      const acpMode = mapAgyAcpMode(session.mode);
+      const acpMode = mapAcpMode(backend, session.mode);
       if (currentAcpMode !== acpMode) {
         try {
           await this.request('session/set_mode', { sessionId: acpSessionId, modeId: acpMode }, 15000, backend);
@@ -4637,12 +4660,12 @@ ${msg}`);
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
-    const nextMode = normalizeNaronMode(modeId);
+    const nextMode = normalizeModeFor(effectiveBackend, modeId);
     let res = { ok: true };
     if (!s?._needsAgyLoad) {
       await this.ensureStarted(effectiveBackend);
       const acpSessionId = effectiveBackend === 'kimi' ? s?.kimiAcpSessionId : sessionId;
-      res = await this.request('session/set_mode', { sessionId: acpSessionId, modeId: mapAgyAcpMode(nextMode) }, 15000, effectiveBackend);
+      res = await this.request('session/set_mode', { sessionId: acpSessionId, modeId: mapAcpMode(effectiveBackend, nextMode) }, 15000, effectiveBackend);
     }
     if (s) {
       s.mode = nextMode;

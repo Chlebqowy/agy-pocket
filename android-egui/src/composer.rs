@@ -81,6 +81,26 @@ const STD_MODES: &[AgentMode] = &[
     },
 ];
 
+/// Kimi's own modes, as in Acrux: `yolo` approves routine operations and asks about sensitive ones.
+const KIMI_MODES: &[AgentMode] = &[
+    AgentMode {
+        id: "auto",
+        tone: ModeTone::Exec,
+    },
+    AgentMode {
+        id: "manual",
+        tone: ModeTone::Read,
+    },
+    AgentMode {
+        id: "yolo",
+        tone: ModeTone::Edit,
+    },
+    AgentMode {
+        id: "plan",
+        tone: ModeTone::Search,
+    },
+];
+
 const CODEX_MODES: &[AgentMode] = &[
     AgentMode {
         id: "suggest",
@@ -109,7 +129,8 @@ const LOCAL_MODES: &[AgentMode] = &[
 
 pub fn modes_for(backend: Backend) -> &'static [AgentMode] {
     match backend {
-        Backend::Agy | Backend::Claude | Backend::Kimi => STD_MODES,
+        Backend::Agy | Backend::Claude => STD_MODES,
+        Backend::Kimi => KIMI_MODES,
         Backend::Codex => CODEX_MODES,
         Backend::Local => LOCAL_MODES,
     }
@@ -117,9 +138,11 @@ pub fn modes_for(backend: Backend) -> &'static [AgentMode] {
 
 pub fn agent_mode(backend: Backend, mode: &str) -> AgentMode {
     let list = modes_for(backend);
-    list.iter()
-        .copied()
-        .find(|m| m.id == mode)
+    let find = |id| list.iter().copied().find(|m| m.id == id);
+    // Never widen approvals for a mode carried over from another agent: Kimi's fallback is
+    // `manual`, and its `yolo` means `manual` elsewhere.
+    find(mode)
+        .or_else(|| (backend == Backend::Kimi || mode == "yolo").then(|| find("manual"))?)
         .unwrap_or(list[0])
 }
 
@@ -1726,6 +1749,13 @@ mod tests {
         let (menu, presence) = frame(0.55, ComposerMenu::Models);
         assert_eq!(menu, ComposerMenu::Models);
         assert!(presence.animating && !presence.exiting);
+    }
+
+    #[test]
+    fn carried_over_modes_never_widen_approvals() {
+        assert_eq!(agent_mode(Backend::Kimi, "yolo").id, "yolo");
+        assert_eq!(agent_mode(Backend::Kimi, "accept-edits").id, "manual");
+        assert_eq!(agent_mode(Backend::Claude, "yolo").id, "manual");
     }
 
     #[test]
