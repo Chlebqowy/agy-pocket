@@ -1,4 +1,4 @@
-//! Headless gallery of every effect in `orbit_egui::fx` and the planet scene (egui_kittest +
+//! Headless gallery of every effect in `naron_egui::fx` and the planet scene (egui_kittest +
 //! offscreen wgpu, no window), rendered at fixed times so motion can be compared frame by frame.
 //!
 //! cargo run --example fx_gallery -- --out-dir shots/fx [--times 0,1.5,3] [--agent claude]
@@ -8,12 +8,12 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
-use orbit_egui::backdrop::{Agent, Backdrop, Link};
-use orbit_egui::fx::{self, BlobMotion, Env, Floating, Fx, Motion, Tokens};
-use orbit_egui::settings::{CustomPalette, ThemeMode};
-use orbit_egui::style::Palette;
-use orbit_egui::{Effects, planet};
-use orbit_proto::Backend;
+use naron_egui::backdrop::{Agent, Backdrop, Link};
+use naron_egui::fx::{self, BlobMotion, Env, Floating, Fx, Motion, Tokens};
+use naron_egui::settings::{CustomPalette, ThemeMode};
+use naron_egui::style::Palette;
+use naron_egui::{Effects, planet};
+use naron_proto::Backend;
 use std::path::PathBuf;
 
 fn backend(agent: Agent) -> Backend {
@@ -66,7 +66,7 @@ fn gallery(ui: &mut egui::Ui, backdrop: &mut Backdrop, o: &Opts, t: f64) {
     let b = backend(o.agent);
     planet::paint(&p, pos2(420.0, 170.0), planet::LARGE, false, b, &pal, fx);
     planet::paint(&p, pos2(620.0, 150.0), planet::SMALL, true, b, &pal, fx);
-    label(&p, pos2(340.0, 270.0), "orbit-scene 168 / small 118", light);
+    label(&p, pos2(340.0, 270.0), "naron-scene 168 / small 118", light);
 
     // slash menu + workspace popover
     let sm = r(330.0, 290.0, 360.0, 150.0);
@@ -90,7 +90,7 @@ fn gallery(ui: &mut egui::Ui, backdrop: &mut Backdrop, o: &Opts, t: f64) {
     fx::floating(&p, pc, Floating::PermissionCard, &env);
     let icon = r(456.0, 658.0, 32.0, 32.0);
     fx::glow_warn(&p, icon, 8.0, tokens.warning, fx);
-    fx::fill_rrect(&p, icon, 8.0, fx::Fill::Linear(135.0, &[(0.0, orbit_egui::style::alpha(tokens.warning, 0.22)), (1.0, orbit_egui::style::alpha(tokens.tone_edit_2, 0.16))]));
+    fx::fill_rrect(&p, icon, 8.0, fx::Fill::Linear(135.0, &[(0.0, naron_egui::style::alpha(tokens.warning, 0.22)), (1.0, naron_egui::style::alpha(tokens.tone_edit_2, 0.16))]));
     label(&p, pc.left_top() + vec2(56.0, 36.0), "permission-card + glow-warn icon", light);
 
     // sheet, notices, cards

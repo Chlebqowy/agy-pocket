@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * agy-pocket bridge server
+ * naron bridge server
  *
  * Runs identically in Termux (Android) and on PC (Windows / Linux / macOS).
  * - Manages `agy acp` (Agent Client Protocol JSON-RPC 2.0 over stdio) sessions.
@@ -36,16 +36,16 @@ const BRIDGE_VERSION = (() => {
     return '0';
   }
 })();
-// --- orbit skills ---
-// Guides to Orbit itself for the agents it runs, one skill per part of the UI
-// (bridge/orbit-skills/<name>.md). Every bridge start writes them, stamped with this version,
-// into the state directory as a Claude Code plugin (`--plugin-dir`, so Claude gets /orbit:<name>);
+// --- naron skills ---
+// Guides to Naron itself for the agents it runs, one skill per part of the UI
+// (bridge/naron-skills/<name>.md). Every bridge start writes them, stamped with this version,
+// into the state directory as a Claude Code plugin (`--plugin-dir`, so Claude gets /naron:<name>);
 // the runtime note lists them for every agent. Nothing goes into ~/.claude, ~/.gemini or ~/.codex.
 // The APK build embeds the guides here (android/app/build.gradle.kts): older bridges only accept
 // known file names in an update, so a new file would never reach them.
-const BUNDLED_ORBIT_SKILLS = null;
+const BUNDLED_NARON_SKILLS = null;
 
-function readOrbitSkillSources(dir) {
+function readNaronSkillSources(dir) {
   const out = {};
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return out; }
@@ -57,7 +57,7 @@ function readOrbitSkillSources(dir) {
 }
 
 /** Splits `---\nname: x\ndescription: y\n---\nbody` into its parts. */
-function parseOrbitSkill(text) {
+function parseNaronSkill(text) {
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
   if (!m) return null;
   const field = (key) => (new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(m[1])?.[1] || '').trim();
@@ -73,19 +73,19 @@ function writeIfChanged(file, content) {
 }
 
 /** Writes the plugin folder and returns [{ name, description, file }]. */
-function installOrbitSkills(sources, root, version) {
+function installNaronSkills(sources, root, version) {
   const skills = [];
   for (const [name, text] of Object.entries(sources)) {
-    const skill = parseOrbitSkill(text);
+    const skill = parseNaronSkill(text);
     if (!skill || skill.name !== name || !skill.description) continue;
     const file = path.join(root, 'skills', name, 'SKILL.md');
-    writeIfChanged(file, `---\n${skill.header}\n---\n\n_Written for Orbit ${version}._\n\n${skill.body.replace(/^\n+/, '')}`);
+    writeIfChanged(file, `---\n${skill.header}\n---\n\n_Written for Naron ${version}._\n\n${skill.body.replace(/^\n+/, '')}`);
     skills.push({ name, description: skill.description, file });
   }
   writeIfChanged(path.join(root, '.claude-plugin', 'plugin.json'), `${JSON.stringify({
-    name: 'orbit',
+    name: 'naron',
     version,
-    description: 'How to use Orbit, the app this agent is running in.',
+    description: 'How to use Naron, the app this agent is running in.',
   }, null, 2)}\n`);
   // Skills dropped or renamed in this version must not linger.
   let dirs = [];
@@ -96,31 +96,31 @@ function installOrbitSkills(sources, root, version) {
   return skills;
 }
 
-function orbitRuntimeNote(skills, root) {
+function naronRuntimeNote(skills, root) {
   const guides = skills.length
-    ? ` Orbit skills, guides to this app (before answering a question about Orbit or telling the user where something is, read ${
+    ? ` Naron skills, guides to this app (before answering a question about Naron or telling the user where something is, read ${
       path.join(root, 'skills', '<name>', 'SKILL.md')}): ${skills.map((s) => `${s.name}: ${s.description}`).join('; ')}.`
     : '';
-  return '[Orbit runtime] You are running inside Orbit (mobile/PC bridge UI). Orbit intercepts these client commands: '
+  return '[Naron runtime] You are running inside Naron (mobile/PC bridge UI). Naron intercepts these client commands: '
     + '/cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, '
     + `/login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>).${guides} Keep mobile replies concise when helpful.`;
 }
-// --- end orbit skills ---
+// --- end naron skills ---
 
-const ORBIT_SKILLS_DIR = path.join(storage.state, 'orbit-skills');
-let orbitSkills = [];
+const NARON_SKILLS_DIR = path.join(storage.state, 'naron-skills');
+let naronSkills = [];
 try {
-  orbitSkills = installOrbitSkills(
-    BUNDLED_ORBIT_SKILLS || readOrbitSkillSources(path.join(__dirname, 'orbit-skills')),
-    ORBIT_SKILLS_DIR,
+  naronSkills = installNaronSkills(
+    BUNDLED_NARON_SKILLS || readNaronSkillSources(path.join(__dirname, 'naron-skills')),
+    NARON_SKILLS_DIR,
     BRIDGE_VERSION,
   );
   // Replaced by the skills in 3.1.
   fs.rmSync(storage.files['ORBIT_CAPABILITIES.md'], { force: true });
 } catch (e) {
-  console.error(`[bridge] Orbit skills not installed: ${e.message}`);
+  console.error(`[bridge] Naron skills not installed: ${e.message}`);
 }
-const ORBIT_RUNTIME_NOTE = orbitRuntimeNote(orbitSkills, ORBIT_SKILLS_DIR);
+const NARON_RUNTIME_NOTE = naronRuntimeNote(naronSkills, NARON_SKILLS_DIR);
 
 // ---- files changed by agent commands ----
 // File tools name the file they touch; shell commands don't. After a turn that ran commands,
@@ -192,16 +192,16 @@ const PHONE_LAN_PORT = 8788;
 // CLI / env configuration
 function parseArgs(argv) {
   const args = {
-    host: process.env.AGY_POCKET_HOST || '127.0.0.1',
-    port: process.env.AGY_POCKET_PORT ? Number(process.env.AGY_POCKET_PORT) : undefined,
+    host: process.env.NARON_HOST || process.env.AGY_POCKET_HOST || '127.0.0.1',
+    port: (process.env.NARON_PORT || process.env.AGY_POCKET_PORT) ? Number(process.env.NARON_PORT || process.env.AGY_POCKET_PORT) : undefined,
     printPairing: false,
-    token: process.env.AGY_POCKET_TOKEN || '',
+    token: process.env.NARON_TOKEN || process.env.AGY_POCKET_TOKEN || '',
     agyBin: process.env.AGY_BIN || 'agy',
     claudeBin: process.env.CLAUDE_BIN || 'claude',
     codexBin: process.env.CODEX_BIN || 'codex',
     kimiBin: process.env.KIMI_BIN || 'kimi',
     ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
-    workspaceRoot: process.env.AGY_POCKET_WORKSPACE || os.homedir(),
+    workspaceRoot: process.env.NARON_WORKSPACE || process.env.AGY_POCKET_WORKSPACE || os.homedir(),
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -221,6 +221,7 @@ const config = parseArgs(process.argv);
 // `server.mjs --git-job <name>`: run one git job (see runGitJob) and exit instead of serving.
 const gitJobArg = process.argv.indexOf('--git-job');
 const GIT_JOB = gitJobArg === -1 ? '' : process.argv[gitJobArg + 1] || '';
+delete process.env.NARON_TOKEN;
 delete process.env.AGY_POCKET_TOKEN;
 
 function isLoopback(address) {
@@ -233,7 +234,7 @@ function isLoopback(address) {
 
 const useTls = !isLoopback(config.host);
 if (useTls && !config.token.trim()) {
-  console.error('A non-loopback Orbit bridge requires --token or AGY_POCKET_TOKEN.');
+  console.error('A non-loopback Naron bridge requires --token or NARON_TOKEN.');
   process.exit(1);
 }
 
@@ -252,7 +253,7 @@ if (useTls) {
 
 const allowedWebOrigins = new Set([
   'https://appassets.androidplatform.net',
-  ...(process.env.ORBIT_WEB_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
+  ...(process.env.NARON_WEB_ORIGINS || process.env.ORBIT_WEB_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
 ]);
 
 function isLocalRequest(req) {
@@ -358,7 +359,7 @@ function readBridgeLog(maxBytes = 60_000) {
 const TERMINAL_LOG_FILE = path.join(LOG_DIR, 'terminal.log');
 let terminalLogFlag = null;
 function terminalLogEnabled() {
-  if (terminalLogFlag === null) terminalLogFlag = Boolean(readOrbitConfig().terminalLog);
+  if (terminalLogFlag === null) terminalLogFlag = Boolean(readNaronConfig().terminalLog);
   return terminalLogFlag;
 }
 function terminalLog(text) {
@@ -405,7 +406,7 @@ function whichBin(bin) {
  * Async CLI health probe. Distinguishes "missing" (not on PATH / ENOENT) from "broken"
  * (runs but exits non-zero) and "slow" (still starting when the timeout hit). A slow
  * start counts as available: phones can take well over 5s to cold-start a big Node CLI,
- * and treating that as "not installed" made Orbit ask for needless reinstalls.
+ * and treating that as "not installed" made Naron ask for needless reinstalls.
  */
 const cliProbeCache = new Map(); // bin -> { at, result }
 function probeAgentCli(bin, args = ['--version'], { timeoutMs = 25000, maxAgeMs = 300_000, force = false } = {}) {
@@ -671,7 +672,7 @@ function refreshClaudeModels(force = false) {
         if (!line.startsWith('{')) continue;
         try {
           const ev = JSON.parse(line);
-          if (ev.type === 'control_response' && ev.response?.request_id === 'orbit-models') {
+          if (ev.type === 'control_response' && ev.response?.request_id === 'naron-models') {
             const models = ev.response?.response?.models;
             if (Array.isArray(models) && models.length > 0) {
               liveClaudeModels = models
@@ -693,7 +694,7 @@ function refreshClaudeModels(force = false) {
     proc.on('error', finish);
     proc.on('close', finish);
     try {
-      proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'orbit-models', request: { subtype: 'initialize' } }) + '\n');
+      proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'naron-models', request: { subtype: 'initialize' } }) + '\n');
     } catch {
       finish();
     }
@@ -759,7 +760,7 @@ function agentEnv(extra = {}) {
 let codexProxyUrl = '';
 function startCodexProxy() {
   const password = crypto.randomBytes(18).toString('hex');
-  const expected = `Basic ${Buffer.from(`orbit:${password}`).toString('base64')}`;
+  const expected = `Basic ${Buffer.from(`naron:${password}`).toString('base64')}`;
   const proxy = http.createServer((req, res) => res.writeHead(405).end());
   proxy.on('connect', (req, client, head) => {
     client.on('error', () => {});
@@ -779,7 +780,7 @@ function startCodexProxy() {
   });
   proxy.on('error', (err) => bridgeLog('codex', `proxy failed: ${err.message}`));
   proxy.listen(0, '127.0.0.1', () => {
-    codexProxyUrl = `http://orbit:${password}@127.0.0.1:${proxy.address().port}`;
+    codexProxyUrl = `http://naron:${password}@127.0.0.1:${proxy.address().port}`;
   });
   proxy.unref();
 }
@@ -805,7 +806,7 @@ function checkTermuxCodexSandbox(bin, mode, cwd, env) {
       const reason = stderr.trim() || stdout.trim() || error.message;
       reject(new Error(
         `Codex could not start the ${mode} sandbox on this Termux host. `
-        + `To use this mode, connect Orbit to a Linux bridge where the Codex sandbox works.\n\n${reason}`
+        + `To use this mode, connect Naron to a Linux bridge where the Codex sandbox works.\n\n${reason}`
       ));
     });
   });
@@ -972,15 +973,15 @@ function detectClaudePermArgs() {
   return cachedClaudePermFlag;
 }
 
-/** The Orbit skills as a session plugin, so Claude lists them as /orbit:<name>. */
+/** The Naron skills as a session plugin, so Claude lists them as /naron:<name>. */
 function detectClaudePluginArgs() {
   detectClaudeHelpFlags();
-  return cachedClaudeSupportsPluginDir && orbitSkills.length ? ['--plugin-dir', ORBIT_SKILLS_DIR] : [];
+  return cachedClaudeSupportsPluginDir && naronSkills.length ? ['--plugin-dir', NARON_SKILLS_DIR] : [];
 }
 
 function detectClaudeAppendPromptArgs() {
   detectClaudeHelpFlags();
-  return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', ORBIT_RUNTIME_NOTE] : [];
+  return cachedClaudeSupportsAppendPrompt ? ['--append-system-prompt', NARON_RUNTIME_NOTE] : [];
 }
 
 /** Claude echoes each stdin message when it takes it in: how a mid-turn message is tracked. */
@@ -1272,20 +1273,20 @@ function finishAgySubagentsForTurn(session, stopReason, emitExtra) {
 }
 // --- end agy subagent normalization ---
 
-// Orbit modes -> Claude / agy permission modes:
+// Naron modes -> Claude / agy permission modes:
 // - auto: yes to everything. Claude launches with bypassPermissions (as root, default + bridge
 //   approvals). agy runs in `default` (always available, no OS terminal sandbox required) and
 //   the bridge approves every non-question permission request immediately.
 // - manual: Claude and agy both run in `default`; every permission request becomes an approval card.
-// - accept-edits / plan: each agent's own mode; remaining requests are asked in Orbit too.
-const STANDARD_ORBIT_MODES = [
+// - accept-edits / plan: each agent's own mode; remaining requests are asked in Naron too.
+const STANDARD_NARON_MODES = [
   { id: 'auto', name: 'Auto' },
   { id: 'manual', name: 'Manual' },
   { id: 'accept-edits', name: 'Accept edits' },
   { id: 'plan', name: 'Plan' },
 ];
 
-function normalizeOrbitMode(mode) {
+function normalizeNaronMode(mode) {
   if (mode === 'accept-edits' || mode === 'acceptEdits') return 'accept-edits';
   if (mode === 'plan') return 'plan';
   if (mode === 'manual') return 'manual';
@@ -1294,7 +1295,7 @@ function normalizeOrbitMode(mode) {
 
 const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 function mapClaudePermissionMode(mode) {
-  const m = normalizeOrbitMode(mode);
+  const m = normalizeNaronMode(mode);
   if (m === 'plan') return 'plan';
   if (m === 'accept-edits') return 'acceptEdits';
   if (m === 'manual') return 'default';
@@ -1302,13 +1303,13 @@ function mapClaudePermissionMode(mode) {
 }
 
 function mapAgyAcpMode(mode) {
-  const m = normalizeOrbitMode(mode);
+  const m = normalizeNaronMode(mode);
   if (m === 'plan') return 'plan';
   if (m === 'accept-edits') return 'accept-edits';
   return 'default';
 }
 
-/** Orbit mode in which tool requests are approved without asking. */
+/** Naron mode in which tool requests are approved without asking. */
 const isAutoApproveMode = (session) => {
   const m = String(session?.mode || '').trim().toLowerCase();
   return !m || m === 'auto' || m === 'full-auto' || m === 'yolo' || m === 'bypass' || m === 'bypasspermissions' || m === 'danger-full-access';
@@ -2145,9 +2146,9 @@ function runCapturedCommand({ kind = 'shell', command = '', args = [], cwd = con
 // context twice). Same layout as ~/.gemini/sync-from-claude.ps1 (1.2.0).
 const GEMINI_RULE_FILE_LIMIT = 22000;
 const GEMINI_RULES_HEADER =
-  '<!-- Auto-synced from ~/.claude/CLAUDE.md by Orbit bridge. Edit ~/.claude/CLAUDE.md to make permanent changes. -->\n\n';
+  '<!-- Auto-synced from ~/.claude/CLAUDE.md by Naron bridge. Edit ~/.claude/CLAUDE.md to make permanent changes. -->\n\n';
 const GEMINI_POINTER =
-  '<!-- Auto-generated by Orbit bridge. -->\n\n' +
+  '<!-- Auto-generated by Naron bridge. -->\n\n' +
   'Global rules come from the claude-setup plugin: `~/.gemini/config/plugins/claude-setup/rules/`, ' +
   'synced from `~/.claude/CLAUDE.md`. Edit `~/.claude/CLAUDE.md`, not the copies.\n';
 
@@ -2325,7 +2326,7 @@ function mirrorClaudeToGemini() {
     JSON.stringify({
       name: 'claude-setup',
       version: '1.0.0',
-      description: 'Synced from ~/.claude by Orbit bridge',
+      description: 'Synced from ~/.claude by Naron bridge',
     }, null, 2),
     'utf8'
   );
@@ -2487,7 +2488,7 @@ function mirrorBaseInstructionsToTarget(baseAgent, targetAgent) {
   const dstPath = path.join(targetDir, targetCanonical);
   try {
     fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-    const header = `<!-- Auto-synced from ~/.${baseAgent}/${baseCanonical} by Orbit bridge -->\n\n`;
+    const header = `<!-- Auto-synced from ~/.${baseAgent}/${baseCanonical} by Naron bridge -->\n\n`;
     const cleaned = body.replace(/^<!-- Auto-synced from .*?-->\s*/s, '');
     const rewritten = rewriteAgentDirPaths(cleaned, baseAgent, targetAgent);
     fs.writeFileSync(dstPath, header + rewritten, 'utf8');
@@ -2702,7 +2703,7 @@ function syncSetupRepo({
       fs.mkdirSync(baseDir, { recursive: true });
       const hasGit = fs.existsSync(path.join(baseDir, '.git'));
       if (!hasGit) {
-        const tmpClone = path.join(os.tmpdir(), `orbit-setup-sync-${Date.now()}`);
+        const tmpClone = path.join(os.tmpdir(), `naron-setup-sync-${Date.now()}`);
         log(`[${baseKey}] Cloning ${cleanRepo} (branch: ${baseBranch})...`);
         const cl = runGit(['clone', '--branch', baseBranch, '--single-branch', cleanRepo, tmpClone], home);
         if (cl.status !== 0) {
@@ -2779,7 +2780,7 @@ function syncSetupRepo({
         if (diff.status === 0) {
           log(`[${baseKey}] No staged changes to commit.`);
         } else {
-          const msg = String(message || `Sync ${baseKey} setup from Orbit`).trim();
+          const msg = String(message || `Sync ${baseKey} setup from Naron`).trim();
           const cm = runGit(['commit', '-m', msg], baseDir);
           if (cm.status !== 0) {
             return { ok: false, log: `${logs.join('\n')}\n${(cm.stderr || cm.stdout || 'git commit failed').trim()}` };
@@ -2889,7 +2890,7 @@ function syncPeerBranch({
       log(`Remote branch 'origin/${oBranch}' does not exist yet — will create it from ${bBranch}.`);
     } else {
       const m = runGit(
-        ['merge', '--no-edit', '-m', `Sync ${oBranch} into ${bBranch} (Orbit)`, `origin/${oBranch}`],
+        ['merge', '--no-edit', '-m', `Sync ${oBranch} into ${bBranch} (Naron)`, `origin/${oBranch}`],
         baseDir
       );
       if (m.status !== 0) {
@@ -2923,7 +2924,7 @@ function syncPeerBranch({
       return { ok: false, log: `${logs.join('\n')}\nFailed to checkout ${oBranch}: ${(coOther.stderr || coOther.stdout || '').trim()}` };
     }
     if (hasRemoteOther) {
-      const m2 = runGit(['merge', '--no-edit', '-m', `Sync ${bBranch} into ${oBranch} (Orbit)`, bBranch], baseDir);
+      const m2 = runGit(['merge', '--no-edit', '-m', `Sync ${bBranch} into ${oBranch} (Naron)`, bBranch], baseDir);
       if (m2.status !== 0) {
         const conflicts = listMergeConflicts(baseDir);
         runGit(['merge', '--abort'], baseDir);
@@ -3031,11 +3032,11 @@ class AcpManager {
           title: s.title || 'Session',
           customTitle: Boolean(s.customTitle),
           cwd: s.cwd || config.workspaceRoot,
-          // Older saves stored agent-native mode names (`default`, `acceptEdits`); map onto Orbit's modes
-          mode: usesStandardModes ? normalizeOrbitMode(s.mode) : s.mode || 'auto',
+          // Older saves stored agent-native mode names (`default`, `acceptEdits`); map onto Naron's modes
+          mode: usesStandardModes ? normalizeNaronMode(s.mode) : s.mode || 'auto',
           effort: s.effort || 'medium',
           availableModes: usesStandardModes
-            ? STANDARD_ORBIT_MODES
+            ? STANDARD_NARON_MODES
             : Array.isArray(s.availableModes) ? s.availableModes : [],
           model: backend === 'codex'
             ? normalizeCodexModel(s.model)
@@ -3073,10 +3074,10 @@ class AcpManager {
         }
       }
       if (this.sessions.size > 0) {
-        console.log(`[agy-pocket] restored ${this.sessions.size} saved session(s) from ${this.sessionsFile}`);
+        console.log(`[naron] restored ${this.sessions.size} saved session(s) from ${this.sessionsFile}`);
       }
     } catch (err) {
-      console.error(`[agy-pocket] failed to load saved sessions: ${err?.message || err}`);
+      console.error(`[naron] failed to load saved sessions: ${err?.message || err}`);
     }
   }
 
@@ -3091,7 +3092,7 @@ class AcpManager {
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .slice(0, 100)
         .map((session) => {
-          const { _needsAgyLoad, _orbitContextSent, ...s } = session;
+          const { _needsAgyLoad, _naronContextSent, ...s } = session;
           const queued = this.queuedTexts(session);
           const out = {
             ...s,
@@ -3106,7 +3107,7 @@ class AcpManager {
       fs.renameSync(tmp, this.sessionsFile);
       return true;
     } catch (err) {
-      console.error(`[agy-pocket] failed to save sessions: ${err?.message || err}`);
+      console.error(`[naron] failed to save sessions: ${err?.message || err}`);
       return false;
     }
   }
@@ -3121,11 +3122,11 @@ class AcpManager {
 
   _classifyAgyError(message, stderrText = '') {
     const combined = `${message}\n${stderrText}`.toLowerCase();
-    let hint = 'Check the Orbit bridge log in Termux or run `agy acp --help` manually to inspect.';
+    let hint = 'Check the Naron bridge log in Termux or run `agy acp --help` manually to inspect.';
     if (isTermuxEnv && process.arch !== 'arm64') {
       hint = termuxAgyArchitectureHint;
     } else if (combined.includes('enoent') || combined.includes('not found')) {
-      hint = 'The `agy` binary was not found on PATH. Install it in Termux and restart ~/.agy-pocket/start-bridge.sh.';
+      hint = 'The `agy` binary was not found on PATH. Install it in Termux and restart ~/.naron/start-bridge.sh.';
     } else if (combined.includes('ld-linux') || combined.includes('glibc')) {
       hint = 'Missing Termux glibc loader. Install glibc via Termux pacman (`gpkg` repo) and re-run the agy installer.';
     } else if (combined.includes('login') || combined.includes('unauth') || combined.includes('credential')) {
@@ -3311,7 +3312,7 @@ class AcpManager {
           options: msg.params?.options || [],
           createdAt: Date.now(),
         };
-        // Orbit "auto": pick the agent's own allow option without asking (also handle subagent
+        // Naron "auto": pick the agent's own allow option without asking (also handle subagent
         // sessionIds not directly in `this.sessions` by preferring an active turn, else most recent).
         let session = owner;
         if (!session) {
@@ -3341,7 +3342,7 @@ class AcpManager {
       this._sendRaw({
         jsonrpc: '2.0',
         id: msg.id,
-        error: { code: -32601, message: `Method not implemented by agy-pocket bridge: ${msg.method}` },
+        error: { code: -32601, message: `Method not implemented by naron bridge: ${msg.method}` },
       }, backend);
       return;
     }
@@ -3410,7 +3411,7 @@ class AcpManager {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: 'agy-pocket', version: BRIDGE_VERSION },
+      clientInfo: { name: 'naron', version: BRIDGE_VERSION },
     }, 15000, backend);
     state.initialized = true;
     state.agentInfo = res?.agentInfo || { name: backend === 'kimi' ? 'Kimi Code' : 'Antigravity' };
@@ -3430,9 +3431,9 @@ class AcpManager {
         title: title || path.basename(resolvedCwd) || 'Claude session',
         customTitle: Boolean(title),
         cwd: resolvedCwd,
-        mode: normalizeOrbitMode(mode),
+        mode: normalizeNaronMode(mode),
         effort: effort || 'medium',
-        availableModes: STANDARD_ORBIT_MODES,
+        availableModes: STANDARD_NARON_MODES,
         model: resolveClaudeModel(model) || CLAUDE_DEFAULT_MODEL,
         availableModels: claudeModelList(),
         usage: null,
@@ -3511,8 +3512,8 @@ class AcpManager {
       const res = await this.request('session/new', { cwd: resolvedCwd, mcpServers: [] }, 30000, 'kimi');
       const acpSessionId = res?.sessionId;
       if (!acpSessionId) throw new Error('Kimi ACP did not return a session ID');
-      const orbitMode = normalizeOrbitMode(mode);
-      const acpMode = mapAgyAcpMode(orbitMode);
+      const naronMode = normalizeNaronMode(mode);
+      const acpMode = mapAgyAcpMode(naronMode);
       if (acpMode !== (res?.modes?.currentModeId || 'default')) {
         try { await this.request('session/set_mode', { sessionId: acpSessionId, modeId: acpMode }, 15000, 'kimi'); } catch {}
       }
@@ -3523,9 +3524,9 @@ class AcpManager {
         title: title || path.basename(resolvedCwd) || 'Kimi session',
         customTitle: Boolean(title),
         cwd: resolvedCwd,
-        mode: orbitMode,
+        mode: naronMode,
         effort: effort || 'medium',
-        availableModes: STANDARD_ORBIT_MODES,
+        availableModes: STANDARD_NARON_MODES,
         model: model || res?.models?.currentModelId || '',
         availableModels: Array.isArray(res?.models?.availableModels) ? res.models.availableModels : [],
         usage: null,
@@ -3546,8 +3547,8 @@ class AcpManager {
       mcpServers: [],
     }, 30000);
     const sessionId = res?.sessionId || crypto.randomUUID();
-    const orbitMode = normalizeOrbitMode(mode);
-    const acpMode = mapAgyAcpMode(orbitMode);
+    const naronMode = normalizeNaronMode(mode);
+    const acpMode = mapAgyAcpMode(naronMode);
     if (acpMode !== (res?.modes?.currentModeId || 'default')) {
       try {
         await this.request('session/set_mode', { sessionId, modeId: acpMode }, 15000);
@@ -3559,9 +3560,9 @@ class AcpManager {
       title: title || path.basename(resolvedCwd) || 'New session',
       customTitle: Boolean(title),
       cwd: resolvedCwd,
-      mode: orbitMode,
+      mode: naronMode,
       effort: effort || 'medium',
-      availableModes: STANDARD_ORBIT_MODES,
+      availableModes: STANDARD_NARON_MODES,
       model: model || res?.models?.currentModelId || AGY_DEFAULT_MODEL,
       availableModels: res?.models?.availableModels || [],
       usage: null,
@@ -3672,7 +3673,7 @@ class AcpManager {
 
         if (ev.type === 'system' && ev.subtype === 'init') {
           if (ev.model) session.model = ev.model;
-          // Orbit's mode is the source of truth ("auto" runs Claude as "default")
+          // Naron's mode is the source of truth ("auto" runs Claude as "default")
           this._saveSessionsNow();
           continue;
         }
@@ -3841,7 +3842,7 @@ class AcpManager {
           broadcastUsageLimits();
 
           const isErr = Boolean(ev.is_error);
-          // A message Claude hasn't taken in yet runs right after this result: same turn for Orbit
+          // A message Claude hasn't taken in yet runs right after this result: same turn for Naron
           if (this.queues.get(session)?.some((q) => q.steered)) {
             if (!isErr) continue;
             this._clearQueue(session);
@@ -3941,9 +3942,9 @@ class AcpManager {
     return new Promise((resolve, reject) => {
       client.pendingTurn = { resolve, reject };
       try {
-        const useInlineNote = detectClaudeAppendPromptArgs().length === 0 && !session._orbitContextSent && !session.claudeSessionId;
-        const promptContent = useInlineNote ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
-        session._orbitContextSent = true;
+        const useInlineNote = detectClaudeAppendPromptArgs().length === 0 && !session._naronContextSent && !session.claudeSessionId;
+        const promptContent = useInlineNote ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+        session._naronContextSent = true;
         this._sendClaudeJson(client, {
           type: 'user',
           message: {
@@ -4150,7 +4151,7 @@ ${msg}`);
         const loaded = await this.request('session/load', { sessionId: acpSessionId, cwd: session.cwd, mcpServers: [] }, 30000, backend);
         currentAcpMode = loaded?.modes?.currentModeId || null;
       } catch {
-        // Fallback: start a fresh ACP session under the existing Orbit metadata.
+        // Fallback: start a fresh ACP session under the existing Naron metadata.
         const fresh = await this.request('session/new', { cwd: session.cwd, mcpServers: [] }, 30000, backend);
         currentAcpMode = fresh?.modes?.currentModeId || 'default';
         if (backend === 'kimi') {
@@ -4174,8 +4175,8 @@ ${msg}`);
     }
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     if (backend === 'agy') ensureAgySubagentState(session, { seekEnd: true });
-    const acpPromptText = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
-    session._orbitContextSent = true;
+    const acpPromptText = !session._naronContextSent ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+    session._naronContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId: acpSessionId,
       prompt: [{ type: 'text', text: acpPromptText }],
@@ -4222,7 +4223,7 @@ ${msg}`);
     if (session.codexThreadId) {
       args.push('resume', session.codexThreadId);
     }
-    // The folder was chosen in Orbit: don't make Codex refuse it as "untrusted" (not a git
+    // The folder was chosen in Naron: don't make Codex refuse it as "untrusted" (not a git
     // repo / not in its trusted-projects list). The sandbox mode still limits what it can do.
     args.push('--json', '--skip-git-repo-check');
     if (session.model && session.model !== 'default') {
@@ -4232,10 +4233,10 @@ ${msg}`);
     if (sandboxMode === 'danger-full-access') {
       args.push('-c', 'tools.web_search=true');
     }
-    const codexPromptText = !session._orbitContextSent && !session.codexThreadId
-      ? `${ORBIT_RUNTIME_NOTE}\n\n${text}`
+    const codexPromptText = !session._naronContextSent && !session.codexThreadId
+      ? `${NARON_RUNTIME_NOTE}\n\n${text}`
       : text;
-    session._orbitContextSent = true;
+    session._naronContextSent = true;
     args.push(codexPromptText);
 
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
@@ -4389,8 +4390,8 @@ ${msg}`);
     ) {
       this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
       const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
-      const coderPrompt = !session._orbitContextSent ? `${ORBIT_RUNTIME_NOTE}\n\n${text}` : text;
-      session._orbitContextSent = true;
+      const coderPrompt = !session._naronContextSent ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
+      session._naronContextSent = true;
       return new Promise((resolve, reject) => {
         const proc = spawn(coderBin, ['ask', coderPrompt, '--raw'], {
           cwd: session.cwd,
@@ -4464,7 +4465,7 @@ ${msg}`);
     const messages = [
       {
         role: 'system',
-        content: `You are a helpful, concise local coding & research assistant running on the user's PC GPU.\n${ORBIT_RUNTIME_NOTE}`,
+        content: `You are a helpful, concise local coding & research assistant running on the user's PC GPU.\n${NARON_RUNTIME_NOTE}`,
       },
       ...session.localHistory,
     ];
@@ -4590,7 +4591,7 @@ ${msg}`);
     const s = this.sessions.get(sessionId);
     const effectiveBackend = s?.backend || backend;
     if (effectiveBackend === 'claude' || effectiveBackend === 'codex' || effectiveBackend === 'local') {
-      const nextMode = effectiveBackend === 'claude' ? normalizeOrbitMode(modeId) : modeId;
+      const nextMode = effectiveBackend === 'claude' ? normalizeNaronMode(modeId) : modeId;
       if (s) s.mode = nextMode;
       if (effectiveBackend === 'claude') {
         const client = this.claudeClients.get(sessionId);
@@ -4619,7 +4620,7 @@ ${msg}`);
       this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
       return { ok: true };
     }
-    const nextMode = normalizeOrbitMode(modeId);
+    const nextMode = normalizeNaronMode(modeId);
     let res = { ok: true };
     if (!s?._needsAgyLoad) {
       await this.ensureStarted(effectiveBackend);
@@ -4709,7 +4710,7 @@ ${msg}`);
               request_id: String(perm.rpcId),
               response: allow
                 ? allowResponse
-                : { behavior: 'deny', message: perm.kind === 'question' ? 'The user skipped the question' : 'Denied by user in Orbit' },
+                : { behavior: 'deny', message: perm.kind === 'question' ? 'The user skipped the question' : 'Denied by user in Naron' },
             },
           });
         } catch {}
@@ -4731,7 +4732,7 @@ ${msg}`);
   }
 
   _sessionMeta(session) {
-    const { events, _needsAgyLoad, _orbitContextSent, ...meta } = session;
+    const { events, _needsAgyLoad, _naronContextSent, ...meta } = session;
     return { ...meta, eventCount: Array.isArray(events) ? events.length : 0 };
   }
 
@@ -4748,7 +4749,7 @@ ${msg}`);
     return this._sessionMeta(session);
   }
 
-  /** Removes a session from Orbit (stops its worker; the agent CLI's own history is left alone). */
+  /** Removes a session from Naron (stops its worker; the agent CLI's own history is left alone). */
   async deleteSession(sessionId) {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session '${sessionId}' not found`);
@@ -4844,7 +4845,7 @@ function sameSecret(a, b) {
   return crypto.timingSafeEqual(sha256(a), sha256(b));
 }
 
-// The token Orbit on this phone gave Termux. Read each time, so it applies without a restart.
+// The token Naron on this phone gave Termux. Read each time, so it applies without a restart.
 function phoneToken() {
   try { return fs.readFileSync(path.join(storage.state, 'local.token'), 'utf8').trim(); }
   catch { return ''; }
@@ -4861,7 +4862,7 @@ function isAuthorized(req) {
   const tokens = presentedTokens(req);
   const is = (expected) => tokens.some((token) => sameSecret(token, expected));
   if (isTermuxEnv) {
-    // Any app on the phone can reach loopback, so Orbit's token is needed there too.
+    // Any app on the phone can reach loopback, so Naron's token is needed there too.
     if (!req.socket.encrypted) {
       const expected = phoneToken();
       return isLocalRequest(req) && (!expected || is(expected));
@@ -4872,7 +4873,7 @@ function isAuthorized(req) {
   return config.token ? is(config.token) : isLocalRequest(req);
 }
 
-// Pairing with approval (phone-hosted; the other side is orbit-proto's PairClient): a one-time
+// Pairing with approval (phone-hosted; the other side is naron-proto's PairClient): a one-time
 // invitation, a code shown on both phones, and a token of its own for the new one.
 let lanInvite = crypto.randomBytes(32).toString('hex');
 let pendingPair = null;
@@ -4941,7 +4942,7 @@ function pairSocket(ws) {
 function forgetLanDevices() {
   fs.rmSync(lanDevicesFile, { force: true });
   for (const ws of [...wssAcp.clients, ...wssTui.clients]) {
-    if (!ws.orbitLocal) ws.terminate();
+    if (!ws.naronLocal) ws.terminate();
   }
 }
 
@@ -5055,13 +5056,13 @@ function listDirectories(rawPath, baseCwd, includeFiles = false) {
   }
 }
 
-function getOrbitConfigPath() {
+function getNaronConfigPath() {
   return path.join(storage.config, 'config.json');
 }
 
-function readOrbitConfig() {
+function readNaronConfig() {
   try {
-    const p = getOrbitConfigPath();
+    const p = getNaronConfigPath();
     if (fs.existsSync(p)) {
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (parsed && typeof parsed === 'object') return parsed;
@@ -5070,22 +5071,22 @@ function readOrbitConfig() {
   return {};
 }
 
-function writeOrbitConfig(patch) {
+function writeNaronConfig(patch) {
   try {
-    const p = getOrbitConfigPath();
+    const p = getNaronConfigPath();
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    const cur = readOrbitConfig();
+    const cur = readNaronConfig();
     const next = { ...cur, ...patch };
     fs.writeFileSync(p, JSON.stringify(next, null, 2) + '\n', 'utf8');
     return next;
   } catch {
-    return readOrbitConfig();
+    return readNaronConfig();
   }
 }
 
 function getEffectiveSyncDefaults() {
   const home = os.homedir();
-  const cfg = readOrbitConfig();
+  const cfg = readNaronConfig();
   let cloudRepoUrl = String(cfg.cloudRepoUrl || '').trim();
   if (!cloudRepoUrl && fs.existsSync(path.join(storage.cloud, '.git'))) {
     cloudRepoUrl = (runGit(['remote', 'get-url', 'origin'], storage.cloud).stdout || '').trim();
@@ -5131,7 +5132,7 @@ function syncAllConfigured(overrides = {}) {
     const details = [];
     let allOk = true;
 
-    // 1. Orbit Cloud conversations (primary + any enabled autoSync locations)
+    // 1. Naron Cloud conversations (primary + any enabled autoSync locations)
     const locs = getConfiguredCloudLocations(d);
     const autoLocs = locs.filter((l) => l.enabled !== false && l.repoUrl && (l.autoSync ?? d.autoSyncCloud));
     for (const loc of autoLocs) {
@@ -5229,7 +5230,7 @@ function runGitJob(name, input = {}) {
     const child = spawn(
       process.execPath,
       [fileURLToPath(import.meta.url), '--host', '127.0.0.1', '--git-job', name],
-      { env: { ...process.env, AGY_POCKET_WORKSPACE: config.workspaceRoot }, timeout: 10 * 60_000 },
+      { env: { ...process.env, NARON_WORKSPACE: config.workspaceRoot }, timeout: 10 * 60_000 },
     );
     let stdout = '';
     let stderr = '';
@@ -5400,9 +5401,9 @@ function getChezmoiThemePath() {
 
 function hasChezmoiTheme() {
   try {
-    const cfg = readOrbitConfig();
+    const cfg = readNaronConfig();
     const enabledByConfig =
-      Boolean(cfg.enableChezmoiTheme) || process.env.ORBIT_CHEZMOI_THEME === '1';
+      Boolean(cfg.enableChezmoiTheme) || process.env.NARON_CHEZMOI_THEME === '1' || process.env.ORBIT_CHEZMOI_THEME === '1';
     if (!enabledByConfig) return false;
     return fs.existsSync(getChezmoiThemePath()) && fs.statSync(getChezmoiThemePath()).isFile();
   } catch {
@@ -5444,7 +5445,7 @@ function resolveCloudLocation(opt = {}) {
 }
 
 function getConfiguredCloudLocations(defaultsObj = null) {
-  const cfg = defaultsObj || readOrbitConfig();
+  const cfg = defaultsObj || readNaronConfig();
   const saved = Array.isArray(cfg.cloudLocations) ? cfg.cloudLocations : [];
   const out = [];
   const seen = new Set();
@@ -5543,7 +5544,7 @@ function initCloudRepo(opt = {}) {
   if (!fs.existsSync(readmePath)) {
     fs.writeFileSync(
       readmePath,
-      `# Orbit Cloud Conversations (${loc.name})\n\nSynced Orbit conversation snapshots are stored in \`conversations/\`.\n`,
+      `# Naron Cloud Conversations (${loc.name})\n\nSynced Naron conversation snapshots are stored in \`conversations/\`.\n`,
       'utf8'
     );
   }
@@ -5567,7 +5568,7 @@ function initCloudRepo(opt = {}) {
   const hasHead = runGitIn(loc.rootDir, ['rev-parse', '--verify', 'HEAD']).ok;
   const diff = runGitIn(loc.rootDir, ['diff', '--cached', '--quiet']);
   if (!hasHead || !diff.ok) {
-    const cm = runGitIn(loc.rootDir, ['commit', '-m', `Initialize Orbit cloud conversations (${loc.name})`]);
+    const cm = runGitIn(loc.rootDir, ['commit', '-m', `Initialize Naron cloud conversations (${loc.name})`]);
     if (cm.ok) logs.push('Created initial commit.');
     else if (cm.out) logs.push(`Commit note: ${cm.out}`);
   }
@@ -5650,7 +5651,7 @@ function syncCloudConversations(opt = {}) {
   if (add.out) logs.push(add.out);
   const diff = runGitIn(loc.rootDir, ['diff', '--cached', '--quiet']);
   if (!diff.ok) {
-    const cm = runGitIn(loc.rootDir, ['commit', '-m', `orbit cloud sync (${os.hostname()})`]);
+    const cm = runGitIn(loc.rootDir, ['commit', '-m', `naron cloud sync (${os.hostname()})`]);
     if (cm.out) logs.push(cm.out);
   }
 
@@ -5885,14 +5886,14 @@ function getLocalLanIps() {
   return out;
 }
 
-// --- Optional Termux appearance setup (Starship + ble.sh + Orbit terminal palette) ---
-// Orbit rice (PLAN Z4): capsule Starship prompt, Nerd Font, fastfetch greeting, ble.sh/fzf/bat/ls colours,
+// --- Optional Termux appearance setup (Starship + ble.sh + Naron terminal palette) ---
+// Naron rice (PLAN Z4): capsule Starship prompt, Nerd Font, fastfetch greeting, ble.sh/fzf/bat/ls colours,
 // all generated from the app's theme + agent + palette. Test: node tools/rice-test.mjs
-const ORBIT_TERMUX_BLOCK_START = '# >>> orbit-termux-appearance >>>';
-const ORBIT_TERMUX_BLOCK_END = '# <<< orbit-termux-appearance <<<';
+const NARON_TERMUX_BLOCK_START = '# >>> naron-termux-appearance >>>';
+const NARON_TERMUX_BLOCK_END = '# <<< naron-termux-appearance <<<';
 
 function termuxAppearancePaths(homeDir = os.homedir()) {
-  const stateDir = path.join(homeDir, '.agy-pocket', 'termux-appearance');
+  const stateDir = path.join(homeDir, '.naron', 'termux-appearance');
   return {
     homeDir,
     stateDir,
@@ -5935,7 +5936,7 @@ function getTermuxAppearanceStatus(homeDir = os.homedir()) {
       ...(manifest?.previous ? [{ id: 'previous', createdAt: manifest.previous.createdAt }] : []),
     ],
     font: Boolean(manifest?.files.some((f) => f.key === 'font')),
-    nerdFontVersion: ORBIT_NERD_FONT_VERSION,
+    nerdFontVersion: NARON_NERD_FONT_VERSION,
     appliedAt: manifest?.appliedAt || null,
     theme: manifest?.theme || null,
     agent: manifest?.agent || null,
@@ -5989,11 +5990,11 @@ function resolvedAppearancePalette(theme = 'dark', agent = 'agy', palette = null
   };
 }
 
-function orbitTermuxColors(theme, agent, palette) {
+function naronTermuxColors(theme, agent, palette) {
   const pal = resolvedAppearancePalette(theme, agent, palette);
   if (pal.isLight) {
     return [
-      `# Orbit Light terminal palette (${theme} / ${agent}, managed by Orbit appearance setup)`,
+      `# Naron Light terminal palette (${theme} / ${agent}, managed by Naron appearance setup)`,
       `background=${pal.bg}`,
       `foreground=${pal.fg}`,
       `cursor=${pal.accent}`,
@@ -6017,7 +6018,7 @@ function orbitTermuxColors(theme, agent, palette) {
     ].join('\n');
   }
   return [
-    `# Orbit Dark terminal palette (${theme} / ${agent}, managed by Orbit appearance setup)`,
+    `# Naron Dark terminal palette (${theme} / ${agent}, managed by Naron appearance setup)`,
     `background=${pal.bg}`,
     `foreground=${pal.fg}`,
     `cursor=${pal.accent}`,
@@ -6116,7 +6117,7 @@ const NF = {
   cog: '',
 };
 
-function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {}) {
+function naronStarshipConfig(theme, agent, palette, { rightPrompt = true } = {}) {
   const c = riceColors(theme, agent, palette);
   // A rounded powerline capsule: coloured end caps around a filled label.
   const sfmt = (bg, fg, inner, bold = false) =>
@@ -6125,7 +6126,7 @@ function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {})
   const rightMods = '$cmd_duration$status$jobs';
   const left = [
     `[╭─](fg:${c.dim})`,
-    '${env_var.ORBIT_AGENT}',
+    '${env_var.NARON_AGENT}',
     '$directory',
     '$git_branch',
     '$git_status',
@@ -6135,15 +6136,15 @@ function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {})
     '$character',
   ].join('');
   const lines = [
-    `# Orbit Starship config (${theme} / ${agent}, managed by Orbit appearance setup; needs a Nerd Font)`,
+    `# Naron Starship config (${theme} / ${agent}, managed by Naron appearance setup; needs a Nerd Font)`,
     'add_newline = true',
     'command_timeout = 800',
     'scan_timeout = 30',
     `format = '${left}'`,
     ...(rightPrompt ? [`right_format = '${rightMods}'`] : []),
     '',
-    '[env_var.ORBIT_AGENT]',
-    'variable = "ORBIT_AGENT"',
+    '[env_var.NARON_AGENT]',
+    'variable = "NARON_AGENT"',
     `format = '${sfmt(c.accent, c.onAccent, '◈ $env_value', true)}'`,
     '',
     '[directory]',
@@ -6212,13 +6213,13 @@ function orbitStarshipConfig(theme, agent, palette, { rightPrompt = true } = {})
   return lines.join('\n');
 }
 
-function orbitStateEnv(theme, agent, palette) {
+function naronStateEnv(theme, agent, palette) {
   const pal = resolvedAppearancePalette(theme, agent, palette);
   return [
-    `export ORBIT_THEME=${JSON.stringify(theme)}`,
-    `export ORBIT_AGENT=${JSON.stringify(agent)}`,
-    `export ORBIT_ACCENT=${JSON.stringify(pal.accent)}`,
-    `export ORBIT_ACCENT2=${JSON.stringify(pal.accent2)}`,
+    `export NARON_THEME=${JSON.stringify(theme)}`,
+    `export NARON_AGENT=${JSON.stringify(agent)}`,
+    `export NARON_ACCENT=${JSON.stringify(pal.accent)}`,
+    `export NARON_ACCENT2=${JSON.stringify(pal.accent2)}`,
     '',
   ].join('\n');
 }
@@ -6226,7 +6227,7 @@ function orbitStateEnv(theme, agent, palette) {
 const rgbSgr = (hex) => hexToRgb(hex).join(';');
 
 /** Sourced by the marked .bashrc block (interactive shells): ble.sh faces, fzf, bat, ls/eza colours. */
-function orbitShellTheme(theme, agent, palette) {
+function naronShellTheme(theme, agent, palette) {
   const c = riceColors(theme, agent, palette);
   const fzf = [
     `bg+:${c.surface}`, 'bg:-1', `fg:${c.fg}`, `fg+:${c.fg}`,
@@ -6258,12 +6259,12 @@ function orbitShellTheme(theme, agent, palette) {
     auto_complete: `fg=${c.dim}`,
   };
   return [
-    `# Orbit shell theme (${theme} / ${agent}, managed by Orbit appearance setup; rewritten on every theme/agent change)`,
-    `export ORBIT_BG=${JSON.stringify(c.bg)} ORBIT_FG=${JSON.stringify(c.fg)}`,
+    `# Naron shell theme (${theme} / ${agent}, managed by Naron appearance setup; rewritten on every theme/agent change)`,
+    `export NARON_BG=${JSON.stringify(c.bg)} NARON_FG=${JSON.stringify(c.fg)}`,
     'export BAT_THEME=ansi',
-    ': "${ORBIT_FZF_USER_OPTS=${FZF_DEFAULT_OPTS-}}"',
-    'export ORBIT_FZF_USER_OPTS',
-    `export FZF_DEFAULT_OPTS="--color=${fzf} --border=rounded --prompt='❯ ' --pointer='◈' --marker='✦' $ORBIT_FZF_USER_OPTS"`,
+    ': "${NARON_FZF_USER_OPTS=${FZF_DEFAULT_OPTS-}}"',
+    'export NARON_FZF_USER_OPTS',
+    `export FZF_DEFAULT_OPTS="--color=${fzf} --border=rounded --prompt='❯ ' --pointer='◈' --marker='✦' $NARON_FZF_USER_OPTS"`,
     `export LS_COLORS="rs=0:di=${lsDir}:ln=${lsLink}:ex=${lsExe}:*.tar=${lsArc}:*.gz=${lsArc}:*.zip=${lsArc}:*.xz=${lsArc}:*.md=38;2;${rgbSgr(c.fg)}:*~=${lsDim}"`,
     `export EZA_COLORS="di=${lsDir}:ex=${lsExe}:ln=${lsLink}:da=${lsDim}:uu=38;2;${rgbSgr(c.accent3)}:sn=38;2;${rgbSgr(c.accent2)}:sb=${lsDim}:ur=38;2;${rgbSgr(c.accent2)}:uw=38;2;${rgbSgr(c.warn)}:ux=38;2;${rgbSgr(c.ok)}:gu=${lsDim}:lp=${lsLink}:gm=38;2;${rgbSgr(c.warn)}:ga=38;2;${rgbSgr(c.ok)}:gd=38;2;${rgbSgr(c.err)}"`,
     'if declare -F bleopt >/dev/null 2>&1; then',
@@ -6276,8 +6277,8 @@ function orbitShellTheme(theme, agent, palette) {
   ].join('\n');
 }
 
-// Orbit logo for fastfetch: a ringed planet. $1 = planet, $2 = ring, $3 = stars/moon.
-const ORBIT_FASTFETCH_LOGO = [
+// Naron logo for fastfetch: a ringed planet. $1 = planet, $2 = ring, $3 = stars/moon.
+const NARON_FASTFETCH_LOGO = [
   '$3   .          *         .  ',
   '$1          ▄▄▄██████▄▄▄      ',
   '$1       ▄██████████████████▄ $3*',
@@ -6292,14 +6293,14 @@ const ORBIT_FASTFETCH_LOGO = [
 // fastfetch colours are SGR fragments ("38;2;r;g;b"), not hex.
 const truecolorSgr = (hex) => `38;2;${hexToRgb(hex).join(';')}`;
 
-function orbitFastfetchConfig(theme, agent, palette) {
+function naronFastfetchConfig(theme, agent, palette) {
   const c = riceColors(theme, agent, palette);
   const mod = (type, icon, name, extra = {}) => ({ type, key: `${icon} ${name}`, ...extra });
   const cfg = {
     $schema: 'https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json',
     logo: {
       type: 'data',
-      source: ORBIT_FASTFETCH_LOGO.join('\n'),
+      source: NARON_FASTFETCH_LOGO.join('\n'),
       color: { 1: truecolorSgr(c.accent), 2: truecolorSgr(c.accent2), 3: truecolorSgr(c.accent3) },
       padding: { top: 1, left: 1, right: 3 },
     },
@@ -6320,15 +6321,15 @@ function orbitFastfetchConfig(theme, agent, palette) {
       mod('cpu', '', 'CPU'),
       mod('memory', '', 'Memory'),
       mod('disk', '', 'Disk', { folders: '/' }),
-      { type: 'custom', key: '◈ Orbit', format: `${agent} · ${theme}`, keyColor: truecolorSgr(c.accent) },
+      { type: 'custom', key: '◈ Naron', format: `${agent} · ${theme}`, keyColor: truecolorSgr(c.accent) },
       'break',
       { type: 'colors', symbol: 'circle', paddingLeft: 2 },
     ],
   };
-  return `// Orbit fastfetch greeting (${theme} / ${agent}, managed by Orbit appearance setup)\n${JSON.stringify(cfg, null, 2)}\n`;
+  return `// Naron fastfetch greeting (${theme} / ${agent}, managed by Naron appearance setup)\n${JSON.stringify(cfg, null, 2)}\n`;
 }
 
-function orbitBashProfileBlock() {
+function naronBashProfileBlock() {
   return [
     'if [ -f "$HOME/.bashrc" ]; then',
     '  source "$HOME/.bashrc"',
@@ -6336,7 +6337,7 @@ function orbitBashProfileBlock() {
   ].join('\n');
 }
 
-function orbitBashBlock() {
+function naronBashBlock() {
   return [
     'export PATH="$HOME/.local/bin:$PATH"',
     'if [[ -z "${USER:-}" ]]; then export USER="$(id -un)"; fi',
@@ -6355,8 +6356,8 @@ function orbitBashBlock() {
     '  fi',
     '  export LC_CTYPE="$LANG"',
     'fi',
-    'if [ -f "$HOME/.agy-pocket/termux-appearance/state.env" ]; then',
-    '  source "$HOME/.agy-pocket/termux-appearance/state.env"',
+    'if [ -f "$HOME/.naron/termux-appearance/state.env" ]; then',
+    '  source "$HOME/.naron/termux-appearance/state.env"',
     'fi',
     'if [[ $- == *i* ]]; then',
     '  export HISTCONTROL=ignoreboth',
@@ -6366,18 +6367,18 @@ function orbitBashBlock() {
     '  if [ -f "$HOME/.local/share/blesh/ble.sh" ]; then',
     '    source "$HOME/.local/share/blesh/ble.sh" --noattach',
     '  fi',
-    '  if [ -f "$HOME/.agy-pocket/termux-appearance/theme.sh" ]; then',
-    '    source "$HOME/.agy-pocket/termux-appearance/theme.sh"',
+    '  if [ -f "$HOME/.naron/termux-appearance/theme.sh" ]; then',
+    '    source "$HOME/.naron/termux-appearance/theme.sh"',
     '  fi',
-    '  _ORBIT_THEME_SIG="${ORBIT_THEME:-}:${ORBIT_AGENT:-}:${ORBIT_ACCENT:-}"',
-    '  _orbit_sync_theme() {',
-    '    local _env="$HOME/.agy-pocket/termux-appearance/state.env"',
-    '    local _th="$HOME/.agy-pocket/termux-appearance/theme.sh"',
+    '  _NARON_THEME_SIG="${NARON_THEME:-}:${NARON_AGENT:-}:${NARON_ACCENT:-}"',
+    '  _naron_sync_theme() {',
+    '    local _env="$HOME/.naron/termux-appearance/state.env"',
+    '    local _th="$HOME/.naron/termux-appearance/theme.sh"',
     '    [ -f "$_env" ] || return 0',
     '    source "$_env" 2>/dev/null || true',
-    '    local _sig="${ORBIT_THEME:-}:${ORBIT_AGENT:-}:${ORBIT_ACCENT:-}"',
-    '    if [ "$_sig" != "$_ORBIT_THEME_SIG" ]; then',
-    '      _ORBIT_THEME_SIG="$_sig"',
+    '    local _sig="${NARON_THEME:-}:${NARON_AGENT:-}:${NARON_ACCENT:-}"',
+    '    if [ "$_sig" != "$_NARON_THEME_SIG" ]; then',
+    '      _NARON_THEME_SIG="$_sig"',
     '      [ -f "$_th" ] && source "$_th" 2>/dev/null || true',
     '    fi',
     '  }',
@@ -6397,24 +6398,24 @@ function orbitBashBlock() {
     '  if command -v fzf >/dev/null 2>&1; then',
     '    eval "$(fzf --bash 2>/dev/null)" || true',
     '  fi',
-    '  # Orbit greeting: once per top-level interactive shell on a TTY. Skip with ORBIT_NO_GREETING=1.',
-    '  # Agent TUI / editor PTYs set ORBIT_NO_GREETING; ORBIT_GREETED stops nested shells repeating it.',
-    '  if [ -z "${ORBIT_NO_GREETING-}" ] && [ -z "${ORBIT_GREETED-}" ] && [ -t 1 ] \\',
+    '  # Naron greeting: once per top-level interactive shell on a TTY. Skip with NARON_NO_GREETING=1.',
+    '  # Agent TUI / editor PTYs set NARON_NO_GREETING; NARON_GREETED stops nested shells repeating it.',
+    '  if [ -z "${NARON_NO_GREETING-}" ] && [ -z "${NARON_GREETED-}" ] && [ -t 1 ] \\',
     '     && command -v fastfetch >/dev/null 2>&1 && [ -f "$HOME/.config/fastfetch/config.jsonc" ]; then',
-    '    export ORBIT_GREETED=1',
-    '    _orbit_cols=$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")',
-    '    if [ "${_orbit_cols:-80}" -lt 76 ] 2>/dev/null; then',
+    '    export NARON_GREETED=1',
+    '    _naron_cols=$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")',
+    '    if [ "${_naron_cols:-80}" -lt 76 ] 2>/dev/null; then',
     '      fastfetch -c "$HOME/.config/fastfetch/config.jsonc" --logo-position top 2>/dev/null || true',
     '    else',
     '      fastfetch -c "$HOME/.config/fastfetch/config.jsonc" 2>/dev/null || true',
     '    fi',
-    '    unset _orbit_cols',
+    '    unset _naron_cols',
     '  fi',
-    '  # The Orbit Bash startup file sets the in-terminal prompt for the Shell tab.',
-    '  if [ -z "${ORBIT_APP_SHELL-}" ]; then',
+    '  # The Naron Bash startup file sets the in-terminal prompt for the Shell tab.',
+    '  if [ -z "${NARON_APP_SHELL-}" ]; then',
     '    # Plain prompt (no right side) unless ble.sh can draw the right prompt.',
-    '    if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.agy-pocket/termux-appearance/starship-plain.toml" ]; then',
-    '      export STARSHIP_CONFIG="$HOME/.agy-pocket/termux-appearance/starship-plain.toml"',
+    '    if [ -z "${BLE_VERSION-}" ] && [ -f "$HOME/.naron/termux-appearance/starship-plain.toml" ]; then',
+    '      export STARSHIP_CONFIG="$HOME/.naron/termux-appearance/starship-plain.toml"',
     '    else',
     '      unset STARSHIP_CONFIG',
     '    fi',
@@ -6423,15 +6424,15 @@ function orbitBashBlock() {
     '    fi',
     '  fi',
     '  if [ -n "${BLE_VERSION-}" ]; then',
-    '    blehook PRECMD+=_orbit_sync_theme',
+    '    blehook PRECMD+=_naron_sync_theme',
     '    # Termux Bionic reports its internal C probe as broken even when the shell uses UTF-8.',
     '    if [[ $OSTYPE == linux-android && "${PREFIX:-}" == *com.termux* ]] && declare -F ble/gdict#set >/dev/null; then',
     '      ble/gdict#set _ble_util_locale_broken_notified C 1',
     '    fi',
-    '    # Inside Orbit, attach after the app shell installs its prompt and command hooks.',
-    '    if [ -z "${ORBIT_APP_SHELL-}" ]; then ble-attach; fi',
+    '    # Inside Naron, attach after the app shell installs its prompt and command hooks.',
+    '    if [ -z "${NARON_APP_SHELL-}" ]; then ble-attach; fi',
     '  else',
-    '    PROMPT_COMMAND="_orbit_sync_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
+    '    PROMPT_COMMAND="_naron_sync_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
     '  fi',
     'fi',
   ].join('\n');
@@ -6567,10 +6568,10 @@ async function installTermuxRicePackages(homeDir, p, logs) {
 }
 
 // Termux terminal font: JetBrains Mono Nerd Font Mono (Regular, ligatures), single TTF from the
-// official ryanoasis/nerd-fonts repo at a pinned tag (matches Orbit's mono font + Nerd symbols).
-const ORBIT_NERD_FONT_VERSION = 'v3.4.0';
-const ORBIT_NERD_FONT_URL =
-  `https://github.com/ryanoasis/nerd-fonts/raw/${ORBIT_NERD_FONT_VERSION}/patched-fonts/JetBrainsMono/Ligatures/Regular/JetBrainsMonoNerdFontMono-Regular.ttf`;
+// official ryanoasis/nerd-fonts repo at a pinned tag (matches Naron's mono font + Nerd symbols).
+const NARON_NERD_FONT_VERSION = 'v3.4.0';
+const NARON_NERD_FONT_URL =
+  `https://github.com/ryanoasis/nerd-fonts/raw/${NARON_NERD_FONT_VERSION}/patched-fonts/JetBrainsMono/Ligatures/Regular/JetBrainsMonoNerdFontMono-Regular.ttf`;
 
 /** Download the font to a temp file; returns the temp path or null (never throws). */
 async function downloadNerdFont(p, url, logs) {
@@ -6628,12 +6629,12 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
   let downloadedFont = null;
   if (!syncOnly && !internal.skipFont && (onTermux || internal.fontUrl)) {
     const alreadyOurs = fs.existsSync(p.termuxFont) && fs.existsSync(fontMarker) &&
-      fs.readFileSync(fontMarker, 'utf8').trim() === ORBIT_NERD_FONT_VERSION;
+      fs.readFileSync(fontMarker, 'utf8').trim() === NARON_NERD_FONT_VERSION;
     if (alreadyOurs) {
-      logs.push(`Nerd Font ${ORBIT_NERD_FONT_VERSION} already installed.`);
+      logs.push(`Nerd Font ${NARON_NERD_FONT_VERSION} already installed.`);
     } else {
       logs.push('Downloading JetBrains Mono Nerd Font Mono…');
-      downloadedFont = await downloadNerdFont(p, internal.fontUrl || ORBIT_NERD_FONT_URL, logs);
+      downloadedFont = await downloadNerdFont(p, internal.fontUrl || NARON_NERD_FONT_URL, logs);
     }
   }
 
@@ -6675,35 +6676,35 @@ async function applyTermuxAppearance(opts = {}, homeDir = os.homedir(), internal
     fs.mkdirSync(path.dirname(p.termuxFont), { recursive: true });
     fs.copyFileSync(downloadedFont, p.termuxFont);
     fs.rmSync(downloadedFont, { force: true });
-    fs.writeFileSync(fontMarker, `${ORBIT_NERD_FONT_VERSION}\n`, 'utf8');
-    logs.push(`Installed ${p.termuxFont} (JetBrains Mono Nerd Font Mono ${ORBIT_NERD_FONT_VERSION})`);
+    fs.writeFileSync(fontMarker, `${NARON_NERD_FONT_VERSION}\n`, 'utf8');
+    logs.push(`Installed ${p.termuxFont} (JetBrains Mono Nerd Font Mono ${NARON_NERD_FONT_VERSION})`);
   }
 
-  fs.writeFileSync(p.stateEnv, orbitStateEnv(theme, agent, palette), 'utf8');
-  fs.writeFileSync(p.themeSh, orbitShellTheme(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.stateEnv, naronStateEnv(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.themeSh, naronShellTheme(theme, agent, palette), 'utf8');
   logs.push(`Wrote ${p.themeSh} (ble.sh faces, fzf, bat, ls/eza colours)`);
 
   const prevBashrc = fs.existsSync(p.bashrc) ? fs.readFileSync(p.bashrc, 'utf8') : '';
-  const nextBashrc = upsertMarkedBlock(prevBashrc, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashBlock());
+  const nextBashrc = upsertMarkedBlock(prevBashrc, NARON_TERMUX_BLOCK_START, NARON_TERMUX_BLOCK_END, naronBashBlock());
   fs.writeFileSync(p.bashrc, nextBashrc, 'utf8');
-  logs.push(`Updated ${p.bashrc} (Starship + ble.sh + eza/bat/fzf + fastfetch greeting + Orbit env)`);
+  logs.push(`Updated ${p.bashrc} (Starship + ble.sh + eza/bat/fzf + fastfetch greeting + Naron env)`);
 
   const prevProfile = fs.existsSync(p.bashProfile) ? fs.readFileSync(p.bashProfile, 'utf8') : '';
-  const nextProfile = upsertMarkedBlock(prevProfile, ORBIT_TERMUX_BLOCK_START, ORBIT_TERMUX_BLOCK_END, orbitBashProfileBlock());
+  const nextProfile = upsertMarkedBlock(prevProfile, NARON_TERMUX_BLOCK_START, NARON_TERMUX_BLOCK_END, naronBashProfileBlock());
   fs.writeFileSync(p.bashProfile, nextProfile, 'utf8');
   logs.push(`Updated ${p.bashProfile} (loads ~/.bashrc in login shells)`);
 
   fs.mkdirSync(path.dirname(p.starshipToml), { recursive: true });
-  fs.writeFileSync(p.starshipToml, orbitStarshipConfig(theme, agent, palette), 'utf8');
-  fs.writeFileSync(p.starshipPlain, orbitStarshipConfig(theme, agent, palette, { rightPrompt: false }), 'utf8');
+  fs.writeFileSync(p.starshipToml, naronStarshipConfig(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.starshipPlain, naronStarshipConfig(theme, agent, palette, { rightPrompt: false }), 'utf8');
   logs.push(`Wrote ${p.starshipToml} (${theme} / ${agent})`);
 
   fs.mkdirSync(path.dirname(p.fastfetchConfig), { recursive: true });
-  fs.writeFileSync(p.fastfetchConfig, orbitFastfetchConfig(theme, agent, palette), 'utf8');
-  logs.push(`Wrote ${p.fastfetchConfig} (Orbit greeting)`);
+  fs.writeFileSync(p.fastfetchConfig, naronFastfetchConfig(theme, agent, palette), 'utf8');
+  logs.push(`Wrote ${p.fastfetchConfig} (Naron greeting)`);
 
   fs.mkdirSync(path.dirname(p.termuxColors), { recursive: true });
-  fs.writeFileSync(p.termuxColors, orbitTermuxColors(theme, agent, palette), 'utf8');
+  fs.writeFileSync(p.termuxColors, naronTermuxColors(theme, agent, palette), 'utf8');
   logs.push(`Wrote ${p.termuxColors} (${theme} / ${agent})`);
 
   manifest.applied = true;
@@ -6849,7 +6850,7 @@ function getPairingInfo(includeToken = false, {
     kind,
     label,
     primaryUrl,
-    pairingUri: `orbit://pair?${qs.toString()}`,
+    pairingUri: `naron://pair?${qs.toString()}`,
   };
 }
 
@@ -6892,12 +6893,12 @@ function handleHttp(req, res) {
   if (u.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     if (!isAuthorized(req)) {
-      res.end(JSON.stringify({ ok: true, name: 'agy-pocket-bridge', authRequired: true }));
+      res.end(JSON.stringify({ ok: true, name: 'naron-bridge', authRequired: true }));
       return;
     }
     res.end(JSON.stringify({
       ok: true,
-      name: 'agy-pocket-bridge',
+      name: 'naron-bridge',
       version: BRIDGE_VERSION,
       host: os.hostname(),
       platform: process.platform,
@@ -6966,7 +6967,7 @@ function handleHttp(req, res) {
   }
 
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Orbit bridge is running. Connect with the Orbit Android app or Meissa.');
+  res.end('Naron bridge is running. Connect with the Naron Android app or Meissa.');
 }
 
 const server = useTls ? https.createServer({ ...tlsIdentity, minVersion: 'TLSv1.2' }, handleHttp) : http.createServer(handleHttp);
@@ -7017,9 +7018,9 @@ function handleUpgrade(req, socket, head) {
   try { u = new URL(req.url || '/', 'http://localhost'); }
   catch { socket.destroy(); return; }
   if (u.pathname === '/ws') {
-    wssAcp.handleUpgrade(req, socket, head, (ws) => { ws.orbitLocal = isHostRequest(req); watchSocket(ws, req); wssAcp.emit('connection', ws, req); });
+    wssAcp.handleUpgrade(req, socket, head, (ws) => { ws.naronLocal = isHostRequest(req); watchSocket(ws, req); wssAcp.emit('connection', ws, req); });
   } else if (u.pathname === '/ws/tui') {
-    wssTui.handleUpgrade(req, socket, head, (ws) => { ws.orbitLocal = isHostRequest(req); watchSocket(ws, req); wssTui.emit('connection', ws, req); });
+    wssTui.handleUpgrade(req, socket, head, (ws) => { ws.naronLocal = isHostRequest(req); watchSocket(ws, req); wssTui.emit('connection', ws, req); });
   } else {
     socket.destroy();
   }
@@ -7569,7 +7570,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'logs:set_terminal': {
-          writeOrbitConfig({ terminalLog: Boolean(msg.enabled) });
+          writeNaronConfig({ terminalLog: Boolean(msg.enabled) });
           terminalLogFlag = Boolean(msg.enabled);
           bridgeLog('settings', `terminal log ${msg.enabled ? 'on' : 'off'}`);
           reply({ type: 'logs:terminal_state', terminalLogEnabled: terminalLogEnabled() });
@@ -7638,7 +7639,7 @@ wssAcp.on('connection', (ws, req) => {
           }
           reply({ type: 'bridge:restarting' });
           acp.broadcast({ type: 'bridge:restarting' });
-          const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+          const startScript = path.join(os.homedir(), '.naron', 'start-bridge.sh');
           setTimeout(() => {
             acp._saveSessionsNow();
             try { acp.proc?.kill('SIGTERM'); } catch {}
@@ -7657,7 +7658,7 @@ wssAcp.on('connection', (ws, req) => {
               const child = spawn(process.execPath, process.argv.slice(1), {
                 detached: true,
                 stdio: 'ignore',
-                env: { ...process.env, AGY_POCKET_TOKEN: config.token },
+                env: { ...process.env, NARON_TOKEN: config.token },
               });
               child.unref();
             }
@@ -7677,7 +7678,7 @@ wssAcp.on('connection', (ws, req) => {
           if (!setupScript) {
             reply({
               type: 'bridge:error',
-              message: 'termux-setup.sh not found in ~/.agy-pocket/bridge/. Run it once in Termux first.',
+              message: 'termux-setup.sh not found in ~/.naron/bridge/. Run it once in Termux first.',
             });
             break;
           }
@@ -7708,7 +7709,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'setup:update': {
-          // Update an installed agent CLI. On Termux, re-run Orbit's installer instead of the
+          // Update an installed agent CLI. On Termux, re-run Naron's installer instead of the
           // CLI's own updater: the stock updates replace the Android-compatible builds
           // (Claude's pure-JS pin, agy's patched build).
           const target = ['agy', 'claude', 'codex', 'kimi'].includes(msg.target) ? msg.target : null;
@@ -7718,7 +7719,7 @@ wssAcp.on('connection', (ws, req) => {
           }
           const bin = target === 'claude' ? config.claudeBin : target === 'codex' ? config.codexBin : target === 'kimi' ? config.kimiBin : config.agyBin;
           const script = path.join(__dirname, `install-${target}.sh`);
-          // Kimi's installer also clears the unrelated package older Orbit versions installed.
+          // Kimi's installer also clears the unrelated package older Naron versions installed.
           const useScript = (isTermuxEnv || (target === 'kimi' && process.platform !== 'win32')) && fs.existsSync(script);
           const cmd = useScript
             ? ['bash', [script]]
@@ -7923,14 +7924,14 @@ wssAcp.on('connection', (ws, req) => {
           if (!info.isFile() && !info.isSymbolicLink()) {
             throw new Error('Only files can be moved to Trash.');
           }
-          const trash = path.join(fs.realpathSync(os.homedir()), '.orbit-trash');
+          const trash = path.join(fs.realpathSync(os.homedir()), '.naron-trash');
           fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
           if (!fs.lstatSync(trash).isDirectory()) {
-            throw new Error('.orbit-trash must be a directory.');
+            throw new Error('.naron-trash must be a directory.');
           }
           const relative = path.relative(trash, full);
           if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
-            throw new Error('This file is already in .orbit-trash.');
+            throw new Error('This file is already in .naron-trash.');
           }
           const entry = fs.mkdtempSync(path.join(trash, 'item-'));
           const destination = path.join(entry, path.basename(full));
@@ -7938,7 +7939,7 @@ wssAcp.on('connection', (ws, req) => {
             fs.renameSync(full, destination);
           } catch (err) {
             try { fs.rmdirSync(entry); } catch {}
-            if (err.code === 'EXDEV') throw new Error('The file and .orbit-trash are on different drives.');
+            if (err.code === 'EXDEV') throw new Error('The file and .naron-trash are on different drives.');
             throw err;
           }
           reply({ type: 'file:trashed', path: source, trashPath: destination });
@@ -8016,7 +8017,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'bridge:update_files': {
-          // Allow the updated Orbit Android APK to push its bundled bridge scripts directly to Termux
+          // Allow the updated Naron Android APK to push its bundled bridge scripts directly to Termux
           // and automatically re-run termux-setup.sh + restart the bridge.
           if (!isTermuxEnv || !local) {
             reply({ type: 'bridge:error', message: 'Bridge updates require the local Android Termux connection.' });
@@ -8074,7 +8075,7 @@ wssAcp.on('connection', (ws, req) => {
               });
               child.unref();
             } else {
-              const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+              const startScript = path.join(os.homedir(), '.naron', 'start-bridge.sh');
               const child = spawn(bashBin, [startScript, '--restart'], {
                 detached: true,
                 stdio: 'ignore',
@@ -8126,7 +8127,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'sync:configure': {
-          const saved = writeOrbitConfig({
+          const saved = writeNaronConfig({
             ...(typeof msg.autoSyncCloud === 'boolean' ? { autoSyncCloud: msg.autoSyncCloud } : {}),
             ...(typeof msg.autoSyncAgentSetup === 'boolean' ? { autoSyncAgentSetup: msg.autoSyncAgentSetup } : {}),
             ...(typeof msg.cloudRepoUrl === 'string' ? { cloudRepoUrl: msg.cloudRepoUrl.trim() } : {}),
@@ -8320,10 +8321,10 @@ wssAcp.on('connection', (ws, req) => {
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: withNetwork(agentEnv({
                   BROWSER: 'echo',
-                  AGY_POCKET_CWD: config.workspaceRoot,
+                  NARON_CWD: config.workspaceRoot,
                   // Wide enough that long OAuth URLs are never hard-wrapped by the CLI's renderer.
-                  AGY_POCKET_COLS: '4000',
-                  AGY_POCKET_ROWS: '28',
+                  NARON_COLS: '4000',
+                  NARON_ROWS: '28',
                 })),
               });
               activeAuthProcs.set(b, {
@@ -8591,7 +8592,7 @@ wssAcp.on('connection', (ws, req) => {
             type: 'bridge:lan_enabling',
             pairing: getPairingInfo(true, { host: '0.0.0.0', port, identity, token: tok }),
           });
-          const startScript = path.join(os.homedir(), '.agy-pocket', 'start-bridge.sh');
+          const startScript = path.join(os.homedir(), '.naron', 'start-bridge.sh');
           setTimeout(() => {
             acp._saveSessionsNow();
             try { acp.proc?.kill('SIGTERM'); } catch {}
@@ -8673,23 +8674,23 @@ function killPty(pty) {
 
 // Keep the Bash startup in server.mjs so older Termux bridges can receive it via their
 // existing bridge:update_files allowlist.
-const ORBIT_SHELL_RC = `
-# Bash startup for Orbit's Shell tab. Load the usual login configuration first.
+const NARON_SHELL_RC = `
+# Bash startup for Naron's Shell tab. Load the usual login configuration first.
 if [[ -z "\${USER:-}" ]]; then export USER="$(id -un)"; fi
 if [[ -n \${PREFIX:-} && -r $PREFIX/etc/profile ]]; then
     source "$PREFIX/etc/profile"
 elif [[ -r /etc/profile ]]; then
     source /etc/profile
 fi
-for _orbit_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
-    if [[ -r $_orbit_profile ]]; then
-        source "$_orbit_profile"
+for _naron_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
+    if [[ -r $_naron_profile ]]; then
+        source "$_naron_profile"
         break
     fi
 done
-unset _orbit_profile
+unset _naron_profile
 
-_orbit_shell_context() {
+_naron_shell_context() {
     local line flags branch= oid= changes= ahead= behind= dir=$PWD
     local -a parts=()
     while IFS= read -r line; do
@@ -8749,46 +8750,46 @@ _orbit_shell_context() {
     fi
 }
 
-_orbit_shell_prompt() {
+_naron_shell_prompt() {
     local status=$?
-    _orbit_prompt_context=$(_orbit_shell_context)
-    _orbit_prompt_context=\${_orbit_prompt_context//[[:cntrl:]]/}
-    # Readline excludes the SGR bytes from its width. Orbit Native uses them to identify prompt
+    _naron_prompt_context=$(_naron_shell_context)
+    _naron_prompt_context=\${_naron_prompt_context//[[:cntrl:]]/}
+    # Readline excludes the SGR bytes from its width. Naron uses them to identify prompt
     # cells. Expand the context as data after Bash decodes prompt escapes.
-    PS1='\\[\\e[38;2;222;231;248m\\]\\w\\[\\e[38;2;180;198;235m\\]\${_orbit_prompt_context} \\[\\e[38;2;111;214;244m\\]❯\\[\\e[0m\\] '
-    if [[ -z \${BLE_ATTACHED-} ]]; then _orbit_shell_ready; fi
+    PS1='\\[\\e[38;2;222;231;248m\\]\\w\\[\\e[38;2;180;198;235m\\]\${_naron_prompt_context} \\[\\e[38;2;111;214;244m\\]❯\\[\\e[0m\\] '
+    if [[ -z \${BLE_ATTACHED-} ]]; then _naron_shell_ready; fi
     return "$status"
 }
 
-# Open a file in Orbit's editor: the app reads this OSC from the terminal output.
-orbit-edit() {
+# Open a file in Naron's editor: the app reads this OSC from the terminal output.
+naron-edit() {
     if (( $# != 1 )) || [[ -z $1 ]]; then
-        echo 'usage: orbit-edit <file>' >&2
+        echo 'usage: naron-edit <file>' >&2
         return 2
     fi
     local file=$1
     [[ $file == /* ]] || file=\${PWD%/}/$file
     if [[ ! -f $file ]]; then
-        printf 'orbit-edit: not a file: %q\\n' "$1" >&2
+        printf 'naron-edit: not a file: %q\\n' "$1" >&2
         return 1
     fi
     if [[ $file == *[[:cntrl:]]* ]]; then
-        echo 'orbit-edit: file name contains control characters' >&2
+        echo 'naron-edit: file name contains control characters' >&2
         return 1
     fi
-    printf '\\e]7777;orbit-edit;%s\\a' "$file"
+    printf '\\e]7777;naron-edit;%s\\a' "$file"
 }
 
-_orbit_shell_started() { printf '\\e]133;C\\a'; }
-_orbit_shell_ready() { printf '\\e]133;A\\a'; }
+_naron_shell_started() { printf '\\e]133;C\\a'; }
+_naron_shell_ready() { printf '\\e]133;A\\a'; }
 
 shopt -s promptvars
 PROMPT_DIRTRIM=\${PROMPT_DIRTRIM-3}
 if declare -F blehook >/dev/null; then
     # ble.sh owns command dispatch and may evaluate PS0 during editor operations.
-    blehook PRECMD+=_orbit_shell_prompt
-    blehook PREEXEC+=_orbit_shell_started
-    blehook POSTEXEC+=_orbit_shell_ready
+    blehook PRECMD+=_naron_shell_prompt
+    blehook PREEXEC+=_naron_shell_started
+    blehook POSTEXEC+=_naron_shell_ready
     bleopt prompt_ps1_final= prompt_ps1_transient=
     if [[ $OSTYPE == linux-android && "\${PREFIX:-}" == *com.termux* ]] && declare -F ble/gdict#set >/dev/null; then
         ble/gdict#set _ble_util_locale_broken_notified C 1
@@ -8801,15 +8802,15 @@ if declare -F blehook >/dev/null; then
             ble/util/buffer.flush
         fi
     else
-        _orbit_shell_prompt
+        _naron_shell_prompt
         ble-attach
     fi
 else
     # Append after other prompt hooks, including hooks that set PS1.
     if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
-        PROMPT_COMMAND+=( _orbit_shell_prompt )
+        PROMPT_COMMAND+=( _naron_shell_prompt )
     else
-        PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND$'\\n'}_orbit_shell_prompt"
+        PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND$'\\n'}_naron_shell_prompt"
     fi
     # Bash emits PS0 after reading a complete command, just before executing it.
     PS0="\${PS0-}"$'\\e]133;C\\a'
@@ -8832,16 +8833,16 @@ function buildPtyLaunch({ kind, backend, file, editor, cwd, bash }) {
   if (kind === 'shell') {
     const shellBin = bash ? bashBin : userShell();
     if (path.basename(shellBin) === 'bash') {
-      const rcfile = storage.files['orbit-shell.rc'];
+      const rcfile = storage.files['naron-shell.rc'];
       const state = path.dirname(rcfile);
       const tmp = `${rcfile}.${process.pid}.tmp`;
       try {
         fs.mkdirSync(state, { recursive: true });
-        fs.writeFileSync(tmp, ORBIT_SHELL_RC, 'utf8');
+        fs.writeFileSync(tmp, NARON_SHELL_RC, 'utf8');
         fs.renameSync(tmp, rcfile);
         return { args: [helperPath, shellBin, '--rcfile', rcfile, '-i'], label: 'bash' };
       } catch (err) {
-        bridgeLog('pty', 'Could not write Orbit shell startup', err.message);
+        bridgeLog('pty', 'Could not write Naron shell startup', err.message);
       }
     }
     return { args: [helperPath, shellBin, '-l'], label: path.basename(shellBin) };
@@ -8873,13 +8874,13 @@ function spawnPty(key, sig, spec, cols, rows) {
   const launch = buildPtyLaunch(spec);
   // Agent TUIs get the agent environment ($SHELL, ripgrep); shells and editors keep the user's.
   const ptyEnv = spec.kind !== 'agent' ? { ...process.env } : spec.backend === 'codex' ? codexEnv() : agentEnv();
-  delete ptyEnv.ORBIT_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
+  delete ptyEnv.NARON_GREETED; // the bridge may run inside a greeted shell; each Shell tab greets once
   if (spec.kind === 'shell') {
-    delete ptyEnv.ORBIT_NO_GREETING;
-    ptyEnv.ORBIT_APP_SHELL = '1'; // lets ~/.bashrc skip Starship initialization in Orbit
+    delete ptyEnv.NARON_NO_GREETING;
+    ptyEnv.NARON_APP_SHELL = '1'; // lets ~/.bashrc skip Starship initialization in Naron
   } else {
-    ptyEnv.ORBIT_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
-    delete ptyEnv.ORBIT_APP_SHELL;
+    ptyEnv.NARON_NO_GREETING = '1'; // agent TUIs / editors never show the fastfetch greeting
+    delete ptyEnv.NARON_APP_SHELL;
   }
   const onTermux = String(process.env.PREFIX || '').includes('com.termux');
   const hasUtf8 = /utf-?8/i.test(ptyEnv.LC_ALL || ptyEnv.LC_CTYPE || ptyEnv.LANG || '');
@@ -8897,9 +8898,9 @@ function spawnPty(key, sig, spec, cols, rows) {
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       DISABLE_AUTOUPDATER: '1',
-      AGY_POCKET_CWD: spec.cwd,
-      AGY_POCKET_COLS: String(cols),
-      AGY_POCKET_ROWS: String(rows),
+      NARON_CWD: spec.cwd,
+      NARON_COLS: String(cols),
+      NARON_ROWS: String(rows),
     },
   });
   const pty = {
@@ -8949,7 +8950,7 @@ function spawnPty(key, sig, spec, cols, rows) {
   });
   proc.on('error', (err) => {
     bridgeLog('pty', `${key} failed to start`, err.message);
-    ptyBroadcast(pty, { type: 'tui:output', data: Buffer.from(`\r\n[Orbit] Could not start PTY: ${err.message}\r\n`).toString('base64') });
+    ptyBroadcast(pty, { type: 'tui:output', data: Buffer.from(`\r\n[Naron] Could not start PTY: ${err.message}\r\n`).toString('base64') });
   });
   proc.on('close', () => {
     pty.exited = true;
@@ -8990,7 +8991,7 @@ wssTui.on('connection', (ws, req) => {
     const what = kind === 'shell' ? 'shell' : kind === 'editor' ? editor || 'editor' : backend;
     ptySend(ws, {
       type: 'tui:output',
-      data: Buffer.from(`\r\n\x1b[33m[Orbit]\x1b[0m PTY tabs (${what}) need a Linux/Termux bridge; Windows ConPTY isn't supported yet.\r\n`).toString('base64'),
+      data: Buffer.from(`\r\n\x1b[33m[Naron]\x1b[0m PTY tabs (${what}) need a Linux/Termux bridge; Windows ConPTY isn't supported yet.\r\n`).toString('base64'),
     });
     return;
   }
@@ -9050,7 +9051,7 @@ if (GIT_JOB) {
 
 for (const listener of [server, phoneLocalServer].filter(Boolean)) {
   listener.on('error', (error) => {
-    console.error(`[agy-pocket] listener failed: ${error.message}`);
+    console.error(`[naron] listener failed: ${error.message}`);
     crashLog(`listener failed, exiting: ${error.stack || error}`);
     process.exit(1);
   });
@@ -9085,16 +9086,16 @@ server.listen(config.port, config.host, () => {
   runningBuildTag();
   refreshEditorInfo();
   detectClaudeHelpFlags();
-  console.log(`[agy-pocket] bridge listening on ${useTls ? 'https' : 'http'}://${config.host}:${config.port}`);
+  console.log(`[naron] bridge listening on ${useTls ? 'https' : 'http'}://${config.host}:${config.port}`);
   if (useTls && config.printPairing) {
     const addresses = config.host === '0.0.0.0' || config.host === '::' ? getLocalLanIps() : [config.host];
     for (const preferredIp of addresses) {
       console.log(getPairingInfo(true, { preferredIp }).pairingUri);
     }
   }
-  console.log(`[agy-pocket] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
-  console.log(`[agy-pocket] workspace root: ${config.workspaceRoot}`);
-  if (config.token) console.log(`[agy-pocket] bearer token auth: enabled`);
+  console.log(`[naron] agy binary: ${config.agyBin} (available: ${agyAvailable})`);
+  console.log(`[naron] workspace root: ${config.workspaceRoot}`);
+  if (config.token) console.log(`[naron] bearer token auth: enabled`);
   scanUsageLimits(false).catch(() => {});
   collectVersionInfo(true).catch(() => {});
   let lastLimitsSig = '';
@@ -9132,7 +9133,7 @@ server.listen(config.port, config.host, () => {
   setTimeout(async () => {
     const rep = await syncAllInBackground();
     if (rep.summary) {
-      console.log(`[agy-pocket] startup sync: ${rep.summary}`);
+      console.log(`[naron] startup sync: ${rep.summary}`);
       acp.broadcast({ type: 'sync:auto_report', ...rep });
     }
   }, 2500).unref();

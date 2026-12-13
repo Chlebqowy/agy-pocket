@@ -5,8 +5,8 @@
 //! `assets/icons/gen_icons.py`: 24-unit viewBox, 1.75 stroke, round caps/joins), rasterised by
 //! resvg as a white mask at the exact physical pixel size (`size * pixels_per_point`), cached
 //! per (icon, pixel size) and tinted at draw time. So icons are crisp at every size and any
-//! colour animates for free. The brand mark (`OrbitMark`) has gradients that follow the live
-//! agent palette, so it is painted with meshes: [`paint_orbit_mark`].
+//! colour animates for free. The brand mark (`NaronMark`) has gradients that follow the live
+//! agent palette, so it is painted with meshes: [`paint_naron_mark`].
 //!
 //! Usage: `paint_icon(painter, Icon::Settings, center, 18.0, pal.text)`, or the widget
 //! `icon(ui, Icon::Folder, 15.0, colour)`; `Icon::agent(backend)` = the web's `AgentIcon`.
@@ -102,14 +102,14 @@ icons! {
 }
 
 impl Icon {
-    /// `AgentIcon` (`agents.tsx`): agy = Orbit, Claude = Spark, Codex = Codex, Local = Cpu.
-    pub fn agent(backend: orbit_proto::Backend) -> Icon {
+    /// `AgentIcon` (`agents.tsx`): agy = Naron, Claude = Spark, Codex = Codex, Local = Cpu.
+    pub fn agent(backend: naron_proto::Backend) -> Icon {
         match backend {
-            orbit_proto::Backend::Agy => Icon::Orbit,
-            orbit_proto::Backend::Claude => Icon::Spark,
-            orbit_proto::Backend::Codex => Icon::Codex,
-            orbit_proto::Backend::Kimi => Icon::Spark,
-            orbit_proto::Backend::Local => Icon::Cpu,
+            naron_proto::Backend::Agy => Icon::Orbit,
+            naron_proto::Backend::Claude => Icon::Spark,
+            naron_proto::Backend::Codex => Icon::Codex,
+            naron_proto::Backend::Kimi => Icon::Spark,
+            naron_proto::Backend::Local => Icon::Cpu,
         }
     }
 }
@@ -133,7 +133,7 @@ struct Cache(Arc<Mutex<HashMap<(Icon, u32), TextureHandle>>>);
 
 /// The cached mask texture of `icon` at `px` physical pixels.
 fn texture(ctx: &egui::Context, icon: Icon, px: u32) -> TextureHandle {
-    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("orbit-icon-cache")).clone());
+    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("naron-icon-cache")).clone());
     let mut map = cache.0.lock().unwrap_or_else(|e| e.into_inner());
     map.entry((icon, px))
         .or_insert_with(|| ctx.load_texture(format!("icon-{}-{px}", icon.web_name()), rasterize(icon, px), TextureOptions::LINEAR))
@@ -166,11 +166,11 @@ pub fn icon(ui: &mut Ui, icon: Icon, size: f32, colour: Color32) -> Response {
     resp
 }
 
-/// `OrbitMark` (`Icons.tsx`): the brand mark (32-unit viewBox) at `size` points, painted with
+/// `NaronMark` (`Icons.tsx`): the brand mark (32-unit viewBox) at `size` points, painted with
 /// meshes so its gradients follow the animated palette: planet `r 7.5` filled agent-1 ->
 /// agent-3 (diagonal), ring `rx 14 ry 5` rotated -24deg stroked 2 with agent-1 @0.2 -> agent-2
 /// -> agent-3 @0.9 along its major axis, moon `r 1.8` in `--text`.
-pub fn paint_orbit_mark(painter: &Painter, center: Pos2, size: f32, pal: &Theme) {
+pub fn paint_naron_mark(painter: &Painter, center: Pos2, size: f32, pal: &Theme) {
     let u = size / 32.0;
     let at = |x: f32, y: f32| center + vec2((x - 16.0) * u, (y - 16.0) * u);
     let c = at(16.0, 16.0);
@@ -236,11 +236,11 @@ mod tests {
                 for (i, &icon) in Icon::ALL.iter().enumerate() {
                     paint_icon(&p, icon, pos2(20.0 + i as f32 * 20.0, 20.0), 16.0, pal.text);
                 }
-                paint_orbit_mark(&p, pos2(40.0, 60.0), 30.0, &pal);
+                paint_naron_mark(&p, pos2(40.0, 60.0), 30.0, &pal);
             });
             out.textures_delta.clear();
         }
-        let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("orbit-icon-cache")).clone());
+        let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("naron-icon-cache")).clone());
         assert_eq!(cache.0.lock().unwrap().len(), Icon::ALL.len(), "one texture per icon and size, reused");
     }
 }

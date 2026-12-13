@@ -1,6 +1,6 @@
-# Orbit: terms and licence review (2026-11-30)
+# Naron: terms and licence review (2026-11-30)
 
-A sourced compliance review of how Orbit uses the agent CLIs, not legal advice. Quotes are from the
+A sourced compliance review of how Naron uses the agent CLIs, not legal advice. Quotes are from the
 vendors' own pages as read on 2026-11-30; re-check them before a release, since all of them change.
 
 ## Summary
@@ -12,15 +12,15 @@ vendors' own pages as read on 2026-11-30; re-check them before a release, since 
 | Claude Code JS fallback: `cli.js` shebang was edited | Risk; now fixed | Fixed in 2.2.1: wrapper runs `node cli.js` |
 | Claude Code JS fallback: ripgrep symlink added inside the npm package's `vendor/` | Low risk | No shipped file changes; only used when the native build can't run |
 | Antigravity (`agy`) on Termux: installed a third-party, binary-patched fork | **Risk**; now fixed | Fixed in 2.2.1: Google's own installer and its official Android build, unmodified |
-| Codex on Termux | OK | Apache-2.0; Orbit fetches OpenAI's own platform binary from npm |
-| A paid "premium" Orbit | Risk unless the paid part is unrelated to AI usage | Design constraint for 3.0 |
-| Names and icons | OK with conditions | Use names only to say what Orbit works with |
+| Codex on Termux | OK | Apache-2.0; Naron fetches OpenAI's own platform binary from npm |
+| A paid "premium" Naron | Risk unless the paid part is unrelated to AI usage | Design constraint for 3.0 |
+| Names and icons | OK with conditions | Use names only to say what Naron works with |
 | Google Play | Not realistic for the Termux mode; a bridge-only build is realistic | See below |
 | F-Droid | OK with anti-features | `NonFreeNet`, likely `NonFreeAdd` |
 
-## 1. Using consumer subscriptions through Orbit
+## 1. Using consumer subscriptions through Naron
 
-Orbit never handles API keys or OAuth tokens. The bridge starts the official CLIs on the user's own
+Naron never handles API keys or OAuth tokens. The bridge starts the official CLIs on the user's own
 phone or PC, and each CLI signs in through its vendor's own flow and stores its own credentials.
 
 **Anthropic** ([Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)):
@@ -32,33 +32,33 @@ phone or PC, and each CLI signs in through its vendor's own flow and stores its 
 - "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf."
 
 Reading: a user running the unmodified `claude` binary, signed in with their own plan, through a tool on
-their own device, is the explicitly allowed case. What made Orbit non-compliant was the patched binary
+their own device, is the explicitly allowed case. What made Naron non-compliant was the patched binary
 (fixed, section 2). Keep these rules:
 - Never read, copy, sync or upload `~/.claude/.credentials.json` or `~/.claude.json` tokens. Cloud and config
   sync must keep excluding them.
-- Sign-in runs `claude /login` in the CLI itself. Orbit relays what the user types to that terminal and
+- Sign-in runs `claude /login` in the CLI itself. Naron relays what the user types to that terminal and
   stores nothing. Safest form: show the login in the real terminal (TUI tab) rather than a custom form.
 - Don't offer one account to several people (no shared or hosted bridges for others).
 - `DISABLE_AUTOUPDATER=1` and `autoUpdates: false` are Claude Code's own settings; turning off the
   updater is not "removing an authentication method".
 
 **OpenAI** ([Sign in with ChatGPT Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)) govern
-apps that implement SIWC themselves. Orbit doesn't: Codex CLI signs in by itself (`codex login`) and
+apps that implement SIWC themselves. Naron doesn't: Codex CLI signs in by itself (`codex login`) and
 keeps its tokens in `~/.codex`. The same terms still show what OpenAI expects of tools around a user's
 plan: "Requests must originate from the user's local runtime or a remote runtime only that user controls",
 no "Pooling, transferring, reselling, gifting, or sharing ChatGPT plan usage or Authentication Tokens",
 "Users must be able to use their ChatGPT plan through SIWC without paying you", and "Do not impersonate
-OpenAI". Orbit fits all of these.
+OpenAI". Naron fits all of these.
 
 **Google**: Antigravity is governed by the Google Terms of Service plus the
 [Antigravity Additional Terms](https://antigravity.google/terms). Google has suspended accounts that used
 third-party software to reach the service with Antigravity OAuth (proxies that reuse the login). Running the
 official `agy` binary locally and talking to it over its own ACP interface is the pattern community answers
-treat as compliant, but there is no official statement. Orbit never touches agy's credentials.
+treat as compliant, but there is no official statement. Naron never touches agy's credentials.
 
 ## 2. Running the vendor binaries on Termux
 
-- **Claude Code native build**: Orbit used to `patchelf` the ELF interpreter, which breaks "must not be
+- **Claude Code native build**: Naron used to `patchelf` the ELF interpreter, which breaks "must not be
   modified". Since 2.2.1 `install-claude.sh` keeps the npm binary byte-for-byte (checked with `cmp`
   against the npm tarball) and starts it as `proot -b $PREFIX/glibc/lib/<loader>:<standard loader path>`,
   which maps Termux's glibc loader to the path the binary asks for. Verified on the x86_64 emulator
@@ -66,22 +66,22 @@ treat as compliant, but there is no official statement. Orbit never touches agy'
   where proot is new and adds some syscall overhead.
 - **Claude Code JS fallback (2.1.112)**: the shebang edit is gone; a wrapper runs `node cli.js`. A symlink
   to Termux's `rg` is added under the package's `vendor/ripgrep/` (no shipped file changes).
-- **Codex**: Apache-2.0, so adapting it is allowed. Orbit downloads OpenAI's own platform package from npm.
+- **Codex**: Apache-2.0, so adapting it is allowed. Naron downloads OpenAI's own platform package from npm.
 - **agy**: before 2.2.1 `install-agy.sh` installed `wallentx/antigravity-cli-termux`, a community fork that
   patches and redistributes Google's proprietary CLI. Google now publishes an official Android (Bionic)
   arm64 build, chosen by its own installer (`https://antigravity.google/cli/install.sh`) when `uname -o` is
-  Android. Since 2.2.1 Orbit runs that installer unchanged (SHA-512 checked by Google's script), so agy
+  Android. Since 2.2.1 Naron runs that installer unchanged (SHA-512 checked by Google's script), so agy
   needs no glibc, proot or patch. Verified on an arm64 phone with a 39-bit address space (agy 1.5.20:
   `--version`, `models` with the existing sign-in). There is no x86_64 Android build. Details:
   `docs/research/agy-official-termux.md`.
 
 ## 3. Names, logos and icons
 
-Use the product names only to say what Orbit works with ("works with Claude Code, Codex and Antigravity
+Use the product names only to say what Naron works with ("works with Claude Code, Codex and Antigravity
 CLIs"). Don't use them in the app name or icon, and don't suggest endorsement. The agent icons in the app
-are Orbit's own drawings (spark, hexagon, planet), not vendor logos; keep it that way. Add a line to the
+are Naron's own drawings (spark, hexagon, planet), not vendor logos; keep it that way. Add a line to the
 README and site: "Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, Antigravity and Gemini
-of Google. Orbit is not affiliated with them."
+of Google. Naron is not affiliated with them."
 
 ## 4. Paid tiers (plan 3.0)
 
@@ -95,7 +95,7 @@ them for other people is not.
 
 [Device and Network Abuse](https://support.google.com/googleplay/android-developer/answer/9888379): an app
 "may not download executable code (such as dex, JAR, .so files) from a source other than Google Play", and
-may not install other apps without consent. Orbit's Termux mode pushes a bridge, installs packages and
+may not install other apps without consent. Naron's Termux mode pushes a bridge, installs packages and
 downloads CLI binaries through Termux, and Play-distributed Termux lacks `RUN_COMMAND` anyway. A Play
 build is realistic only as a **bridge client**: it connects to a bridge the user runs on their own PC or
 Linux machine, and links to instructions instead of installing anything. That's what the Settings bridge
@@ -105,7 +105,7 @@ guide and the "prefer a PC bridge" option are for. The Termux setup stays in the
 
 [Anti-features](https://f-droid.org/docs/Anti-Features/): `NonFreeNet` ("apps that promote or depend
 entirely on a proprietary network service") applies, since every agent is a proprietary AI service.
-`NonFreeAdd` ("promote other Non-Free applications or plugins") likely applies too, because Orbit offers to
+`NonFreeAdd` ("promote other Non-Free applications or plugins") likely applies too, because Naron offers to
 install proprietary CLIs. Neither blocks inclusion. Inclusion needs public source, a build from source
 (the Rust library through cargo-ndk), no proprietary libraries (AndroidX `games-activity` is Apache-2.0),
 and no Google dependency metadata blob in the APK.

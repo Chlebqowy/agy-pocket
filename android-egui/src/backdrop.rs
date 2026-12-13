@@ -1,5 +1,5 @@
-//! Orbit's mobile backdrop, ported from the web UI (not Sol's desktop sky):
-//! - nebula: `orbit_core::fx::render_nebula` into a small texture (one texel per 8 points, like
+//! Naron's mobile backdrop, ported from the web UI (not Sol's desktop sky):
+//! - nebula: `naron_core::fx::render_nebula` into a small texture (one texel per 8 points, like
 //!   `web/src/fx.ts`), scaled up by the GPU with linear filtering;
 //! - starfield: the eight dots of `.app-shell::before` (`web/src/styles.css`), tiled 340x420,
 //!   each a `radial-gradient(Npx Npx, white a, transparent 60%)` cone; opacity .8, .22 in Black
@@ -10,14 +10,14 @@
 //! [`Backdrop::frost`] hands the nebula texture to `crate::fx::glass` for its `backdrop-filter` look.
 //!
 //! Colours come from the agent palette (`theme.css` tokens) through one
-//! `orbit_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
+//! `naron_core::fx::Transition`: agent and Phone/PC link changes spring in OKLCH, retargetable
 //! mid-flight with no cooldown. The nebula texture is re-rendered only while the springs move.
 
 use crate::fx as efx;
 use crate::settings::{CustomPalette, ThemeMode};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2, vec2};
-use orbit_core::color::Rgb;
-use orbit_core::fx::{self, NebulaPalette, Transition};
+use naron_core::color::Rgb;
+use naron_core::fx::{self, NebulaPalette, Transition};
 
 /// Which agent's colours are shown (`<html data-agent>` in the web UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub enum Link {
     PeerPhone,
 }
 
-/// The ten `fx::TOKENS` for an agent in the Orbit (dark) theme, from `web/src/theme.css`.
+/// The ten `fx::TOKENS` for an agent in the Naron (dark) theme, from `web/src/theme.css`.
 pub fn agent_tokens(agent: Agent) -> [&'static str; 10] {
     match agent {
         //            agent-1    agent-2    agent-3    agent-ink  fill-1     fill-2     fill-3     bg-1       bg-2       bg-3
@@ -127,7 +127,7 @@ pub struct Backdrop {
     custom: CustomPalette,
     /// Colours follow the active agent (user setting; off = the theme's base palette for all).
     follow_agent: bool,
-    /// The theme's base palette, shown when colours don't follow the agent (Orbit: agy's
+    /// The theme's base palette, shown when colours don't follow the agent (Naron: agy's
     /// blues; Aurora: Local's greens; see PLAN A7).
     base_agent: Agent,
     texture: Option<TextureHandle>,
@@ -276,7 +276,7 @@ impl Backdrop {
         let image = egui::ColorImage::from_rgba_unmultiplied(size, &self.buf);
         match &mut self.texture {
             Some(t) => t.set(image, TextureOptions::LINEAR),
-            None => self.texture = Some(ctx.load_texture("orbit-nebula", image, TextureOptions::LINEAR)),
+            None => self.texture = Some(ctx.load_texture("naron-nebula", image, TextureOptions::LINEAR)),
         }
         self.tex_size = size;
         self.dirty = false;
@@ -378,7 +378,7 @@ mod tests {
         b.set_follow_agent(false, true);
         b.set(Agent::Claude, Link::Phone, true);
         assert!(!b.step(1.0 / 60.0), "nothing to animate");
-        assert_eq!(b.token(1), agy, "still Orbit's default palette");
+        assert_eq!(b.token(1), agy, "still Naron's default palette");
         assert_eq!(b.agent(), Agent::Claude);
         b.set_base_agent(Agent::Local, true); // e.g. the Aurora theme
         assert_eq!(b.token(1), Backdrop::new(Agent::Local, Link::Phone).token(1));

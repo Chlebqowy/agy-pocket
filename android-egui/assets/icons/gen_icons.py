@@ -3,7 +3,7 @@
 Source of truth: web/src/components/Icons.tsx (every `export const <Name>Icon`). Each icon becomes
 `<kebab-name>.svg` with the shared `base()` attributes (24-unit viewBox, no fill, 1.75 stroke,
 round caps and joins) and `currentColor` replaced by white, so Rust can rasterise a white mask
-and tint it at draw time (`android-egui/src/icons.rs`). `OrbitMark` is not exported here: its
+and tint it at draw time (`android-egui/src/icons.rs`). `NaronMark` is not exported here: its
 gradients follow the live agent palette, so Rust paints it with meshes.
 
 Usage (from the repo root): python android-egui/assets/icons/gen_icons.py

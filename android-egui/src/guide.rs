@@ -42,7 +42,7 @@ pub(crate) fn step_list(ui: &mut egui::Ui, pal: &Palette, width: f32, first: u32
     }
 }
 
-/// How to run Orbit's bridge on a PC and connect to it. `in_settings`: shown above the PC's
+/// How to run Naron's bridge on a PC and connect to it. `in_settings`: shown above the PC's
 /// fields in Settings > Bridges (else on the connection card, which points there).
 pub(crate) fn pc_bridge_steps(ui: &mut egui::Ui, pal: &Palette, width: f32, in_settings: bool) {
     use Span::*;
@@ -62,7 +62,7 @@ pub(crate) fn pc_bridge_steps(ui: &mut egui::Ui, pal: &Palette, width: f32, in_s
                 Strong("Node.js 20 or newer"),
                 Text(" and the agent CLIs you want (Claude Code, Codex, Antigravity), and sign in to them there."),
             ],
-            &[Text("Get Orbit's "), Code("bridge"), Text(" folder (from the Orbit release or the source) and open a terminal in it.")],
+            &[Text("Get Naron's "), Code("bridge"), Text(" folder (from the Naron release or the source) and open a terminal in it.")],
             &[
                 Text("Windows: run "),
                 Code("powershell -ExecutionPolicy Bypass -File start-pc.ps1"),

@@ -1,4 +1,4 @@
-//! Orbit's visual effects, ported 1:1 from the web UI (`web/src/styles.css` keyframes and the
+//! Naron's visual effects, ported 1:1 from the web UI (`web/src/styles.css` keyframes and the
 //! rules that use them, `theme.css` glass tokens, `components/FxDecor.tsx` + `fx.ts` decor
 //! tiles, `hooks/usePresence.ts`). Every function takes the rect/radius/colours it paints and an
 //! [`Fx`] (time + Full/Fast), so the surfaces apply them where the web does (table below).
@@ -52,7 +52,7 @@
 //! | [`presence`] [`Motion::Sheet`] | `.modal-backdrop` + `.modal-sheet` exit (5062: sheet sinks 36 px) | |
 //! | [`presence`] [`Motion::Scrim`] (`scrim-in` 220 ms ease-out) | `.modal-backdrop`, `.drawer-backdrop`, `.workspace-popover-scrim` (5040) | |
 //! | [`tween`] (`transition: … var(--ease)` 180 ms (.2,.7,.2,1)) | `.drawer` slide (`translateX(-100%)` -> 0, 475), hover/active colours everywhere | |
-//! | [`crate::planet`] (`orbit-spin` 11 s/-2.3 s, `orbit-spin-rev` 7.5 s/-4.8 s, `moon-billboard-1/2`) | `.orbit-scene` home hero (ChatView.tsx:579) and `.orbit-scene-small` loading state (565) | Fast: reduced-motion angles (38deg / 214deg) |
+//! | [`crate::planet`] (`orbit-spin` 11 s/-2.3 s, `orbit-spin-rev` 7.5 s/-4.8 s, `moon-billboard-1/2`) | `.naron-scene` home hero (ChatView.tsx:579) and `.naron-scene-small` loading state (565) | Fast: reduced-motion angles (38deg / 214deg) |
 //! | `Backdrop` (nebula canvas, `.app-shell::before` stars, `::after` arc) | whole screen | `crate::backdrop` |
 //!
 //! Dead keyframes (defined, never applied): `orbit`, `sheet-up`, `prism-sheet-in`; `toast-in`,
@@ -98,13 +98,13 @@ impl Fx {
     /// This frame's clock as installed by the app ([`Fx::install`]): use this in every surface,
     /// so the Full/Fast mode and the (screenshot-fixable) clock are the same everywhere.
     pub fn of(ctx: &Context) -> Self {
-        ctx.data(|d| d.get_temp::<Fx>(egui::Id::unique("orbit-fx-frame")))
+        ctx.data(|d| d.get_temp::<Fx>(egui::Id::unique("naron-fx-frame")))
             .unwrap_or_else(|| Self::new(ctx, Effects::Full))
     }
     /// Called by the app once per frame; `time` overrides the context clock (demo screenshots).
     pub fn install(ctx: &Context, effects: Effects, time: Option<f64>) {
         let fx = Self { time: time.unwrap_or_else(|| ctx.input(|i| i.time)), effects };
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("orbit-fx-frame"), fx));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("naron-fx-frame"), fx));
     }
     /// A fixed time (screenshots, tests).
     pub fn at(time: f64, effects: Effects) -> Self {
@@ -338,7 +338,7 @@ impl Tokens {
     }
 
     /// The tokens of `theme` for the frame's (animated) palette. Custom uses its own surface
-    /// colour (`custom_surface`, `custom_bg`; Orbit's defaults when `None`).
+    /// colour (`custom_surface`, `custom_bg`; Naron's defaults when `None`).
     pub fn resolve(theme: ThemeMode, pal: &Palette, custom: Option<(Color32, Color32)>) -> Self {
         let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
         let [b1, _, b3] = pal.bg;
@@ -719,7 +719,7 @@ const CONE_TEX: usize = 128;
 const CONE_R: f32 = 0.45;
 
 fn cone_texture(ctx: &Context) -> TextureHandle {
-    let id = Id::unique("orbit-fx-cone");
+    let id = Id::unique("naron-fx-cone");
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
     }
@@ -734,7 +734,7 @@ fn cone_texture(ctx: &Context) -> TextureHandle {
             px.push(Color32::from_white_alpha(a));
         }
     }
-    let cone = ctx.load_texture("orbit-fx-cone", egui::ColorImage::new([n, n], px), TextureOptions::LINEAR);
+    let cone = ctx.load_texture("naron-fx-cone", egui::ColorImage::new([n, n], px), TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, cone.clone()));
     cone
 }
@@ -1104,9 +1104,9 @@ pub fn menu_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, co
     }
 }
 
-/// `FxDecor kind="blobs"`: the orbit-core blob tile (agent-2, agent-3, agent-1 glows) on a 170%
+/// `FxDecor kind="blobs"`: the naron-core blob tile (agent-2, agent-3, agent-1 glows) on a 170%
 /// canvas at -35%, moved by `fx-drift 13s ease-in-out infinite alternate` (Full; parked in
-/// Fast). Same pixels as `orbit_core::decor::render_blobs`, as three GPU cones.
+/// Fast). Same pixels as `naron_core::decor::render_blobs`, as three GPU cones.
 pub fn decor_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, colours: [Color32; 3], fx: Fx) {
     let clip = rrect_path(rect, corners);
     let p = cycle(fx.deco(), 13.0, 0.0, true);
@@ -1290,7 +1290,7 @@ pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>,
     painter.add(Shape::mesh(mesh));
 }
 
-/// `ring-flow`: the Orbit composer rim shine — two opposite bright glints (white and
+/// `ring-flow`: the Naron composer rim shine — two opposite bright glints (white and
 /// agent-tinted white) orbiting smoothly 360° around the full composer perimeter while `busy`
 /// in Full mode (`2.4 s`, zero snapping), and parked cleanly when idle or in Fast mode.
 pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent1: Color32, busy: bool, fx: Fx) {

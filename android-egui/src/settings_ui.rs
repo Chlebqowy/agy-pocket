@@ -30,15 +30,15 @@ use crate::settings::{
 use crate::style::{Icon, Palette, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, mix};
-use crate::{Effects, OrbitApp, platform};
+use crate::{Effects, NaronApp, platform};
 use egui::{
     Color32, Id, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
 };
-use orbit_proto::pair::{PairClient, PairEvent};
-use orbit_proto::sync::{
+use naron_proto::pair::{PairClient, PairEvent};
+use naron_proto::sync::{
     BranchSyncDirection, ClaudeRcStatus, CloudConfig, CloudLocation, SyncConfig,
 };
-use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
+use naron_proto::{Backend, ClientEvent, ServerEvent, request};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -140,14 +140,14 @@ pub struct SettingsSheet {
     tos_modal: Option<tos_modal::PendingTos>,
     /// Drafts for Direct API providers (Settings > Accounts).
     pub direct_api: settings::DirectApiSettings,
-    direct_api_tab: orbit_proto::direct_api::ApiProvider,
+    direct_api_tab: naron_proto::direct_api::ApiProvider,
     /// In-flight "Test & fetch models" probe for Direct APIs.
     api_probe: Option<(
-        orbit_proto::direct_api::ApiProvider,
-        orbit_proto::direct_api::DirectApiProbe,
+        naron_proto::direct_api::ApiProvider,
+        naron_proto::direct_api::DirectApiProbe,
     )>,
-    api_probe_status: Option<(orbit_proto::direct_api::ApiProvider, Result<usize, String>)>,
-    acrux_probe: Option<orbit_proto::https::HttpsProbe>,
+    api_probe_status: Option<(naron_proto::direct_api::ApiProvider, Result<usize, String>)>,
+    acrux_probe: Option<naron_proto::https::HttpsProbe>,
     pub(crate) acrux_checked: bool,
     pub(crate) acrux_available: bool,
     scroll_to_tab: bool,
@@ -252,7 +252,7 @@ impl SettingsLive {
         self.pair_code = s("pairCode");
     }
 
-    fn set_auth(&mut self, s: &orbit_proto::sync::AuthStatus) {
+    fn set_auth(&mut self, s: &naron_proto::sync::AuthStatus) {
         for b in Backend::ALL {
             self.auth_status.insert(b, s.get(b));
         }
@@ -636,7 +636,7 @@ fn time36() -> String {
 // App wiring
 // =============================================================================================
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
         self.dismiss_drawer();
         self.composer.close_popups();
@@ -669,7 +669,7 @@ impl OrbitApp {
             restore_menu: false,
             tos_modal: None,
             direct_api: s.direct_api.clone(),
-            direct_api_tab: orbit_proto::direct_api::ApiProvider::from_backend(s.agent),
+            direct_api_tab: naron_proto::direct_api::ApiProvider::from_backend(s.agent),
             api_probe: None,
             api_probe_status: None,
             acrux_probe: None,
@@ -1373,11 +1373,11 @@ impl OrbitApp {
                         ui,
                         pal,
                         if primary_is_device {
-                            "Copy the one-time code above, open the sign-in page, and enter it. Orbit finishes automatically."
+                            "Copy the one-time code above, open the sign-in page, and enter it. Naron finishes automatically."
                         } else if primary_is_manual {
                             "After signing in, copy the code the page shows and paste it below."
                         } else {
-                            "Sign in in the browser; Orbit finishes the login automatically."
+                            "Sign in in the browser; Naron finishes the login automatically."
                         },
                     );
                 }
@@ -1483,7 +1483,7 @@ impl OrbitApp {
                 Tone::Exec,
                 Icon::Laptop,
                 "Where agents run",
-                Some("On this phone in Termux, or on a computer running Orbit's bridge"),
+                Some("On this phone in Termux, or on a computer running Naron's bridge"),
             );
             let cur = if s.run_on_phone { 0 } else { 1 };
             if let Some(i) = segmented(ui, pal, "run-where", &["This phone (Termux)", "A PC bridge"], cur) {
@@ -1495,7 +1495,7 @@ impl OrbitApp {
             }
             let editing_pc = s.targets.iter().any(|t| t.id == s.editing && t.kind == TargetKind::Pc);
             if s.run_on_phone && !editing_pc {
-                hint(ui, pal, "Orbit installs the agents in Termux on this phone (Termux from F-Droid or GitHub). A PC bridge needs no Termux.");
+                hint(ui, pal, "Naron installs the agents in Termux on this phone (Termux from F-Droid or GitHub). A PC bridge needs no Termux.");
             } else {
                 tinted_box(ui, pal, Tone::Read, |ui| {
                     line(ui, ts(Family::Sans, Weight::W600, 12.0), "Run the bridge on your PC", pal.text);
@@ -1546,7 +1546,7 @@ impl OrbitApp {
             // Link type (select)
             field(ui, pal, &[("Link type", false)], |ui| {
                 let options = [
-                    (LinkType::Bridge, "Orbit bridge"),
+                    (LinkType::Bridge, "Naron bridge"),
                     (LinkType::Claude, "Claude Remote Control"),
                 ];
                 if let Some(v) = select(
@@ -1586,7 +1586,7 @@ impl OrbitApp {
                                         s.fields_live,
                                         "pair",
                                         &mut s.pair,
-                                        "orbit://pair?url=http://...&token=...",
+                                        "naron://pair?url=http://...&token=...",
                                         FieldKind::Url,
                                         true,
                                     )
@@ -1623,7 +1623,7 @@ impl OrbitApp {
                                 }
                                 _ => {
                                     s.url_error =
-                                        "Paste an orbit://pair?... link or \"<url> <token>\" line."
+                                        "Paste an naron://pair?... link or \"<url> <token>\" line."
                                             .into()
                                 }
                             }
@@ -2235,7 +2235,7 @@ impl OrbitApp {
             hint(
                 ui,
                 pal,
-                "The Phone bridge runs in Termux. Orbit starts it when it connects.",
+                "The Phone bridge runs in Termux. Naron starts it when it connects.",
             );
             hint(ui, pal, crate::guide::KEEP_RUNNING_TIP);
             actions(ui, |ui| {
@@ -2321,7 +2321,7 @@ impl OrbitApp {
 
     fn editor_tab(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
         section(ui, pal, |ui| {
-            // `editorInfo` isn't in orbit_proto's Hello yet: the web's fallback texts/list
+            // `editorInfo` isn't in naron_proto's Hello yet: the web's fallback texts/list
             section_head(
                 ui,
                 pal,
@@ -2500,7 +2500,7 @@ impl OrbitApp {
                 let base = if self.settings.theme == ThemeMode::LightColor {
                     "Local (Aurora default)"
                 } else {
-                    "Orbit blue (agy)"
+                    "Naron blue (agy)"
                 };
                 hint(
                     ui,
@@ -2524,7 +2524,7 @@ impl OrbitApp {
                         {
                             // The switch restarts the app, so save first and lose no edits.
                             if platform::can_change_launcher_icon() && self.editor.is_dirty() {
-                                self.toast("Save the open file first — changing the icon restarts Orbit");
+                                self.toast("Save the open file first — changing the icon restarts Naron");
                             } else {
                                 self.settings.launcher_icon = icon;
                                 self.mark_dirty();
@@ -2538,7 +2538,7 @@ impl OrbitApp {
                     ui,
                     pal,
                     if platform::can_change_launcher_icon() {
-                        "Pick an Orbit launcher icon in any agent's colour (Claude orange is the default). Changing it restarts Orbit."
+                        "Pick an Naron launcher icon in any agent's colour (Claude orange is the default). Changing it restarts Naron."
                     } else {
                         "Custom launcher icons apply on Android."
                     },
@@ -2547,7 +2547,7 @@ impl OrbitApp {
             field(ui, pal, &[("Font", false)], |ui| {
                 let cur = usize::from(self.settings.font == FontMode::System);
                 if let Some(i) =
-                    segmented(ui, pal, "font", &["Orbit (Default)", "System font"], cur)
+                    segmented(ui, pal, "font", &["Naron (Default)", "System font"], cur)
                 {
                     self.settings.font = if i == 0 {
                         FontMode::Default
@@ -2788,7 +2788,7 @@ impl OrbitApp {
                             live,
                             format!("cloud-repo-{lid}"),
                             &mut loc.repo_url,
-                            "https://github.com/your-username/orbit-cloud.git",
+                            "https://github.com/your-username/naron-cloud.git",
                             FieldKind::Url,
                             true,
                         )
@@ -3222,7 +3222,7 @@ impl OrbitApp {
         const ACRUX_URL: &str = "https://chlebqowy.github.io/acrux";
         if !s.acrux_checked && s.acrux_probe.is_none() {
             let ctx = ui.ctx().clone();
-            s.acrux_probe = Some(orbit_proto::https::HttpsProbe::start(
+            s.acrux_probe = Some(naron_proto::https::HttpsProbe::start(
                 ACRUX_URL,
                 move || ctx.request_repaint(),
             ));
@@ -3240,7 +3240,7 @@ impl OrbitApp {
                     Tone::Web,
                     Icon::Spark,
                     "Acrux on desktop",
-                    Some("Explore Acrux, the desktop companion for Orbit."),
+                    Some("Explore Acrux, the desktop companion for Naron."),
                 );
                 if btn(ui, pal, Kind::Secondary, Size::Sm, None, "Visit Acrux", true).clicked() {
                     platform::open_url(ui.ctx(), ACRUX_URL);
@@ -3400,7 +3400,7 @@ impl OrbitApp {
                 })
                 .or_else(|| Some(format!("{app_v}-native")));
             let app_compat = format!("B{} P{}", crate::version::BRIDGE_COMPAT, crate::version::PEER_COMPAT);
-            rows.push(("Orbit app".into(), format!("v{app_v} · {app_compat}"), app_tag));
+            rows.push(("Naron app".into(), format!("v{app_v} · {app_compat}"), app_tag));
             let bridge_v = st("bridgeVersion").or_else(|| {
                 self.conn
                     .hello
@@ -3841,7 +3841,7 @@ fn termux_req_box(ui: &mut Ui, pal: &Palette) {
             ("Termux from F-Droid", strong, pal.text),
             (" (not Play Store) and run ", st, pal.text_secondary),
             ("termux-setup-storage", code, pal.text),
-            (" for storage access. After initial setup, Orbit automatically updates & restarts Termux setup on every app update.", st, pal.text_secondary),
+            (" for storage access. After initial setup, Naron automatically updates & restarts Termux setup on every app update.", st, pal.text_secondary),
         ] {
             job.append(t, 0.0, s.format(c));
         }
@@ -4739,7 +4739,7 @@ fn sync_target_row(
     dir: &str,
     default_branch: &str,
     is_base: bool,
-    t: &mut orbit_proto::sync::SetupSyncTarget,
+    t: &mut naron_proto::sync::SetupSyncTarget,
 ) -> bool {
     let enabled = t.enabled;
     let slot = ui.painter().add(Shape::Noop);

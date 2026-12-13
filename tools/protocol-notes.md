@@ -1,12 +1,12 @@
-# Orbit bridge WebSocket protocol (reference for native clients)
+# Naron bridge WebSocket protocol (reference for native clients)
 
-Written 2026-11-27 for `core/orbit-proto` (PLAN-egui-android.md P1). S = `bridge/server.mjs`,
+Written 2026-11-27 for `core/naron-proto` (PLAN-egui-android.md P1). S = `bridge/server.mjs`,
 B = `web/src/api/bridgeClient.ts`, A = `web/src/App.tsx`, T = `web/src/types.ts`. Line numbers
 drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 
 ## 1. Connection
-- Port 8787 (`AGY_POCKET_PORT`). Main socket: `ws://host:port/ws?token=<tok>` (S:4184, B:41).
-- Auth optional (only with `AGY_POCKET_TOKEN`/`--token`, S:3299): `Authorization: Bearer <tok>`
+- Port 8787 (`NARON_PORT`). Main socket: `ws://host:port/ws?token=<tok>` (S:4184, B:41).
+- Auth optional (only with `NARON_TOKEN`/`--token`, S:3299): `Authorization: Bearer <tok>`
   or `?token=`. Failure = raw HTTP 401 + socket destroyed (not JSON). `GET /health` is public.
 - No client hello. On connect the server sends `bridge:hello` (S:4486), then unsolicited:
   `local:status` (PC), `models:list`, `usage:limits`, `bridge:versions`, `bridge:*_error`, `auth:status`.
@@ -30,7 +30,7 @@ drift: search for the quoted names. `/ws/tui` (PTY) is out of scope.
 | `session:set_cwd` | `sessionId?, cwd, createNew?, backend?` | `session:cwd_updated {session, cwd}` | `sessions:list` |
 | `fs:list_dirs` | `path?, baseCwd?, includeFiles?` | `fs:dirs {cwd, parent, home?, dirs:[{name,path}], files?, error?}` | - |
 | `file:read_bytes` / `file:write_bytes` | `path`, `cwd` (+ `contentBase64` to write) | `file:content {path, contentBase64}` / `file:saved` | Hex mode; same size limits as `file:read` / `file:write`. |
-| `file:trash` | `path` (absolute bridge file path) | `file:trashed {path, trashPath}` | Moves to a unique subdirectory of `~/.orbit-trash`. |
+| `file:trash` | `path` (absolute bridge file path) | `file:trashed {path, trashPath}` | Moves to a unique subdirectory of `~/.naron-trash`. |
 | `versions:refresh` / `usage:refresh` | - | `bridge:versions` / `usage:limits` | same |
 
 Prompt to an unknown session id creates a session. Modes: claude `auto|manual|accept-edits|plan`;
@@ -115,9 +115,9 @@ questions/answers, sessionId filtering, reconnect, history replay. Pure helpers 
 - Claude cancel may finish with `error` or `end_turn`.
 - History is the bridge's own event log (≤1500 events); unknown id -> `events: []`.
 
-## 7. Cloud, setup sync, Claude RC, auth, pairing (`core/orbit-proto/src/sync.rs`)
+## 7. Cloud, setup sync, Claude RC, auth, pairing (`core/naron-proto/src/sync.rs`)
 Request builders in `request.rs`, typed events in `ServerEvent` (all replies carry the request's `reqId`).
-- Cloud (`~/.orbit-cloud[-locations/<id>]/conversations/<id>.json`, a git repo per location):
+- Cloud (`~/.naron-cloud[-locations/<id>]/conversations/<id>.json`, a git repo per location):
   `cloud:init` -> `cloud:inited {ok, location{id,name,rootDir,branch,repoUrl}, log, conversations}`;
   `cloud:status|sync` -> `cloud:result {action, ok, log, conversations}`; `cloud:list {locationId?}` ->
   `cloud:list {ok, conversations:[meta]}`; `cloud:save {id,title,backend,cwd,messages,locationId,name,
@@ -143,5 +143,5 @@ Request builders in `request.rs`, typed events in `ServerEvent` (all replies car
 - `setup:install_agy|claude|codex` (existing `setup_install`) -> `setup:accepted`; progress is broadcast:
   `setup:started {target?, update?}`, `setup:log {text}`, `setup:done {target, ok, exitCode,
   <target>Available}`; `setup:update {target}` behaves the same with `update:true`.
-- Web client state to mirror (localStorage): `agy-pocket.sync.v1` = `SyncConfig`, `agy-pocket.cloud.v1` =
+- Web client state to mirror (localStorage): `naron.sync.v1` = `SyncConfig`, `naron.cloud.v1` =
   `CloudConfig` (Rust: `sync::SyncConfig`, `sync::CloudConfig`, each with `configure_request()`).

@@ -37,9 +37,9 @@ def emit(obj: dict) -> None:
 
 def main() -> None:
     cmd = sys.argv[1:] or ["agy"]
-    cwd = os.environ.get("AGY_POCKET_CWD") or os.getcwd()
-    cols = int(os.environ.get("AGY_POCKET_COLS", "80"))
-    rows = int(os.environ.get("AGY_POCKET_ROWS", "28"))
+    cwd = os.environ.get("NARON_CWD") or os.environ.get("AGY_POCKET_CWD") or os.getcwd()
+    cols = int(os.environ.get("NARON_COLS") or os.environ.get("AGY_POCKET_COLS") or "80")
+    rows = int(os.environ.get("NARON_ROWS") or os.environ.get("AGY_POCKET_ROWS") or "28")
 
     pid, master_fd = pty.fork()
     if pid == 0:

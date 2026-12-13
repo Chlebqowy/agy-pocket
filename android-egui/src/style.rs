@@ -3,23 +3,23 @@
 //! - [`crate::theme`]: every `theme.css` token for the current theme ([`Palette`] = `Theme`,
 //!   resolved each frame from the backdrop's animated tokens), gradients + painters;
 //! - [`crate::fonts`]: Inter / Space Grotesk / JetBrains Mono by CSS family + weight;
-//! - [`crate::icons`]: the web's SVG icons ([`Icon`], [`paint_icon`], [`paint_orbit_mark`]).
+//! - [`crate::icons`]: the web's SVG icons ([`Icon`], [`paint_icon`], [`paint_naron_mark`]).
 //!
-//! The `TEXT`, `SURFACE`, ... constants are the Orbit (dark) values, kept for older call sites;
+//! The `TEXT`, `SURFACE`, ... constants are the Naron (dark) values, kept for older call sites;
 //! new code reads the [`Palette`] fields (`pal.text`, `pal.surface`, ...) so light themes work.
 //!
-//! Moves into `core/orbit-ui` with P2.
+//! Moves into `core/naron-ui` with P2.
 
 use crate::theme::Gradient;
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
-pub use crate::icons::{Icon, paint_icon, paint_orbit_mark};
+pub use crate::icons::{Icon, paint_icon, paint_naron_mark};
 pub use crate::theme::lerp;
 
 /// The full resolved token set (`theme.css`) for this frame. See [`crate::theme::Theme`].
 pub type Palette = crate::theme::Theme;
 
-// --- theme.css (Orbit / dark) constants, for code not yet reading the Palette ---
+// --- theme.css (Naron / dark) constants, for code not yet reading the Palette ---
 /// `--text` (dark)
 pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xeb, 0xff);
 /// `--text-secondary` (dark)
@@ -91,10 +91,10 @@ pub fn paint_text(painter: &egui::Painter, pos: Pos2, g: std::sync::Arc<egui::Ga
     painter.galley(pos, g, colour);
 }
 
-/// The empty chat's larger planet scene, based on the web OrbitScene colours and tracks.
-pub fn paint_agent_scene(painter: &egui::Painter, center: Pos2, size: f32, pal: &Palette, agent: orbit_proto::Backend) {
-    let claude = agent == orbit_proto::Backend::Claude;
-    let codex = agent == orbit_proto::Backend::Codex;
+/// The empty chat's larger planet scene, based on the web NaronScene colours and tracks.
+pub fn paint_agent_scene(painter: &egui::Painter, center: Pos2, size: f32, pal: &Palette, agent: naron_proto::Backend) {
+    let claude = agent == naron_proto::Backend::Claude;
+    let codex = agent == naron_proto::Backend::Codex;
     let (light, mid, dark) = if claude {
         (Color32::from_rgb(255, 224, 154), Color32::from_rgb(240, 149, 82), Color32::from_rgb(94, 29, 82))
     } else {
@@ -335,13 +335,13 @@ pub fn field_label(ui: &mut Ui, text: &str) {
 }
 
 /// Installs the web fonts (Inter / Space Grotesk / JetBrains Mono, Noto Emoji fallback) in the
-/// default (Orbit) font mode; `fonts::set_mode` switches to System later.
+/// default (Naron) font mode; `fonts::set_mode` switches to System later.
 pub fn install_fonts(ctx: &egui::Context) {
     crate::fonts::install(ctx, crate::settings::FontMode::Default);
 }
 
 fn palette_id() -> egui::Id {
-    egui::Id::unique("orbit-palette")
+    egui::Id::unique("naron-palette")
 }
 
 /// The palette [`apply_visuals`] installed this frame (for helpers that get no `&Palette`).

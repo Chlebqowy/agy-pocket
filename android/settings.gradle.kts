@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "agy-pocket"
+rootProject.name = "naron"
 include(":app")

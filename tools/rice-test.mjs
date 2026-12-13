@@ -11,17 +11,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, '..', 'bridge', 'server.mjs'), 'utf8');
-const a = src.indexOf('const ORBIT_TERMUX_BLOCK_START');
+const a = src.indexOf('const NARON_TERMUX_BLOCK_START');
 const b = src.indexOf('const activeAuthProcs');
 assert.ok(a > 0 && b > a, 'rice section markers not found');
 const body = src.slice(a, b);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const rice = await new AsyncFunction(
   'fs', 'path', 'os', 'spawn', 'spawnSync', 'execFileSync', 'isTermuxEnv',
-  `${body}\nreturn { applyTermuxAppearance, restoreTermuxAppearance, getTermuxAppearanceStatus, orbitStarshipConfig, orbitShellTheme, orbitFastfetchConfig, orbitBashBlock, termuxAppearancePaths, riceColors, contrastRatio };`,
+  `${body}\nreturn { applyTermuxAppearance, restoreTermuxAppearance, getTermuxAppearanceStatus, naronStarshipConfig, naronShellTheme, naronFastfetchConfig, naronBashBlock, termuxAppearancePaths, riceColors, contrastRatio };`,
 )(fs, path, os, spawn, spawnSync, execFileSync, false);
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-rice-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-rice-'));
 const read = (p) => fs.readFileSync(p, 'utf8');
 const P = rice.termuxAppearancePaths(home);
 let failures = 0;
@@ -66,7 +66,7 @@ await step('generated shell is valid bash', async () => {
   bashN(P.stateEnv);
 });
 
-await step('fastfetch config is valid JSON with the palette and custom Orbit line', async () => {
+await step('fastfetch config is valid JSON with the palette and custom Naron line', async () => {
   const json = JSON.parse(read(P.fastfetchConfig).replace(/^\/\/.*\n/, ''));
   assert.equal(json.logo.color['1'], '38;2;40;135;237');
   assert.ok(json.modules.some((m) => m.type === 'custom' && m.format.includes('agy')));
@@ -89,7 +89,7 @@ await step('block is idempotent (reapply leaves bashrc/profile identical, one bl
   const before = [read(P.bashrc), read(P.bashProfile)];
   await rice.applyTermuxAppearance({ theme: 'dark', agent: 'agy', palette: dark }, home, internal);
   assert.deepEqual([read(P.bashrc), read(P.bashProfile)], before);
-  assert.equal(read(P.bashrc).split('# >>> orbit-termux-appearance >>>').length - 1, 1);
+  assert.equal(read(P.bashrc).split('# >>> naron-termux-appearance >>>').length - 1, 1);
 });
 
 await step('syncOnly re-themes without touching the font; original backups kept', async () => {
@@ -100,7 +100,7 @@ await step('syncOnly re-themes without touching the font; original backups kept'
   assert.equal(r.agent, 'claude');
   assert.equal(fs.statSync(P.termuxFont).mtimeMs, fontBefore);
   assert.ok(read(P.starshipToml).includes('fg:#2f6fd0') || read(P.starshipToml).includes('bg:#2f6fd0'));
-  assert.match(read(P.stateEnv), /ORBIT_AGENT="claude"/);
+  assert.match(read(P.stateEnv), /NARON_AGENT="claude"/);
   assert.equal(fs.readFileSync(path.join(P.backupsDir, 'bashrc.bak'), 'utf8'), ORIG_BASHRC, 'original bashrc backup preserved');
   assert.equal(fs.readFileSync(path.join(P.backupsDir, 'font.bak')).toString(), 'ORIGINAL-FONT');
   bashN(P.themeSh);
@@ -119,7 +119,7 @@ await step('light + dark capsules are readable (contrast >= 4.5 on filled capsul
 
 await step('missing/failed font download is non-fatal', async () => {
   // Fresh HOME so the font marker is absent.
-  const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-rice2-'));
+  const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-rice2-'));
   const r = await rice.applyTermuxAppearance({ theme: 'dark', agent: 'agy' }, h2, { ...internal, fontUrl: 'file:///nonexistent/font.ttf' });
   assert.ok(r.ok);
   assert.match(r.log, /Nerd Font download skipped/);

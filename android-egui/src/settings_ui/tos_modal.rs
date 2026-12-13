@@ -14,7 +14,7 @@ pub(super) struct PendingTos {
     pub agreed: bool,
 }
 
-impl OrbitApp {
+impl NaronApp {
     /// Opens the TOS consent modal for `subject`. If already accepted and not `ReviewOnly`,
     /// runs `action` immediately without prompting again.
     pub(super) fn request_tos_or_run(

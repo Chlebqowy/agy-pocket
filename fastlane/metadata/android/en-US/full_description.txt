@@ -1,4 +1,4 @@
-<p>Orbit is a mobile client for AI coding agents. It runs the official command-line tools of Claude Code, OpenAI Codex and Google Antigravity, either on the phone itself inside Termux, or on your own computer through Orbit's small bridge, and gives them a touch-friendly interface.</p>
+<p>Naron is a mobile client for AI coding agents. It runs the official command-line tools of Claude Code, OpenAI Codex and Google Antigravity, either on the phone itself inside Termux, or on your own computer through Naron's small bridge, and gives them a touch-friendly interface.</p>
 
 <p><b>What you get</b></p>
 <ul>
@@ -10,13 +10,13 @@
 </ul>
 
 <p><b>Your accounts, your machines</b></p>
-<p>Each agent's own CLI signs in with your own account and keeps its own credentials. Orbit never reads, stores or forwards them, and it runs the vendors' tools as they are published.</p>
+<p>Each agent's own CLI signs in with your own account and keeps its own credentials. Naron never reads, stores or forwards them, and it runs the vendors' tools as they are published.</p>
 
 <p><b>Requirements</b></p>
 <ul>
-<li>To run agents on the phone: Termux from F-Droid or its GitHub releases (the Google Play build can't receive Orbit's commands).</li>
-<li>To run them on a PC: Node.js 20 or newer and Orbit's bridge folder (see Settings, Bridges).</li>
+<li>To run agents on the phone: Termux from F-Droid or its GitHub releases (the Google Play build can't receive Naron's commands).</li>
+<li>To run them on a PC: Node.js 20 or newer and Naron's bridge folder (see Settings, Bridges).</li>
 <li>An account with each agent you use.</li>
 </ul>
 
-<p>Orbit is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google.</p>
+<p>Naron is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google.</p>

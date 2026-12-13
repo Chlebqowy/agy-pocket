@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Starts the Orbit PC bridge on Windows so Android devices or other PCs can connect over LAN or Tailscale.
+  Starts the Naron PC bridge on Windows so Android devices or other PCs can connect over LAN or Tailscale.
 #>
 param(
   [ValidateRange(1, 65535)]
@@ -40,15 +40,15 @@ if ([string]::IsNullOrWhiteSpace($Token)) {
   $Token = [System.BitConverter]::ToString($bytes).Replace("-", "").ToLower()
 }
 
-Write-Host 'Orbit Pocket PC bridge | Paste an HTTPS invitation under Settings > Bridges.'
+Write-Host 'Naron PC bridge | Paste an HTTPS invitation under Settings > Bridges.'
 
 Push-Location $BridgeDir
-$previousToken = $env:AGY_POCKET_TOKEN
+$previousToken = $env:NARON_TOKEN
 try {
-  $env:AGY_POCKET_TOKEN = $Token
+  $env:NARON_TOKEN = $Token
   node server.mjs --lan --port $Port --workspace $Workspace --print-pairing
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
-  $env:AGY_POCKET_TOKEN = $previousToken
+  $env:NARON_TOKEN = $previousToken
   Pop-Location
 }

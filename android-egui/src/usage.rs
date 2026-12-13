@@ -4,8 +4,8 @@
 use crate::style::Palette;
 use crate::theme::hex;
 use egui::Color32;
-use orbit_proto::Backend;
-use orbit_proto::types::{Limits, Usage};
+use naron_proto::Backend;
+use naron_proto::types::{Limits, Usage};
 use std::time::{Duration, Instant};
 
 pub const USAGE_WARN_AT: f64 = 0.9;

@@ -1,8 +1,8 @@
 use egui::{Color32, Event, FontId, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, pos2, vec2};
-use orbit_egui::backdrop::Agent;
-use orbit_egui::chat_select::{ChatSelection, MessageKey, SelectableOptions, slice_chars, word_bounds_at};
-use orbit_egui::settings::{CustomPalette, ThemeMode};
-use orbit_egui::style::Palette;
+use naron_egui::backdrop::Agent;
+use naron_egui::chat_select::{ChatSelection, MessageKey, SelectableOptions, slice_chars, word_bounds_at};
+use naron_egui::settings::{CustomPalette, ThemeMode};
+use naron_egui::style::Palette;
 
 fn touch_input(time: f64, pos: Pos2, phase: TouchPhase, button_pressed: Option<bool>) -> RawInput {
     let mut events = vec![

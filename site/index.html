@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Orbit: coding agents in your pocket</title>
-  <meta name="description" content="Orbit is an Android app for running Claude Code, Codex and Antigravity CLIs on your phone or your PC, with chat, approvals, a shell, an editor and files.">
+  <title>Naron: coding agents in your pocket</title>
+  <meta name="description" content="Naron is an Android app for running Claude Code, Codex and Antigravity CLIs on your phone or your PC, with chat, approvals, a shell, an editor and files.">
   <meta name="theme-color" content="#0b0d1c">
-  <link rel="icon" href="orbit-icon.svg" type="image/svg+xml">
+  <link rel="icon" href="naron-icon.svg" type="image/svg+xml">
   <style>
-    /* Orbit's deep-space tokens (web/src/theme.css, Antigravity palette). */
+    /* Naron's deep-space tokens (web/src/theme.css, Antigravity palette). */
     @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/inter-latin-400-normal.woff2) format("woff2"); }
     @font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(fonts/inter-latin-600-normal.woff2) format("woff2"); }
     @font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
@@ -32,7 +32,7 @@
       margin: 0; min-height: 100vh; color: var(--text); font: 400 16px/1.6 var(--font-sans);
       -webkit-font-smoothing: antialiased;
     }
-    /* The nebula is the old web UI's backdrop, rendered by orbit-core (tools/site-nebula.mjs).
+    /* The nebula is the old web UI's backdrop, rendered by naron-core (tools/site-nebula.mjs).
        The gradients underneath are the web UI's own fallback. */
     .backdrop {
       position: fixed; inset: 0; z-index: -2; pointer-events: none;
@@ -139,16 +139,16 @@
 	  	<b class="blue-text">NOTE</b>: This project has been created using AI
       </div>
       <!-- TODO redeploy with this-->
-      <img class="icon" src="orbit-icon.svg" alt="" width="88" height="88">
-      <h1><span>Orbit</span></h1>
+      <img class="icon" src="naron-icon.svg" alt="" width="88" height="88">
+      <h1><span>Naron</span></h1>
       <p class="lede">Run Claude Code, Codex and Antigravity from your Android phone, on the phone itself or on your PC.</p>
       <div class="actions">
         <!-- APK_URL: the release asset this page links to -->
-        <a class="btn btn-primary" href="https://github.com/Chlebqowy/agy-pocket/releases/latest/download/orbit.apk">
+        <a class="btn btn-primary" href="https://github.com/Chlebqowy/naron/releases/latest/download/naron.apk">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
           Download APK
         </a>
-        <a class="btn" href="https://github.com/Chlebqowy/agy-pocket">
+        <a class="btn" href="https://github.com/Chlebqowy/naron">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/></svg>
           Source code
         </a>
@@ -162,7 +162,7 @@
         <li><b>One app for the whole job.</b> Chat, a file manager, a code editor and a terminal, all with the same look.</li>
         <li><b>Several agents.</b> Switch between Claude Code, Codex and Antigravity, or Ollama on a PC bridge. Each agent has its own colours and home scene.</li>
         <li><b>Stay in control.</b> Approve or deny each action, answer the agent's questions, or let it work on its own.</li>
-        <li><b>Your accounts, your machines.</b> Each agent's official command-line tool runs with your own sign-in. Orbit never sees your credentials.</li>
+        <li><b>Your accounts, your machines.</b> Each agent's official command-line tool runs with your own sign-in. Naron never sees your credentials.</li>
       </ul>
     </div>
     
@@ -201,11 +201,11 @@
     <div class="cards">
       <div class="card">
         <b>On your phone</b>
-        <p>Orbit sets up <a href="https://f-droid.org/packages/com.termux/">Termux</a> and installs the agents there. No computer needed.</p>
+        <p>Naron sets up <a href="https://f-droid.org/packages/com.termux/">Termux</a> and installs the agents there. No computer needed.</p>
       </div>
       <div class="card">
         <b>On your PC</b>
-        <p>Run Orbit's bridge on Windows, Linux or macOS and connect over your Wi-Fi or a private network such as Tailscale.</p>
+        <p>Run Naron's bridge on Windows, Linux or macOS and connect over your Wi-Fi or a private network such as Tailscale.</p>
       </div>
     </div>
     <p class="note">A phone can host a bridge for another phone too (Settings › Bridges › Enable LAN hosting, with QR pairing), and you can save several PCs and switch between them.</p>
@@ -214,8 +214,8 @@
     <div class="card">
       <ol class="steps">
         <li>Install <b>Termux from F-Droid</b> or its <a href="https://github.com/termux/termux-app/releases">GitHub releases</a>. The Google Play build of Termux is outdated and won't work.</li>
-        <li>Install Orbit and allow it to <b>run commands in Termux</b> when Android asks.</li>
-        <li>Orbit shows a one-line command. Paste it into Termux, come back and tap <b>Set up Termux</b>. The bridge and the agents install in a few minutes.</li>
+        <li>Install Naron and allow it to <b>run commands in Termux</b> when Android asks.</li>
+        <li>Naron shows a one-line command. Paste it into Termux, come back and tap <b>Set up Termux</b>. The bridge and the agents install in a few minutes.</li>
         <li>Sign in to each agent with your own account, and start chatting.</li>
       </ol>
     </div>
@@ -227,7 +227,7 @@ powershell -ExecutionPolicy Bypass -File start-pc.ps1
 # Linux or macOS
 npm install --omit=dev
 node server.mjs --lan --token &lt;a long random token&gt;</code></pre>
-      <p class="note">Enter the address and token it prints in Orbit's Settings › Bridges. Keep the bridge off the open internet; the token is its only lock.</p>
+      <p class="note">Enter the address and token it prints in Naron's Settings › Bridges. Keep the bridge off the open internet; the token is its only lock.</p>
     </div>
 
     <h2>Extras</h2>
@@ -235,15 +235,15 @@ node server.mjs --lan --token &lt;a long random token&gt;</code></pre>
       <ul class="features">
         <li><b>Claude Remote Control.</b> Start <code>claude remote-control</code> on a PC bridge, or join a session with <code>/rc &lt;link&gt;</code>.</li>
         <li><b>Conversation sync.</b> Keep conversations in a private git repository of your own, on one or more remotes, and share instructions between <code>CLAUDE.md</code>, <code>GEMINI.md</code> and <code>AGENTS.md</code>.</li>
-        <li><b>Themes.</b> Orbit, Black Hole, Starlight, Aurora Light, Slate, or your own colours.</li>
+        <li><b>Themes.</b> Naron, Black Hole, Starlight, Aurora Light, Slate, or your own colours.</li>
         <li><b>Termux styling, if you want it.</b> A Starship prompt, <code>ble.sh</code>, a <code>fastfetch</code> greeting and a Nerd Font, matched to your theme, with a full backup and restore.</li>
         <li><b>Updates itself.</b> The bridge ships inside the app, and each update installs the matching bridge into Termux.</li>
       </ul>
     </div>
 
     <footer>
-      <p>Orbit is mostly written with AI coding agents. It's used and tested daily, but not every line has been read by a person. <a href="https://github.com/Chlebqowy/agy-pocket">Source</a> under the MIT License.</p>
-      <p>Orbit is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google. You need your own account for each agent.</p>
+      <p>Naron is mostly written with AI coding agents. It's used and tested daily, but not every line has been read by a person. <a href="https://github.com/Chlebqowy/naron">Source</a> under the MIT License.</p>
+      <p>Naron is not affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex and ChatGPT of OpenAI, and Antigravity and Gemini of Google. You need your own account for each agent.</p>
       <p>Fonts: Inter and Space Grotesk, <a href="fonts/INTER_OFL.txt">SIL Open Font License</a>.</p>
     </footer>
   </main>

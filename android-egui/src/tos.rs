@@ -1,10 +1,10 @@
 //! Terms of Service metadata and AI accuracy/safety notices for agent CLIs and direct APIs.
 //!
-//! Orbit does not bundle proprietary binaries or proxy accounts; every CLI and direct API key
+//! Naron does not bundle proprietary binaries or proxy accounts; every CLI and direct API key
 //! is governed by its respective provider's Terms of Service.
 
-use orbit_proto::Backend;
-use orbit_proto::direct_api::ApiProvider;
+use naron_proto::Backend;
+use naron_proto::direct_api::ApiProvider;
 
 pub const AI_WARNING_TITLE: &str = "AI accuracy & safety notice";
 pub const AI_WARNING_BODY: &str = "AI models can make mistakes, produce inaccurate or outdated information, generate broken or unsafe code and commands, or favor certain recommendations due to conflicts of interest rather than merit. Always review AI responses before acting on them, and do not rely on them for medical, legal, financial, or safety-critical decisions.";
@@ -113,49 +113,49 @@ impl TosSubject {
             Self::Cli(Backend::Agy) => &[
                 "Installs Google's official Antigravity CLI locally on your device.",
                 "Your usage and account are governed by the Google Terms of Service and Antigravity Additional Terms.",
-                "Orbit is an independent open-source client and is not affiliated with Google.",
+                "Naron is an independent open-source client and is not affiliated with Google.",
             ],
             Self::Cli(Backend::Claude) => &[
                 "Installs Anthropic's official Claude Code CLI locally on your device without modifying the binary.",
                 "Your usage and subscription are governed by Anthropic's Terms of Service and Usage Policy.",
-                "Orbit is an independent open-source client and is not affiliated with Anthropic.",
+                "Naron is an independent open-source client and is not affiliated with Anthropic.",
             ],
             Self::Cli(Backend::Codex) => &[
                 "Installs OpenAI's official Codex CLI locally on your device.",
                 "Your usage and account are governed by OpenAI's Terms of Use and Usage Policies.",
-                "Orbit is an independent open-source client and is not affiliated with OpenAI.",
+                "Naron is an independent open-source client and is not affiliated with OpenAI.",
             ],
             Self::Cli(Backend::Local) => &[
                 "Connects to a local model runtime you manage on your own hardware.",
                 "You are responsible for the licences and terms of any models you run.",
             ],
             Self::Api(ApiProvider::Gemini) => &[
-                "Sends chat messages directly from Orbit to Google's Gemini API using your own API key.",
-                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "Sends chat messages directly from Naron to Google's Gemini API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Naron or a bridge.",
                 "API usage and billing are governed by the Gemini API Additional Terms of Service.",
             ],
             Self::Api(ApiProvider::Anthropic) => &[
-                "Sends chat messages directly from Orbit to Anthropic's Messages API using your own API key.",
-                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "Sends chat messages directly from Naron to Anthropic's Messages API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Naron or a bridge.",
                 "API usage and billing are governed by Anthropic's Commercial Terms of Service.",
             ],
             Self::Api(ApiProvider::OpenAi) => &[
-                "Sends chat messages directly from Orbit to OpenAI's API using your own API key.",
-                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "Sends chat messages directly from Naron to OpenAI's API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Naron or a bridge.",
                 "API usage and billing are governed by OpenAI's Business / API Terms.",
             ],
             Self::Cli(Backend::Kimi) => &[
                 "Installs Moonshot AI's official Kimi Code CLI locally on your device.",
                 "Your Kimi membership usage follows Moonshot AI's Terms of Service and refreshes monthly.",
-                "Orbit is an independent open-source client and is not affiliated with Moonshot AI.",
+                "Naron is an independent open-source client and is not affiliated with Moonshot AI.",
             ],
             Self::Api(ApiProvider::Kimi) => &[
-                "Sends chat messages directly from Orbit to Moonshot AI's OpenAI-compatible API using your own API key.",
-                "Your API key is stored locally on this device and never sent to Orbit or a bridge.",
+                "Sends chat messages directly from Naron to Moonshot AI's OpenAI-compatible API using your own API key.",
+                "Your API key is stored locally on this device and never sent to Naron or a bridge.",
                 "API usage and billing are governed by Moonshot AI's Terms of Service.",
             ],
             Self::Api(ApiProvider::Custom) => &[
-                "Sends chat messages directly from Orbit to the OpenAI-compatible endpoint you configure.",
+                "Sends chat messages directly from Naron to the OpenAI-compatible endpoint you configure.",
                 "Your API key is stored locally on this device. Remote endpoints must use HTTPS.",
                 "You are responsible for complying with your chosen provider's Terms of Service and privacy policy.",
             ],

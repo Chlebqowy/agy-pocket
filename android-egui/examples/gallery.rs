@@ -7,16 +7,16 @@
 //!     then: node tools/webshot.mjs shots/web "gallery-dark=state=empty&theme=dark&agent=agy@$(cat shots/gallery.js)"
 //!
 //! Layout (both sides, CSS px = points): 39 icons at 20 px (8 x 48 px grid), again at 14 px
-//! (12 x 32 px grid), OrbitMark at 30 and 32, font lines, 24 colour swatches, 8 gradient bars.
+//! (12 x 32 px grid), NaronMark at 30 and 32, font lines, 24 colour swatches, 8 gradient bars.
 
 use egui::{Color32, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
-use orbit_egui::backdrop::Agent;
-use orbit_egui::fonts::{Family, TextStyle, Weight};
-use orbit_egui::icons::{Icon, paint_icon, paint_orbit_mark};
-use orbit_egui::settings::{CustomPalette, FontMode, ThemeMode};
-use orbit_egui::style;
-use orbit_egui::theme::{Gradient, Theme, gradient_rect};
+use naron_egui::backdrop::Agent;
+use naron_egui::fonts::{Family, TextStyle, Weight};
+use naron_egui::icons::{Icon, paint_icon, paint_naron_mark};
+use naron_egui::settings::{CustomPalette, FontMode, ThemeMode};
+use naron_egui::style;
+use naron_egui::theme::{Gradient, Theme, gradient_rect};
 use std::path::PathBuf;
 
 const FONT_LINES: [(Family, Weight, f32, f32, f32, &str); 9] = [
@@ -24,8 +24,8 @@ const FONT_LINES: [(Family, Weight, f32, f32, f32, &str); 9] = [
     (Family::Sans, Weight::W500, 14.0, 0.0, 434.0, "Inter 500 The quick brown fox 0123"),
     (Family::Sans, Weight::W600, 14.0, 0.0, 458.0, "Inter 600 The quick brown fox 0123"),
     (Family::Sans, Weight::W700, 14.0, 0.0, 482.0, "Inter 700 The quick brown fox 0123"),
-    (Family::Display, Weight::W500, 20.0, 0.0, 506.0, "Space Grotesk 500 Orbit"),
-    (Family::Display, Weight::W700, 20.0, -0.02, 536.0, "Space Grotesk 700 Orbit -0.02em"),
+    (Family::Display, Weight::W500, 20.0, 0.0, 506.0, "Space Grotesk 500 Naron"),
+    (Family::Display, Weight::W700, 20.0, -0.02, 536.0, "Space Grotesk 700 Naron -0.02em"),
     (Family::Display, Weight::W700, 12.0, 0.06, 568.0, "SECTION LABEL 700 +0.06EM"),
     (Family::Mono, Weight::W400, 13.0, 0.0, 590.0, "JetBrains Mono 400 fn main() {}"),
     (Family::Mono, Weight::W700, 13.0, 0.0, 612.0, "JetBrains Mono 700 fn main() {}"),
@@ -105,7 +105,7 @@ fn paint(ui: &mut egui::Ui, t: &Theme, title: &str) {
         }
     }
     for (size, x) in MARKS {
-        paint_orbit_mark(&painter, pos2(x, MARK_Y), size, t);
+        paint_naron_mark(&painter, pos2(x, MARK_Y), size, t);
     }
     for (family, weight, size, track, y, s) in FONT_LINES {
         text(TextStyle::new(family, weight, size).tracking(track), pos2(16.0, y), s, t.text);
@@ -220,7 +220,7 @@ fn main() -> Result<(), String> {
         .with_accessibility_check(false)
         .allow_missing_glyphs()
         .with_render_cursor(false)
-        .with_context_setup(move |ctx| orbit_egui::fonts::install(ctx, font))
+        .with_context_setup(move |ctx| naron_egui::fonts::install(ctx, font))
         .wgpu()
         .build_ui(move |ui| {
             style::apply_visuals(ui.ctx(), &pal, pal.light);

@@ -5,7 +5,7 @@ Dev-only helpers (not shipped).
 ## perf/ — WebView profiling on a phone over CDP
 Debug APKs expose the WebView to DevTools. `fwd.sh` forwards the phone's
 `webview_devtools_remote_<pid>` socket to `tcp:9223` and runs a script
-(`ORBIT_TEST_DEVICE` = adb serial, default the test phone). Keep the screen on during runs:
+(`NARON_TEST_DEVICE` = adb serial, default the test phone). Keep the screen on during runs:
 `adb -s <serial> shell svc power stayon usb` (restore with `... stayon false`).
 
 - `sh tools/perf/fwd.sh tools/perf/cdp-prof.mjs <label> 9223` — idle / stream (`#perf=stream`) /

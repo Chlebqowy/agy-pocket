@@ -1,6 +1,6 @@
 //! Collapsible chat message sections (Thinking, Skills/Tools used, Files modified).
 //!
-//! Shares one Orbit-styled pill toggle and per-message fold state across all collapsible blocks in
+//! Shares one Naron-styled pill toggle and per-message fold state across all collapsible blocks in
 //! an assistant turn. File lists additionally support a partially collapsed mode
 //! ([`FilesFoldMode::ChangedOnly`]) that keeps only written, edited, or changed files visible.
 //! Manual taps persist per message in `egui::Context` temporary data, and automatically reset to
@@ -12,8 +12,8 @@ use crate::icons::{Icon, paint_icon};
 use crate::style::Palette;
 use crate::theme::{self, TEXT_XS, Tone};
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
-use orbit_core::files::FileTouch;
-use orbit_proto::{ToolCallItem, ToolStatus};
+use naron_core::files::FileTouch;
+use naron_proto::{ToolCallItem, ToolStatus};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 /// Collapse mode for a chat message's file list.
@@ -188,7 +188,7 @@ pub struct FoldBadge<'a> {
     pub color: Color32,
 }
 
-/// Renders an Orbit section pill with optional trailing chevron (`Some(expanded)` makes it
+/// Renders an Naron section pill with optional trailing chevron (`Some(expanded)` makes it
 /// interactive and collapsible; `None` renders a non-collapsible status pill).
 #[allow(clippy::too_many_arguments)]
 fn show_section_pill(
@@ -261,7 +261,7 @@ fn show_section_pill(
     }
 }
 
-/// Renders an Orbit collapsible pill with an explicit `expanded` state and returns whether it was
+/// Renders an Naron collapsible pill with an explicit `expanded` state and returns whether it was
 /// clicked.
 #[allow(clippy::too_many_arguments)]
 pub fn show_fold_pill(
@@ -276,7 +276,7 @@ pub fn show_fold_pill(
     show_section_pill(ui, Some(expanded), icon, tone, label, badges, pulse)
 }
 
-/// Renders a non-collapsible Orbit status pill sharing [`show_fold_pill`]'s geometry (used when a
+/// Renders a non-collapsible Naron status pill sharing [`show_fold_pill`]'s geometry (used when a
 /// section has only always-visible active items and nothing collapsible).
 #[allow(clippy::too_many_arguments)]
 pub fn show_status_pill(
@@ -290,7 +290,7 @@ pub fn show_status_pill(
     show_section_pill(ui, None, icon, tone, label, badges, pulse);
 }
 
-/// Renders a compact Orbit filter toggle pill (same 28pt height and pill radius as [`FoldPill`]).
+/// Renders a compact Naron filter toggle pill (same 28pt height and pill radius as [`FoldPill`]).
 pub fn show_filter_pill(ui: &mut Ui, pal: &Palette, active: bool, tone: Color32, label: &str) -> bool {
     let fg = if active { tone } else { pal.text_secondary };
     let label_g = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS).galley(ui, label, fg);
@@ -337,7 +337,7 @@ pub fn show_filter_pill(ui: &mut Ui, pal: &Palette, active: bool, tone: Color32,
     resp.clicked()
 }
 
-/// Shared Orbit collapsible pill toggle (`height = 28`, full pill radius, tinted fill & border,
+/// Shared Naron collapsible pill toggle (`height = 28`, full pill radius, tinted fill & border,
 /// leading icon, title, optional inline badges / live pulse dot, trailing chevron).
 pub struct FoldPill<'a> {
     pub id_salt: &'a str,

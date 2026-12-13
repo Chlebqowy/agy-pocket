@@ -1,12 +1,12 @@
-use orbit_egui::backdrop::Agent;
-use orbit_egui::settings::ThemeMode;
-use orbit_egui::style::Palette;
-use orbit_egui::usage::{
+use naron_egui::backdrop::Agent;
+use naron_egui::settings::ThemeMode;
+use naron_egui::style::Palette;
+use naron_egui::usage::{
     AUTO_REFRESH_INTERVAL, SWITCH_REFRESH_DEBOUNCE, UsageAutoRefresh, UsageLevel, blend_windows,
     describe_usage, usage_colour,
 };
-use orbit_proto::Backend;
-use orbit_proto::types::{Limits, Usage};
+use naron_proto::Backend;
+use naron_proto::types::{Limits, Usage};
 use std::time::{Duration, Instant};
 
 #[test]

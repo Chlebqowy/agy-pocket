@@ -25,11 +25,14 @@ export function storagePaths(home = os.homedir()) {
       ? path.join(library, 'State')
       : absoluteBase('XDG_STATE_HOME', path.join(home, '.local', 'state'));
   return {
-    config: path.join(configBase, 'agy-pocket'),
-    state: path.join(stateBase, 'agy-pocket'),
-    cloud: path.join(dataBase, 'orbit', 'cloud'),
-    locations: path.join(dataBase, 'orbit', 'cloud-locations'),
-    launcher: path.join(home, '.agy-pocket'),
+    config: path.join(configBase, 'naron'),
+    state: path.join(stateBase, 'naron'),
+    cloud: path.join(dataBase, 'naron', 'cloud'),
+    locations: path.join(dataBase, 'naron', 'cloud-locations'),
+    launcher: path.join(home, '.naron'),
+    configBase,
+    dataBase,
+    stateBase,
   };
 }
 
@@ -69,18 +72,40 @@ function removeEmptyStorageDir(dir) {
 
 export function migrateStorage(home = os.homedir()) {
   const storage = storagePaths(home);
-  const oldConfig = path.join(home, '.config', 'agy-pocket');
-  for (const entry of storageEntryExists(oldConfig) ? fs.readdirSync(oldConfig) : []) {
-    moveStorageEntry(path.join(oldConfig, entry), path.join(storage.config, entry));
+  const legacyConfigs = [
+    path.join(storage.configBase, 'agy-pocket'),
+    path.join(home, '.config', 'agy-pocket'),
+    path.join(home, '.config', 'naron'),
+  ];
+  for (const oldConfig of legacyConfigs) {
+    if (oldConfig === storage.config) continue;
+    for (const entry of storageEntryExists(oldConfig) ? fs.readdirSync(oldConfig) : []) {
+      moveStorageEntry(path.join(oldConfig, entry), path.join(storage.config, entry));
+    }
+    removeEmptyStorageDir(oldConfig);
   }
-  if (oldConfig !== storage.config) removeEmptyStorageDir(oldConfig);
+  const legacyStates = [
+    path.join(storage.stateBase, 'agy-pocket'),
+    path.join(home, '.agy-pocket'),
+  ];
   const state = {};
   for (const name of ['logs', 'sessions.json', 'usage-limits.json', 'tls-identity.json',
-    'ORBIT_CAPABILITIES.md', 'setup.log', 'orbit-shell.rc', 'bridge-update']) {
+    'ORBIT_CAPABILITIES.md', 'setup.log', 'naron-shell.rc', 'bridge-update']) {
+    for (const oldState of legacyStates) {
+      if (oldState === storage.state) continue;
+      moveStorageEntry(path.join(oldState, name), path.join(storage.state, name));
+    }
     state[name] = moveStorageEntry(path.join(storage.launcher, name), path.join(storage.state, name));
+  }
+  for (const oldState of legacyStates) {
+    moveStorageEntry(path.join(oldState, 'orbit-shell.rc'), path.join(storage.state, 'naron-shell.rc'));
+    if (oldState !== storage.state) removeEmptyStorageDir(oldState);
   }
   // PC installations can shed the directory completely. Termux still needs its launcher.
   removeEmptyStorageDir(storage.launcher);
+  moveStorageEntry(path.join(storage.dataBase, 'orbit', 'cloud'), storage.cloud);
+  moveStorageEntry(path.join(storage.dataBase, 'orbit', 'cloud-locations'), storage.locations);
+  removeEmptyStorageDir(path.join(storage.dataBase, 'orbit'));
   return {
     ...storage,
     files: state,

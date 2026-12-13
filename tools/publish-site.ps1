@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Publishes site/ to https://chlebqowy.github.io/orbit/ (the orbit/ folder of the public
+  Publishes site/ to https://chlebqowy.github.io/naron/ (the naron/ folder of the public
   Chlebqowy/chlebqowy.github.io repo; its root page is the owner's home page and is not touched here).
   Commits are authored by the repo owner without AI co-author lines.
 #>
-param([string]$Message = "Update the Orbit page")
+param([string]$Message = "Update the Naron page")
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -18,8 +18,8 @@ if (Test-Path (Join-Path $Checkout ".git")) {
 }
 if ($LASTEXITCODE -ne 0) { throw "Could not update $Checkout" }
 
-# Mirror site/ into orbit/ (removes files that site/ no longer has).
-robocopy (Join-Path $Root "site") (Join-Path $Checkout "orbit") /MIR /NJH /NJS /NFL /NDL | Out-Null
+# Mirror site/ into naron/ (removes files that site/ no longer has).
+robocopy (Join-Path $Root "site") (Join-Path $Checkout "naron") /MIR /NJH /NJS /NFL /NDL | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
 
 git -C $Checkout add -A
@@ -28,4 +28,4 @@ if ($LASTEXITCODE -eq 0) { Write-Host "Nothing to publish."; exit 0 }
 git -C $Checkout commit -q -m $Message
 git -C $Checkout push -q
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
-Write-Host "Published: https://chlebqowy.github.io/orbit/" -ForegroundColor Green
+Write-Host "Published: https://chlebqowy.github.io/naron/" -ForegroundColor Green

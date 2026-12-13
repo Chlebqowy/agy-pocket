@@ -1,5 +1,5 @@
-#ifndef ORBIT_WORKSPACE_H
-#define ORBIT_WORKSPACE_H
+#ifndef NARON_WORKSPACE_H
+#define NARON_WORKSPACE_H
 
 #include <stdbool.h>
 #include <sys/types.h>

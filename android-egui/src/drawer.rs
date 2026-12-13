@@ -1,4 +1,4 @@
-//! Orbit's left navigation, ported 1:1 from `web/src/components/Drawer.tsx` and the `.drawer*`
+//! Naron's left navigation, ported 1:1 from `web/src/components/Drawer.tsx` and the `.drawer*`
 //! rules of `web/src/styles.css` (head, target switch / peer pills, agent grid, address row,
 //! sessions with rename + armed delete, Cloud conversations, footer with the theme cycle).
 //!
@@ -16,17 +16,17 @@ use crate::connection::{AgentAvailability, SessionChange, Status};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, BoxShadow, Ease, Fx, Motion, Tokens};
 use crate::settings::{BridgeTarget, CustomPalette, TargetKind, ThemeMode};
-use crate::style::{Icon, Palette, paint_icon, paint_orbit_mark};
+use crate::style::{Icon, Palette, paint_icon, paint_naron_mark};
 use crate::text_field::{TextFieldOptions, text_field};
 use crate::theme::{Gradient, fade, mix};
-use crate::{OrbitApp, ViewTab, agent_of, agent_short, platform};
+use crate::{NaronApp, ViewTab, agent_of, agent_short, platform};
 use egui::epaint::{Mesh, Tessellator, TextShape};
 use egui::{
     Color32, Galley, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
     vec2,
 };
-use orbit_proto::sync::{CloudConversation, CloudConversationMeta, CloudMessage, CloudToolCall};
-use orbit_proto::{
+use naron_proto::sync::{CloudConversation, CloudConversationMeta, CloudMessage, CloudToolCall};
+use naron_proto::{
     AcpUpdate, Backend, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, request,
 };
 use std::sync::Arc;
@@ -143,7 +143,7 @@ struct DrawerActions {
     cloud_open: Option<(String, String)>,
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn dismiss_drawer(&mut self) {
         self.drawer_open = false;
         self.drawer.reset_rows();
@@ -156,7 +156,7 @@ impl OrbitApp {
     }
 
     fn drawer_motion(&self, ctx: &egui::Context) -> (f32, fx::Presence) {
-        let id = Id::unique("orbit-drawer");
+        let id = Id::unique("naron-drawer");
         let target = if self.drawer_open { 1.0 } else { 0.0 };
         let slide = fx::tween(ctx, id.with("slide"), target, 0.18, Ease::STANDARD);
         let scrim = fx::presence(ctx, id.with("scrim"), self.drawer_open, Motion::Scrim);
@@ -197,7 +197,7 @@ impl OrbitApp {
 
     pub(crate) fn new_session_for(&mut self, backend: Backend) {
         if self.settings.direct_api.is_ready(backend) {
-            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            let provider = naron_proto::direct_api::ApiProvider::from_backend(backend);
             let model = self.settings.direct_api.entry(provider).effective_model(provider);
             let id = self.direct_chat.create_session(backend, &model);
             self.active_session = Some(id.clone());
@@ -727,7 +727,7 @@ impl OrbitApp {
         pal: &Palette,
     ) {
         let open = self.drawer_open;
-        let id = Id::unique("orbit-drawer");
+        let id = Id::unique("naron-drawer");
         let (slide, scrim) = self.drawer_motion(ctx);
         if !open && slide <= 0.0 && !scrim.mounted {
             return;
@@ -919,14 +919,14 @@ impl OrbitApp {
             pos2(left + PAD, head_top),
             pos2(right - PAD, head_top + 44.0),
         );
-        paint_orbit_mark(
+        paint_naron_mark(
             &painter,
             pos2(head.left() + 16.0, head.center().y),
             32.0,
             pal,
         );
         let brand = TextStyle::web(Family::Display, Weight::W700, 20.0).tracking(-0.02);
-        let g = brand.galley(ui, "Orbit", Color32::WHITE);
+        let g = brand.galley(ui, "Naron", Color32::WHITE);
         let pos = pos2(
             head.left() + 32.0 + 12.0,
             head.center().y - g.size().y / 2.0,
@@ -2442,7 +2442,7 @@ fn custom_surface(c: &CustomPalette) -> Option<(Color32, Color32)> {
 /// `THEME_NAME` (Drawer.tsx).
 fn theme_name(t: ThemeMode) -> &'static str {
     match t {
-        ThemeMode::Dark => "Orbit",
+        ThemeMode::Dark => "Naron",
         ThemeMode::BlackHole => "Black Hole",
         ThemeMode::Light => "Starlight",
         ThemeMode::LightColor => "Aurora Light",
@@ -2573,7 +2573,7 @@ mod tests {
             .allow_missing_glyphs()
             .build_eframe(|cc| {
                 let demo = crate::DemoOptions::from_hash("state=populated&open=drawer&effects=fast").unwrap();
-                OrbitApp::with_demo(cc, demo)
+                NaronApp::with_demo(cc, demo)
             });
         harness.run_steps(20);
         let grip = harness.get_by_label("Resize local and cloud sessions").rect().center();

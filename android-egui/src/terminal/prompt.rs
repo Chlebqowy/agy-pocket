@@ -32,7 +32,7 @@ pub(super) fn paint_prompt_separator(painter: &egui::Painter, cell: Rect, ring: 
     painter.circle_filled(at(-0.9), (cell.height() * 0.075).clamp(1.2, 2.2), moon);
 }
 
-fn has_orbit_prompt_tag(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
+fn has_naron_prompt_tag(screen: &vt100::Screen, (first, last): (u16, u16)) -> bool {
     (first..=last).any(|row| {
         (0..screen.size().1).any(|col| {
             screen.cell(row, col).is_some_and(|cell| {
@@ -81,7 +81,7 @@ pub(super) fn prompt_band_rect(host: Rect, win: Rect, (start, end): (u16, u16), 
     ).intersect(win.shrink(2.0))
 }
 
-/// Find prompt lines in the visible grid, including legacy Orbit prompts from older bridges.
+/// Find prompt lines in the visible grid, including legacy Naron prompts from older bridges.
 pub(super) fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = (u16, u16)> + '_ {
     let rows = screen.size().0;
     let mut start = 0;
@@ -93,7 +93,7 @@ pub(super) fn past_prompt_lines(screen: &vt100::Screen) -> impl Iterator<Item = 
             if legacy_prompt_input(screen, *line.start()) {
                 return Some(get_prompt_line(screen, *line.start(), true));
             }
-            if has_orbit_prompt_tag(screen, (*line.start(), end)) || screen.cell(*line.start(), 0).is_some_and(|cell| {
+            if has_naron_prompt_tag(screen, (*line.start(), end)) || screen.cell(*line.start(), 0).is_some_and(|cell| {
                 // The previous in-app Bash prompt was a bold cyan chevron.
                 cell.contents() == "❯" && cell.bold() && cell.fgcolor() == vt100::Color::Idx(6)
             }) {

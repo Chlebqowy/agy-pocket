@@ -1,15 +1,15 @@
 use egui::{Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
-use orbit_core::files::FileTouch;
-use orbit_egui::backdrop::Agent;
-use orbit_egui::chat_fold::{
+use naron_core::files::FileTouch;
+use naron_egui::backdrop::Agent;
+use naron_egui::chat_fold::{
     FilesFoldMode, FoldBadge, FoldPill, is_open, set_open, show_files_fold_header,
     summarize_files, summarize_tools,
 };
-use orbit_egui::icons::Icon;
-use orbit_egui::settings::{CustomPalette, Settings, ThemeMode};
-use orbit_egui::style::Palette;
-use orbit_egui::theme::Tone;
-use orbit_proto::{ToolCallItem, ToolStatus};
+use naron_egui::icons::Icon;
+use naron_egui::settings::{CustomPalette, Settings, ThemeMode};
+use naron_egui::style::Palette;
+use naron_egui::theme::Tone;
+use naron_proto::{ToolCallItem, ToolStatus};
 
 fn frame_input(time: f64, width: f32, events: Vec<Event>) -> RawInput {
     RawInput {

@@ -5,8 +5,8 @@ use super::*;
 const MENU_W: f32 = 340.0;
 const MENU_PAD: f32 = 16.0;
 
-impl OrbitApp {
-    /// Native-only: optional Termux appearance (Starship, ble.sh, rice packages + Orbit palette).
+impl NaronApp {
+    /// Native-only: optional Termux appearance (Starship, ble.sh, rice packages + Naron palette).
     pub(super) fn termux_appearance_section(
         &mut self,
         ui: &mut Ui,
@@ -39,7 +39,7 @@ impl OrbitApp {
             } else if l.termux_applied {
                 format!(
                     "Applied ({}) · original backup preserved",
-                    l.termux_theme.as_deref().unwrap_or("orbit")
+                    l.termux_theme.as_deref().unwrap_or("naron")
                 )
             } else if l.termux_has_backup {
                 "Backup available".into()

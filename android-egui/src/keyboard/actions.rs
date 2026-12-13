@@ -2,14 +2,14 @@
 //! plain keys. Runs before egui sees the input, so a key is either the app's or egui's.
 
 use egui::{Context, Event, Key, Modifiers, RawInput};
-use orbit_proto::Backend;
+use naron_proto::Backend;
 
 use super::cursor::{MenuRow, menu_id, scroll_by, scroll_here};
 use super::{Cmd, FieldContext, Mode, shortcut, takes_from_field};
 use crate::editor::{CreateKind, EditorMode};
 use crate::permissions::PermissionAction;
 use crate::settings_ui::SettingsTab;
-use crate::{OrbitApp, ViewTab, platform};
+use crate::{NaronApp, ViewTab, platform};
 
 #[derive(Default)]
 pub(crate) struct KeyState {
@@ -26,7 +26,7 @@ pub(crate) struct KeyState {
     pub(crate) reveal: bool,
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn key_mode(&self) -> Mode {
         if self.sheet.is_some() {
             Mode::Settings
@@ -646,7 +646,7 @@ impl OrbitApp {
 mod tests {
     use super::*;
 
-    fn press(app: &mut OrbitApp, ctx: &Context, key: Key, modifiers: Modifiers) {
+    fn press(app: &mut NaronApp, ctx: &Context, key: Key, modifiers: Modifiers) {
         let mut raw = RawInput::default();
         raw.events.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
         app.handle_keys(ctx, &mut raw);
@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn views_switch_and_the_same_key_goes_back() {
         let ctx = Context::default();
-        let mut app = OrbitApp::for_tests();
+        let mut app = NaronApp::for_tests();
         let cs = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
         press(&mut app, &ctx, Key::F, cs);
         assert_eq!(app.key_mode(), Mode::Files);

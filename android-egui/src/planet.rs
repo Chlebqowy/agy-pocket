@@ -1,5 +1,5 @@
-//! The animated planet scene of the home screen (`OrbitScene` in `web/src/components/
-//! ChatView.tsx`, `.orbit-scene*` / `.orbit-planet-<backend>` in `web/src/styles.css`).
+//! The animated planet scene of the home screen (`NaronScene` in `web/src/components/
+//! ChatView.tsx`, `.naron-scene*` / `.naron-planet-<backend>` in `web/src/styles.css`).
 //!
 //! The web builds it from CSS 3D: `perspective: 460px` on the scene, every layer centred and
 //! `preserve-3d`, the browser depth-sorting them. Here the same transforms are computed and
@@ -19,11 +19,11 @@
 use crate::fx::{self, Fx};
 use crate::style::{Palette, alpha};
 use egui::{Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, pos2, vec2};
-use orbit_proto::Backend;
+use naron_proto::Backend;
 
-/// `.orbit-scene` (`--size: 168px`, the home hero).
+/// `.naron-scene` (`--size: 168px`, the home hero).
 pub const LARGE: f32 = 168.0;
-/// `.orbit-scene-small` (`--size: 118px`, the connecting state).
+/// `.naron-scene-small` (`--size: 118px`, the connecting state).
 pub const SMALL: f32 = 118.0;
 const PERSPECTIVE: f32 = 460.0;
 
@@ -61,7 +61,7 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8)
 }
 
-/// One planetary ring (`.orbit-planetary-ring-a/-b`).
+/// One planetary ring (`.naron-planetary-ring-a/-b`).
 #[derive(Debug, Clone, Copy)]
 enum Ring {
     /// A border: inset (fraction of the scene), width, colour, dashed, glow (blur, colour),
@@ -319,13 +319,13 @@ fn textured_band(mesh: &mut Mesh, c: Pos2, plane: Plane, half: f32, radii: &[f32
 #[derive(Clone)]
 struct RingTex(TextureHandle);
 
-/// `.orbit-planet-agy .orbit-planetary-ring-a` (inset 10%, 6 px transparent border, repeating
+/// `.naron-planet-agy .naron-planetary-ring-a` (inset 10%, 6 px transparent border, repeating
 /// `radial-gradient(circle, ...)` from the padding box, `border-radius: 50%`), rasterised at 2x.
 fn agy_ring_texture(ctx: &Context, scene: f32) -> TextureHandle {
     let side = 0.8 * scene;
     let scale = 2.0 * ctx.pixels_per_point();
     let px = ((side * scale).ceil() as usize).clamp(8, 1024);
-    let id = Id::unique(("orbit-agy-ring", px));
+    let id = Id::unique(("naron-agy-ring", px));
     if let Some(t) = ctx.data(|d| d.get_temp::<RingTex>(id)) {
         return t.0;
     }
@@ -353,7 +353,7 @@ fn agy_ring_texture(ctx: &Context, scene: f32) -> TextureHandle {
             pixels.push(Color32::from_rgba_premultiplied(q(col[0]), q(col[1]), q(col[2]), q(col[3])));
         }
     }
-    let tex = ctx.load_texture("orbit-agy-ring", ColorImage::new([px, px], pixels), TextureOptions::LINEAR);
+    let tex = ctx.load_texture("naron-agy-ring", ColorImage::new([px, px], pixels), TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, RingTex(tex.clone())));
     tex
 }
@@ -578,12 +578,12 @@ struct PlanetTex(TextureHandle);
 fn planet_texture(ctx: &Context, backend: Backend, diameter: f32) -> TextureHandle {
     let ppp = ctx.pixels_per_point();
     let px = ((diameter * ppp).ceil() as usize).clamp(8, 1024);
-    let id = Id::unique(("orbit-planet", backend as u8, px));
+    let id = Id::unique(("naron-planet", backend as u8, px));
     if let Some(t) = ctx.data(|d| d.get_temp::<PlanetTex>(id)) {
         return t.0;
     }
     let image = rasterise(backend, px, px as f32 / diameter);
-    let tex = ctx.load_texture(format!("orbit-planet-{}", backend as u8), image, TextureOptions::LINEAR);
+    let tex = ctx.load_texture(format!("naron-planet-{}", backend as u8), image, TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, PlanetTex(tex.clone())));
     tex
 }
@@ -813,7 +813,7 @@ fn spec(b: Backend) -> PlanetSpec {
     }
 }
 
-/// Rasterises `.orbit-planet` (+ surface + sheen) into `px` x `px` texels, `scale` texels per css
+/// Rasterises `.naron-planet` (+ surface + sheen) into `px` x `px` texels, `scale` texels per css
 /// px, 2x2 supersampled, clipped to the circle (anti-aliased).
 fn rasterise(backend: Backend, px: usize, scale: f32) -> ColorImage {
     let sp = spec(backend);

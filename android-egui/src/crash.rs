@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn appends_rotates_and_reads() {
-        let dir = std::env::temp_dir().join(format!("orbit-crash-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("naron-crash-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(read(&dir), "");
         append(&dir, "first").unwrap();

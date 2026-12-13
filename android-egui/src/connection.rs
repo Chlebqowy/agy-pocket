@@ -1,4 +1,4 @@
-//! The connection to the active bridge target (PLAN A1): an [`orbit_proto::BridgeClient`]
+//! The connection to the active bridge target (PLAN A1): an [`naron_proto::BridgeClient`]
 //! plus what the UI needs to show about it (status chip, error text, the `bridge:hello`
 //! snapshot, the session list).
 //!
@@ -11,9 +11,9 @@ use crate::keep_running::DropNotice;
 use crate::platform;
 use crate::revive::Revive;
 use crate::settings::{BridgeTarget, TargetKind};
-use orbit_proto::event::Hello;
-use orbit_proto::types::{Limits, ModelInfo};
-use orbit_proto::{Backend, BridgeClient, ClientEvent, ConnState, ServerEvent, SessionMeta, Target};
+use naron_proto::event::Hello;
+use naron_proto::types::{Limits, ModelInfo};
+use naron_proto::{Backend, BridgeClient, ClientEvent, ConnState, ServerEvent, SessionMeta, Target};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,7 @@ pub struct Connection {
     pub sessions: Vec<SessionMeta>,
     pub limits: HashMap<Backend, Limits>,
     termux_sent: Option<Instant>,
-    /// The target is the bridge in this phone's Termux, which Orbit can start.
+    /// The target is the bridge in this phone's Termux, which Naron can start.
     local_termux: bool,
     revive: Revive,
     pub(crate) drop_notice: DropNotice,
@@ -163,7 +163,7 @@ impl Connection {
                             self.drop_notice.connected();
                         }
                         ConnState::Disconnected { error } => {
-                            // Logcat keeps the time; the bridge logs its side in ~/.agy-pocket/logs/bridge.log.
+                            // Logcat keeps the time; the bridge logs its side in ~/.naron/logs/bridge.log.
                             if matches!(self.state, Some(ConnState::Connected)) {
                                 log::warn!("bridge connection dropped: {error}");
                             } else if self.last_error.as_ref() != Some(error) {

@@ -1,6 +1,6 @@
 //! Every design token of `web/src/theme.css`, resolved for the current theme each frame.
 //!
-//! The web UI animates ten tokens (`orbit_core::fx::TOKENS`: `--agent-1..3`, `--agent-ink`,
+//! The web UI animates ten tokens (`naron_core::fx::TOKENS`: `--agent-1..3`, `--agent-ink`,
 //! `--fill-1..3`, `--bg-1..3`) and derives everything else from them with `color-mix()` and
 //! gradients. [`Theme::resolve`] does the same from the backdrop's animated tokens
 //! (`Backdrop::token`), so every derived colour follows the colour springs. `color-mix(in srgb,
@@ -17,7 +17,7 @@
 //! `pal.with_agent(Agent::Claude, settings.theme, &custom)`.
 //!
 //! Not ported: the config-gated `chezmoi` theme (needs `--c-*` from
-//! `~/.config/agy-pocket/theme.css`; native would read that file or a TOML twin at start and
+//! `~/.config/naron/theme.css`; native would read that file or a TOML twin at start and
 //! feed the same role map into [`base_tokens`] + a `Chezmoi` arm in [`Theme::resolve`]).
 
 use crate::backdrop::Agent;
@@ -707,7 +707,7 @@ impl Theme {
         Self::from_token_array(mode, custom, tokens)
     }
 
-    /// The Orbit (dark) theme from the ten tokens (kept for older call sites).
+    /// The Naron (dark) theme from the ten tokens (kept for older call sites).
     pub fn from_tokens(t: impl Fn(usize) -> Color32) -> Self {
         Self::resolve(ThemeMode::Dark, &CustomPalette::default(), t)
     }
@@ -745,7 +745,7 @@ impl Theme {
             agent_soft: fade(a2, 0.16),
             agent_line: fade(a2, 0.45),
             accent: a2,
-            // :root (Orbit dark)
+            // :root (Naron dark)
             bg_base: hex(0x0b0d1c),
             bg_deep: hex(0x070814),
             glass: fade(b1, 0.70),

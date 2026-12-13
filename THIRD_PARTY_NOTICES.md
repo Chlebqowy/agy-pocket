@@ -1,6 +1,6 @@
 # Third-Party Open Source Notices
 
-Orbit (`agy-pocket`) is released under the MIT License (see `LICENSE`).
+Naron (`naron`) is released under the MIT License (see `LICENSE`).
 It bundles or depends on the following open-source libraries, all under MIT-compatible permissive licenses:
 
 ## Web UI (`web/package.json`)
@@ -21,7 +21,7 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 ## Android Wrapper (`android/app/build.gradle.kts`)
 - **AndroidX Core KTX, AppCompat, WebKit, Games Activity** (`androidx.*`) — Apache License 2.0 — Copyright (c) The Android Open Source Project.
 
-## Orbit Native (`android-egui/Cargo.toml`)
+## Naron (`android-egui/Cargo.toml`)
 - **egui / eframe** (`egui`, `eframe`) — MIT / Apache-2.0 License — Copyright (c) Emil Ernerfeldt.
 - **winit / android-activity / jni / ndk-context** — MIT / Apache-2.0 License.
 - **pulldown-cmark** — MIT License — CommonMark parsing.

@@ -2,20 +2,20 @@
 //! state as the web UI's `#state=...` hash without a bridge (parity screenshots, PLAN Z4).
 //!
 //! The data is fed through the same types a bridge would send (`ServerEvent`s into
-//! `orbit_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
+//! `naron_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
 //! Hash keys (same as the web): `state=populated|empty|loading|error|permission|question|
 //! launching|shell|files|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
 //! `open=drawer|settings`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
 //! Native-only extras: `settings-tab=accounts|bridges|look|diagnostics`, `time=<secs>`.
 
-use crate::OrbitApp;
+use crate::NaronApp;
 use crate::ViewTab;
 use crate::connection::Status;
 use crate::editor::EditorMode;
 use crate::settings::{FontMode, Settings, TargetKind, ThemeMode};
 use crate::settings_ui::SettingsTab;
-use orbit_proto::event::Hello;
-use orbit_proto::{AcpUpdate, Backend, ClientEvent, Permission, ServerEvent, SessionMeta};
+use naron_proto::event::Hello;
+use naron_proto::{AcpUpdate, Backend, ClientEvent, Permission, ServerEvent, SessionMeta};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -148,14 +148,14 @@ fn sample_sessions(now: f64) -> Vec<Value> {
     ]
 }
 
-fn sample_steps() -> Vec<orbit_proto::types::PlanEntry> {
+fn sample_steps() -> Vec<naron_proto::types::PlanEntry> {
     [
         ("Inspect SQLite WAL pragma and busy timeout", "completed"),
         ("Batch metric inserts inside a single transaction", "in_progress"),
         ("Run concurrency stress test with 1,234,567 rows", "pending"),
     ]
     .into_iter()
-    .map(|(c, s)| orbit_proto::types::PlanEntry { content: c.into(), status: s.into() })
+    .map(|(c, s)| naron_proto::types::PlanEntry { content: c.into(), status: s.into() })
     .collect()
 }
 
@@ -243,7 +243,7 @@ pub fn flush_batch(conn: &mut Connection, rows: &[MetricRow]) -> Result<Duration
 
 const SHELL_LINES: &[&str] = &[
     "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m pwd",
-    "/home/orbit/db",
+    "/home/naron/db",
     "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m ls",
     "Cargo.lock  Cargo.toml  README.md  src  tests",
     "\x1b[38;2;222;231;248m~/db\x1b[38;2;180;198;235m · Git main (~) · Rust \x1b[38;2;111;214;244m❯\x1b[0m ",
@@ -279,7 +279,7 @@ fn build(state: &str, now: f64) -> Snapshot {
         }
         "error" => {
             s.status = Status::Offline;
-            s.error = Some("Could not reach agy-pocket bridge at http://127.0.0.1:8787. Start Termux or run ~/.agy-pocket/start-bridge.sh, then retry.".into());
+            s.error = Some("Could not reach naron bridge at http://127.0.0.1:8787. Start Termux or run ~/.naron/start-bridge.sh, then retry.".into());
         }
         "permission" => {
             s.target = TargetKind::Pc;
@@ -385,7 +385,7 @@ fn version_info(target: TargetKind) -> Value {
     v
 }
 
-impl OrbitApp {
+impl NaronApp {
     /// The app showing a demo state (no bridge): `#state=...` of the web UI.
     pub fn with_demo(cc: &eframe::CreationContext<'_>, opts: DemoOptions) -> Self {
         let now = now_ms();

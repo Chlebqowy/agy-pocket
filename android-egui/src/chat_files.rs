@@ -6,7 +6,7 @@ use crate::fonts::{Family, TextStyle, Weight};
 use crate::style::Palette;
 use crate::theme::{self, TEXT_XS};
 use egui::{CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
-use orbit_core::files::FileTouch;
+use naron_core::files::FileTouch;
 
 /// Collapsible files modified/touched section for an assistant message.
 pub(super) fn files_block(

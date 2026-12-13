@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Flavor "native": Orbit Native, the Rust-drawn UI (io.github.chlebqowy.orbit), a separate app next to
+<!-- Flavor "native": Naron, the Rust-drawn UI (io.github.chlebqowy.naron), a separate app next to
      the WebView one. It has no WebView: MainActivity and the web assets belong to the web flavor. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application
         android:icon="@mipmap/ic_launcher_egui"
-        android:label="Orbit"
+        android:label="Naron"
         tools:replace="android:icon,android:label">
         <activity
             android:name=".EguiActivity"
@@ -15,7 +15,7 @@
             android:windowSoftInputMode="adjustResize">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="orbit_egui" />
+                android:value="naron_egui" />
         </activity>
 
         <!-- Ends the app, switches the launcher icon and reopens it, from a separate process. -->
@@ -24,7 +24,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:process=":restart"
-            android:taskAffinity="io.github.chlebqowy.orbit.restart"
+            android:taskAffinity="io.github.chlebqowy.naron.restart"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <!-- Customisable launcher icons per agent colour; Claude (ember orange) is the default. -->
@@ -33,7 +33,7 @@
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_egui"
-            android:label="Orbit"
+            android:label="Naron"
             android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -45,7 +45,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="Orbit"
+            android:label="Naron"
             android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -57,7 +57,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_codex"
-            android:label="Orbit"
+            android:label="Naron"
             android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -69,7 +69,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_kimi"
-            android:label="Orbit"
+            android:label="Naron"
             android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -81,7 +81,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_local"
-            android:label="Orbit"
+            android:label="Naron"
             android:targetActivity=".EguiActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

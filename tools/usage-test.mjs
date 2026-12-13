@@ -32,7 +32,7 @@ async function instantiate(homeDir) {
   )(fs, path, fakeOs, fakeAcp, bridgeLog);
 }
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-usage-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-usage-'));
 let failures = 0;
 const step = async (name, fn) => {
   try { await fn(); console.log(`ok   ${name}`); }

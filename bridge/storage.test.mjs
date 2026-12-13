@@ -6,7 +6,7 @@ import test from 'node:test';
 import { migrateStorage, storagePaths } from './storage.mjs';
 
 test('moves old settings, session state and complete cloud checkouts once', (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-storage-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-storage-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const base = (name) => path.join(home, name);
   const win = process.platform === 'win32';
@@ -30,7 +30,7 @@ test('moves old settings, session state and complete cloud checkouts once', (t) 
 
   const paths = storagePaths(home);
   assert.equal(paths.cloud, path.join(base(win ? 'local' : process.platform === 'darwin'
-    ? 'Library/Application Support' : 'data'), 'orbit', 'cloud'));
+    ? 'Library/Application Support' : 'data'), 'naron', 'cloud'));
   put(base('.config/agy-pocket/config.json'), 'old settings');
   put(path.join(paths.config, 'config.json'), 'current settings');
   put(base('.config/agy-pocket/theme.css'), 'theme');

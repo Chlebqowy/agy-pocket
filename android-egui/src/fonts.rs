@@ -25,7 +25,7 @@ use egui::{Color32, FontFamily, FontId, Ui};
 use std::sync::Arc;
 
 // FONT PARITY: on Android, selected conversation text is redrawn by a native `TextView`
-// (`native_text_overlay.rs`, `OrbitTextOverlay.kt`). Any change to faces, weights, size scaling,
+// (`native_text_overlay.rs`, `NaronTextOverlay.kt`). Any change to faces, weights, size scaling,
 // line height, spacing or shaping here must be made there too (ARCHITECTURE.md,
 // "Conversation text overlay").
 
@@ -61,18 +61,18 @@ impl Weight {
 pub fn family_name(family: Family, weight: Weight) -> &'static str {
     use {Family::*, Weight::*};
     match (family, weight) {
-        (Sans, W400) => "orbit-sans-400",
-        (Sans, W500) => "orbit-sans-500",
-        (Sans, W600) => "orbit-sans-600",
-        (Sans, W700) => "orbit-sans-700",
-        (Display, W400) => "orbit-display-400",
-        (Display, W500) => "orbit-display-500",
-        (Display, W600) => "orbit-display-600",
-        (Display, W700) => "orbit-display-700",
-        (Mono, W400) => "orbit-mono-400",
-        (Mono, W500) => "orbit-mono-500",
-        (Mono, W600) => "orbit-mono-600",
-        (Mono, W700) => "orbit-mono-700",
+        (Sans, W400) => "naron-sans-400",
+        (Sans, W500) => "naron-sans-500",
+        (Sans, W600) => "naron-sans-600",
+        (Sans, W700) => "naron-sans-700",
+        (Display, W400) => "naron-display-400",
+        (Display, W500) => "naron-display-500",
+        (Display, W600) => "naron-display-600",
+        (Display, W700) => "naron-display-700",
+        (Mono, W400) => "naron-mono-400",
+        (Mono, W500) => "naron-mono-500",
+        (Mono, W600) => "naron-mono-600",
+        (Mono, W700) => "naron-mono-700",
     }
 }
 
@@ -320,13 +320,13 @@ struct Installed(FontMode);
 /// Installs the fonts for `mode` (call once at start; [`set_mode`] for later switches).
 pub fn install(ctx: &egui::Context, mode: FontMode) {
     ctx.set_fonts(definitions(mode));
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("orbit-font-mode"), Installed(mode)));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("naron-font-mode"), Installed(mode)));
     crate::text_field::set_system_font(mode == FontMode::System);
 }
 
 /// Switches fonts live when `mode` differs from the installed one (cheap to call every frame).
 pub fn set_mode(ctx: &egui::Context, mode: FontMode) {
-    let current = ctx.data(|d| d.get_temp::<Installed>(egui::Id::unique("orbit-font-mode")));
+    let current = ctx.data(|d| d.get_temp::<Installed>(egui::Id::unique("naron-font-mode")));
     if current != Some(Installed(mode)) {
         install(ctx, mode);
     }
@@ -360,7 +360,7 @@ mod tests {
         let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
             for f in [Family::Sans, Family::Display, Family::Mono] {
                 for w in Weight::ALL {
-                    assert!(glyph_width(ctx, font(f, w, 14.0), "Orbit") > 20.0);
+                    assert!(glyph_width(ctx, font(f, w, 14.0), "Naron") > 20.0);
                 }
             }
             // Inter 600 is wider than 400 (Space Grotesk keeps its advances across weights)
@@ -430,11 +430,11 @@ mod tests {
         let ctx = egui::Context::default();
         install(&ctx, FontMode::Default);
         let inter = std::cell::Cell::new(0.0);
-        let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| inter.set(glyph_width(ctx, sans(Weight::W400, 14.0), "Orbit system")));
+        let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| inter.set(glyph_width(ctx, sans(Weight::W400, 14.0), "Naron system")));
         out.textures_delta.clear();
         set_mode(&ctx, FontMode::System);
         let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            let sys = glyph_width(ctx, sans(Weight::W400, 14.0), "Orbit system");
+            let sys = glyph_width(ctx, sans(Weight::W400, 14.0), "Naron system");
             assert!(sys > 20.0 && (sys - inter.get()).abs() > 0.1, "system face differs from Inter");
         });
         out.textures_delta.clear();

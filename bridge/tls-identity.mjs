@@ -12,7 +12,7 @@ function generateIdentity() {
   certificate.validity.notBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
   certificate.validity.notAfter = new Date();
   certificate.validity.notAfter.setUTCFullYear(certificate.validity.notAfter.getUTCFullYear() + 10);
-  const subject = [{ name: 'commonName', value: 'Orbit Pocket bridge' }];
+  const subject = [{ name: 'commonName', value: 'Naron bridge' }];
   certificate.setSubject(subject);
   certificate.setIssuer(subject);
   certificate.setExtensions([
@@ -44,9 +44,9 @@ function localIdentity(file) {
 }
 
 export function bridgeTlsIdentity(identityFile) {
-  const certFile = process.env.AGY_POCKET_TLS_CERT;
-  const keyFile = process.env.AGY_POCKET_TLS_KEY;
-  if (Boolean(certFile) !== Boolean(keyFile)) throw new Error('Set both AGY_POCKET_TLS_CERT and AGY_POCKET_TLS_KEY.');
+  const certFile = process.env.NARON_TLS_CERT || process.env.AGY_POCKET_TLS_CERT;
+  const keyFile = process.env.NARON_TLS_KEY || process.env.AGY_POCKET_TLS_KEY;
+  if (Boolean(certFile) !== Boolean(keyFile)) throw new Error('Set both NARON_TLS_CERT and NARON_TLS_KEY.');
   const identity = certFile
     ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) }
     : localIdentity(identityFile);

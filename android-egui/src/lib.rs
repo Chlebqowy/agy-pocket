@@ -1,9 +1,9 @@
-//! Orbit Native: Orbit's Rust-drawn Android UI (egui), replacing the WebView app screen by
+//! Naron: Naron's Rust-drawn Android UI (egui), replacing the WebView app screen by
 //! screen (`PLAN-egui-android.md`). So far (A1): the backdrop, the top bar with the bridge
 //! status chip and agent chip, the connection to the active bridge (Termux auto-start on this
 //! phone), the sessions drawer, and the Bridges sheet (targets, tokens, pairing, Termux).
 //!
-//! Android: `EguiActivity` (GameActivity) loads `liborbit_egui.so` and calls [`android_main`].
+//! Android: `EguiActivity` (GameActivity) loads `libnaron_egui.so` and calls [`android_main`].
 //! Desktop: `cargo run` opens the same UI in a window (quick checks without a phone).
 
 pub mod backdrop;
@@ -47,7 +47,7 @@ use composer::{ComposerAction, ComposerProps, ComposerState};
 use connection::{AgentAvailability, Connection, Status};
 pub use demo::DemoOptions;
 use egui::{Color32, CornerRadius, Rect, RichText, Stroke, pos2, vec2};
-use orbit_proto::{Backend, ClientEvent, ServerEvent, request};
+use naron_proto::{Backend, ClientEvent, ServerEvent, request};
 use settings::{Settings, TargetKind};
 use settings_ui::{SettingsLive, SettingsSheet, SettingsTab};
 use std::collections::VecDeque;
@@ -114,7 +114,7 @@ struct Toast {
     until: Instant,
 }
 
-pub struct OrbitApp {
+pub struct NaronApp {
     #[allow(dead_code)]
     started: Instant,
     /// demo: fixed animation clock (seconds) for reproducible screenshots
@@ -193,7 +193,7 @@ pub fn permission_max_height(body_h: f32, composer_h: f32) -> f32 {
     with_chat.max(160.0_f32.min(avail))
 }
 
-impl OrbitApp {
+impl NaronApp {
     /// The app with the user's saved settings.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let store = platform::data_dir();
@@ -269,7 +269,7 @@ impl OrbitApp {
         self.demo_clock.unwrap_or_else(|| self.started.elapsed().as_secs_f32())
     }
 
-    pub(crate) fn find_session(&self, id: &str) -> Option<orbit_proto::SessionMeta> {
+    pub(crate) fn find_session(&self, id: &str) -> Option<naron_proto::SessionMeta> {
         if direct_chat::is_direct_session(id) {
             self.direct_chat.find_meta(id)
         } else {
@@ -337,7 +337,7 @@ impl OrbitApp {
             while self.frame_dts.len() > 120 {
                 self.frame_dts.pop_front();
             }
-            // fps log for measurements (`adb logcat -s orbit-egui`), about every 2 s when animating
+            // fps log for measurements (`adb logcat -s naron-egui`), about every 2 s when animating
             self.frames_since_log += 1;
             if self.frames_since_log >= 120 {
                 self.frames_since_log = 0;
@@ -361,7 +361,7 @@ impl OrbitApp {
 
 }
 
-impl eframe::App for OrbitApp {
+impl eframe::App for NaronApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.handle_keys(ctx, raw);
     }
@@ -575,8 +575,8 @@ impl eframe::App for OrbitApp {
     }
 }
 
-impl OrbitApp {
-    /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Orbit mark,
+impl NaronApp {
+    /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Naron mark,
     /// title + pencil inline rename + status/agent chips, and right-aligned `.segmented-compact`.
     fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette, docked: bool) -> Rect {
         let landscape = terminal::is_landscape(ui.ctx());
@@ -711,7 +711,7 @@ impl OrbitApp {
             resp.on_hover_text(tip);
         }
 
-        // Left side: menu button + Orbit mark + strictly bounded title/chips column (zero overlap with seg_rect)
+        // Left side: menu button + Naron mark + strictly bounded title/chips column (zero overlap with seg_rect)
         let left_rect = Rect::from_min_max(inner.min, pos2((seg_rect.left() - 8.0).max(inner.left() + 44.0), inner.bottom()));
         let mut commit_rename: Option<(String, String)> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
@@ -731,7 +731,7 @@ impl OrbitApp {
             }
             if show_mark && (!self.topbar_renaming || wide) {
                 let (r, _) = ui.allocate_exact_size(vec2(mark_size, mark_size), egui::Sense::hover());
-                style::paint_orbit_mark(ui.painter(), r.center(), mark_size, pal);
+                style::paint_naron_mark(ui.painter(), r.center(), mark_size, pal);
             }
             let col_w = (left_rect.right() - ui.cursor().left()).max(40.0);
             let active_meta = self.active_session.as_ref().and_then(|id| self.find_session(id));
@@ -1046,13 +1046,13 @@ impl OrbitApp {
                         }
                     };
                     let available_models = if direct_ready {
-                        let provider = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+                        let provider = naron_proto::direct_api::ApiProvider::from_backend(agent);
                         let entry = self.settings.direct_api.entry(provider);
-                        let mut list: Vec<orbit_proto::types::ModelInfo> = if !entry.cached_models.is_empty() {
+                        let mut list: Vec<naron_proto::types::ModelInfo> = if !entry.cached_models.is_empty() {
                             entry
                                 .cached_models
                                 .iter()
-                                .map(|m| orbit_proto::types::ModelInfo {
+                                .map(|m| naron_proto::types::ModelInfo {
                                     id: m.id.clone(),
                                     name: m.name.clone(),
                                     ..Default::default()
@@ -1065,7 +1065,7 @@ impl OrbitApp {
                         if !cur.is_empty() && !list.iter().any(|m| m.id == cur) {
                             list.insert(
                                 0,
-                                orbit_proto::types::ModelInfo {
+                                naron_proto::types::ModelInfo {
                                     id: cur.clone(),
                                     name: cur,
                                     ..Default::default()
@@ -1077,7 +1077,7 @@ impl OrbitApp {
                         self.conn.models_for(agent, active.as_ref())
                     };
                     let direct_model = direct_ready.then(|| {
-                        let p = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+                        let p = naron_proto::direct_api::ApiProvider::from_backend(agent);
                         self.settings.direct_api.entry(p).effective_model(p)
                     });
                     let props = ComposerProps {
@@ -1158,7 +1158,7 @@ impl OrbitApp {
                                     ui,
                                     pal,
                                     "Starting Termux bridge…",
-                                    "Launching ~/.agy-pocket/start-bridge.sh in Termux.",
+                                    "Launching ~/.naron/start-bridge.sh in Termux.",
                                 );
                             }
                             Status::Connecting => {
@@ -1167,7 +1167,7 @@ impl OrbitApp {
                                     ui,
                                     pal,
                                     &format!("Connecting to {label} bridge…"),
-                                    "Waiting for WebSocket handshake with the Orbit bridge.",
+                                    "Waiting for WebSocket handshake with the Naron bridge.",
                                 );
                             }
                             Status::Offline => {
@@ -1346,7 +1346,7 @@ impl OrbitApp {
                         self.chat.finish_local_command(msg_idx, String::new(), Some("Could not send command".into()));
                     }
                 }
-                ClientEvent::State(orbit_proto::ConnState::Disconnected { .. }) => {
+                ClientEvent::State(naron_proto::ConnState::Disconnected { .. }) => {
                     self.pending_prompt_req = None;
                     self.pending_prompt = None;
                     self.shells.disconnect();
@@ -1393,7 +1393,7 @@ impl OrbitApp {
     fn send_prompt(&mut self, text: String, override_backend: Option<Backend>, ctx: &egui::Context) {
         let backend = override_backend.unwrap_or(self.settings.agent);
         if self.settings.direct_api.is_ready(backend) {
-            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            let provider = naron_proto::direct_api::ApiProvider::from_backend(backend);
             let entry = self.settings.direct_api.entry(provider).clone();
             let model = entry.effective_model(provider);
             let sid = self
@@ -1499,7 +1499,7 @@ impl OrbitApp {
         let backend = self.settings.agent;
         self.composer.set_model_pref(backend, model);
         if self.settings.direct_api.is_ready(backend) {
-            let provider = orbit_proto::direct_api::ApiProvider::from_backend(backend);
+            let provider = naron_proto::direct_api::ApiProvider::from_backend(backend);
             self.settings.direct_api.entry_mut(provider).model = model.to_owned();
             if let Some(sid) = self.active_session.clone()
                 && direct_chat::is_direct_session(&sid)
@@ -1718,7 +1718,7 @@ impl OrbitApp {
                 let target = self.settings.active().clone();
                 if self.conn.status() == Status::Connected {
                     self.conn.send(request::bridge_restart());
-                    self.toast("Restarting Orbit bridge…");
+                    self.toast("Restarting Naron bridge…");
                 } else if target.is_this_phone() && platform::can_start_termux() {
                     self.conn.start_termux(&target, ctx, true);
                     self.toast("Sent start command to Termux");
@@ -1755,13 +1755,13 @@ impl OrbitApp {
         }
     }
 
-    /// Web `.state-center` loading screen (`OrbitScene small` + `.state-title` + `.state-body`).
+    /// Web `.state-center` loading screen (`NaronScene small` + `.state-title` + `.state-body`).
     fn loading_state(&self, ui: &mut egui::Ui, pal: &Palette, title: &str, body: &str) {
         let agent = self.settings.agent;
         let size = ui.available_height().mul_add(0.40, -16.0).clamp(72.0, planet::SMALL);
         let group_h = size + 96.0;
         let top_pad = ((ui.available_height() - group_h) * 0.42).max(16.0);
-        egui::ScrollArea::vertical().id_salt("orbit-loading-state").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("naron-loading-state").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(top_pad);
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
@@ -1784,7 +1784,7 @@ impl OrbitApp {
         });
     }
 
-    /// Web `.state-center.state-hero`: animated `OrbitScene`, hero heading + `.state-agent-model`
+    /// Web `.state-center.state-hero`: animated `NaronScene`, hero heading + `.state-agent-model`
     /// pill, `.unavailable-callout` when setup is needed, or the 4-card `.suggest-grid`.
     fn empty_chat(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let agent = self.settings.agent;
@@ -1801,7 +1801,7 @@ impl OrbitApp {
             .and_then(|id| self.find_session(id));
         let direct_ready = self.settings.direct_api.is_ready(agent);
         let model = if direct_ready {
-            let p = orbit_proto::direct_api::ApiProvider::from_backend(agent);
+            let p = naron_proto::direct_api::ApiProvider::from_backend(agent);
             format!(
                 "Direct API · {}",
                 self.settings.direct_api.entry(p).effective_model(p)
@@ -1839,12 +1839,12 @@ impl OrbitApp {
         let mut check_again = false;
         let fx_clock = fx::Fx::of(ui.ctx());
 
-        egui::ScrollArea::vertical().id_salt("orbit-home-hero").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("naron-home-hero").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(top_pad);
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = if compact_h { 6.0 } else { 12.0 };
 
-                // Animated planet scene (.orbit-scene, 168px)
+                // Animated planet scene (.naron-scene, 168px)
                 let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
                 planet::paint(ui.painter(), scene.center(), size, size < 130.0, agent, pal, fx_clock);
 
@@ -1883,7 +1883,7 @@ impl OrbitApp {
                     let card_w = (ui.available_width() - 32.0).clamp(160.0, 360.0);
                     let fx_tokens = fx::Tokens::resolve(self.settings.theme, pal, None);
                     let env = fx::Env { t: &fx_tokens, frost: self.backdrop.frost(), busy: false, launching: false, fx: fx_clock };
-                    let h_id = egui::Id::unique("orbit-unavail-h");
+                    let h_id = egui::Id::unique("naron-unavail-h");
                     let prev_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0);
 
                     ui.allocate_ui_with_layout(vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
@@ -2109,7 +2109,7 @@ impl OrbitApp {
         let target = self.settings.active().clone();
         let this_phone = target.is_this_phone() && platform::can_start_termux();
         let permission = !this_phone || self.termux_permission();
-        let (text, raw) = self.conn.error_text().unwrap_or_else(|| ("Could not reach the Orbit bridge.".into(), String::new()));
+        let (text, raw) = self.conn.error_text().unwrap_or_else(|| ("Could not reach the Naron bridge.".into(), String::new()));
         let mut retry = false;
         let mut setup = false;
         let mut start = false;
@@ -2171,7 +2171,7 @@ impl OrbitApp {
                                         ui.label(
                                             fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, theme::TEXT_XS)
                                                 .line_height(1.45)
-                                                .rich("Orbit Native may not run Termux commands yet: allow it when Android asks, or in App info → Permissions → Additional permissions.")
+                                                .rich("Naron may not run Termux commands yet: allow it when Android asks, or in App info → Permissions → Additional permissions.")
                                                 .color(pal.danger),
                                         );
                                     }
@@ -2205,7 +2205,7 @@ impl OrbitApp {
                                         use guide::Span::*;
                                         guide::step_list(ui, pal, req_inner_w, 1, &[
                                             &[Text("Install "), Strong("Termux from F-Droid"), Text(" or its GitHub releases (not Google Play) and open it once.")],
-                                            &[Text("In Termux, paste this to let Orbit run its setup there:")],
+                                            &[Text("In Termux, paste this to let Naron run its setup there:")],
                                         ]);
                                         // Indented code block + compact Copy button
                                         let code_box_w = (req_inner_w - 16.0).max(80.0);
@@ -2238,9 +2238,9 @@ impl OrbitApp {
                                             });
                                         });
                                         let step3: &[guide::Span] = if this_phone {
-                                            &[Text("Tap "), Strong("Set up Termux"), Text(". Termux opens and installs the bridge (a few minutes), then come back and tap "), Strong("Retry"), Text(". Later Orbit updates sync it automatically.")]
+                                            &[Text("Tap "), Strong("Set up Termux"), Text(". Termux opens and installs the bridge (a few minutes), then come back and tap "), Strong("Retry"), Text(". Later Naron updates sync it automatically.")]
                                         } else {
-                                            &[Text("Copy Orbit's "), Code("bridge/"), Text(" folder to the phone and run "), Code("bash termux-setup.sh"), Text(" from it in Termux.")]
+                                            &[Text("Copy Naron's "), Code("bridge/"), Text(" folder to the phone and run "), Code("bash termux-setup.sh"), Text(" from it in Termux.")]
                                         };
                                         guide::step_list(ui, pal, req_inner_w, 3, &[
                                             step3,
@@ -2307,7 +2307,7 @@ impl OrbitApp {
             if self.conn.start_termux(&target, &ctx, true) {
                 self.toast("Sent start command to Termux");
             } else {
-                platform::copy_to_clipboard(&ctx, "~/.agy-pocket/start-bridge.sh --restart");
+                platform::copy_to_clipboard(&ctx, "~/.naron/start-bridge.sh --restart");
                 platform::open_termux();
                 self.toast("Copied start command & opened Termux");
             }
@@ -2374,15 +2374,15 @@ impl OrbitApp {
             }
         }
         let open = self.toast.is_some();
-        let pres = fx::presence(ctx, egui::Id::unique("orbit-toast-presence"), open, fx::Motion::FloatToast);
+        let pres = fx::presence(ctx, egui::Id::unique("naron-toast-presence"), open, fx::Motion::FloatToast);
         if !pres.mounted {
             return;
         }
         let text = if let Some(t) = &self.toast {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("orbit-toast-last"), t.text.clone()));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("naron-toast-last"), t.text.clone()));
             t.text.clone()
         } else {
-            ctx.data(|d| d.get_temp::<String>(egui::Id::unique("orbit-toast-last"))).unwrap_or_default()
+            ctx.data(|d| d.get_temp::<String>(egui::Id::unique("naron-toast-last"))).unwrap_or_default()
         };
         if text.is_empty() {
             return;
@@ -2430,13 +2430,13 @@ fn pct_encode(s: &str) -> String {
 }
 
 /// Window title / app id used by both entry points.
-pub const APP_NAME: &str = "Orbit Native";
+pub const APP_NAME: &str = "Naron";
 
 /// Android entry point, called by android-activity on the GameActivity's native thread.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("orbit-egui"));
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("naron-egui"));
     platform::set_android_app(&app);
     if let Some(dir) = platform::data_dir() {
         crash::install(&dir);
@@ -2446,7 +2446,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    if let Err(e) = eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(OrbitApp::new(cc))))) {
+    if let Err(e) = eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(NaronApp::new(cc))))) {
         log::error!("eframe failed: {e}");
     }
 }

@@ -1,14 +1,14 @@
-// Renders the web UI's nebula backdrop (orbit-core FxEngine, the same wasm the old web UI used) into
+// Renders the web UI's nebula backdrop (naron-core FxEngine, the same wasm the old web UI used) into
 // small PNGs for the static site: `node tools/site-nebula.mjs` -> site/nebula-{wide,tall}.png.
 // The browser scales them up; the nebula is soft gradients, so a low resolution is enough.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { initSync, FxEngine, fxTokens } from '../web/src/core-wasm/orbit_core_wasm.js';
+import { initSync, FxEngine, fxTokens } from '../web/src/core-wasm/naron_core_wasm.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-initSync({ module: fs.readFileSync(path.join(root, 'web/src/core-wasm/orbit_core_wasm_bg.wasm')) });
+initSync({ module: fs.readFileSync(path.join(root, 'web/src/core-wasm/naron_core_wasm_bg.wasm')) });
 
 // Antigravity's palette from web/src/theme.css (agent ramp, fills, backdrop mesh), in fxTokens() order.
 const palette = {

@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 
-echo "=== agy-pocket Termux Setup ==="
+echo "=== Naron Termux Setup ==="
 
 APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 export DEBIAN_FRONTEND=noninteractive
@@ -12,10 +12,11 @@ export DEBIAN_FRONTEND=noninteractive
 #     server.mjs) get the override; the user's own shells keep their $SHELL.
 case "${SHELL:-}" in */bash|*/zsh) [ -x "$SHELL" ] || export SHELL="$PREFIX/bin/bash" ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
 mkdir -p "$PREFIX/etc/profile.d"
-cat > "$PREFIX/etc/profile.d/orbit-env.sh" <<'ENVEOF'
-# Written by Orbit's termux-setup.sh
+cat > "$PREFIX/etc/profile.d/naron-env.sh" <<'ENVEOF'
+# Written by Naron's termux-setup.sh
 [ -n "${USER:-}" ] || export USER="$(id -un)"
 ENVEOF
+rm -f "$PREFIX/etc/profile.d/orbit-env.sh"
 
 # 0b. Package mirror (all repos): pick one if none is chosen yet (Termux then tests and uses a working
 #     mirror), and move old installs off retired hosts.
@@ -63,7 +64,7 @@ if ! command -v rg >/dev/null 2>&1; then
   pkg install $APT_OPTS ripgrep || echo "Warning: could not install ripgrep; Claude's Glob/Grep tools won't work"
 fi
 
-# 2. Enable allow-external-apps so the agy-pocket Android APK can auto-start the bridge
+# 2. Enable allow-external-apps so the Naron Android APK can auto-start the bridge
 mkdir -p "$HOME/.termux"
 PROPS="$HOME/.termux/termux.properties"
 touch "$PROPS"
@@ -74,19 +75,19 @@ else
 fi
 termux-reload-settings || true
 
-# 3. Install bridge files to ~/.agy-pocket/bridge
-DEST="$HOME/.agy-pocket/bridge"
+# 3. Install bridge files to ~/.naron/bridge
+DEST="$HOME/.naron/bridge"
 mkdir -p "$DEST"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for f in package.json server.mjs tls-identity.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh install-kimi.sh termux-setup.sh bridge-version.txt; do
+for f in package.json server.mjs tls-identity.mjs storage.mjs pty-helper.py install-agy.sh install-claude.sh install-codex.sh install-kimi.sh termux-setup.sh bridge-version.txt; do
   if [ -f "$SCRIPT_DIR/$f" ] && [ "$SCRIPT_DIR/$f" != "$DEST/$f" ]; then
     cp "$SCRIPT_DIR/$f" "$DEST/$f"
   fi
 done
-# The Orbit skills (the APK's server.mjs carries its own copy; this is for a copied bridge/ folder)
-if [ -d "$SCRIPT_DIR/orbit-skills" ] && [ "$SCRIPT_DIR" != "$DEST" ]; then
-  rm -rf "$DEST/orbit-skills"
-  cp -r "$SCRIPT_DIR/orbit-skills" "$DEST/orbit-skills"
+# The Naron skills (the APK's server.mjs carries its own copy; this is for a copied bridge/ folder)
+if [ -d "$SCRIPT_DIR/naron-skills" ] && [ "$SCRIPT_DIR" != "$DEST" ]; then
+  rm -rf "$DEST/naron-skills"
+  cp -r "$SCRIPT_DIR/naron-skills" "$DEST/naron-skills"
 fi
 rm -f "$DEST/ORBIT_CAPABILITIES.md"
 # A bridge older than a script drops it from the update it receives: never fail setup on that
@@ -100,16 +101,16 @@ fi
 
 # 4. Create the launcher script called by Android RUN_COMMAND intent & Termux:Boot
 # Supports: --restart, --lan (HTTPS sharing), --local (stop sharing), --token <tok>, --port <p>
-LAUNCHER="$HOME/.agy-pocket/start-bridge.sh"
+LAUNCHER="$HOME/.naron/start-bridge.sh"
 cat > "$LAUNCHER" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
 # $SHELL is left alone here: the bridge sets bash for the agent commands it starts.
-LEGACY="$HOME/.agy-pocket"
+LEGACY="$HOME/.naron"
 case "${XDG_STATE_HOME:-}" in
-  /*) STATE="$XDG_STATE_HOME/agy-pocket" ;;
-  *) STATE="$HOME/.local/state/agy-pocket" ;;
+  /*) STATE="$XDG_STATE_HOME/naron" ;;
+  *) STATE="$HOME/.local/state/naron" ;;
 esac
 PIDFILE="$LEGACY/bridge.pid"
 LOGFILE="$STATE/bridge.log"
@@ -136,7 +137,7 @@ while [ "$#" -gt 0 ]; do
   shift || true
 done
 
-# Orbit's token for this phone. Saved even when the bridge is already up: it reads the file.
+# Naron's token for this phone. Saved even when the bridge is already up: it reads the file.
 if [ -n "$LOCAL_TOKEN" ]; then
   (umask 077; mkdir -p "$STATE" && printf '%s\n' "$LOCAL_TOKEN" > "$STATE/local.token") || exit 1
 fi
@@ -177,7 +178,7 @@ bridge_alive() {
 start_node() {
   local args
   mapfile -t args < "$ARGSFILE"
-  cd "$HOME/.agy-pocket/bridge" || return 1
+  cd "$HOME/.naron/bridge" || return 1
   nohup node server.mjs "${args[@]}" >> "$LOGFILE" 2>&1 8>&- 9>&- &
   echo $! > "$PIDFILE"
 }
@@ -187,7 +188,7 @@ start_node() {
 # Gives up after 5 starts that didn't last 5 minutes.
 keep_termux_service() {
   [ "$KEEP_ALIVE" -eq 1 ] || return 0
-  exec 9>"$HOME/.agy-pocket/bridge-service.lock"
+  exec 9>"$HOME/.naron/bridge-service.lock"
   flock -n 9 || return 0
   local misses=0 healthy=0 revived=0
   while true; do
@@ -203,7 +204,7 @@ keep_termux_service() {
         flock -w 10 8
         if ! bridge_alive; then
           revived=$((revived + 1))
-          echo "[orbit] $(date '+%F %T') the bridge stopped; starting it again" >> "$LOGFILE"
+          echo "[naron] $(date '+%F %T') the bridge stopped; starting it again" >> "$LOGFILE"
           start_node
         fi
         flock -u 8
@@ -216,7 +217,7 @@ keep_termux_service() {
 }
 
 # One start at a time: the app and the loop above may both notice a dead bridge.
-exec 8>"$HOME/.agy-pocket/bridge-start.lock"
+exec 8>"$HOME/.naron/bridge-start.lock"
 flock -w 10 8
 
 if [ "$RESTART" -eq 1 ]; then
@@ -253,7 +254,7 @@ if [ "$LAN" -eq 1 ]; then
     (umask 077; printf '%s\n' "$TOKEN" > "$TOKENFILE") || exit 1
     chmod 600 "$TOKENFILE" || exit 1
   fi
-  echo "Starting Orbit Termux bridge on HTTPS port $PORT"
+  echo "Starting Naron Termux bridge on HTTPS port $PORT"
   ARGS=(--lan --port "$PORT" --token "$TOKEN")
 else
   ARGS=(--host 127.0.0.1 --port "$PORT")
@@ -267,33 +268,35 @@ keep_termux_service
 EOF
 chmod +x "$LAUNCHER"
 
-# `orbit-edit <file>` in the Termux app: bring Orbit up with the file in its editor.
-# (Orbit's own Shell tab defines a function of the same name that needs no app launch.)
-cat > "$PREFIX/bin/orbit-edit" <<'EOF'
+# `naron-edit <file>` in the Termux app: bring Naron up with the file in its editor.
+# (Naron's own Shell tab defines a function of the same name that needs no app launch.)
+cat > "$PREFIX/bin/naron-edit" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-  echo 'usage: orbit-edit <file>' >&2
+  echo 'usage: naron-edit <file>' >&2
   exit 2
 fi
 file=$1
 [[ $file == /* ]] || file=${PWD%/}/$file
 if [ ! -f "$file" ]; then
-  printf 'orbit-edit: not a file: %q\n' "$1" >&2
+  printf 'naron-edit: not a file: %q\n' "$1" >&2
   exit 1
 fi
-out=$(am start --user 0 -n io.github.chlebqowy.orbit/com.agypocket.app.EguiActivity \
-  -a io.github.chlebqowy.orbit.EDIT --es path "$file" 2>&1)
+out=$(am start --user 0 -n io.github.chlebqowy.naron/io.github.chlebqowy.naron.EguiActivity \
+  -a io.github.chlebqowy.naron.EDIT --es path "$file" 2>&1)
 status=$?
 if [ "$status" -ne 0 ] || [[ $out == *Error* ]]; then
-  printf 'orbit-edit: could not open Orbit\n%s\n' "$out" >&2
+  printf 'naron-edit: could not open Naron\n%s\n' "$out" >&2
   exit 1
 fi
 EOF
-chmod +x "$PREFIX/bin/orbit-edit"
+chmod +x "$PREFIX/bin/naron-edit"
+rm -f "$PREFIX/bin/orbit-edit"
 
 # 5. Optional Termux:Boot auto-start
 mkdir -p "$HOME/.termux/boot"
-ln -sf "$LAUNCHER" "$HOME/.termux/boot/agy-pocket-bridge.sh"
+ln -sf "$LAUNCHER" "$HOME/.termux/boot/naron-bridge.sh"
+rm -f "$HOME/.termux/boot/agy-pocket-bridge.sh"
 
 # 6. Keep an existing Termux Claude Code install from auto-updating into a build that can't run here
 if command -v claude >/dev/null 2>&1; then
@@ -305,7 +308,7 @@ if ! command -v agy >/dev/null 2>&1; then
   echo ""
   echo "NOTE: 'agy' was not found on PATH yet."
   echo "To install Google's Antigravity CLI, run:"
-  echo "  bash ~/.agy-pocket/bridge/install-agy.sh"
+  echo "  bash ~/.naron/bridge/install-agy.sh"
   echo "Then authenticate with: agy acp --login"
 else
   echo "Found agy at: $(command -v agy)"
@@ -328,8 +331,8 @@ for _ in {1..10}; do
   sleep 1
 done
 case "${XDG_STATE_HOME:-}" in
-  /*) STATE="$XDG_STATE_HOME/agy-pocket" ;;
-  *) STATE="$HOME/.local/state/agy-pocket" ;;
+  /*) STATE="$XDG_STATE_HOME/naron" ;;
+  *) STATE="$HOME/.local/state/naron" ;;
 esac
 echo "The bridge did not become ready. Recent output from $STATE/bridge.log:" >&2
 tail -n 20 "$STATE/bridge.log" >&2

@@ -1,8 +1,8 @@
-* New app id io.github.chlebqowy.orbit (installs next to older builds)
+* New app id io.github.chlebqowy.naron (installs next to older builds)
 * Latest Claude Code and Google's own Antigravity CLI, both unmodified
 * Fixes Grep/Glob ENOENT, invalid $SHELL and broken proot mirrors
 * Settings: choose where agents run, with a PC bridge guide
 * No freeze when changing font size or bold text
 * Fields keep their font during animations
 * Composer shrinks after deleting lines or sending
-* Orbit prompt separators; cursor glow follows the cursor
+* Naron prompt separators; cursor glow follows the cursor

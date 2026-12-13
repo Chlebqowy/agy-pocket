@@ -8,8 +8,8 @@ use crate::Effects;
 use crate::backdrop::{Agent, Link};
 pub use crate::chat_fold::FilesFoldMode;
 use crate::chat_subagents::SubagentVisibility;
-use orbit_proto::direct_api::ApiProvider;
-use orbit_proto::{Backend, Target};
+use naron_proto::direct_api::ApiProvider;
+use naron_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ pub enum TargetKind {
     Pc,
 }
 
-/// One bridge Orbit can connect to. `url` is `http://host:port` like the web app's
+/// One bridge Naron can connect to. `url` is `http://host:port` like the web app's
 /// (`ws://` is accepted too).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +86,7 @@ impl BridgeTarget {
         matches!(host, "127.0.0.1" | "localhost" | "[::1]")
     }
 
-    /// The Termux bridge on this phone: the only one Orbit can start itself.
+    /// The Termux bridge on this phone: the only one Naron can start itself.
     pub fn is_this_phone(&self) -> bool {
         self.id == PHONE_ID && self.is_localhost()
     }
@@ -100,7 +100,7 @@ impl BridgeTarget {
         }
     }
 
-    /// What [`orbit_proto::BridgeClient`] connects to: `http(s)://` becomes `ws(s)://`, a bare
+    /// What [`naron_proto::BridgeClient`] connects to: `http(s)://` becomes `ws(s)://`, a bare
     /// `host:port` gets `ws://`.
     pub fn ws_target(&self) -> Target {
         let url = self.url.trim().trim_end_matches('/');
@@ -117,7 +117,7 @@ impl BridgeTarget {
         Target { base_url: ws, token: (!token.is_empty()).then(|| token.to_owned()), fingerprint: self.fingerprint.clone() }
     }
 
-    /// Encodes this target in Orbit's `orbit://pair?...` format so another device can pair
+    /// Encodes this target in Naron's `naron://pair?...` format so another device can pair
     /// by scanning the QR code or pasting the link (PLAN Z3).
     pub fn pairing_link(&self) -> String {
         let mut qs = format!("url={}", percent_encode(self.url.trim()));
@@ -137,7 +137,7 @@ impl BridgeTarget {
         if !label.is_empty() {
             qs.push_str(&format!("&label={}", percent_encode(label)));
         }
-        format!("orbit://pair?{qs}")
+        format!("naron://pair?{qs}")
     }
 }
 
@@ -247,7 +247,7 @@ impl ThemeMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeMode::Dark => "Orbit (Dark)",
+            ThemeMode::Dark => "Naron (Dark)",
             ThemeMode::BlackHole => "Black Hole",
             ThemeMode::Light => "Starlight (Light)",
             ThemeMode::LightColor => "Aurora Light",
@@ -440,7 +440,7 @@ pub enum CornerStyle {
     Sharp,
     /// Crisp 4 px corners (dotfiles Paper standard).
     Crisp,
-    /// Orbit's signature rounded glass (14 px cards, 20 px composer, full pills).
+    /// Naron's signature rounded glass (14 px cards, 20 px composer, full pills).
     Rounded,
     /// Extra-soft pill geometry (18 px cards, 24 px composer).
     Soft,
@@ -477,14 +477,14 @@ pub struct Settings {
     pub custom_palette: CustomPalette,
     pub recent_cwds: Vec<String>,
     pub recent_files: Vec<String>,
-    /// Cloud conversations (web localStorage `agy-pocket.cloud.v1`); saving also sends
+    /// Cloud conversations (web localStorage `naron.cloud.v1`); saving also sends
     /// `configure_request()`. Settings > Sync and the drawer's Cloud section.
-    pub cloud: orbit_proto::sync::CloudConfig,
+    pub cloud: naron_proto::sync::CloudConfig,
     /// Fraction of the drawer's session area used for local sessions.
     pub session_split: f32,
-    /// Agent config git sync (web `agy-pocket.sync.v1`); saving also sends `configure_request()`.
-    pub sync: orbit_proto::sync::SyncConfig,
-    /// Preferred terminal editor (web `agy-pocket.editor.v1`): `auto` or a command name.
+    /// Agent config git sync (web `naron.sync.v1`); saving also sends `configure_request()`.
+    pub sync: naron_proto::sync::SyncConfig,
+    /// Preferred terminal editor (web `naron.editor.v1`): `auto` or a command name.
     pub editor_pref: String,
     /// Shell tabs run bash on hosts whose default shell is another one.
     pub shell_bash: bool,
@@ -715,7 +715,7 @@ impl Settings {
 // Cloud / config sync drafts (web `SettingsSheet.tsx` `ensureCloudLocations`, `ensureSyncTargets`,
 // `buildCleanCloudConfig`, `buildCleanSyncConfig`; App.tsx `syncDefaults` adoption)
 
-use orbit_proto::sync::{CloudConfig, CloudLocation, SetupSyncTarget, SyncConfig, SyncDefaults};
+use naron_proto::sync::{CloudConfig, CloudLocation, SetupSyncTarget, SyncConfig, SyncDefaults};
 
 /// The setup-sync agents in the web's order: (key, label, config dir, default branch).
 pub const SYNC_AGENTS: [(&str, &str, &str, &str); 3] = [
@@ -955,12 +955,12 @@ pub struct Pairing {
     pub fingerprint: Option<String>,
 }
 
-/// Parses `orbit://pair?url=..&token=..&kind=..&label=..` or a `<url> [token]` line
-/// (web `parsePairingInput`).
+/// Parses `naron://pair?url=..&token=..&kind=..&label=..` (and legacy `orbit://pair?...`) or a
+/// `<url> [token]` line (web `parsePairingInput`).
 pub fn parse_pairing(raw: &str) -> Option<Pairing> {
     let s = raw.trim();
     let lower = s.to_ascii_lowercase();
-    if !(lower.starts_with("orbit://") || lower.starts_with("http://") || lower.starts_with("https://")) {
+    if !(lower.starts_with("naron://") || lower.starts_with("orbit://") || lower.starts_with("http://") || lower.starts_with("https://")) {
         return None;
     }
     if let Some((_, query)) = s.split_once('?') {
@@ -1031,7 +1031,7 @@ mod tests {
 
     #[test]
     fn save_and_load_round_trip() {
-        let dir = std::env::temp_dir().join(format!("orbit-native-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("naron-native-test-{}", std::process::id()));
         let mut s = Settings::default();
         let id = s.add_peer(TargetKind::Pc, None);
         s.target_mut(&id).unwrap().token = "secret".into();
@@ -1069,18 +1069,20 @@ mod tests {
 
     #[test]
     fn pairing_links() {
-        let p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
+        let p = parse_pairing("naron://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
         assert_eq!(p.url.as_deref(), Some("http://10.0.0.5:8787"));
         assert_eq!((p.token.as_deref(), p.kind, p.label.as_deref()), (Some("abc"), Some(TargetKind::Phone), Some("Linked Phone")));
+        let legacy_p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
+        assert_eq!(legacy_p.url.as_deref(), Some("http://10.0.0.5:8787"));
         let p = parse_pairing("http://10.0.0.9:8787 tok").unwrap();
         assert_eq!((p.url.as_deref(), p.token.as_deref(), p.kind), (Some("http://10.0.0.9:8787"), Some("tok"), None));
         assert!(parse_pairing("hello").is_none());
 
         let mut s = Settings::default();
-        let to = s.apply_pairing(PC_ID, parse_pairing("orbit://pair?url=http://10.1.1.1:8787&token=x").unwrap());
+        let to = s.apply_pairing(PC_ID, parse_pairing("naron://pair?url=http://10.1.1.1:8787&token=x").unwrap());
         assert_eq!(to, PC_ID);
         assert_eq!((s.active().id.as_str(), s.target(PC_ID).unwrap().token.as_str()), ("phone", "x"));
-        let to = s.apply_pairing(PHONE_ID, parse_pairing("orbit://pair?url=http://10.1.1.2:8787&kind=phone").unwrap());
+        let to = s.apply_pairing(PHONE_ID, parse_pairing("naron://pair?url=http://10.1.1.2:8787&kind=phone").unwrap());
         assert_eq!(s.target(&to).unwrap().label, "Linked Phone");
         s.remove(&to);
         s.remove(PC_ID);
@@ -1138,7 +1140,7 @@ mod tests {
         pc.url = "http://100.64.0.12:8787".into();
         pc.token = "tok+1/2=3".into();
         let link = pc.pairing_link();
-        assert!(link.starts_with("orbit://pair?url="));
+        assert!(link.starts_with("naron://pair?url="));
         let parsed = parse_pairing(&link).unwrap();
         assert_eq!(parsed.url.as_deref(), Some("http://100.64.0.12:8787"));
         assert_eq!(parsed.token.as_deref(), Some("tok+1/2=3"));

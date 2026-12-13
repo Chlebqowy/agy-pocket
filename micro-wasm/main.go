@@ -1,8 +1,8 @@
 //go:build js && wasm
 
-// Orbit micro engine: micro's syntax highlighter (pkg/highlight, verbatim from
+// Naron micro engine: micro's syntax highlighter (pkg/highlight, verbatim from
 // github.com/zyedidia/micro v2.0.15, MIT) plus all of micro's built-in syntax
-// files, exposed to JavaScript as the global `OrbitMicro`.
+// files, exposed to JavaScript as the global `NaronMicro`.
 //
 // The document model is a plain line buffer that implements
 // highlight.LineStates, so edits re-highlight incrementally the same way the
@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"orbit/micro-wasm/pkg/highlight"
-	"orbit/micro-wasm/runtime"
+	"naron/micro-wasm/pkg/highlight"
+	"naron/micro-wasm/runtime"
 )
 
 const engineVersion = "micro 2.0.15-wasm"
@@ -777,8 +777,8 @@ func main() {
 		api.Set(name, js.FuncOf(fn))
 	}
 	api.Set("version", engineVersion)
-	js.Global().Set("OrbitMicro", api)
-	if cb := js.Global().Get("__orbitMicroReady"); cb.Type() == js.TypeFunction {
+	js.Global().Set("NaronMicro", api)
+	if cb := js.Global().Get("__naronMicroReady"); cb.Type() == js.TypeFunction {
 		cb.Invoke()
 	}
 	select {}

@@ -1,4 +1,4 @@
-// Reference screenshots of the web UI (Orbit Web) at a phone viewport, via headless Edge + CDP.
+// Reference screenshots of the web UI (Naron Web) at a phone viewport, via headless Edge + CDP.
 // Headless Edge on Windows enforces a ~500 px minimum window width, so a plain `--screenshot`
 // at 412 px lays out too wide; this emulates the device metrics instead.
 //

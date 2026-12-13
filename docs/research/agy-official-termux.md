@@ -4,7 +4,7 @@ Research notes, 2026-11-30. Not legal advice; a sourced review to take to a lawy
 
 ## Bottom line
 
-Google now ships an **official native Android build** (`android_arm64`, Bionic) via its own installer. Orbit does not need the glibc + proot route, the fork, or any patching: run Google's installer unmodified on Termux. The glibc/proot route is only a fallback for the `linux_arm64` build, which has the 39-bit VA problem. Using the proot+glibc route with the linux build is viable only on 48-bit-VA kernels.
+Google now ships an **official native Android build** (`android_arm64`, Bionic) via its own installer. Naron does not need the glibc + proot route, the fork, or any patching: run Google's installer unmodified on Termux. The glibc/proot route is only a fallback for the `linux_arm64` build, which has the 39-bit VA problem. Using the proot+glibc route with the linux build is viable only on 48-bit-VA kernels.
 
 ## 1. Official install method
 
@@ -28,27 +28,27 @@ Source: https://github.com/wallentx/antigravity-cli-termux (README, as summarise
 - 39-bit VA: upstream TCMalloc "assumes a standard 48-bit Virtual Address (VA) space"; some Android setups restrict user space to 39 bits. "Running the unmodified binary results in segmentation faults or fatal allocation failures." A Python patcher rewrites bitmask and `ubfx` instructions, page alignment, `mmap` parameters, and the `faccessat2` wrapper. The community gist (forum post above) shifts TCMalloc tag bits from 42 to 35.
 - Bootstrapper: a C `agy` launcher is needed because loading the patched glibc binary directly gives `invalid ELF header` (glibc vs Bionic).
 - Old ARMv8.0 CPUs lack LSE atomics: "Illegal Instruction" unless run via `qemu-aarch64`.
-- `agy.va39`: not explained in the README. It appears to be the patched engine binary that the `agy` bootstrapper launches (inference from the name and Orbit's installer extracting both files).
+- `agy.va39`: not explained in the README. It appears to be the patched engine binary that the `agy` bootstrapper launches (inference from the name and Naron's installer extracting both files).
 - Proot: README now says "PRoot environments can run Google's official Antigravity CLI binary directly" and points to the official script. No flags or env vars documented.
 - Maintainer's current stance (issues 48, 50, 53, comments 2026-11-21): official native Android binary works, handles non-LSE CPUs without QEMU, supports `termux-clipboard-*` when `termux-api` is installed, uses upstream's updater; the fork may be superseded.
 - Failures noted: issue 48 (https://github.com/wallentx/antigravity-cli-termux/issues/48), Infinix Hot 10: SIGSYS "bad system call" on `pidfd_open` (syscall 434) from `crashreporter.UploadPreviousCrashes`; `agy --version` works but running crashes silently; old-kernel seccomp filter. Unresolved whether the official android build avoids it; the reporter had not replied. Issue 50 reported the official binary ran on a 39-bit OnePlus 11R, but this concerned the Go binary as the issue author saw it; treat as unverified.
 
 ## 3. Self-update and credentials
 
-- Self-update: https://www.antigravity.google/docs/cli/troubleshooting : "Antigravity CLI contains a native, statically linked self-updater that runs in the background." Disable: "Set the `AGY_CLI_DISABLE_AUTO_UPDATE` environment variable to `true` inside your shell profile". Updater state lives in `~/.gemini/antigravity-cli/updater/` (`last_check.timestamp`, `update.lock`, 15-minute debounce). The install script says it "automatically self-updates in the background during regular runs". Manual: `agy update` (secondary: https://www.issoh.co.jp/md/tech/12220). Self-update replaces Google's own binary with Google's own build, which is not a modification by Orbit. Whether it overwrites in place was not documented. Orbit may still pin with the env var; then Orbit must tell users to update via the installer.
+- Self-update: https://www.antigravity.google/docs/cli/troubleshooting : "Antigravity CLI contains a native, statically linked self-updater that runs in the background." Disable: "Set the `AGY_CLI_DISABLE_AUTO_UPDATE` environment variable to `true` inside your shell profile". Updater state lives in `~/.gemini/antigravity-cli/updater/` (`last_check.timestamp`, `update.lock`, 15-minute debounce). The install script says it "automatically self-updates in the background during regular runs". Manual: `agy update` (secondary: https://www.issoh.co.jp/md/tech/12220). Self-update replaces Google's own binary with Google's own build, which is not a modification by Naron. Whether it overwrites in place was not documented. Naron may still pin with the env var; then Naron must tell users to update via the installer.
 - Credentials: the troubleshooting page says the CLI "uses secure keychain libraries (Apple Keychain, Linux secret-service through D-Bus, or Windows Credential Manager)". No file path documented. On Termux there is no secret-service daemon, so where the android build stores tokens is UNKNOWN; must be tested on-device. Settings: `~/.gemini/antigravity-cli/settings.json`, MCP: `~/.gemini/antigravity-cli/mcp_config.json` (Arm guide). Sign-in: first `agy` run prints an auth URL in remote sessions.
 
 ## 4. Recommended steps on Termux (unmodified)
 
 ```sh
 pkg install -y curl ca-certificates          # termux-api optional, for clipboard
-export AGY_CLI_DISABLE_AUTO_UPDATE=true      # optional, only if Orbit pins versions
+export AGY_CLI_DISABLE_AUTO_UPDATE=true      # optional, only if Naron pins versions
 rm -f ~/.local/bin/agy                       # script exits if agy already exists
 curl -fsSL https://antigravity.google/cli/install.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
 agy --version
 ```
-Installer auto-picks `android_arm64` when `uname -o` is `Android`, verifies SHA-512, and installs unmodified. Orbit should call the official script (do not mirror or rehost the tarball; do not hardcode the storage URL). Remove `glibc-repo`, `glibc`, proot and the fork download from the Orbit install path for agy.
+Installer auto-picks `android_arm64` when `uname -o` is `Android`, verifies SHA-512, and installs unmodified. Naron should call the official script (do not mirror or rehost the tarball; do not hardcode the storage URL). Remove `glibc-repo`, `glibc`, proot and the fork download from the Naron install path for agy.
 
 Fallback (not recommended): the linux_arm64 build in glibc+proot as for Claude Code: `proot -b $PREFIX/glibc/lib/ld-linux-aarch64.so.1:/lib/ld-linux-aarch64.so.1 ~/.local/bin/agy`. Inside proot the script would pick `linux`, not `android`, unless `uname -o` is faked. Unverified end to end.
 

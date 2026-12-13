@@ -1,4 +1,4 @@
-//! Orbit's chat composer (PLAN A4, Z4 U4): native multiline text field, send/stop, slash
+//! Naron's chat composer (PLAN A4, Z4 U4): native multiline text field, send/stop, slash
 //! commands, mode / effort / model / slash / usage pills, model menu with effort-variant
 //! grouping and a custom model ID, and the usage notice. A 1:1 port of
 //! `web/src/components/Composer.tsx` (+ `agents.tsx`, `modelEffort.ts`, `usage.ts`); every size,
@@ -22,8 +22,8 @@ use crate::theme::{TEXT_SM, TEXT_XS, Tone, mix};
 use crate::usage::{UsageLevel, UsageNotice, describe_usage, usage_colour};
 use egui::emath::TSTransform;
 use egui::{Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use orbit_proto::types::{Limits, ModelInfo, Usage};
-use orbit_proto::Backend;
+use naron_proto::types::{Limits, ModelInfo, Usage};
+use naron_proto::Backend;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -8,11 +8,11 @@ use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{Tone};
-use crate::{OrbitApp, ViewTab};
+use crate::{NaronApp, ViewTab};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, pos2, vec2};
-use orbit_proto::request;
+use naron_proto::request;
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn browse_editor_dir(&mut self, target: Option<&str>) {
         if self.conn.status() != Status::Connected {
             return;
@@ -350,7 +350,7 @@ impl OrbitApp {
                                         let tip = format!("Confirm moving {} to Trash", f.name);
                                         (Icon::Check, pal.danger, tip)
                                     } else {
-                                        let tip = format!("Move {} to .orbit-trash", f.name);
+                                        let tip = format!("Move {} to .naron-trash", f.name);
                                         (Icon::Trash, plain, tip)
                                     };
                                     if action_button(ui, pal, icon, &tip, tint, !pending) {

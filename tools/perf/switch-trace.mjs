@@ -21,7 +21,7 @@ const count = (await send('Runtime.evaluate', { expression: 'document.querySelec
 await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink', 'cc', 'gpu', 'viz'] } });
 await sleep(300);
 // switch via the app's own path: a click on the agent chip menu isn't open, so use the slash command handler-free route
-await send('Runtime.evaluate', { expression: "window.__orbitSwitch ? window.__orbitSwitch('claude') : (document.documentElement.dataset.agent='claude', 'raw')", returnByValue: true });
+await send('Runtime.evaluate', { expression: "window.__naronSwitch ? window.__naronSwitch('claude') : (document.documentElement.dataset.agent='claude', 'raw')", returnByValue: true });
 await sleep(1200);
 const fin = new Promise((r) => (done = r));
 await send('Tracing.end'); await fin;

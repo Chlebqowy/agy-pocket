@@ -1,14 +1,14 @@
 //! Android selection for conversation text: **a native `TextView` laid over the egui text**.
 //!
 //! What you see while selecting is NOT egui. egui stops painting that text block and
-//! `OrbitTextOverlay.kt` draws it again, so that selection handles, the toolbar and the magnifier
+//! `NaronTextOverlay.kt` draws it again, so that selection handles, the toolbar and the magnifier
 //! are Android's own.
 //!
 //! FONT PARITY: everything that affects a glyph's shape or position must be equal on both sides,
 //! or the text visibly jumps or re-wraps when the overlay appears. That means face, weight, size,
 //! line height, wrap width, letter spacing, kerning, ligatures, hinting, italics and decorations.
 //! Change fonts or conversation text styling (`fonts.rs`, `markdown.rs`, `chat.rs`) and you must
-//! change this file and `OrbitTextOverlay.kt` too. See "Conversation text overlay" in
+//! change this file and `NaronTextOverlay.kt` too. See "Conversation text overlay" in
 //! ARCHITECTURE.md.
 
 use egui::{Color32, FontFamily, Galley, Pos2, Rect};
@@ -55,7 +55,7 @@ pub fn spec(galley: &Galley, pos: Pos2, viewport: Rect, press: Pos2, fallback: C
             FontFamily::Monospace => "mono",
             FontFamily::Proportional => "sans",
         };
-        // `fonts::family_name`: "orbit-<family>-<weight>".
+        // `fonts::family_name`: "naron-<family>-<weight>".
         let weight = name.rsplit('-').next().and_then(|w| w.parse().ok()).unwrap_or(400);
         let flags = [
             (name.contains("mono"), MONO),

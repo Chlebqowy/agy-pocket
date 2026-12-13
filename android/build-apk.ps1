@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
   Builds web/dist, copies it into Android assets, ensures Android SDK + Gradle exist (user-scope),
-  and compiles both apps: app-web-debug.apk (Orbit, com.agypocket.app) and app-native-debug.apk
-  (Orbit Native, io.github.chlebqowy.orbit). Pass -Install to push both via adb (-Serial <adb serial> to pick
+  and compiles both apps: app-web-debug.apk (Naron Web, io.github.chlebqowy.naron.web) and app-native-debug.apk
+  (Naron, io.github.chlebqowy.naron). Pass -Install to push both via adb (-Serial <adb serial> to pick
   a device).
 #>
 param(
@@ -84,7 +84,7 @@ $escapedSdk = $SdkRoot.Replace("\", "\\")
 Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$escapedSdk"
 
 if ($Flavor -in @("native", "all")) {
-  # 4. Rust egui UI (EguiActivity): liborbit_egui.so for arm64 phones and/or x86_64 emulators.
+  # 4. Rust egui UI (EguiActivity): libnaron_egui.so for arm64 phones and/or x86_64 emulators.
   # Needs the NDK (Sdk\ndk\<ver>), rustup targets aarch64/x86_64-linux-android and cargo-ndk.
   $ndkTargets = switch ($Abi) {
     { $_ -in @("arm", "arm64") } { @("-t", "arm64-v8a") }

@@ -10,8 +10,8 @@ export DEBIAN_FRONTEND=noninteractive
 # Linux glibc builds (arm64 and x64) need a glibc loader at the standard path their ELF header
 # names (/lib/ld-linux-aarch64.so.1, /lib64/ld-linux-x86-64.so.2), which Android doesn't have.
 # Anthropic's terms say the Claude Code binary must not be modified and must run as published,
-# so Orbit never patches it: proot binds Termux's glibc loader (glibc-repo, the same loader
-# Orbit installs for agy) to that path, and the unmodified binary runs as shipped. (A Bun
+# so Naron never patches it: proot binds Termux's glibc loader (glibc-repo, the same loader
+# Naron installs for agy) to that path, and the unmodified binary runs as shipped. (A Bun
 # binary can't be started through ld.so instead: it finds its embedded code via
 # /proc/self/exe.) proot also emulates syscalls Android's app seccomp filter blocks on x86_64
 # (`access` -> "Bad system call"). LD_PRELOAD (termux-exec, a bionic library) must not reach
@@ -24,7 +24,7 @@ export DEBIAN_FRONTEND=noninteractive
 # (e.g. Opus 5.5).
 CLAUDE_CHANNEL="${CLAUDE_CODE_TERMUX_VERSION:-latest}"   # npm dist-tag or exact version
 JS_FALLBACK_VERSION="2.1.112"
-NATIVE_DIR="$PREFIX/lib/orbit-claude"
+NATIVE_DIR="$PREFIX/lib/naron-claude"
 case "$(uname -m)" in
   aarch64) NATIVE_PKG="@anthropic-ai/claude-code-linux-arm64"; LOADER_PATH="/lib/ld-linux-aarch64.so.1" ;;
   x86_64) NATIVE_PKG="@anthropic-ai/claude-code-linux-x64"; LOADER_PATH="/lib64/ld-linux-x86-64.so.2" ;;
@@ -35,16 +35,17 @@ APT_OPTS="-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confo
 TMP_DIR="${PREFIX}/tmp"
 
 # Keep the installed build from replacing itself (with Claude Code's own setting): its updater
-# installs a build that Termux can only start through Orbit's proot wrapper. Termux sessions
+# installs a build that Termux can only start through Naron's proot wrapper. Termux sessions
 # are login shells that read $PREFIX/etc/profile.d and ~/.profile but not ~/.bashrc, so set the
-# switch in all of them plus Claude's own config. Updates go through this script (Orbit's
+# switch in all of them plus Claude's own config. Updates go through this script (Naron's
 # Update button runs it again).
 harden_claude() {
   mkdir -p "$PREFIX/etc/profile.d"
   {
-    echo '# Added by Orbit: Claude Code is updated by Orbit, not by itself'
+    echo '# Added by Naron: Claude Code is updated by Naron, not by itself'
     echo 'export DISABLE_AUTOUPDATER=1'
-  } > "$PREFIX/etc/profile.d/orbit-claude.sh"
+  } > "$PREFIX/etc/profile.d/naron-claude.sh"
+  rm -f "$PREFIX/etc/profile.d/orbit-claude.sh"
   for rc in "$HOME/.bashrc" "$HOME/.profile"; do
     touch "$rc"
     grep -q 'DISABLE_AUTOUPDATER=1' "$rc" || echo 'export DISABLE_AUTOUPDATER=1' >> "$rc"
@@ -91,7 +92,7 @@ ensure_proot() {
   file="$(printf '%s\n' "$entry" | sed -n 1p)"
   sum="$(printf '%s\n' "$entry" | sed -n 2p)"
   [ -n "$file" ] && [ -n "$sum" ] || return 1
-  deb="$TMP_DIR/orbit-proot.deb"
+  deb="$TMP_DIR/naron-proot.deb"
   curl -fsSL "$base/$file" -o "$deb" || { rm -f "$deb"; return 1; }
   if ! printf '%s  %s\n' "$sum" "$deb" | sha256sum -c --status; then
     echo "proot download failed its checksum."
@@ -147,7 +148,7 @@ install_native() {
   local runner="env -u LD_PRELOAD $PREFIX/bin/proot -b $GLIBC_LOADER:$LOADER_PATH "
 
   local work
-  work="$(mktemp -d "$TMP_DIR/orbit-claude.XXXXXX")"
+  work="$(mktemp -d "$TMP_DIR/naron-claude.XXXXXX")"
   (
     cd "$work"
     npm pack --silent "${NATIVE_PKG}@${CLAUDE_CHANNEL}" >/dev/null
@@ -170,8 +171,8 @@ install_native() {
   remove_js_install
   cat > "$PREFIX/bin/claude" <<EOF
 #!$PREFIX/bin/sh
-# Installed by Orbit (bridge/install-claude.sh): Claude Code $version, native ${NATIVE_PKG#*code-} build
-# run unmodified on Termux's glibc through proot. Updated by Orbit; the self-updater stays off.
+# Installed by Naron (bridge/install-claude.sh): Claude Code $version, native ${NATIVE_PKG#*code-} build
+# run unmodified on Termux's glibc through proot. Updated by Naron; the self-updater stays off.
 export DISABLE_AUTOUPDATER=1
 # The bundled ripgrep is a glibc binary Claude can't start here; use Termux's.
 export USE_BUILTIN_RIPGREP=0
@@ -194,13 +195,13 @@ install_js() {
   remove_js_install
   DISABLE_AUTOUPDATER=1 npm install -g "@anthropic-ai/claude-code@${JS_FALLBACK_VERSION}"
   # Start cli.js through node from a wrapper instead of fixing its `#!/usr/bin/env` line:
-  # Orbit leaves Anthropic's files as published.
+  # Naron leaves Anthropic's files as published.
   local cli="$PREFIX/lib/node_modules/@anthropic-ai/claude-code/cli.js"
   [ -f "$cli" ] || return 1
   rm -f "$PREFIX/bin/claude"
   cat > "$PREFIX/bin/claude" <<EOF
 #!$PREFIX/bin/sh
-# Installed by Orbit (bridge/install-claude.sh): Claude Code ${JS_FALLBACK_VERSION} (pure JS).
+# Installed by Naron (bridge/install-claude.sh): Claude Code ${JS_FALLBACK_VERSION} (pure JS).
 export DISABLE_AUTOUPDATER=1
 export USE_BUILTIN_RIPGREP=0
 case "\${SHELL:-}" in */bash|*/zsh) ;; *) export SHELL="$PREFIX/bin/bash" ;; esac
@@ -215,7 +216,7 @@ if ! install_native; then
   install_js
 fi
 
-echo "[2/3] Turning off Claude Code's self-updater (Orbit updates it)..."
+echo "[2/3] Turning off Claude Code's self-updater (Naron updates it)..."
 harden_claude
 
 echo "[3/3] Verifying claude..."

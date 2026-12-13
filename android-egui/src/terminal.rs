@@ -35,7 +35,7 @@ use egui::{
     Align, Color32, FontId, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextFormat, Ui,
     UiBuilder, pos2, vec2,
 };
-use orbit_proto::{Backend, PtyClient, PtyEvent, PtyKind, PtySpec, Target};
+use naron_proto::{Backend, PtyClient, PtyEvent, PtyKind, PtySpec, Target};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -577,7 +577,7 @@ struct TerminalEvents {
     running: bool,
     reply_colors: Option<(Color32, Color32)>,
     replies: String,
-    /// File the shell's `orbit-edit` asked to open.
+    /// File the shell's `naron-edit` (or legacy `orbit-edit`) asked to open.
     open_file: Option<String>,
 }
 
@@ -587,7 +587,7 @@ impl vt100::Callbacks for TerminalEvents {
             [b"133", b"C", ..] => self.running = true,
             [b"133", b"A" | b"D", ..] => self.running = false,
             // The parser splits at `;`, which file names may contain.
-            [b"7777", b"orbit-edit", path @ ..] => {
+            [b"7777", b"naron-edit" | b"orbit-edit", path @ ..] => {
                 self.open_file = String::from_utf8(path.join(&b';')).ok()
             }
             [number @ (b"10" | b"11"), b"?"] => {

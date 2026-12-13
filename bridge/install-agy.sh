@@ -38,7 +38,7 @@ INSTALLER="$TMP_DIR/agy-install.sh"
 curl -fsSL "$INSTALLER_URL" -o "$INSTALLER"
 
 # Google's installer stops if agy already exists, so set the current one aside (restored on failure).
-# This also retires the community build Orbit used before 2.2.1 (agy + agy.va39 in $PREFIX/bin).
+# This also retires the community build used before 2.2.1 (agy + agy.va39 in $PREFIX/bin).
 BACKUP_DIR="$TMP_DIR/.agy-previous"
 rm -rf "$BACKUP_DIR"
 mkdir -p "$BACKUP_DIR"

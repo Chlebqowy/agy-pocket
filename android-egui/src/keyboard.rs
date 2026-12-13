@@ -1,5 +1,5 @@
 //! Hardware-keyboard modes and shortcuts, ported from Acrux (`acrux/src/ui/commands.rs`).
-//! Orbit has one chat, file manager, editor and terminal view, so there is no tab mode and
+//! Naron has one chat, file manager, editor and terminal view, so there is no tab mode and
 //! nothing cycles; there are no key guide cards either.
 //!
 //! This file is the pure part: modes, the shortcut table and the queue Android fills. On

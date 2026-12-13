@@ -3,12 +3,12 @@
 
 use egui::epaint::ClippedShape;
 use egui::{Rect, Shape, pos2, vec2};
-use orbit_egui::backdrop::Agent;
-use orbit_egui::permissions::PermissionState;
-use orbit_egui::settings::ThemeMode;
-use orbit_egui::theme::Theme;
-use orbit_egui::{permission_max_height, style};
-use orbit_proto::types::{Permission, PermissionOption, PermissionToolCall, Question, QuestionOption};
+use naron_egui::backdrop::Agent;
+use naron_egui::permissions::PermissionState;
+use naron_egui::settings::ThemeMode;
+use naron_egui::theme::Theme;
+use naron_egui::{permission_max_height, style};
+use naron_proto::types::{Permission, PermissionOption, PermissionToolCall, Question, QuestionOption};
 use serde_json::json;
 
 fn long_tool_approval() -> Permission {
@@ -17,17 +17,17 @@ fn long_tool_approval() -> Permission {
         session_id: "claude-1".into(),
         kind: None,
         tool_call: PermissionToolCall {
-            title: "Run shell command to inspect /data/data/com.termux/files/home/agy-pocket/android-egui/src/permissions.rs and verify every single wrapped line in portrait and landscape".into(),
+            title: "Run shell command to inspect /data/data/com.termux/files/home/naron/android-egui/src/permissions.rs and verify every single wrapped line in portrait and landscape".into(),
             raw_input: Some(json!({
-                "command": "cd /data/data/com.termux/files/home/agy-pocket && git diff --stat && cargo test --all-targets -- --nocapture",
+                "command": "cd /data/data/com.termux/files/home/naron && git diff --stat && cargo test --all-targets -- --nocapture",
                 "description": "Verify approval card layout with a very long multiline payload so both title and input require scrolling in tight viewports",
                 "paths": [
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/permissions.rs",
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/lib.rs",
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/composer.rs",
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/style.rs",
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/theme.rs",
-                    "/data/data/com.termux/files/home/agy-pocket/android-egui/src/fx.rs"
+                    "/data/data/com.termux/files/home/naron/android-egui/src/permissions.rs",
+                    "/data/data/com.termux/files/home/naron/android-egui/src/lib.rs",
+                    "/data/data/com.termux/files/home/naron/android-egui/src/composer.rs",
+                    "/data/data/com.termux/files/home/naron/android-egui/src/style.rs",
+                    "/data/data/com.termux/files/home/naron/android-egui/src/theme.rs",
+                    "/data/data/com.termux/files/home/naron/android-egui/src/fx.rs"
                 ]
             })),
             ..Default::default()
@@ -61,7 +61,7 @@ fn sample_question_card() -> Permission {
         kind: Some("question".into()),
         questions: vec![
             Question {
-                question: "Which layout mode should Orbit use when the screen height is constrained by the soft keyboard or landscape orientation?".into(),
+                question: "Which layout mode should Naron use when the screen height is constrained by the soft keyboard or landscape orientation?".into(),
                 header: Some("Responsive Layout Behavior".into()),
                 multi_select: false,
                 options: vec![

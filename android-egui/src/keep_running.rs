@@ -1,10 +1,10 @@
 //! The notice shown after the phone bridge drops on its own: which Android settings stop that.
-//! Orbit can't change them itself, so it explains them and opens the screens.
+//! Naron can't change them itself, so it explains them and opens the screens.
 
 use crate::style::{self, ButtonKind, Icon, Palette, button};
-use crate::{OrbitApp, fonts, platform, theme};
+use crate::{NaronApp, fonts, platform, theme};
 
-/// Whether to show the notice. Planned restarts don't count, and "Got it" lasts until Orbit exits.
+/// Whether to show the notice. Planned restarts don't count, and "Got it" lasts until Naron exits.
 #[derive(Debug, Default)]
 pub(crate) struct DropNotice {
     planned: bool,
@@ -37,7 +37,7 @@ impl DropNotice {
     }
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn keep_running_notice(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         if !self.conn.drop_notice.visible() {
             return;
@@ -70,7 +70,7 @@ impl OrbitApp {
                         ui.label(
                             fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W400, theme::TEXT_XS)
                                 .line_height(1.45)
-                                .rich("Android may be closing Termux in the background, even while Orbit is open. A reply that was in progress may be lost. To stop this:\n1. In Developer options, turn on \"Disable child process restrictions\" (Android 14+). To show Developer options, tap Build number seven times in About phone.\n2. In Termux's battery usage, allow background activity or choose Unrestricted.")
+                                .rich("Android may be closing Termux in the background, even while Naron is open. A reply that was in progress may be lost. To stop this:\n1. In Developer options, turn on \"Disable child process restrictions\" (Android 14+). To show Developer options, tap Build number seven times in About phone.\n2. In Termux's battery usage, allow background activity or choose Unrestricted.")
                                 .color(pal.text_secondary),
                         );
                         ui.horizontal_wrapped(|ui| {

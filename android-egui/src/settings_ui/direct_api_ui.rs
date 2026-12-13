@@ -4,9 +4,9 @@
 use super::*;
 use crate::settings::CachedModel;
 use crate::tos::{TosAction, TosSubject};
-use orbit_proto::direct_api::{ApiProvider, DirectApiProbe};
+use naron_proto::direct_api::{ApiProvider, DirectApiProbe};
 
-impl OrbitApp {
+impl NaronApp {
     pub(super) fn direct_api_section(
         &mut self,
         ui: &mut Ui,

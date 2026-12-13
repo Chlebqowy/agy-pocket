@@ -3,9 +3,9 @@
 use super::{KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::style::{Icon, Palette};
 use crate::theme::Tone;
-use crate::{OrbitApp, platform};
+use crate::{NaronApp, platform};
 use egui::Ui;
-use orbit_proto::{Backend, PtyKind};
+use naron_proto::{Backend, PtyKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct ShellTab {
@@ -56,7 +56,7 @@ impl ShellTabs {
         }
     }
 
-    /// The latest `orbit-edit` request of any shell tab. The agent TUI is not asked: only
+    /// The latest `naron-edit` request of any shell tab. The agent TUI is not asked: only
     /// the user's shells may switch the app to the editor.
     pub(crate) fn take_open_file(&mut self) -> Option<String> {
         self.tabs.iter_mut().filter_map(|tab| tab.terminal.take_open_file()).last()
@@ -161,7 +161,7 @@ fn shell_tools(
     action
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn shell_view(
         &mut self,
         ui: &mut Ui,

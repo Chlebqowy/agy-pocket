@@ -4,9 +4,9 @@
 //! in `direct_sessions.json` inside the app's private data directory.
 
 use crate::settings::DirectApiEntry;
-use orbit_proto::direct_api::{ApiEvent, ApiMessage, ApiProvider, ApiRequest, DirectApiStream};
-use orbit_proto::types::Usage;
-use orbit_proto::{AcpUpdate, Backend, ClientEvent, ServerEvent, SessionMeta};
+use naron_proto::direct_api::{ApiEvent, ApiMessage, ApiProvider, ApiRequest, DirectApiStream};
+use naron_proto::types::Usage;
+use naron_proto::{AcpUpdate, Backend, ClientEvent, ServerEvent, SessionMeta};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

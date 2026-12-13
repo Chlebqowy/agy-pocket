@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.AgyPocket" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="Theme.Naron" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">#0B0D1C</item>
         <item name="android:statusBarColor">#0F1124</item>
         <item name="android:navigationBarColor">#070814</item>

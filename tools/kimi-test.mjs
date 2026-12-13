@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-kimi-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-kimi-'));
 const fake = path.join(home, 'fake-kimi.mjs');
 const requests = path.join(home, 'requests.jsonl');
 let server;

@@ -1,4 +1,4 @@
-//! Orbit's version scheme (README "Version numbers"): `A.B.C+D`.
+//! Naron's version scheme (README "Version numbers"): `A.B.C+D`.
 //!
 //! Cargo and npm need all of `A.B.C`, so their manifests keep it (`2.3.0`, `2.4.0+1`). Everywhere
 //! people see the version, a zero `C` is dropped (`2.3`, `2.4+1`), as is `+0`.

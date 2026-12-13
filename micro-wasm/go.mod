@@ -1,4 +1,4 @@
-module orbit/micro-wasm
+module naron/micro-wasm
 
 go 1.22
 

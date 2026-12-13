@@ -2,7 +2,7 @@
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-fixture=$(mktemp -d "$HOME/orbit-sandbox-probe.XXXXXXXX")
+fixture=$(mktemp -d "$HOME/naron-sandbox-probe.XXXXXXXX")
 trap 'rm -rf -- "$fixture"' EXIT
 
 mkdir -- "$fixture/write" "$fixture/read" "$fixture/sibling"

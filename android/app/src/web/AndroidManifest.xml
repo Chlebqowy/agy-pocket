@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Flavor "web": Orbit, the WebView app (com.agypocket.app; keeps its id so updates install in
-     place and keep their settings). -->
+<!-- Flavor "web": Naron Web, the legacy WebView app (io.github.chlebqowy.naron.web). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
@@ -13,10 +12,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- "Open with Orbit": text, code and config files open in the Editor tab.
+            <!-- "Open with Naron": text, code and config files open in the Editor tab.
                  octet-stream covers code files whose extension the system doesn't know;
                  binary files are refused in MainActivity. -->
-            <intent-filter android:label="Edit in Orbit">
+            <intent-filter android:label="Edit in Naron">
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -43,7 +42,7 @@
                 <data android:mimeType="application/x-tex" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <intent-filter android:label="Edit in Orbit">
+            <intent-filter android:label="Edit in Naron">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/*" />

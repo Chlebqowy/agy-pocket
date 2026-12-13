@@ -1,11 +1,11 @@
-//! Files another app asked Orbit to edit: `orbit-edit` run in the Termux app starts the
+//! Files another app asked Naron to edit: `naron-edit` run in the Termux app starts the
 //! activity with the path (installed by `bridge/termux-setup.sh`).
 
 use crate::connection::Status;
 use crate::editor::EditorMode;
-use crate::{OrbitApp, platform, settings};
+use crate::{NaronApp, platform, settings};
 
-impl OrbitApp {
+impl NaronApp {
     /// The path is on this phone, so switch to its bridge and open the file once connected.
     pub(crate) fn poll_external_open(&mut self, ctx: &egui::Context) {
         if let Some(path) = platform::take_external_open() {

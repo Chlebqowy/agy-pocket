@@ -11,9 +11,9 @@
 #include <unistd.h>
 
 #if defined(__aarch64__)
-#define ORBIT_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#define NARON_AUDIT_ARCH AUDIT_ARCH_AARCH64
 #elif defined(__x86_64__)
-#define ORBIT_AUDIT_ARCH AUDIT_ARCH_X86_64
+#define NARON_AUDIT_ARCH AUDIT_ARCH_X86_64
 #else
 #error Unsupported Android sandbox ABI
 #endif
@@ -27,7 +27,7 @@
 int restrict_probe_network(void) {
     struct sock_filter instructions[] = {
         INSN_LOAD(arch),
-        INSN_MATCH(ORBIT_AUDIT_ARCH, 1, 0),
+        INSN_MATCH(NARON_AUDIT_ARCH, 1, 0),
         INSN_RETURN(SECCOMP_RET_KILL_PROCESS),
         INSN_LOAD(nr),
 #if defined(__x86_64__)

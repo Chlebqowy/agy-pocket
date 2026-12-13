@@ -9,7 +9,7 @@ use crate::settings::ThemeMode;
 use crate::style::{self, ButtonKind, Icon, Palette, button};
 use crate::theme::{TEXT_MD, TEXT_SM, TEXT_XS};
 use egui::{CornerRadius, Id, Sense, Shape, Stroke, Ui, pos2, vec2};
-use orbit_proto::types::{Permission, display_value};
+use naron_proto::types::{Permission, display_value};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -244,7 +244,7 @@ impl PermissionState {
             self.last = Some(p.clone());
         }
         let open = perm.is_some();
-        let pres = fx::presence(ui.ctx(), Id::unique("orbit-permission-card"), open, Motion::Float);
+        let pres = fx::presence(ui.ctx(), Id::unique("naron-permission-card"), open, Motion::Float);
         if !pres.mounted {
             if !open {
                 self.last = None;
@@ -671,7 +671,7 @@ fn paint_tool_body(ui: &mut Ui, active: &Permission, pal: &Palette, plan: &CardL
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbit_proto::types::{Question, QuestionOption};
+    use naron_proto::types::{Question, QuestionOption};
     use serde_json::json;
 
     fn sample_questions() -> Permission {

@@ -1,4 +1,4 @@
-// CDP profiler for Orbit (Android WebView via adb forward, or any Chromium with --remote-debugging-port).
+// CDP profiler for Naron (Android WebView via adb forward, or any Chromium with --remote-debugging-port).
 // usage: node cdp-prof.mjs <label> [port=9222] [pageUrlBase]
 // Scenarios: idle (populated chat), stream (perf=stream), switch (6 agent switches via drawer).
 // For each: rAF frame stats + trace breakdown of the renderer main thread (scripting / style+layout /

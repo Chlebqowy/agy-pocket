@@ -3,7 +3,7 @@
 //!
 //! In: safe-area insets, native text field events. Out: native text fields (create, move,
 //! style, set text, remove), Termux control, clipboard. Kotlin side:
-//! `android/app/src/native/java/com/agypocket/app/EguiActivity.kt` (+ `Termux.kt` in `src/main`).
+//! `android/app/src/native/java/io/github/chlebqowy/naron/EguiActivity.kt` (+ `Termux.kt` in `src/main`).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -105,9 +105,10 @@ fn set_insets(v: [i32; 4]) {
 }
 
 /// Where the app keeps its settings: the app's internal files dir on Android, the user's
-/// config dir on the desktop (`ORBIT_NATIVE_DATA` overrides both). `None` = don't persist.
+/// config dir on the desktop (`NARON_NATIVE_DATA` overrides both; legacy `ORBIT_NATIVE_DATA`
+/// is also honoured). `None` = don't persist.
 pub fn data_dir() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("ORBIT_NATIVE_DATA") {
+    if let Some(dir) = std::env::var_os("NARON_NATIVE_DATA").or_else(|| std::env::var_os("ORBIT_NATIVE_DATA")) {
         return Some(dir.into());
     }
     #[cfg(target_os = "android")]
@@ -130,23 +131,38 @@ pub fn data_dir() -> Option<std::path::PathBuf> {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        let target = base.join("orbit-native");
+        let target = base.join("naron-native");
         #[cfg(not(windows))]
-        if let Some(home) = std::env::var_os("HOME") {
-            let legacy = PathBuf::from(home).join(".config/orbit-native");
-            if legacy != target && legacy.is_dir() {
-                if !target.exists() {
-                    let result = std::fs::create_dir_all(&base)
-                        .and_then(|()| std::fs::rename(&legacy, &target));
-                    if let Err(error) = result {
-                        eprintln!("Could not move Orbit settings: {error}");
-                        if !target.exists() {
-                            return Some(legacy);
+        {
+            let mut legacy_dirs = vec![base.join("orbit-native")];
+            if let Some(home) = std::env::var_os("HOME") {
+                legacy_dirs.push(PathBuf::from(&home).join(".config/naron-native"));
+                legacy_dirs.push(PathBuf::from(home).join(".config/orbit-native"));
+            }
+            for legacy in legacy_dirs {
+                if legacy != target && legacy.is_dir() {
+                    if !target.exists() {
+                        let result = std::fs::create_dir_all(&base)
+                            .and_then(|()| std::fs::rename(&legacy, &target));
+                        if let Err(error) = result {
+                            eprintln!("Could not move Naron settings: {error}");
+                            if !target.exists() {
+                                return Some(legacy);
+                            }
+                        } else {
+                            break;
                         }
+                    } else {
+                        eprintln!("Naron settings also exist at {}", legacy.display());
                     }
-                } else {
-                    eprintln!("Orbit settings also exist at {}", legacy.display());
                 }
+            }
+        }
+        #[cfg(windows)]
+        {
+            let legacy = base.join("orbit-native");
+            if legacy != target && legacy.is_dir() && !target.exists() {
+                let _ = std::fs::create_dir_all(&base).and_then(|()| std::fs::rename(&legacy, &target));
             }
         }
         Some(target)
@@ -526,7 +542,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeKey(mut env: JNIEnv, _class: JClass, code: jint, meta: jint, text: JString, in_field: jboolean) -> jboolean {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeKey(mut env: JNIEnv, _class: JClass, code: jint, meta: jint, text: JString, in_field: jboolean) -> jboolean {
         let text: String = env.get_string(&text).map(Into::into).unwrap_or_default();
         let taken = crate::keyboard::offer(code, meta, text, in_field != 0);
         if taken && let Some(ctx) = super::CTX.get() {
@@ -536,7 +552,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnHardwareKeyboard(
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOnHardwareKeyboard(
         _env: JNIEnv,
         _class: JClass,
         connected: jboolean,
@@ -545,7 +561,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldText(
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldText(
         mut env: JNIEnv,
         _class: JClass,
         key: jint,
@@ -559,39 +575,39 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldFocus(_env: JNIEnv, _class: JClass, key: jint, focused: jboolean) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldFocus(_env: JNIEnv, _class: JClass, key: jint, focused: jboolean) {
         with_inbox(key, |ev| ev.focused = Some(focused != 0));
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldHeights(_env: JNIEnv, _class: JClass, key: jint, layout: jint, line: jint) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldHeights(_env: JNIEnv, _class: JClass, key: jint, layout: jint, line: jint) {
         with_inbox(key, |ev| ev.heights = Some((layout, line)));
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldSubmit(_env: JNIEnv, _class: JClass, key: jint) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldSubmit(_env: JNIEnv, _class: JClass, key: jint) {
         with_inbox(key, |ev| ev.submitted = true);
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldCursorLine(_env: JNIEnv, _class: JClass, key: jint, line: jint) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldCursorLine(_env: JNIEnv, _class: JClass, key: jint, line: jint) {
         with_inbox(key, |ev| ev.cursor_line = Some(line.max(1) as usize));
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeFieldZoom(_env: JNIEnv, _class: JClass, key: jint, factor: jni::sys::jfloat) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldZoom(_env: JNIEnv, _class: JClass, key: jint, factor: jni::sys::jfloat) {
         with_inbox(key, |ev| ev.zoom = Some(ev.zoom.unwrap_or(1.0) * factor));
     }
 
     /// `EguiActivity.nativeOnInsets` reports system bars separately from the keyboard.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint, ime_bottom: jint) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint, ime_bottom: jint) {
         IME_BOTTOM.store(ime_bottom.max(0), std::sync::atomic::Ordering::Relaxed);
         set_insets([left, top, right, bottom]);
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOpenFile(mut env: JNIEnv, _class: JClass, path: jni::objects::JString) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOpenFile(mut env: JNIEnv, _class: JClass, path: jni::objects::JString) {
         let Ok(path) = env.get_string(&path).map(String::from) else { return };
         if let Ok(mut pending) = super::EXTERNAL_OPEN.lock() {
             *pending = Some(path);
@@ -600,7 +616,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_com_agypocket_app_EguiActivity_nativeOnTypography(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat, weight_adjustment: jint) {
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOnTypography(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat, weight_adjustment: jint) {
         FONT_WEIGHT_ADJUSTMENT.store(weight_adjustment.clamp(-300, 600), std::sync::atomic::Ordering::Relaxed);
         if scale.is_finite() && scale > 0.0 {
             FONT_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);

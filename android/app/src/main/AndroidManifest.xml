@@ -11,9 +11,9 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Orbit"
+        android:label="Naron"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AgyPocket"
+        android:theme="@style/Theme.Naron"
         android:networkSecurityConfig="@xml/bridge_network_security"
         android:usesCleartextTraffic="false">
 

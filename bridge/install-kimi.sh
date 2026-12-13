@@ -4,7 +4,7 @@ set -euo pipefail
 export PATH="${PREFIX:-/usr}/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 
 # Moonshot's official package. The unscoped `kimi-code` on npm is someone else's tool, which
-# Orbit up to 3.1 prerelease 3 installed by mistake; it also owns the `kimi` command.
+# Naron up to 3.1 prerelease 3 installed by mistake; it also owns the `kimi` command.
 PACKAGE="@moonshot-ai/kimi-code"
 NODE_NEEDED="24.15.0"
 

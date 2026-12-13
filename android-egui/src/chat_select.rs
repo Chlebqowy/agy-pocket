@@ -7,7 +7,7 @@
 //! Works on both Android touchscreens and desktop mouse/keyboard:
 //! - Touch (Android): long-press (380 ms, 16 pt slop) or double-tap selects a word without
 //!   interfering with `ScrollArea` touch scrolling, then shows draggable teardrop selection
-//!   handles and a floating Orbit glass Copy / Select all bar wired to Android's clipboard.
+//!   handles and a floating Naron glass Copy / Select all bar wired to Android's clipboard.
 //! - Desktop: click-and-drag, double-click (word), triple-click (block), Shift+click, Ctrl/Cmd+C,
 //!   Escape, plus the floating Copy / Select all bar.
 
@@ -617,7 +617,7 @@ impl ChatSelection {
             let hit_rect = Rect::from_center_size(hit_center, vec2(HANDLE_HIT_SIZE, HANDLE_HIT_SIZE));
             handle_rects[slot] = Some(hit_rect);
 
-            let area_id = Id::unique(("orbit-chat-sel-handle", role as u8));
+            let area_id = Id::unique(("naron-chat-sel-handle", role as u8));
             egui::Area::new(area_id)
                 .order(Order::Foreground)
                 .fixed_pos(hit_rect.min)
@@ -679,7 +679,7 @@ impl ChatSelection {
             let mut do_select_all = false;
             let mut do_close = false;
 
-            let bar_id = Id::unique("orbit-chat-sel-toolbar");
+            let bar_id = Id::unique("naron-chat-sel-toolbar");
             let prev_bar_w = ctx.data(|d| d.get_temp::<f32>(bar_id.with("w"))).unwrap_or(176.0);
             let bar_h = 36.0;
             let pos = compute_toolbar_pos(sel_bbox, viewport, prev_bar_w, bar_h);

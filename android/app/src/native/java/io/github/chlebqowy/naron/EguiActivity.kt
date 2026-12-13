@@ -1,0 +1,871 @@
+package io.github.chlebqowy.naron
+
+import android.view.ScaleGestureDetector
+import android.view.MotionEvent
+import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.text.Editable
+import android.text.InputType
+import android.text.Spannable
+import android.text.TextWatcher
+import android.text.method.PasswordTransformationMethod
+import android.text.style.ForegroundColorSpan
+import android.util.Base64
+import android.util.TypedValue
+import org.json.JSONObject
+import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.MimeTypeMap
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsCompat
+import com.google.androidgamesdk.GameActivity
+import java.io.File
+import java.net.URL
+
+/**
+ * Hosts the Rust-drawn (egui) UI: android-activity's GameActivity glue loads
+ * `libnaron_egui.so` (manifest meta-data `android.app.lib_name`) and runs `android_main` on its
+ * own thread. Android-only features are called from Rust through JNI into small Kotlin helpers
+ * here: Termux control ([startTermuxBridge], [bootstrapTermux], [openTermux], shared with the
+ * WebView app through [Termux]), the clipboard; later file intents and pickers (PLAN A8).
+ *
+ * Text input: every text field is a native [EditText] in [fieldLayer], laid over the egui
+ * surface and positioned/styled by Rust (`android-egui/src/text_field.rs`) through
+ * [updateField] / [setFieldText] / [removeField]; edits, focus, size and the Done key go back
+ * through the `nativeField*` functions. So text editing is Android's own (handles, toolbar,
+ * magnifier, double-tap, shortcuts, autofill, every keyboard). The overlay has no background
+ * and only its fields take touches, so everything else reaches the egui surface below.
+ */
+class EguiActivity : GameActivity() {
+    companion object {
+        init {
+            System.loadLibrary("naron_egui")
+        }
+
+        private const val ACTION_EDIT = "io.github.chlebqowy.naron.EDIT"
+
+        @JvmStatic external fun nativeOpenFile(path: String)
+
+        /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
+        @JvmStatic external fun nativeOnInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
+        @JvmStatic external fun nativeOnTypography(scale: Float, weightAdjustment: Int)
+        @JvmStatic external fun nativeOnHardwareKeyboard(connected: Boolean)
+
+        @JvmStatic external fun nativeFieldText(key: Int, text: String)
+        @JvmStatic external fun nativeKey(code: Int, meta: Int, text: String, inField: Boolean): Boolean
+        @JvmStatic external fun nativeFieldFocus(key: Int, focused: Boolean)
+        /** Text layout height and line height, physical pixels (multiline fields grow). */
+        @JvmStatic external fun nativeFieldHeights(key: Int, layoutHeight: Int, lineHeight: Int)
+        /** The keyboard's action key (Done) on a single-line field. */
+        @JvmStatic external fun nativeFieldSubmit(key: Int)
+        /** 1-based logical cursor line in code mode. */
+        @JvmStatic external fun nativeFieldCursorLine(key: Int, line: Int)
+        @JvmStatic external fun nativeFieldZoom(key: Int, factor: Float)
+
+        private var recordingCrashes = false
+
+        /** Appends uncaught Java exceptions to the crash log Rust panics go to
+         *  (`android-egui/src/crash.rs`), then lets the system handle the crash as before. */
+        private fun recordCrashes(dir: File, version: String?) {
+            if (recordingCrashes) return
+            recordingCrashes = true
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                runCatching {
+                    val log = File(dir, "crash.log")
+                    if (log.length() > 100_000) log.renameTo(File(dir, "crash.log.1"))
+                    val secs = System.currentTimeMillis() / 1000
+                    log.appendText("=== app $version crash at unix time $secs ===\nthread '${thread.name}' ${error.stackTraceToString()}\n")
+                }
+                previous?.uncaughtException(thread, error)
+            }
+        }
+    }
+
+    private lateinit var fieldLayer: FrameLayout
+    private val fields = HashMap<Int, EditText>()
+
+    /** The web UI's fonts (`--font-sans` Inter, `--font-mono` JetBrains Mono), shipped as APK
+     *  assets by Gradle from `android-egui/assets/fonts`; system fonts if they're missing.
+     *  Each is a family with the same faces egui has, so Android's Bold text picks the real
+     *  bolder face (as egui does) instead of fake-bolding the regular one: the text then looks
+     *  the same when egui paints a field in its place during an animation. */
+    private val interTypeface: Typeface by lazy {
+        assetFamily(Typeface.DEFAULT, "sans-serif", "fonts/Inter-Regular.ttf" to 400, "fonts/Inter-SemiBold.ttf" to 600)
+    }
+    private val monoTypeface: Typeface by lazy {
+        assetFamily(Typeface.MONOSPACE, "monospace", "fonts/JetBrainsMono-Regular.ttf" to 400, "fonts/JetBrainsMono-Bold.ttf" to 700)
+    }
+
+    /** A typeface from font assets with their weights (Android 10+), else the first face alone. */
+    private fun assetFamily(fallback: Typeface, systemFallback: String, vararg faces: Pair<String, Int>): Typeface {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val fonts = faces.map { (path, weight) -> android.graphics.fonts.Font.Builder(assets, path).setWeight(weight).build() }
+                val family = android.graphics.fonts.FontFamily.Builder(fonts[0]).also { b -> fonts.drop(1).forEach { b.addFont(it) } }.build()
+                return Typeface.CustomFallbackBuilder(family).setSystemFallback(systemFallback).build()
+            }
+        }
+        return runCatching { Typeface.createFromAsset(assets, faces[0].first) }.getOrDefault(fallback)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        recordCrashes(filesDir, packageManager.getPackageInfo(packageName, 0).versionName)
+        super.onCreate(savedInstanceState)
+        reportTypography(resources.configuration)
+        // Not on recreation or from Recents: those redeliver an old request.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            openRequestedFile(intent)
+        }
+        fieldLayer = FrameLayout(this)
+        // Somewhere for the focus to go when a field is left with a keyboard: otherwise
+        // clearFocus() hands it straight back to the first field.
+        fieldLayer.isFocusableInTouchMode = true
+        addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        nativeOnHardwareKeyboard(resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY)
+        // Naron is its own app (io.github.chlebqowy.naron): it needs its own RUN_COMMAND grant.
+        if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
+        }
+    }
+
+    /** Keys the app took on press, so their release is swallowed too. */
+    private val takenKeys = HashSet<Int>()
+
+    /**
+     * Modes and shortcuts for a physical keyboard (Rust `keyboard.rs`). The on-screen keyboard
+     * and system keys never get here, so without a keyboard nothing changes.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val device = event.device
+        val hardware = device != null && !device.isVirtual && device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+        if (!hardware || event.isSystem || KeyEvent.isModifierKey(event.keyCode)) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && takenKeys.remove(event.keyCode)) return true
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        val paste = event.isCtrlPressed && event.isShiftPressed && event.keyCode == KeyEvent.KEYCODE_V
+        val unicode = event.unicodeChar
+        val text = when {
+            paste -> getSystemService(ClipboardManager::class.java)?.primaryClip
+                ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+            unicode > 0 && unicode and KeyCharacterMap.COMBINING_ACCENT == 0 -> String(Character.toChars(unicode))
+            else -> ""
+        }
+        if (!nativeKey(event.keyCode, event.metaState, text, currentFocus is EditText)) return super.dispatchKeyEvent(event)
+        takenKeys.add(event.keyCode)
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openRequestedFile(intent)
+    }
+
+    /** `naron-edit` in the Termux app (`bridge/termux-setup.sh`) starts us with a file to edit. */
+    private fun openRequestedFile(intent: Intent) {
+        if (intent.action != ACTION_EDIT) return
+        intent.getStringExtra("path")?.takeIf { it.startsWith("/") }?.let { nativeOpenFile(it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reportTypography(newConfig)
+        nativeOnHardwareKeyboard(newConfig.keyboard == Configuration.KEYBOARD_QWERTY)
+    }
+
+    private fun reportTypography(config: Configuration) {
+        val adjustment = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            config.fontWeightAdjustment != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED
+        ) config.fontWeightAdjustment else 0
+        nativeOnTypography(config.fontScale, adjustment)
+    }
+
+    /** Rust: start (or restart) the Termux bridge. False if the command couldn't be sent. */
+    @Suppress("unused") // called through JNI
+    fun startTermuxBridge(restart: Boolean, token: String): Boolean = Termux.startBridge(this, restart, token)
+
+    /** Rust: first-time Termux setup with the bundled bridge; opens Termux. */
+    @Suppress("unused") // called through JNI
+    fun bootstrapTermux(token: String): Boolean = Termux.bootstrap(this, token)
+
+    @Suppress("unused") // called through JNI
+    fun openTermux(): Boolean = Termux.open(this)
+
+    /** Rust: Android's app page for Termux, where its battery use is set. */
+    @Suppress("unused") // called through JNI
+    fun openTermuxSettings(): Boolean = openSettings(
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.termux")),
+    )
+
+    /** Rust: Developer options, where "Disable child process restrictions" lives. */
+    @Suppress("unused") // called through JNI
+    fun openDeveloperOptions(): Boolean =
+        openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+
+    private fun openSettings(intent: Intent): Boolean = try {
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Rust: whether this app may send Termux RUN_COMMAND intents. */
+    @Suppress("unused") // called through JNI
+    fun hasTermuxPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) == PackageManager.PERMISSION_GRANTED
+
+    /** Rust: bundled bridge build tag (`assets/bridge/bridge-version.txt`). */
+    @Suppress("unused") // called through JNI
+    fun getAppBuildTag(): String = Termux.bundledBuildTag(this)
+
+    /** Rust: JSON map of bundled bridge assets filename -> base64 for `bridge:update_files`. */
+    @Suppress("unused") // called through JNI
+    fun getBundledBridgeJson(): String = try {
+        val obj = JSONObject()
+        val names = assets.list("bridge") ?: emptyArray()
+        for (name in names) {
+            val bytes = assets.open("bridge/$name").use { it.readBytes() }
+            obj.put(name, Base64.encodeToString(bytes, Base64.NO_WRAP))
+        }
+        obj.toString()
+    } catch (_: Exception) {
+        "{}"
+    }
+
+    @Suppress("unused") // called through JNI
+    fun copyToClipboard(text: String) {
+        runOnUiThread { Termux.copyToClipboard(this, text) }
+    }
+
+    @Suppress("unused") // called through JNI
+    fun openUrl(url: String): Boolean {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        }
+        return true
+    }
+
+    @Suppress("unused") // called through JNI
+    fun moveAppToBack() {
+        runOnUiThread { moveTaskToBack(true) }
+    }
+
+    /** Rust (PLAN E2): dismiss focused native EditText / soft keyboard; true if one was active. */
+    @Suppress("unused") // called through JNI
+    fun hideSoftKeyboard(): Boolean {
+        val focused = fields.values.firstOrNull { it.hasFocus() } ?: currentFocus
+        if (focused == null) return false
+        runOnUiThread {
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(focused.windowToken, 0)
+            focused.clearFocus()
+            fieldLayer.requestFocus()
+        }
+        return true
+    }
+
+    /** Rust (PLAN A8): download a file from the bridge and open it in the default Android app. */
+    @Suppress("unused") // called through JNI
+    fun openRemoteFile(downloadUrl: String, fileName: String, mimeType: String, authToken: String, fingerprint: String): Boolean {
+        Thread {
+            try {
+                val conn = openBridgeDownload(URL(downloadUrl), fingerprint).apply {
+                    connectTimeout = 8000
+                    readTimeout = 20000
+                    if (authToken.isNotBlank()) {
+                        setRequestProperty("Authorization", "Bearer $authToken")
+                    }
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) throw RuntimeException("HTTP $code")
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "file.txt" }
+                val dir = File(cacheDir, "shared").apply { mkdirs() }
+                val outFile = File(dir, safeName)
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                conn.disconnect()
+
+                val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outFile)
+                val ext = safeName.substringAfterLast('.', "").lowercase()
+                val guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                val resolvedMime = when {
+                    mimeType.isNotBlank() && mimeType != "application/octet-stream" -> mimeType
+                    !guessed.isNullOrBlank() -> guessed
+                    else -> "text/plain"
+                }
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, resolvedMime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    val fallback = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "*/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(Intent.createChooser(fallback, "Open $safeName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Could not open file: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+        return true
+    }
+
+    /** Native EditText with a 60fps scroll-locked line-number gutter, orbital focused-line prompt aura, and live syntax spans for code mode. */
+    private inner class NaronCodeEditText(ctx: android.content.Context) : EditText(ctx) {
+        var fieldKey: Int = -1
+        var codeMode: Boolean = false
+        var accentColor: Int = Color.rgb(0x4f, 0xa8, 0xff)
+        var isLightTheme: Boolean = false
+        var gutterColor: Int = Color.TRANSPARENT
+        var gutterRadius: Float = 0f
+        private val gutterPath = Path()
+        private var wraps = true
+        private var lastReportedLine: Int = -1
+        private var highlighting = false
+        private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val gutterBgPaint = Paint()
+        private val lineBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dividerPaint = Paint()
+        private val bandRect = RectF()
+        private val railRect = RectF()
+        private val haloRect = RectF()
+        private val edgeRect = RectF()
+
+        private fun dp(v: Float): Float = v * resources.displayMetrics.density
+
+        private fun gutterWidthPx(): Float {
+            gutterPaint.textSize = textSize * 0.90f
+            gutterPaint.typeface = typeface
+            return maxOf(dp(24f), gutterPaint.measureText("999") + dp(8f))
+        }
+
+        /** Pinch: the editor's text size, which Rust owns (the field consumes the touches egui would need). */
+        private val pinch = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (fieldKey >= 0) nativeFieldZoom(fieldKey, detector.scaleFactor)
+                return true
+            }
+        })
+        private var pinching = false
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!codeMode) return super.onTouchEvent(event)
+            pinch.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) pinching = false
+            if (event.pointerCount > 1 && !pinching) {
+                // The gesture is a zoom: end the field's own drag or selection.
+                pinching = true
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(cancel)
+                cancel.recycle()
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            return pinching || super.onTouchEvent(event)
+        }
+
+        /** Editor Wrap toggle: unwrapped lines run on and the field scrolls sideways. */
+        fun setWrap(wrap: Boolean) {
+            if (wraps == wrap) return
+            wraps = wrap
+            setHorizontallyScrolling(!wrap)
+            if (wrap) scrollTo(0, scrollY)
+            invalidate()
+        }
+
+        fun updateCodePadding() {
+            val leftPad = if (codeMode) (gutterWidthPx() + dp(4f)).toInt() else 0
+            if (paddingLeft != leftPad) {
+                setPadding(leftPad, if (codeMode) dp(4f).toInt() else 0, if (codeMode) dp(4f).toInt() else 0, if (codeMode) dp(8f).toInt() else 0)
+            }
+        }
+
+        fun configureCodeMode(enable: Boolean, accent: Int, textColour: Int) {
+            val light = (Color.red(textColour) * 299 + Color.green(textColour) * 587 + Color.blue(textColour) * 114) / 1000 < 128
+            val changed = (codeMode != enable) || (accentColor != accent) || (isLightTheme != light)
+            codeMode = enable
+            accentColor = accent
+            isLightTheme = light
+            updateCodePadding()
+            if (changed) {
+                if (enable) applySyntaxHighlight(text) else clearSyntaxHighlight(text)
+                invalidate()
+            }
+        }
+
+        fun clearSyntaxHighlight(ed: Editable?) {
+            if (ed == null || highlighting) return
+            highlighting = true
+            try {
+                for (sp in ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)) ed.removeSpan(sp)
+            } finally {
+                highlighting = false
+            }
+        }
+
+        fun applySyntaxHighlight(ed: Editable?) {
+            if (!codeMode || ed == null || highlighting || ed.length > 60_000) return
+            highlighting = true
+            try {
+                for (sp in ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)) ed.removeSpan(sp)
+                val src = ed.toString()
+                val cComment = if (isLightTheme) Color.rgb(0x6e, 0x77, 0x81) else Color.rgb(0x6b, 0x7c, 0x99)
+                val cString = if (isLightTheme) Color.rgb(0x0a, 0x7a, 0x42) else Color.rgb(0x86, 0xef, 0xac)
+                val cKeyword = if (isLightTheme) Color.rgb(0x82, 0x30, 0xc2) else Color.rgb(0xc0, 0x84, 0xfc)
+                val cNumber = if (isLightTheme) Color.rgb(0xb4, 0x53, 0x09) else Color.rgb(0xfb, 0xbf, 0x24)
+                val cType = if (isLightTheme) Color.rgb(0x03, 0x69, 0xa1) else Color.rgb(0x67, 0xe8, 0xf9)
+                val cAttr = if (isLightTheme) Color.rgb(0xc2, 0x41, 0x0c) else Color.rgb(0xfb, 0x92, 0x3c)
+                fun span(s: Int, e: Int, col: Int) {
+                    if (e > s) ed.setSpan(ForegroundColorSpan(col), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val kw = Regex("\\b(fn|let|mut|pub|struct|enum|impl|trait|use|mod|crate|self|Self|super|where|if|else|match|for|while|loop|break|continue|return|async|await|const|static|type|as|in|ref|move|unsafe|extern|import|export|from|default|function|class|extends|interface|var|new|try|catch|finally|throw|def|lambda|pass|with|yield|raise|True|False|None|true|false|null|undefined|Some|Ok|Err)\\b")
+                val num = Regex("\\b(0x[0-9a-fA-F_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?)\\b")
+                val typ = Regex("\\b[A-Z][A-Za-z0-9_]*\\b")
+                val attr = Regex("(#\\[[^\\]]*\\]|@[A-Za-z_][A-Za-z0-9_]*)")
+                val str = Regex("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|`([^`\\\\]|\\\\.)*`")
+                val cmt = Regex("(//[^\\n]*|/\\*[\\s\\S]*?\\*/|(?<=^|[\\s;])#[^\\n]*)", RegexOption.MULTILINE)
+                for (m in typ.findAll(src)) span(m.range.first, m.range.last + 1, cType)
+                for (m in num.findAll(src)) span(m.range.first, m.range.last + 1, cNumber)
+                for (m in kw.findAll(src)) span(m.range.first, m.range.last + 1, cKeyword)
+                for (m in attr.findAll(src)) span(m.range.first, m.range.last + 1, cAttr)
+                for (m in str.findAll(src)) span(m.range.first, m.range.last + 1, cString)
+                for (m in cmt.findAll(src)) span(m.range.first, m.range.last + 1, cComment)
+            } finally {
+                highlighting = false
+            }
+        }
+
+        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+            super.onSelectionChanged(selStart, selEnd)
+            if (codeMode) {
+                if (fieldKey >= 0 && selStart >= 0) {
+                    val src = text
+                    if (src != null) {
+                        val end = selStart.coerceAtMost(src.length)
+                        var line = 1
+                        for (i in 0 until end) {
+                            if (src[i] == '\n') line++
+                        }
+                        if (line != lastReportedLine) {
+                            lastReportedLine = line
+                            nativeFieldCursorLine(fieldKey, line)
+                        }
+                    }
+                }
+                invalidate()
+            }
+        }
+
+        private fun blendColor(c: Int, target: Int, t: Float): Int {
+            val r = (Color.red(c) + (Color.red(target) - Color.red(c)) * t).toInt().coerceIn(0, 255)
+            val g = (Color.green(c) + (Color.green(target) - Color.green(c)) * t).toInt().coerceIn(0, 255)
+            val b = (Color.blue(c) + (Color.blue(target) - Color.blue(c)) * t).toInt().coerceIn(0, 255)
+            return Color.rgb(r, g, b)
+        }
+
+        private fun withAlpha(c: Int, alphaFrac: Float): Int =
+            Color.argb((alphaFrac * 255f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+
+        override fun onDraw(canvas: Canvas) {
+            if (!codeMode) {
+                super.onDraw(canvas)
+                return
+            }
+            val lay = layout
+            val gutterW = gutterWidthPx()
+            val sx = scrollX.toFloat()
+            val sy = scrollY.toFloat()
+            val selMin = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+            val selMax = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+            val selStartLine = if (lay != null && selectionStart >= 0) lay.getLineForOffset(selMin) else -1
+            val selEndLine = if (lay != null && selectionEnd >= 0) lay.getLineForOffset(selMax) else selStartLine
+
+            // 1. Match the shared selected-line styling behind the native editor text.
+            if (lay != null && selStartLine >= 0 && selStartLine < lay.lineCount) {
+                val endL = selEndLine.coerceIn(selStartLine, lay.lineCount - 1)
+                val top = lay.getLineTop(selStartLine) + totalPaddingTop.toFloat() - dp(1.5f)
+                val bot = lay.getLineBottom(endL) + totalPaddingTop.toFloat() + dp(1.5f)
+                val left = sx + gutterW + dp(2f)
+                val right = sx + width.toFloat() - dp(2f)
+                if (right > left + dp(4f) && bot > top + dp(2f)) {
+                    val radius = dp(6f)
+                    val a1 = accentColor
+                    val a0 = blendColor(a1, Color.WHITE, if (isLightTheme) 0.08f else 0.20f)
+                    val a2 = blendColor(a1, Color.WHITE, if (isLightTheme) 0.16f else 0.34f)
+                    bandRect.set(left, top, right, bot)
+
+                    // 1a. Base agent-tinted horizontal aura band
+                    lineBgPaint.shader = LinearGradient(
+                        left, top, right, top,
+                        intArrayOf(withAlpha(a0, 0.16f), withAlpha(a1, 0.08f), withAlpha(a2, 0.03f)),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                    canvas.drawRoundRect(bandRect, radius, radius, lineBgPaint)
+
+                    // 1b. Soft halo on the cursor: clipped at the band edge rather than
+                    // shrunk, so its peak stays on the cursor instead of being pushed inwards.
+                    val haloW = dp(56f)
+                    val cursorOffset = selectionEnd.coerceIn(0, text.length)
+                    val haloCx = (lay.getPrimaryHorizontal(cursorOffset) + totalPaddingLeft).coerceIn(left, right)
+                    val hLeft = haloCx - haloW * 0.5f
+                    val hRight = haloCx + haloW * 0.5f
+                    if (minOf(hRight, right) > maxOf(hLeft, left) + dp(2f)) {
+                        haloRect.set(hLeft, top, hRight, bot)
+                        lineBgPaint.shader = LinearGradient(
+                            hLeft, top, hRight, top,
+                            intArrayOf(Color.TRANSPARENT, withAlpha(a0, 0.18f), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.5f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                        canvas.save()
+                        canvas.clipRect(bandRect)
+                        canvas.drawRoundRect(haloRect, radius, radius, lineBgPaint)
+                        canvas.restore()
+                    }
+
+                    // 1c. Subtle top & bottom luminous hairlines
+                    val eLeft = left + dp(6f)
+                    val eRight = (right - dp(6f)).coerceAtLeast(eLeft)
+                    val lineH = dp(1f)
+                    if (eRight > eLeft) {
+                        lineBgPaint.shader = LinearGradient(
+                            eLeft, top, eRight, top,
+                            intArrayOf(withAlpha(a0, 0.26f), withAlpha(a1, 0.15f), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                        edgeRect.set(eLeft, top, eRight, top + lineH)
+                        canvas.drawRect(edgeRect, lineBgPaint)
+                        edgeRect.set(eLeft, bot - lineH, eRight, bot)
+                        canvas.drawRect(edgeRect, lineBgPaint)
+                    }
+
+                    // 1d. Left vertical gradient orbital accent rail
+                    val rInsetY = dp(3f)
+                    val rTop = top + rInsetY
+                    val rBot = (bot - rInsetY).coerceAtLeast(rTop + dp(4f))
+                    railRect.set(left + dp(1f), rTop, left + dp(3.5f), rBot)
+                    lineBgPaint.shader = LinearGradient(
+                        railRect.left, rTop, railRect.left, rBot,
+                        intArrayOf(a0, a1),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                    canvas.drawRoundRect(railRect, dp(1.25f), dp(1.25f), lineBgPaint)
+                    lineBgPaint.shader = null
+                }
+            }
+
+            // 2. Draw native text, selection, and cursor (sideways scrolling stays clear of the gutter)
+            canvas.save()
+            canvas.clipRect(sx + gutterW, sy, sx + width.toFloat(), sy + height.toFloat())
+            super.onDraw(canvas)
+            canvas.restore()
+
+            // 3. Draw scroll-locked gutter + line numbers on top of the left margin
+            // Rounded on the outer side like the editor surface under it.
+            gutterBgPaint.color = gutterColor
+            gutterPath.rewind()
+            gutterPath.addRoundRect(
+                sx, sy, sx + gutterW, sy + height.toFloat(),
+                floatArrayOf(gutterRadius, gutterRadius, 0f, 0f, 0f, 0f, gutterRadius, gutterRadius),
+                Path.Direction.CW,
+            )
+            canvas.drawPath(gutterPath, gutterBgPaint)
+            dividerPaint.color = if (isLightTheme) Color.argb(45, 0x16, 0x1a, 0x33) else Color.argb(38, 0xff, 0xff, 0xff)
+            dividerPaint.strokeWidth = dp(1f)
+            canvas.drawLine(sx + gutterW, sy, sx + gutterW, sy + height.toFloat(), dividerPaint)
+
+            if (lay != null) {
+                val firstVis = lay.getLineForVertical((scrollY - totalPaddingTop).coerceAtLeast(0))
+                val lastVis = lay.getLineForVertical((scrollY + height - totalPaddingTop).coerceAtLeast(0))
+                val src = text
+                // Compute logical 1-based line number at firstVis
+                var logicalLine = 1
+                val firstStart = lay.getLineStart(firstVis)
+                for (i in 0 until firstStart.coerceAtMost(src.length)) {
+                    if (src[i] == '\n') logicalLine++
+                }
+                val mutedCol = if (isLightTheme) Color.argb(140, 0x16, 0x1a, 0x33) else Color.argb(135, 0xd8, 0xe2, 0xff)
+                gutterPaint.textSize = textSize * 0.90f
+                gutterPaint.textAlign = Paint.Align.RIGHT
+                for (vLine in firstVis..lastVis) {
+                    val start = lay.getLineStart(vLine)
+                    val isLogicalStart = (vLine == 0) || (start > 0 && start - 1 < src.length && src[start - 1] == '\n')
+                    if (vLine > firstVis && isLogicalStart) logicalLine++
+                    if (isLogicalStart) {
+                        val isSelected = selStartLine >= 0 && vLine in selStartLine..selEndLine
+                        gutterPaint.typeface = if (isSelected) Typeface.create(typeface, Typeface.BOLD) else typeface
+                        gutterPaint.color = if (isSelected) accentColor else mutedCol
+                        val base = lay.getLineBaseline(vLine) + totalPaddingTop.toFloat()
+                        canvas.drawText(logicalLine.toString(), sx + gutterW - dp(4f), base, gutterPaint)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun createField(key: Int): EditText = NaronCodeEditText(this).apply {
+        fieldKey = key
+        background = null
+        setPadding(0, 0, 0, 0)
+        gravity = Gravity.TOP or Gravity.START
+        // Keep the regular Naron composer visible in landscape instead of Android's fullscreen extract UI.
+        imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (codeMode) applySyntaxHighlight(s)
+                nativeFieldText(key, s?.toString() ?: "")
+                post { reportHeights(key, this@apply) }
+            }
+        })
+        setOnFocusChangeListener { _, hasFocus -> nativeFieldFocus(key, hasFocus) }
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                nativeFieldSubmit(key)
+                true
+            } else {
+                false
+            }
+        }
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> reportHeights(key, v as EditText) }
+        fieldLayer.addView(this, FrameLayout.LayoutParams(0, 0))
+    }
+
+    private fun reportHeights(key: Int, field: EditText) {
+        val layout = field.layout ?: return
+        // Compound padding, not totalPadding: the total includes the centre-gravity offset, which
+        // always fills the view's current height, so a grown field could never shrink again.
+        nativeFieldHeights(key, layout.height + field.compoundPaddingTop + field.compoundPaddingBottom, field.lineHeight)
+    }
+
+    /** Rust: create or move/restyle field [key]. Rect and visible band in surface pixels. */
+    @Suppress("unused") // called through JNI
+    fun updateField(
+        key: Int, left: Int, top: Int, width: Int, height: Int, visibleTop: Int, visibleBottom: Int,
+        multiline: Boolean, hint: String, textSizePx: Float, textColour: Int, hintColour: Int, accent: Int,
+        kind: Int, systemFont: Boolean, gutterColour: Int, gutterRadius: Float, wrap: Boolean,
+    ) {
+        runOnUiThread {
+            val field = fields.getOrPut(key) { createField(key) }
+            (field.layoutParams as FrameLayout.LayoutParams).let { lp ->
+                if (lp.leftMargin != left || lp.topMargin != top || lp.width != width || lp.height != height) {
+                    lp.leftMargin = left
+                    lp.topMargin = top
+                    lp.width = width
+                    lp.height = height
+                    field.layoutParams = lp
+                }
+            }
+            // Partly scrolled out of its egui scroll area: show only the visible band.
+            field.clipBounds = if (visibleTop > top || visibleBottom < top + height) {
+                Rect(0, visibleTop - top, width, visibleBottom - top)
+            } else {
+                null
+            }
+            field.visibility = if (visibleBottom > visibleTop) View.VISIBLE else View.INVISIBLE
+            // kind (Rust `FieldKind`): 0 text, 1 URL, 2 secret (token/password), 3 code
+            val type = when (kind) {
+                1 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                2 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                3 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                    (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+                else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                    InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            }
+            if (field.inputType != type) {
+                field.inputType = type
+                field.isSingleLine = !multiline
+                // setSingleLine replaces the transformation, so the dots go back on after it
+                field.transformationMethod = if (kind == 2) PasswordTransformationMethod.getInstance() else null
+                val baseIme = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+                field.imeOptions = baseIme or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+                field.gravity = if (kind == 3 && multiline) (Gravity.TOP or Gravity.START) else (Gravity.CENTER_VERTICAL or Gravity.START)
+            }
+            if (field is NaronCodeEditText) {
+                field.setWrap(wrap || !multiline)
+                if (field.gutterColor != gutterColour || field.gutterRadius != gutterRadius) {
+                    field.gutterColor = gutterColour
+                    field.gutterRadius = gutterRadius
+                    field.invalidate()
+                }
+                field.configureCodeMode(kind == 3 && multiline, accent, textColour)
+            }
+            // Settings -> Font: Naron (Inter / JetBrains Mono) or System (Roboto / monospace)
+            val face = when {
+                kind == 3 && systemFont -> Typeface.MONOSPACE
+                kind == 3 -> monoTypeface
+                systemFont -> Typeface.DEFAULT
+                else -> interTypeface
+            }
+            if (field.typeface != face) field.typeface = face
+            if (field.hint?.toString() != hint) field.hint = hint
+            if (field.textSize != textSizePx) {
+                field.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+                if (field is NaronCodeEditText && field.codeMode) {
+                    field.updateCodePadding()
+                }
+            }
+            if (field.currentTextColor != textColour) field.setTextColor(textColour)
+            if (field.currentHintTextColor != hintColour) field.setHintTextColor(hintColour)
+            applyAccent(field, accent)
+        }
+    }
+
+    private val fieldAccent = HashMap<EditText, Int>()
+
+    /** Cursor, selection handles and highlight in the agent's accent colour. */
+    private fun applyAccent(field: EditText, accent: Int) {
+        if (fieldAccent[field] == accent) return
+        fieldAccent[field] = accent
+        field.highlightColor = Color.argb(0x66, Color.red(accent), Color.green(accent), Color.blue(accent))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val density = resources.displayMetrics.density
+            field.textCursorDrawable = GradientDrawable().apply {
+                setColor(accent)
+                setSize((2 * density).toInt(), 0)
+            }
+            val tint = ColorStateList.valueOf(accent)
+            field.textSelectHandle?.setTintList(tint)
+            field.textSelectHandleLeft?.setTintList(tint)
+            field.textSelectHandleRight?.setTintList(tint)
+        }
+    }
+
+    /** Rust: the app changed the text (e.g. cleared it after Send); cursor goes to the end. */
+    @Suppress("unused") // called through JNI
+    fun setFieldText(key: Int, text: String) {
+        runOnUiThread {
+            val field = fields.getOrPut(key) { createField(key) }
+            if (field.text.toString() != text) {
+                field.setText(text)
+                field.setSelection(text.length)
+            }
+        }
+    }
+
+    /** Rust: focus the new inline rename field and open the Android keyboard. */
+    @Suppress("unused") // called through JNI
+    fun focusField(key: Int) {
+        runOnUiThread {
+            val field = fields[key] ?: return@runOnUiThread
+            field.post {
+                if (fields[key] === field && field.requestFocus()) {
+                    field.setSelection(field.length())
+                    getSystemService(InputMethodManager::class.java)?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
+    }
+
+    /** Rust: the field isn't drawn any more. */
+    @Suppress("unused") // called through JNI
+    fun removeField(key: Int) {
+        runOnUiThread {
+            val field = fields.remove(key) ?: return@runOnUiThread
+            fieldAccent.remove(field)
+            if (field.hasFocus()) {
+                getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
+            }
+            fieldLayer.removeView(field)
+        }
+    }
+
+    /** The native TextView over conversation text (see [NaronTextOverlay], font parity). */
+    private val textOverlay by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) NaronTextOverlay(this, fieldLayer, interTypeface, monoTypeface) else null
+    }
+
+    /** Rust: whether [updateTextOverlay] works here (Android 9+). */
+    @Suppress("unused") // called through JNI
+    fun hasTextOverlay(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+    /** Rust: show or move the selectable copy of one conversation text block. */
+    @Suppress("unused", "NewApi") // called through JNI; textOverlay is null below Android 9
+    fun updateTextOverlay(
+        left: Int, top: Int, width: Int, visibleTop: Int, visibleBottom: Int, pressX: Int, pressY: Int,
+        text: String, runs: IntArray, lineHeight: Int, accent: Int, systemFont: Boolean,
+    ) {
+        textOverlay?.update(left, top, width, visibleTop, visibleBottom, pressX, pressY, text, runs, lineHeight, accent, systemFont)
+    }
+
+    @Suppress("unused", "NewApi") // called through JNI
+    fun removeTextOverlay() {
+        textOverlay?.remove()
+    }
+
+    /** Rust: encrypt an API key with AndroidKeyStore AES-256-GCM before saving settings.json. */
+    @Suppress("unused") // called through JNI
+    fun encryptSecret(plain: String): String = KeystoreCrypto.encrypt(plain)
+
+    /** Rust: decrypt an API key read from settings.json (legacy plaintext passes through). */
+    @Suppress("unused") // called through JNI
+    fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
+
+    /** Rust: restart under another launcher icon (`claude`, `agy`, `codex`, `kimi`, `local`). */
+    @Suppress("unused") // called through JNI
+    fun setLauncherIcon(iconId: String): Boolean =
+        runCatching { RestartActivity.switchIcon(this, iconId) }.isSuccess
+
+    /**
+     * The Rust event loop can only be created once per process: a process kept alive after its
+     * activity is gone would open a blank app the next time.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        Process.killProcess(Process.myPid())
+    }
+
+    /**
+     * GameActivity always draws edge-to-edge (the backdrop fills the screen, under the system
+     * bars). The UI itself keeps out of the system bars, display cutout and soft keyboard.
+     */
+    override fun onApplyWindowInsets(v: View, insets: WindowInsetsCompat): WindowInsetsCompat {
+        val result = super.onApplyWindowInsets(v, insets)
+        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val i = insets.getInsetsIgnoringVisibility(types)
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+        nativeOnInsets(i.left, i.top, i.right, i.bottom, keyboard.bottom)
+        return result
+    }
+}

@@ -1,12 +1,12 @@
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
-use orbit_egui::backdrop::Agent;
-use orbit_egui::chat_fold::summarize_tool_indices;
-use orbit_egui::chat_subagents::{SubagentVisibility, ToolPartition, show_subagents_fold_header};
-use orbit_egui::fx::Fx;
-use orbit_egui::Effects;
-use orbit_egui::settings::{CustomPalette, Settings, ThemeMode};
-use orbit_egui::style::Palette;
-use orbit_proto::{ToolCallItem, ToolStatus};
+use naron_egui::backdrop::Agent;
+use naron_egui::chat_fold::summarize_tool_indices;
+use naron_egui::chat_subagents::{SubagentVisibility, ToolPartition, show_subagents_fold_header};
+use naron_egui::fx::Fx;
+use naron_egui::Effects;
+use naron_egui::settings::{CustomPalette, Settings, ThemeMode};
+use naron_egui::style::Palette;
+use naron_proto::{ToolCallItem, ToolStatus};
 
 fn frame_input(time: f64, width: f32, events: Vec<Event>) -> RawInput {
     RawInput {

@@ -51,7 +51,7 @@ fn main() -> Result<(), String> {
     let demo = if hash.is_empty() {
         None
     } else {
-        Some(orbit_egui::DemoOptions::from_hash(&hash.join("&")).ok_or("demo hash needs state=...")?)
+        Some(naron_egui::DemoOptions::from_hash(&hash.join("&")).ok_or("demo hash needs state=...")?)
     };
     let mut harness = Harness::builder()
         .with_size(size)
@@ -62,8 +62,8 @@ fn main() -> Result<(), String> {
         .with_render_cursor(false)
         .wgpu()
         .build_eframe(move |cc| match demo {
-            Some(opts) => orbit_egui::OrbitApp::with_demo(cc, opts),
-            None => orbit_egui::OrbitApp::new(cc),
+            Some(opts) => naron_egui::NaronApp::with_demo(cc, opts),
+            None => naron_egui::NaronApp::new(cc),
         });
     harness.run_steps(frames);
     for step in &steps {

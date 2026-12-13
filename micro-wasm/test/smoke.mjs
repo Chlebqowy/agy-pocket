@@ -1,4 +1,4 @@
-// Headless smoke test for the Orbit micro WASM engine.
+// Headless smoke test for the Naron micro WASM engine.
 // Usage: node micro-wasm/test/smoke.mjs [path/to/micro.wasm]
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -11,11 +11,11 @@ const wasmPath = process.argv[2] || path.join(pub, 'micro.wasm');
 vm.runInThisContext(readFileSync(path.join(pub, 'wasm_exec.js'), 'utf8'));
 
 const go = new globalThis.Go();
-const ready = new Promise((r) => (globalThis.__orbitMicroReady = r));
+const ready = new Promise((r) => (globalThis.__naronMicroReady = r));
 const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), go.importObject);
 go.run(instance);
 await ready;
-const M = globalThis.OrbitMicro;
+const M = globalThis.NaronMicro;
 let failed = 0;
 const check = (ok, msg) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`);

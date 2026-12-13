@@ -5,9 +5,9 @@ use crate::connection::Status;
 use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{self, ButtonKind, Icon, Palette, button, card, field_box, pill};
 use crate::text_field::{FieldKind, TextFieldOptions, hidden_text_field, text_field};
-use crate::OrbitApp;
+use crate::NaronApp;
 use egui::{Id, Rect, RichText, pos2, vec2};
-use orbit_proto::{ClientEvent, ServerEvent, request};
+use naron_proto::{ClientEvent, ServerEvent, request};
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -125,7 +125,7 @@ fn leaf_of(p: &str) -> &str {
     p.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(p)
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn open_workspace_picker(&mut self) {
         self.dismiss_drawer();
         self.composer.close_popups();

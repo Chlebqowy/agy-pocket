@@ -15,7 +15,7 @@ use crate::text_field::{TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone};
 use crate::{connection::{Connection, Status}, markdown, platform};
 use egui::{Color32, CornerRadius, Id, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use orbit_proto::{Backend, ChatMessage, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, ToolCallItem, ToolStatus, request, types::Usage};
+use naron_proto::{Backend, ChatMessage, ChatModel, ClientEvent, ConnState, Role, ServerEvent, SessionMeta, ToolCallItem, ToolStatus, request, types::Usage};
 use std::time::{Duration, Instant};
 
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(12);
@@ -232,7 +232,7 @@ impl Chat {
         self.model.as_ref().and_then(|m| m.usage.as_ref())
     }
 
-    pub(crate) fn active_permission(&self) -> Option<&orbit_proto::Permission> {
+    pub(crate) fn active_permission(&self) -> Option<&naron_proto::Permission> {
         self.model.as_ref().and_then(|m| m.permissions.first())
     }
 
@@ -538,10 +538,10 @@ fn agent_author(backend: Backend) -> &'static str {
 fn step_checklist(
     ui: &mut Ui,
     pal: &Palette,
-    steps: &[orbit_proto::types::PlanEntry],
+    steps: &[naron_proto::types::PlanEntry],
     fx_clock: Fx,
 ) {
-    let open_id = ui.make_persistent_id("orbit-steps-open");
+    let open_id = ui.make_persistent_id("naron-steps-open");
     let mut open = ui
         .ctx()
         .data(|d| d.get_temp::<bool>(open_id))
@@ -789,16 +789,16 @@ fn message_view(
 
                 // .file-list
                 if message.role == Role::Assistant {
-                    let calls: Vec<orbit_core::files::ToolCall<'_>> = message
+                    let calls: Vec<naron_core::files::ToolCall<'_>> = message
                         .tool_calls
                         .iter()
-                        .map(|tc| orbit_core::files::ToolCall {
+                        .map(|tc| naron_core::files::ToolCall {
                             title: &tc.title,
                             input: tc.input.as_deref().unwrap_or(""),
                             output: tc.output.as_deref().unwrap_or(""),
                         })
                         .collect();
-                    let touched = orbit_core::files::extract(&calls, &message.text, &message.changed_files);
+                    let touched = naron_core::files::extract(&calls, &message.text, &message.changed_files);
                     if !touched.is_empty()
                         && let Some(req) = files::files_block(ui, pal, &touched, fold.files_mode)
                     {
@@ -1255,7 +1255,7 @@ fn usage_pill(ui: &mut Ui, pal: &Palette, usage: &Usage) {
     let input = usage.input_tokens;
     let output = usage.output_tokens;
     let label = format!("Usage · {input} in / {output} out");
-    let open_id = Id::unique("orbit-chat-usage-open");
+    let open_id = Id::unique("naron-chat-usage-open");
     let mut open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     if (style::Chip {
         icon: Some(Icon::Bolt),
@@ -1303,7 +1303,7 @@ fn usage_pill(ui: &mut Ui, pal: &Palette, usage: &Usage) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbit_proto::AcpUpdate;
+    use naron_proto::AcpUpdate;
 
     #[test]
     fn history_replaces_overlapping_deltas_and_resumes_the_same_reply() {

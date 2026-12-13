@@ -6,7 +6,7 @@ use crate::fx::Fx;
 use crate::icons::Icon;
 use crate::style::Palette;
 use egui::Ui;
-use orbit_proto::{ToolCallItem, ToolStatus, types::Permission};
+use naron_proto::{ToolCallItem, ToolStatus, types::Permission};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

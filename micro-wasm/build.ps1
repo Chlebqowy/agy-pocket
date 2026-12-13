@@ -1,4 +1,4 @@
-# Builds the Orbit micro engine to web/public/micro/{micro.wasm,wasm_exec.js} and runs the smoke test.
+# Builds the Naron micro engine to web/public/micro/{micro.wasm,wasm_exec.js} and runs the smoke test.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $go = Join-Path $env:LOCALAPPDATA 'go\bin\go.exe'

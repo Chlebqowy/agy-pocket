@@ -26,7 +26,7 @@ function instantiate(homeDir) {
 
 const write = (p, t) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, 'utf8'); };
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-gemini-mirror-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-gemini-mirror-'));
 let failures = 0;
 const step = (name, fn) => {
   try { fn(); console.log(`ok   ${name}`); }

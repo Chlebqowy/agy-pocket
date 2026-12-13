@@ -27,7 +27,7 @@ function instantiate(homeDir) {
   )(fs, path, fakeOs);
 }
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-subagent-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-subagent-'));
 let failures = 0;
 const step = (name, fn) => {
   try { fn(); console.log(`ok   ${name}`); }

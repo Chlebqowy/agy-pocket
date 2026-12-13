@@ -8,7 +8,7 @@
 //!   reloads content when switching back to Visual mode.
 //! - Hex mode: the visual editor over the file's bytes written as hex text; Save parses it back.
 
-use crate::OrbitApp;
+use crate::NaronApp;
 use crate::chat_select::{ChatSelection, MessageKey};
 use crate::connection::Status;
 use crate::fonts::{Family, TextStyle, Weight};
@@ -27,8 +27,8 @@ use hex_editor::HexEditorState;
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
 #[cfg(not(target_os = "android"))]
 use egui::{Shape, TextFormat, pos2};
-use orbit_proto::pty::{decode_base64, encode_base64};
-use orbit_proto::{ClientEvent, PtyKind, ServerEvent, request};
+use naron_proto::pty::{decode_base64, encode_base64};
+use naron_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
 use syntect::parsing::SyntaxSet;
@@ -100,7 +100,7 @@ fn is_too_large_error(message: &str) -> bool {
     message.to_ascii_lowercase().contains("too large")
 }
 
-/// Orbit `.banner` error/warning card matching the bridge connection-lost banner (`offline_banner`).
+/// Naron `.banner` error/warning card matching the bridge connection-lost banner (`offline_banner`).
 fn error_banner(ui: &mut egui::Ui, pal: &Palette, err: &str, connected: bool, extra: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut retry = false;
     let is_notice = is_not_text_error(err) || is_too_large_error(err);
@@ -700,7 +700,7 @@ pub fn detect_filetype(path: &str) -> String {
         .unwrap_or_else(|| "Plain Text".into())
 }
 
-impl OrbitApp {
+impl NaronApp {
     pub(crate) fn open_editor_tab(&mut self, file_path: &str, mode: EditorMode) {
         self.active_tab = crate::ViewTab::Editor;
         let clean = file_path.trim();
@@ -840,7 +840,7 @@ impl OrbitApp {
                     if !self.editor.loading_dir {
                         self.browse_editor_dir((!dir.is_empty()).then_some(dir.as_str()));
                     }
-                    self.toast(format!("Moved {} to .orbit-trash", leaf_name(&p)));
+                    self.toast(format!("Moved {} to .naron-trash", leaf_name(&p)));
                 }
                 EditorEvent::Saved(p) => {
                     self.toast(format!("Saved {}", leaf_name(&p)));
@@ -1306,7 +1306,7 @@ impl OrbitApp {
                         hint_colour: pal.text_muted,
                         accent: pal.agent[1],
                     };
-                    // On Android, OrbitCodeEditText draws its own scroll-locked gutter & orbital focused-line effect flush on the left.
+                    // On Android, NaronCodeEditText draws its own scroll-locked gutter & orbital focused-line effect flush on the left.
                     #[cfg(target_os = "android")]
                     let out = egui::Frame::new()
                         .inner_margin(egui::Margin { left: 0, right: 4, top: 0, bottom: 0 })
@@ -1346,7 +1346,7 @@ impl OrbitApp {
                 }
             });
 
-        // 5. Floating glass status bar footer (reuses Orbit's glass + ribbons + sheen + edge_ring effect)
+        // 5. Floating glass status bar footer (reuses Naron's glass + ribbons + sheen + edge_ring effect)
         ui.add_space(footer_gap);
         let filetype = if hex { hex_filetype(file_path) } else { detect_filetype(file_path) };
         let bracket_info = matching_bracket_line(&self.editor.draft, self.editor.active_line);
