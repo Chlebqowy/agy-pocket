@@ -338,6 +338,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     // App & session commands
     SlashCommand { name: "/new", description: "Start a new session", hint: None },
     SlashCommand { name: "/skills", description: "Choose a project or user skill", hint: None },
+    SlashCommand { name: "/changes", description: "Summarize skills, tools and modified files", hint: None },
     SlashCommand { name: "/rename", description: "Rename the current session", hint: Some("/rename My session title") },
     SlashCommand { name: "/cd", description: "Change working directory", hint: Some("/cd ~/projects") },
     SlashCommand { name: "/clear", description: "Clear chat stream", hint: None },

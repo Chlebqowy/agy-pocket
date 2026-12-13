@@ -2,7 +2,7 @@
 //! Styled 1:1 against `web/src/components/ChatView.tsx` and `web/src/styles.css`.
 
 #[path = "chat_files.rs"]
-mod files;
+pub(crate) mod files;
 
 use crate::chat_fold::{self, FoldBadge, FoldDefaults, FoldPill};
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
@@ -186,6 +186,10 @@ impl Chat {
         self.history = HistoryState::Ready;
         self.markdown.clear();
         self.selection.clear();
+    }
+
+    pub(crate) fn messages(&self) -> &[ChatMessage] {
+        self.model.as_ref().map_or(&[], |model| model.messages.as_slice())
     }
 
     pub(crate) fn message_count(&self) -> usize {

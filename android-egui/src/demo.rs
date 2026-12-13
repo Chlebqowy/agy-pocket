@@ -5,7 +5,7 @@
 //! `naron_proto::ChatModel`, a `Hello` into the connection), so rendering uses the normal paths.
 //! Hash keys (same as the web): `state=populated|empty|loading|error|permission|question|
 //! launching|shell|files|editor-home|visual|limit|warn`, `agent=`, `target=phone|pc`,
-//! `open=drawer|settings|skills`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
+//! `open=drawer|settings|skills|changes`, `theme=`, `font=`, `effects=`, `unavailable=a,b`, `perf=stream`.
 //! Native-only extras: `settings-tab=accounts|bridges|look|diagnostics`, `time=<secs>`.
 
 use crate::NaronApp;
@@ -25,6 +25,7 @@ pub enum DemoOpen {
     Drawer,
     Settings,
     Skills,
+    Changes,
 }
 
 /// What `#state=...&...` selects.
@@ -89,6 +90,7 @@ impl DemoOptions {
                         "drawer" => Some(DemoOpen::Drawer),
                         "settings" => Some(DemoOpen::Settings),
                         "skills" => Some(DemoOpen::Skills),
+                        "changes" => Some(DemoOpen::Changes),
                         _ => None,
                     }
                 }
@@ -482,6 +484,7 @@ impl NaronApp {
                     {"name":"zimage", "description":"Generate images locally with Z-Image Turbo.", "path":"/home/user/.claude/skills/zimage/SKILL.md", "project":false}
                 ])).unwrap_or_default();
             }
+            Some(DemoOpen::Changes) => app.open_changes(),
             None => {
                 if let Some(tab) = opts.settings_tab {
                     app.open_settings(tab);

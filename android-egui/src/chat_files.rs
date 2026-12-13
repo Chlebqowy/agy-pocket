@@ -36,7 +36,7 @@ pub(super) fn files_block(
     open_file
 }
 
-fn file_row(ui: &mut Ui, pal: &Palette, file: &FileTouch) -> Option<FileOpenRequest> {
+pub(crate) fn file_row(ui: &mut Ui, pal: &Palette, file: &FileTouch) -> Option<FileOpenRequest> {
     let (badge_bg, badge_fg) = match file.action {
         "Written" => (pal.success_tint, pal.success),
         "Edited" | "Changed" => (pal.warning_tint, pal.warning),

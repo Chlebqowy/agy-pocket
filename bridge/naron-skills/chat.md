@@ -89,6 +89,11 @@ User messages are bubbles on the right. An agent reply shows these parts, in ord
 **To give the user a tappable file**
 - Mention it with a `file://` URL or its full path as it exists on the bridge.
 
+**Changes sheet**
+- `/changes` lists skills used, tool-call counts and failures, and files modified across the conversation or latest turn.
+- Switch between "Conversation" and "This turn" at the top.
+- File rows have the same Open/Edit actions as the per-message file list.
+
 **Plan checklist**: if the agent publishes plan steps, a "Plan" card with "X/Y done" appears above the messages.
 
 **Selecting and copying text**

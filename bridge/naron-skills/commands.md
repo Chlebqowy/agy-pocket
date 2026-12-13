@@ -18,6 +18,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `!<cmd>`, `/run <cmd>`, `/sh <cmd>` | Runs a shell command on the bridge in the session's folder. Output appears in the chat with "Exit N · Xms". The agent does **not** see it. |
 | `/new` | New session for the current agent, in the bridge's default folder |
 | `/skills` | Discover project and user skills on the bridge and open the picker. `Ctrl+Shift+S` also opens it. Selecting a skill inserts the agent's native invocation. |
+| `/changes` | Opens the Changes sheet. Switch between the whole conversation and the latest turn to see skills and tools used, files modified, diff counts, and Open/Edit actions. |
 | `/rename [title]` | Renames the session. With no title, opens the rename field in the top bar. |
 | `/cd [path]`, `/workspace [path]` | Changes the session's working folder (the folder must exist). With no path, opens the folder picker. |
 | `/pwd` | Shows the current folder |

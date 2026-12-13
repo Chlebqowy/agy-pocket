@@ -8,6 +8,8 @@
 
 pub mod backdrop;
 mod chat;
+mod changes;
+mod changes_ui;
 pub mod chat_fold;
 pub mod chat_select;
 pub mod chat_subagents;
@@ -135,6 +137,7 @@ pub struct NaronApp {
     topbar_rename_focus: bool,
     topbar_rename_draft: String,
     chat: chat::Chat,
+    changes: changes::ChangesPanel,
     composer: ComposerState,
     composer_panel_height: f32,
     composer_only_height: f32,
@@ -239,6 +242,7 @@ impl NaronApp {
             topbar_rename_focus: false,
             topbar_rename_draft: String::new(),
             chat: chat::Chat::default(),
+            changes: changes::ChangesPanel::default(),
             composer,
             composer_panel_height: 144.0,
             composer_only_height: 144.0,
@@ -542,6 +546,8 @@ impl eframe::App for NaronApp {
                 self.topbar_rename_focus = false;
             } else if self.composer.has_popup() {
                 self.composer.close_popups();
+            } else if self.changes.open {
+                self.changes.open = false;
             } else if self.workspace.open {
                 self.workspace.close();
             } else if self.auto_mode_prompt.take().is_some() {
@@ -596,7 +602,10 @@ impl eframe::App for NaronApp {
         });
         if self.sheet.is_some() {
             self.settings_sheet(&ctx, screen, safe, &pal);
-        } else if !self.workspace_modal(&ctx, main_screen, main_safe, &pal) && !docked {
+        } else if !self.workspace_modal(&ctx, main_screen, main_safe, &pal)
+            && !self.changes_modal(&ctx, main_screen, main_safe, &pal)
+            && !docked
+        {
             self.sessions_drawer(&ctx, screen, safe, &pal);
         }
         self.auto_mode_modal(&ctx, screen, &pal);
@@ -772,7 +781,7 @@ impl NaronApp {
                 self.topbar_rename_focus = false;
             }
             let show_native_rename =
-                (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.composer.has_popup();
+                (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.changes.open && !self.composer.has_popup();
             let col_layout = if landscape {
                 egui::Layout::left_to_right(egui::Align::Center)
             } else {
@@ -1014,7 +1023,7 @@ impl NaronApp {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let connected = self.conn.status() == Status::Connected;
         let drawer_mounted = !docked && self.drawer_mounted(ui.ctx());
-        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open && self.auto_mode_prompt.is_none();
+        let show_native_fields = self.sheet.is_none() && !drawer_mounted && !self.workspace.open && !self.changes.open && self.auto_mode_prompt.is_none();
         let mut composer_actions = Vec::new();
         let mut perm_action = None;
         let mut open_file = None;
@@ -1657,6 +1666,7 @@ impl NaronApp {
             }
             "/new" => self.new_session(),
             "/skills" => self.open_skills(ctx),
+            "/changes" => self.open_changes(),
             "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
             "/rename" => {
                 if rest_text.is_empty() {
