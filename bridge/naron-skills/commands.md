@@ -71,7 +71,7 @@ Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
 | Codex | low, medium, high |
 | Local | none |
 
-- The live model list can narrow these levels.
+- The live model list can narrow these levels, or add some: Codex's list comes from the CLI (`codex debug models`) with each model's own levels, up to `ultra` and `persistent`.
 - The pill is hidden when the model has no effort levels.
 - For Claude, a change restarts the agent process, and the session carries on.
 

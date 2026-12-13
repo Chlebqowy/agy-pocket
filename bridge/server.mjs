@@ -729,6 +729,53 @@ const CODEX_DEFAULT_MODELS = [
   { id: 'default', name: 'Codex default' },
 ];
 
+// The CLI's own catalog (`codex debug models`, as Acrux reads it); the list above until it answers.
+let codexCatalog = null;
+let codexCatalogAt = 0;
+let codexCatalogRun = null;
+const codexModelList = () => codexCatalog || CODEX_DEFAULT_MODELS;
+
+function parseCodexCatalog(stdout) {
+  const rows = JSON.parse(stdout)?.models;
+  if (!Array.isArray(rows)) throw new Error('missing Codex models array');
+  return rows.filter((row) => row?.visibility === 'list' && typeof row.slug === 'string' && row.slug.trim()).map((row) => ({
+    id: row.slug.trim(),
+    name: row.display_name || row.slug.trim(),
+    description: row.description || '',
+    efforts: (row.supported_reasoning_levels || []).map((level) => level?.effort).filter(Boolean),
+  }));
+}
+
+/** Reads the catalog in the background, at most every 10 minutes, and tells the clients of changes. */
+function refreshCodexModels(force = false) {
+  if (codexCatalogRun || (!force && Date.now() - codexCatalogAt < 600_000)) return;
+  codexCatalogAt = Date.now();
+  const options = { env: codexEnv(), timeout: 20_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' };
+  codexCatalogRun = execFile(config.codexBin, ['debug', 'models'], options, (err, stdout) => {
+    codexCatalogRun = null;
+    try {
+      if (err) throw err;
+      const listed = parseCodexCatalog(stdout);
+      if (!listed.length) return;
+      const models = [...listed, { id: 'default', name: 'Codex default' }];
+      if (JSON.stringify(models) === JSON.stringify(codexCatalog)) return;
+      codexCatalog = models;
+      for (const session of acp.sessions.values()) if (session.backend === 'codex') session.availableModels = models;
+      acp.broadcast({ type: 'models:list', backend: 'codex', models });
+    } catch (error) {
+      bridgeLog('codex', `model catalog: ${String(error?.message || error).slice(0, 200)}`);
+    }
+  });
+}
+
+/** `-c` arguments for the effort pill: only a level the chosen model lists (any, if unlisted). */
+function codexEffortArgs(model, effort) {
+  if (!/^[a-z]+$/.test(effort || '')) return [];
+  const levels = codexModelList().find((m) => m.id === model)?.efforts;
+  if (levels ? !levels.includes(effort) : effort === 'medium') return [];
+  return ['-c', `model_reasoning_effort="${effort}"`];
+}
+
 const LOCAL_DEFAULT_MODELS = [
   { id: 'gemma4:12b', name: 'Gemma 4 12B (Ollama)' },
   { id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' },
@@ -3084,7 +3131,7 @@ class AcpManager {
               ? (resolveClaudeModel(s.model) || CLAUDE_DEFAULT_MODEL)
               : (s.model || ''),
           availableModels: backend === 'codex'
-            ? CODEX_DEFAULT_MODELS
+            ? codexModelList()
             : backend === 'claude'
               ? claudeModelList()
               : Array.isArray(s.availableModels) ? s.availableModels : [],
@@ -3504,7 +3551,7 @@ class AcpManager {
           { id: 'danger-full-access', name: 'Full Access' },
         ],
         model: normalizeCodexModel(model),
-        availableModels: CODEX_DEFAULT_MODELS,
+        availableModels: codexModelList(),
         usage: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -4269,6 +4316,7 @@ ${msg}`);
     if (session.model && session.model !== 'default') {
       args.push('-m', session.model);
     }
+    args.push(...codexEffortArgs(session.model, session.effort));
     // Full auto = yes to everything, web search included
     if (sandboxMode === 'danger-full-access') {
       args.push('-c', 'tools.web_search=true');
@@ -7454,6 +7502,7 @@ wssAcp.on('connection', (ws, req) => {
   const claudeAvailable = claudeStatus.available;
   const codexAvailable = codexStatus.available;
   const kimiAvailable = kimiStatus.available;
+  if (codexAvailable) refreshCodexModels();
   const initialErrors = agentErrorsFrom({ agy: agyStatus, claude: claudeStatus, codex: codexStatus, kimi: kimiStatus });
   const initialAgyError = initialErrors.agy;
   const initialClaudeError = initialErrors.claude;
@@ -7498,7 +7547,7 @@ wssAcp.on('connection', (ws, req) => {
     availableModelsByBackend: {
       agy: currentAvailable ? cachedAgyModels : [],
       claude: claudeAvailable ? claudeModelList() : [],
-      codex: codexAvailable ? CODEX_DEFAULT_MODELS : [],
+      codex: codexAvailable ? codexModelList() : [],
       kimi: kimiAvailable ? kimiModelList() : [],
       local: !isTermuxEnv ? cachedLocalModels : [],
     },
@@ -7886,7 +7935,8 @@ wssAcp.on('connection', (ws, req) => {
                   },
             });
             if (nowAvailable) {
-              acp.broadcast({ type: 'models:list', backend: 'codex', models: CODEX_DEFAULT_MODELS });
+              acp.broadcast({ type: 'models:list', backend: 'codex', models: codexModelList() });
+              refreshCodexModels(true);
             }
             acp.broadcast({
               type: 'setup:done',
