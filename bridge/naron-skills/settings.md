@@ -5,7 +5,7 @@ description: Naron's Settings sheet tab by tab (Accounts, Bridges, Editor, Keys,
 
 # Naron Settings
 
-Settings is a bottom sheet titled "Settings" with an X ("Close settings") at the top. Ways to open it:
+Settings is a bottom sheet titled "Settings" with a **"Search settings"** field (press `/` or `Ctrl+F` on a hardware keyboard, or tap to search and jump to any tab) and an X ("Close settings") at the top. Ways to open it:
 - The drawer's settings entry opens **Accounts**. The drawer's link and cloud-setup entries open **Bridges** and **Sync**.
 - With a hardware keyboard, `Ctrl+,` opens it, and pressing it again closes it.
 - The editor's settings action opens **Editor**.

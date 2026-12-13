@@ -16,6 +16,7 @@
 //! fps row in the versions grid.
 
 mod direct_api_ui;
+mod search;
 mod termux_appearance;
 mod tos_modal;
 
@@ -156,6 +157,8 @@ pub struct SettingsSheet {
     fields_live: bool,
     /// Which agent's custom colour scheme Look shows (index into [`SCHEME_AGENTS`]).
     scheme_agent: usize,
+    /// Search query in the Settings header; while non-empty, the sheet body shows matching items.
+    pub query: String,
 }
 
 struct DeckPair {
@@ -682,6 +685,7 @@ impl NaronApp {
                 .iter()
                 .position(|b| *b == s.agent)
                 .unwrap_or(0),
+            query: String::new(),
         });
     }
 
@@ -1025,12 +1029,23 @@ impl NaronApp {
         );
         let title =
             TextStyle::new(Family::Display, Weight::W700, 20.0).galley(ui, "Settings", pal.text);
+        let title_w = title.size().x;
         painter.galley(
             pos2(head.left(), head.center().y - title.size().y / 2.0),
             title,
             pal.text,
         );
         let close_r = Rect::from_min_size(pos2(head.right() - 44.0, head.top()), vec2(44.0, 44.0));
+        let search_r = Rect::from_min_max(
+            pos2(head.left() + title_w + 12.0, head.center().y - 18.0),
+            pos2(close_r.left() - 8.0, head.center().y + 18.0),
+        );
+        if let Some(target_tab) = search::header_field(ui, search_r, &mut s.query, s.fields_live, pal) {
+            s.tab = target_tab;
+            s.query.clear();
+            s.scroll_to_tab = true;
+            s.reset_scroll = true;
+        }
         let resp = ui.interact(close_r, Id::unique("settings-close"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close settings"));
         let hot = resp.hovered() || resp.is_pointer_button_down_on();
@@ -1073,6 +1088,7 @@ impl NaronApp {
                             }
                             if r.clicked() && !selected {
                                 s.tab = tab;
+                                s.query.clear();
                                 s.link_open = false;
                                 s.reset_scroll = true;
                                 if tab == SettingsTab::Look && self.connected() {
@@ -1088,6 +1104,15 @@ impl NaronApp {
     }
 
     fn sheet_body(&mut self, ui: &mut Ui, s: &mut SettingsSheet, pal: &Palette) {
+        if !s.query.trim().is_empty() {
+            if let Some(target_tab) = search::results(ui, &s.query, pal) {
+                s.tab = target_tab;
+                s.query.clear();
+                s.scroll_to_tab = true;
+                s.reset_scroll = true;
+            }
+            return;
+        }
         match s.tab {
             SettingsTab::Accounts => self.accounts_tab(ui, s, pal),
             SettingsTab::Bridges => self.bridges_tab(ui, s, pal),
