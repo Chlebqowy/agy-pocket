@@ -8,9 +8,11 @@
 
 mod actions;
 mod cursor;
+pub mod shortcuts;
 
 pub(crate) use actions::KeyState;
 pub(crate) use cursor::{cursor_row, fold_request, menu_row, scroll_here, set_fold_request};
+pub use shortcuts::{Overrides as ShortcutOverrides, set_active as set_shortcuts};
 
 use crate::editor::micro::{self, MicroAction};
 use egui::{Key, Modifiers};
@@ -66,85 +68,17 @@ pub enum Cmd {
 
 /// The shortcut for a key chord in `mode`. Plain keys of a mode are read in `actions.rs`.
 pub fn shortcut(mode: Mode, key: Key, m: Modifiers) -> Option<Cmd> {
-    use Mode as In;
-    let ctrl = m.ctrl || m.command;
-    let (cs, c) = (ctrl && m.shift && !m.alt, ctrl && !m.shift && !m.alt);
-    let (alt, als) = (m.alt && !ctrl && !m.shift, m.alt && m.shift && !ctrl);
-    if mode == In::Overlay {
+    if mode == Mode::Overlay {
         return None;
     }
-    // Mode switches work everywhere, a terminal included.
-    let switch = match key {
-        Key::Space if cs => Some(Cmd::ComposerMode),
-        Key::M if cs => Some(Cmd::ConversationMode),
-        Key::B if c => Some(Cmd::SidebarMode),
-        Key::F if cs => Some(Cmd::FilesMode),
-        Key::J if cs => Some(Cmd::TerminalMode),
-        Key::E if cs => Some(Cmd::EditorMode),
-        Key::Comma if c => Some(Cmd::Settings),
-        Key::O if cs => Some(Cmd::Workspace),
-        Key::Equals | Key::Plus if als => Some(Cmd::Zoom(1)),
-        Key::Minus if als => Some(Cmd::Zoom(-1)),
-        Key::Num0 if als => Some(Cmd::Zoom(0)),
-        _ => None,
-    };
-    if switch.is_some() {
-        return switch;
+    // Check mode-wide/custom bindings first; Editor delegates remaining chords to micro's bindings.
+    if let Some(cmd) = shortcuts::lookup(mode, key, m) {
+        return Some(cmd);
     }
-    if mode == In::Terminal {
-        return (key == Key::J && als).then_some(Cmd::ShellOrTui);
+    if mode == Mode::Editor {
+        return micro::with_bindings(|bindings| bindings.lookup(key, m)).map(Cmd::Micro);
     }
-    let global = match key {
-        Key::T if c => Some(Cmd::Theme(1)),
-        Key::T if cs => Some(Cmd::Theme(-1)),
-        Key::B if cs => Some(Cmd::SidebarMode),
-        Key::Period if c => Some(Cmd::Fold),
-        Key::F4 => Some(Cmd::EditorMode),
-        Key::F5 if !m.shift => Some(Cmd::TerminalMode),
-        Key::F if alt => Some(Cmd::FilesMode),
-        _ => None,
-    };
-    if global.is_some() {
-        return global;
-    }
-    let chat = matches!(mode, In::Composer | In::Conversation | In::Sidebar);
-    let reading = matches!(mode, In::Composer | In::Conversation);
-    match mode {
-        // micro's bindings, with the host's `bindings.json` on top.
-        In::Editor => micro::with_bindings(|bindings| bindings.lookup(key, m)).map(Cmd::Micro),
-        In::Settings => match key {
-            Key::Tab if c => Some(Cmd::SettingsTab(1)),
-            Key::Tab if cs => Some(Cmd::SettingsTab(-1)),
-            _ => None,
-        },
-        _ if chat => match key {
-            Key::L | Key::D if c && mode != In::Sidebar => Some(if key == Key::L { Cmd::ComposerMode } else { Cmd::Workspace }),
-            Key::Num1 if alt => Some(Cmd::Agent(0)),
-            Key::Num2 if alt => Some(Cmd::Agent(1)),
-            Key::Num3 if alt => Some(Cmd::Agent(2)),
-            Key::Num4 if alt => Some(Cmd::Agent(3)),
-            Key::M if c => Some(Cmd::Model),
-            Key::O if c => Some(Cmd::Mode),
-            Key::E if c => Some(Cmd::Effort),
-            Key::P if cs => Some(Cmd::Commands),
-            Key::S if cs => Some(Cmd::Skills),
-            Key::N if c => Some(Cmd::NewSession),
-            Key::S if c => Some(Cmd::Resume),
-            Key::S if alt => Some(Cmd::CloudSave),
-            Key::G if cs => Some(Cmd::CloudSync),
-            Key::X if alt => Some(Cmd::Stop),
-            Key::Y if alt && reading => Some(Cmd::Allow),
-            Key::A if alt && reading => Some(Cmd::Always),
-            Key::N if alt && reading => Some(Cmd::Deny),
-            Key::R if c && reading => Some(Cmd::Thought),
-            Key::PageUp if reading && !alt => Some(Cmd::Page(-1)),
-            Key::PageDown if reading && !alt => Some(Cmd::Page(1)),
-            Key::PageUp if reading => Some(Cmd::Page(-1000)),
-            Key::PageDown if reading => Some(Cmd::Page(1000)),
-            _ => None,
-        },
-        _ => None,
-    }
+    None
 }
 
 /// What Android needs to know to decide, on its UI thread, who gets a key that was pressed in

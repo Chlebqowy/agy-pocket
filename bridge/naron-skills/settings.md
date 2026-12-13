@@ -14,7 +14,7 @@ Settings is a bottom sheet titled "Settings" with a **"Search settings"** field 
 The tab strip scrolls sideways. In order: **Accounts, Agents, Bridges, Editor, Keys, Look, Conversation UI, Sync, About**.
 
 How changes are saved:
-- **Agents, Bridges, Editor and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL is invalid, Save jumps to Bridges and shows the error under "Bridge URL".
+- **Agents, Bridges, Editor, Keys and Sync** keep drafts. Tap "Save settings" to apply them and close the sheet, or "Cancel" to drop them. If a Bridge URL or shortcut override is invalid, Save jumps to that tab and shows the error.
 - **Look** and **Conversation UI** apply changes immediately.
 - **Accounts and About** have no Save button.
 
@@ -86,7 +86,9 @@ This tab controls where agents run and how devices link up. See the `connections
 
 ## Keys
 
-This tab is read-only. It shows whether a hardware keyboard is detected and lists the shortcuts:
+Shows whether a physical keyboard is connected and lets you remap Naron's hardware-keyboard shortcuts (Navigation & modes, Appearance & layout, Chat & agents, Settings). Enter a chord such as `Ctrl+Shift+K` or `F8` in any field, clear a field to restore its default, or tap **"Reset shortcuts"** to restore every binding. Invalid keys, reserved keys (like `Escape` or bare letters), and conflicting bindings in overlapping scopes are rejected on Save. Editor shortcuts follow the host's `~/.config/micro/bindings.json`.
+
+Default highlights:
 
 | Shortcut | Action |
 |---|---|
@@ -96,10 +98,11 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 | `Ctrl+Shift+F` / `E` / `J` | Files / Editor / Terminal (Shell) |
 | `Ctrl+,` | Settings |
 | `Ctrl+Shift+O` | Workspace picker |
-| `Ctrl+S` / `Ctrl+F` / `Ctrl+Q` | Save, find in, or close the editor file |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+S` / `Ctrl+F` / `Ctrl+Q` | Save, find in, or close the editor file (`micro`) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo (`micro`) |
 | `Ctrl+M` / `Ctrl+O` / `Ctrl+E` | Model / mode / effort picker |
-| `Alt+1` … `Alt+5` | Switch agent |
+| `Ctrl+Shift+P` / `Ctrl+Shift+S` | Slash commands / skills picker |
+| `Alt+1` … `Alt+4` | Switch agent |
 | `Page Up` / `Page Down` | Scroll the conversation |
 
 ## Look

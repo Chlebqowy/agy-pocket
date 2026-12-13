@@ -17,6 +17,7 @@
 
 mod agents_ui;
 mod direct_api_ui;
+mod keys_ui;
 mod search;
 mod termux_appearance;
 mod tos_modal;
@@ -34,7 +35,7 @@ use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, Gradient, Tone, fade, mix};
 use crate::{Effects, NaronApp, platform};
 use egui::{
-    Color32, Id, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
+    Color32, Id, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use naron_proto::pair::{PairClient, PairEvent};
 use naron_proto::sync::{
@@ -166,6 +167,9 @@ pub struct SettingsSheet {
     /// Drafts for Settings > Agents.
     pub default_agent: Backend,
     pub agents: settings::AgentDefaults,
+    /// Drafts for Settings > Keys.
+    pub shortcuts: crate::keyboard::ShortcutOverrides,
+    pub keys_error: String,
 }
 
 struct DeckPair {
@@ -695,6 +699,8 @@ impl NaronApp {
             query: String::new(),
             default_agent: s.agent,
             agents: s.agents.clone(),
+            shortcuts: s.shortcuts.clone(),
+            keys_error: String::new(),
         });
     }
 
@@ -1127,7 +1133,7 @@ impl NaronApp {
             SettingsTab::Agents => self.agents_tab(ui, s, pal),
             SettingsTab::Bridges => self.bridges_tab(ui, s, pal),
             SettingsTab::Editor => self.editor_tab(ui, s, pal),
-            SettingsTab::Keys => self.keys_tab(ui, pal),
+            SettingsTab::Keys => self.keys_tab(ui, s, pal),
             SettingsTab::Look => self.look_tab(ui, s, pal),
             SettingsTab::ConversationUi => self.conversation_ui_tab(ui, pal),
             SettingsTab::Sync => self.sync_tab(ui, s, pal),
@@ -1187,6 +1193,13 @@ impl NaronApp {
             s.scroll_to_tab = true;
             return;
         }
+        if let Err(err) = crate::keyboard::shortcuts::apply(&s.shortcuts) {
+            s.keys_error = err;
+            s.tab = SettingsTab::Keys;
+            s.scroll_to_tab = true;
+            return;
+        }
+        s.keys_error.clear();
         let mut next = Settings {
             targets: s.targets.clone(),
             active_target: s.editing.clone(),
@@ -1224,6 +1237,8 @@ impl NaronApp {
         let fallback_mode = self.composer.mode_pref.clone();
         self.composer.mode_pref = agents.effective_mode(self.settings.agent, &fallback_mode).to_owned();
         self.settings.agents = agents;
+        self.settings.shortcuts = crate::keyboard::shortcuts::clean(&s.shortcuts);
+        crate::keyboard::set_shortcuts(&self.settings.shortcuts);
         self.mark_dirty();
         self.save_if_due(ctx, true);
         self.toast("Saved settings");
@@ -2411,47 +2426,6 @@ impl NaronApp {
                     );
                 },
             );
-        });
-    }
-
-    fn keys_tab(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, |ui| {
-            section_head(ui, pal, Tone::Read, Icon::Code, "Hardware keyboard", None);
-            hint(
-                ui,
-                pal,
-                if crate::platform::hardware_keyboard() {
-                    "Keyboard connected. Touch quick actions are hidden; use these shortcuts instead."
-                } else {
-                    "A physical keyboard is required for these shortcuts. Connect one with USB or Bluetooth; the on-screen keyboard will not trigger them."
-                },
-            );
-            for (key, action) in [
-                ("Ctrl+Shift+Space", "Composer"),
-                ("Ctrl+Shift+M", "Conversation"),
-                ("Ctrl+B", "Sessions"),
-                ("Ctrl+Shift+F", "Files"),
-                ("Ctrl+Shift+E", "Editor"),
-                ("Ctrl+Shift+J", "Terminal"),
-                ("Ctrl+,", "Settings"),
-                ("Ctrl+Shift+O", "Workspace"),
-                ("Ctrl+S", "Save editor file"),
-                ("Ctrl+F", "Find in editor"),
-                ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-                ("Ctrl+Q", "Close editor file"),
-                ("Ctrl+M / Ctrl+O / Ctrl+E", "Model / mode / effort"),
-                ("Alt+1 … Alt+5", "Switch agent"),
-                ("Page Up / Page Down", "Scroll conversation"),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    ui.add_sized(
-                        [170.0, 24.0],
-                        egui::Label::new(RichText::new(key).monospace().size(12.0).color(pal.ink)),
-                    );
-                    ui.label(RichText::new(action).size(12.0).color(pal.text_secondary));
-                });
-            }
         });
     }
 

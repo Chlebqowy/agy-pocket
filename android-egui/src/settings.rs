@@ -12,7 +12,7 @@ pub use crate::look::{CornerStyle, LookPrefs};
 use naron_proto::direct_api::ApiProvider;
 use naron_proto::{Backend, Target};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -599,6 +599,8 @@ pub struct Settings {
     pub direct_api: DirectApiSettings,
     /// Per-agent startup defaults (effort, startup/remembered modes, default models, Ollama URL).
     pub agents: AgentDefaults,
+    /// Custom hardware-keyboard shortcut overrides (canonical default chord -> new chord).
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -629,6 +631,7 @@ impl Default for Settings {
             accepted_tos: Vec::new(),
             direct_api: DirectApiSettings::default(),
             agents: AgentDefaults::default(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }

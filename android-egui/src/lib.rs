@@ -213,6 +213,7 @@ impl NaronApp {
     pub fn with_settings(cc: &eframe::CreationContext<'_>, settings: Settings, store: Option<PathBuf>) -> Self {
         platform::attach(&cc.egui_ctx);
         style::install_fonts(&cc.egui_ctx);
+        keyboard::set_shortcuts(&settings.shortcuts);
         let mut backdrop = Backdrop::new(agent_of(settings.agent), settings.active().link());
         backdrop.set_theme(settings.theme, &settings.custom_palette, true);
         backdrop.set_accent_preset(settings.look.accent, true);
