@@ -17,6 +17,7 @@ mod composer;
 pub mod connection;
 mod crash;
 mod demo;
+mod diff_text;
 mod direct_chat;
 mod drawer;
 mod editor;

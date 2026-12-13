@@ -596,9 +596,9 @@ fn paint_input_box(
             let inner_w = ui.available_width().max(1.0);
             ui.set_width(inner_w);
             let draw_pre = |ui: &mut Ui| {
-                let pre_g = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
-                    .line_height(1.5)
-                    .galley_wrapped(ui, formatted, pal.text_secondary, inner_w);
+                let style = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS).line_height(1.5);
+                let job = crate::diff_text::job(style, formatted, pal.text_secondary, pal, inner_w);
+                let pre_g = ui.fonts_mut(|f| f.layout_job(job));
                 let (pr, _) = ui.allocate_exact_size(pre_g.size(), Sense::hover());
                 ui.painter().galley(pr.min, pre_g, pal.text_secondary);
             };

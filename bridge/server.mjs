@@ -3059,6 +3059,40 @@ function syncPeerBranch({
 }
 
 // Persistent ACP client manager
+const coderToolKind = (tool) =>
+  ({ read_file: 'read', write_file: 'edit', edit_file: 'edit', run_command: 'execute' })[tool] || 'other';
+
+/** The tool card of a `coder agent` `tool` event. An edit shows its diff before it is approved. */
+function coderToolCall(event, toolCallId) {
+  return {
+    sessionUpdate: 'tool_call',
+    toolCallId,
+    title: String(event.tool || 'tool'),
+    kind: coderToolKind(event.tool),
+    status: 'in_progress',
+    rawInput: event.path ? { file_path: event.path } : { command: event.summary },
+    ...(event.diff && { rawOutput: event.diff }),
+  };
+}
+
+/** A finished card: the diff, the tool's own words, and the counts the file list reads. */
+function coderToolOutput(diff, ok, output) {
+  if (!ok || !diff) return output;
+  const lines = diff.split('\n').slice(2); // past the `---` / `+++` names
+  const count = (mark) => lines.filter((line) => line.startsWith(mark)).length;
+  return `${diff}\n\n${output} (+${count('+')} / -${count('-')} lines)`;
+}
+
+/** Why a run gave up: `coder` ends stderr with `{"error": …}` (no free GPU memory, say). */
+function coderFailure(stderr) {
+  const lines = stderr.trim().split('\n');
+  try {
+    const { error } = JSON.parse(lines.at(-1));
+    if (typeof error === 'string') return error;
+  } catch {}
+  return lines.slice(-6).join('\n');
+}
+
 class AcpManager {
   constructor(agyBin) {
     this.agyBin = agyBin;
@@ -3080,6 +3114,7 @@ class AcpManager {
     this.kimi = { proc: null, buffer: '', initialized: false, agentInfo: null, agentCapabilities: null, stderrTail: [], lastError: null };
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
+    this.localAlways = new Map(); // sessionId -> coder tools allowed for the rest of the chat
     this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
     this.turnStarts = new Map(); // sessionId -> when the running turn started (ms)
     this.queues = new Map(); // session -> prompts sent while its turn was running
@@ -3592,11 +3627,11 @@ class AcpManager {
         title: title || path.basename(resolvedCwd) || 'Local LLM',
         customTitle: Boolean(title),
         cwd: resolvedCwd,
-        mode: mode === 'coder-verify' ? 'coder-verify' : 'chat',
+        mode: mode === 'code' || mode === 'coder-verify' ? 'code' : 'chat',
         effort: effort || 'medium',
         availableModes: [
           { id: 'chat', name: 'Ollama Chat' },
-          { id: 'coder-verify', name: 'Coder Verified' },
+          { id: 'code', name: 'Code' },
         ],
         model: model || cachedLocalModels[0]?.id || 'gemma4:12b',
         availableModels: cachedLocalModels,
@@ -4493,61 +4528,7 @@ ${msg}`);
       session.model === 'coder' ||
       session.model === 'qwen2.5-coder-14b'
     ) {
-      this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
-      const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
-      const coderPrompt = !session._naronContextSent ? `${NARON_RUNTIME_NOTE}\n\n${text}` : text;
-      session._naronContextSent = true;
-      return new Promise((resolve, reject) => {
-        const proc = spawn(coderBin, ['ask', coderPrompt, '--raw'], {
-          cwd: session.cwd,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env },
-          shell: process.platform === 'win32',
-        });
-        this.auxProcs.set(session.id, { kill: () => { try { proc.kill('SIGTERM'); } catch {} } });
-        let out = '';
-        let err = '';
-        let switchedToThinking = false;
-        proc.stdout.setEncoding('utf8');
-        proc.stdout.on('data', (c) => {
-          if (!switchedToThinking) {
-            switchedToThinking = true;
-            this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'thinking' });
-          }
-          out += c;
-          pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: c } });
-        });
-        proc.stderr.setEncoding('utf8');
-        proc.stderr.on('data', (c) => { err += c; });
-        proc.on('error', (e) => {
-          this.auxProcs.delete(session.id);
-          this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
-          reject(new Error(`Failed to run '${coderBin}': ${e.message}`));
-        });
-        proc.on('close', (code) => {
-          this.auxProcs.delete(session.id);
-          const durationMs = Date.now() - startedAt;
-          if (code === 0 && out.trim()) {
-            session.localHistory.push({ role: 'assistant', content: out.trim() });
-            const approxTokens = estimateTextTokens(out);
-            const usage = {
-              inputTokens: estimateTextTokens(text),
-              outputTokens: approxTokens,
-              tokensPerSec: Number((approxTokens / Math.max(0.1, durationMs / 1000)).toFixed(1)),
-              durationMs,
-              contextWindow: 32768,
-            };
-            session.usage = addTurnUsage(session, usage);
-            this._saveSessionsNow();
-            this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
-            this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'end_turn' });
-            resolve({ stopReason: 'end_turn' });
-          } else {
-            this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: 'error' });
-            reject(new Error(err.trim() || `coder exited with code ${code}`));
-          }
-        });
-      });
+      return this._runCoderAgent(session, text, pushUpdate);
     }
 
     // Mode 2: Ollama streaming /api/chat
@@ -4641,6 +4622,148 @@ ${msg}`);
     } finally {
       this.auxProcs.delete(session.id);
     }
+  }
+
+  /** Code mode, as Acrux runs it (`orbit/local_coder.rs`): one `coder agent --json-stream --review`
+   * per message. The prompt and earlier conversation go in over stdin; status, plan, tool calls,
+   * approval requests and the answer come back as JSON lines. Closing stdin cancels the run without
+   * stopping the model server. */
+  _runCoderAgent(session, text, pushUpdate) {
+    const coderBin = process.platform === 'win32' ? 'coder.cmd' : 'coder';
+    const startedAt = Date.now();
+    this.broadcast({ type: 'acp:phase', sessionId: session.id, phase: 'launching' });
+
+    return new Promise((resolve, reject) => {
+      const proc = spawn(coderBin, ['agent', '--json-stream', '--review'], {
+        cwd: session.cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: agentEnv(),
+        shell: process.platform === 'win32',
+      });
+      const tools = new Map(); // tool number -> { id, name, diff }
+      let cancelled = false;
+      let answer = null;
+      let phase = 'launching';
+      let buffer = '';
+      let errors = '';
+      const send = (value) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(value)}\n`); };
+      this.auxProcs.set(session.id, { kill: () => { cancelled = true; proc.stdin.end(); } });
+
+      const finish = (stopReason) => {
+        this.auxProcs.delete(session.id);
+        for (const [key, perm] of this.pendingPermissions) {
+          if (perm.sessionId !== session.id || perm.backend !== 'local') continue;
+          this.pendingPermissions.delete(key);
+          this.broadcast({ type: 'acp:permission_resolved', rpcId: perm.rpcId, outcome: 'denied' });
+        }
+        this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason });
+      };
+
+      const onEvent = (event) => {
+        const call = tools.get(event.id);
+        if (event.event === 'status' && phase === 'launching' && event.state !== 'starting') {
+          phase = 'thinking';
+          this.broadcast({ type: 'acp:phase', sessionId: session.id, phase });
+        } else if (event.event === 'thought') {
+          pushUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: String(event.text || '') } });
+        } else if (event.event === 'tool') {
+          const started = coderToolCall(event, `local-${startedAt}-${event.id}`);
+          tools.set(event.id, { id: started.toolCallId, name: event.tool, diff: event.diff || '' });
+          pushUpdate(started);
+        } else if (event.event === 'permission') {
+          if (this.localAlways.get(session.id)?.has(event.tool)) {
+            send({ id: event.id, allow: true });
+            return;
+          }
+          const rpcId = call?.id || `local-${startedAt}-${event.id}`;
+          const perm = {
+            rpcId,
+            sessionId: session.id,
+            backend: 'local',
+            toolCall: {
+              toolCallId: rpcId,
+              title: `${event.tool}: ${event.summary}`,
+              kind: coderToolKind(event.tool),
+              rawInput: call?.diff || { command: event.summary },
+            },
+            options: [
+              { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+              { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
+              { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+            ],
+            createdAt: Date.now(),
+          };
+          // Kept out of what clients receive: JSON drops functions.
+          perm.answer = (allow, always) => {
+            if (allow && always) {
+              if (!this.localAlways.has(session.id)) this.localAlways.set(session.id, new Set());
+              this.localAlways.get(session.id).add(event.tool);
+            }
+            send({ id: event.id, allow });
+          };
+          this.pendingPermissions.set(rpcId, perm);
+          this.broadcast({ type: 'acp:permission_request', permission: perm });
+        } else if (event.event === 'result' && call) {
+          pushUpdate({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: call.id,
+            status: event.ok ? 'completed' : 'failed',
+            rawOutput: coderToolOutput(call.diff, Boolean(event.ok), String(event.output || '')),
+          });
+        } else if (event.event === 'answer') {
+          answer = String(event.content || '');
+          pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: answer } });
+          proc.stdin.end(); // it waits on the pipe until closed
+        }
+      };
+
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        const lines = (buffer + chunk).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          let event;
+          try { event = JSON.parse(line); } catch { continue; }
+          onEvent(event);
+        }
+      });
+      proc.stderr.setEncoding('utf8');
+      proc.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-4000); });
+      proc.stdin.on('error', () => {}); // it ended first; `close` reports why
+      proc.on('error', (err) => {
+        finish('error');
+        reject(new Error(`Failed to run '${coderBin}': ${err.message}`));
+      });
+      proc.on('close', (code) => {
+        if (cancelled) {
+          finish('cancelled');
+          resolve({ stopReason: 'cancelled' });
+          return;
+        }
+        if (answer === null) {
+          finish('error');
+          reject(new Error(coderFailure(errors) || `coder ended without an answer (${code})`));
+          return;
+        }
+        session.localHistory.push({ role: 'assistant', content: answer });
+        const durationMs = Date.now() - startedAt;
+        const outputTokens = estimateTextTokens(answer);
+        session.usage = addTurnUsage(session, {
+          inputTokens: estimateTextTokens(text),
+          outputTokens,
+          tokensPerSec: Number((outputTokens / Math.max(0.1, durationMs / 1000)).toFixed(1)),
+          durationMs,
+          contextWindow: 32768,
+        });
+        this._saveSessionsNow();
+        this.broadcast({ type: 'session:usage', sessionId: session.id, usage: session.usage });
+        finish('end_turn');
+        resolve({ stopReason: 'end_turn' });
+      });
+
+      // The bare request, as Acrux sends it: the model's context is too small for the runtime note.
+      send({ prompt: text, history: session.localHistory.slice(0, -1), exit_on_eof: true });
+    });
   }
 
   async cancelPrompt(sessionId) {
@@ -4795,6 +4918,13 @@ ${msg}`);
     const perm = this.pendingPermissions.get(key);
     if (!perm) return false;
     this.pendingPermissions.delete(key);
+
+    if (perm.backend === 'local') {
+      const allow = !cancelled && (optionId === 'allow_once' || optionId === 'allow_always');
+      perm.answer(allow, optionId === 'allow_always');
+      this.broadcast({ type: 'acp:permission_resolved', rpcId: perm.rpcId, outcome: allow ? 'allowed' : 'denied' });
+      return true;
+    }
 
     if (perm.backend === 'claude') {
       const client = this.claudeClients.get(perm.sessionId);

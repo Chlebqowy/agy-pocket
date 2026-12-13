@@ -1330,9 +1330,8 @@ fn show_tool(
                                 .inner_margin(egui::Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    let job = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS)
-                                        .line_height(1.5)
-                                        .job(val, pal.text_secondary, ui.available_width());
+                                    let style = TextStyle::web(Family::Mono, Weight::W400, TEXT_XS).line_height(1.5);
+                                    let job = crate::diff_text::job(style, val, pal.text_secondary, pal, ui.available_width());
                                     sel.show_job(ui, pal, msg_key, ("tool-io", index, name), job, pal.text_secondary, SelectableOptions::default());
                                 });
                         });
