@@ -23,7 +23,7 @@ use crate::style::{self, ButtonKind, Icon, Palette, button, field_box};
 use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
-use hex_editor::HexEditorState;
+use hex_editor::{HexEditorState, MAX_HEX_BYTES};
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
 #[cfg(not(target_os = "android"))]
 use egui::{Shape, TextFormat, pos2};
@@ -34,8 +34,6 @@ use std::sync::OnceLock;
 use syntect::parsing::SyntaxSet;
 
 const MAX_HISTORY: usize = 100;
-/// Matches the bridge's 2 MB read limit; virtualized row rendering keeps large files smooth.
-const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
 #[cfg(not(target_os = "android"))]
 const MAX_HIGHLIGHT_LINES: usize = 4000;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;

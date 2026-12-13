@@ -69,6 +69,12 @@ With nothing open it shows "No file open". Files can be opened from:
 - **Hex:** a byte editor with hex and ASCII columns (16 bytes per row, or 8 or 4 when the screen is too narrow).
   - Tap a cell to edit it.
   - "+00" appends a byte, "Del" deletes one.
+  - A command input works with five buttons (Enter repeats the last one):
+    - "Go": offset `255`, `0x1F`, `+16` or `-16`.
+    - "Find": `DE AD` (also `0xDE,0xAD`) or `"text"`; wraps to the start.
+    - "Ins": inserts such bytes or text before the selected byte.
+    - "Fill": `byte [count]`, e.g. `FF 16`, overwrites from the selected byte, growing the file at its end.
+    - "Cut": truncates to the given length (a longer one pads with zeros); empty cuts from the selected byte on.
   - It has its own undo.
 - **Term:** opens the file in a terminal editor, chosen in Settings → Editor. Auto follows `$VISUAL`/`$EDITOR`, otherwise micro, nano, nvim or vim.
   - Extra keys: Save, Quit, Undo, Redo, Find, Esc, arrows.

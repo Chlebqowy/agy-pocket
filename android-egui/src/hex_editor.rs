@@ -11,9 +11,18 @@ use crate::text_field::{FieldKind, TextFieldOptions, TextFieldOutput, text_field
 use crate::theme::{Tone, fade};
 use egui::{CornerRadius, Key, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+#[path = "hex_editor/commands.rs"]
+mod commands;
+use commands::Command;
+
+pub(crate) const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HEX_HISTORY: usize = 100;
 
+/// The selected-byte bar with its frame, and each further row of it.
 const EDIT_BAR_H: f32 = 38.0;
+const BAR_ROW_H: f32 = 32.0;
+/// Narrower than this, the command input gets a row above its buttons.
+const ONE_ROW_COMMANDS_W: f32 = 480.0;
 const HEX_PAD_L: f32 = 6.0;
 const MID_GAP: f32 = 6.0;
 const DIV_GAP: f32 = 8.0;
@@ -49,8 +58,8 @@ impl Columns {
     }
 }
 
-/// A one-line field of the selected-byte bar, sized to its one or two characters.
-fn byte_field(
+/// A one-line field of the edit bar.
+fn bar_field(
     ui: &mut Ui,
     pal: &Palette,
     id: &str,
@@ -74,6 +83,31 @@ fn byte_field(
     let inner = egui::Rect::from_center_size(rect.center(), vec2(width - 10.0, 18.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(id));
     text_field(&mut child, id, value, &opts)
+}
+
+/// One row of the edit bar.
+fn bar_row<R>(ui: &mut Ui, width: f32, layout: egui::Layout, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(vec2(width, 30.0), layout, |ui| {
+        ui.set_width(width);
+        add(ui)
+    })
+    .inner
+}
+
+/// The command buttons, laid out from the right.
+fn command_buttons(ui: &mut Ui, pal: &Palette, locked: bool) -> Option<Command> {
+    let mut chosen = None;
+    for command in Command::ALL.into_iter().rev() {
+        let tone = if command.changes_bytes() { Tone::Other } else { Tone::Read };
+        if TuiKey::new(command.label(), KeyLook::Tone(tone))
+            .enabled(!(locked && command.changes_bytes()))
+            .show(ui, pal)
+            .clicked()
+        {
+            chosen = Some(command);
+        }
+    }
+    chosen
 }
 
 /// Printable ASCII byte -> character; `0x00` and all non-printable bytes render as `.`.
@@ -117,6 +151,12 @@ pub(crate) struct HexEditorState {
     hex_input: String,
     ascii_input: String,
     synced_cursor: Option<(usize, u8)>,
+    command_input: String,
+    command_focused: bool,
+    /// What the keyboard's action key repeats.
+    last_command: Command,
+    /// The last command's result, shown beside the selected byte.
+    notice: Option<String>,
 }
 
 impl HexEditorState {
@@ -129,10 +169,12 @@ impl HexEditorState {
         self.pending_nibble = None;
         self.focus_ascii = false;
         self.synced_cursor = None;
+        self.notice = None;
         self.sync_inputs();
     }
 
     pub fn clear(&mut self) {
+        self.notice = None;
         self.saved.clear();
         self.bytes.clear();
         self.history.clear();
@@ -215,21 +257,23 @@ impl HexEditorState {
     pub fn append_byte(&mut self, value: u8) {
         self.bytes.push(value);
         self.cursor = self.bytes.len() - 1;
-        self.pending_nibble = None;
-        self.record_history();
-        self.synced_cursor = None;
-        self.sync_inputs();
+        self.commit();
     }
 
     pub fn delete_selected(&mut self) {
         if self.cursor < self.bytes.len() {
             self.bytes.remove(self.cursor);
-            self.clamp_cursor();
-            self.pending_nibble = None;
-            self.record_history();
-            self.synced_cursor = None;
-            self.sync_inputs();
+            self.commit();
         }
+    }
+
+    /// After the file's length or a range of it changed.
+    fn commit(&mut self) {
+        self.clamp_cursor();
+        self.pending_nibble = None;
+        self.record_history();
+        self.synced_cursor = None;
+        self.sync_inputs();
     }
 
     fn select(&mut self, index: usize, ascii_side: bool) {
@@ -276,7 +320,9 @@ impl HexEditorState {
 
         let avail_w = ui.available_width().max(120.0);
         let bar_gap = 6.0;
-        let grid_h = (inner_h - EDIT_BAR_H - bar_gap).max(40.0);
+        let split_commands = avail_w < ONE_ROW_COMMANDS_W;
+        let command_rows = if split_commands { 2.0 } else { 1.0 };
+        let grid_h = (inner_h - EDIT_BAR_H - command_rows * BAR_ROW_H - bar_gap).max(40.0);
         let hex_font = font_size.clamp(9.0, 20.0);
         let char_w = TextStyle::web(Family::Mono, Weight::W400, hex_font)
             .galley(ui, "0", pal.text)
@@ -542,7 +588,7 @@ impl HexEditorState {
             ui.memory_mut(|m| m.request_focus(grid_id));
         }
 
-        // Compact selected-byte edit bar (works cleanly with touch/Android IME & desktop).
+        // Compact command and selected-byte bar (works with touch/Android IME & desktop).
         ui.add_space(bar_gap);
         egui::Frame::new()
             .fill(fade(pal.surface, 0.85))
@@ -553,16 +599,41 @@ impl HexEditorState {
             .show(ui, |ui| {
                 // margins and the 1 pt stroke on both sides
                 let w = (avail_w - 26.0).max(120.0);
-                ui.allocate_ui_with_layout(
-                    vec2(w, 30.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_width(w);
-                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        self.byte_controls(ui, pal, show_native_fields, locked);
-                    },
-                );
+                ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+                let chosen = if split_commands {
+                    let typed = bar_row(ui, w, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        self.command_line(ui, pal, show_native_fields, locked)
+                    });
+                    let tapped = bar_row(ui, w, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        command_buttons(ui, pal, locked)
+                    });
+                    tapped.or(typed)
+                } else {
+                    bar_row(ui, w, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tapped = command_buttons(ui, pal, locked);
+                        let typed = self.command_line(ui, pal, show_native_fields, locked);
+                        tapped.or(typed)
+                    })
+                };
+                if let Some(command) = chosen {
+                    self.notice = Some(self.run(command));
+                }
+                bar_row(ui, w, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.byte_controls(ui, pal, show_native_fields, locked);
+                });
             });
+    }
+
+    /// The input line, filling what is left of its row; the command its action key asks for.
+    fn command_line(&mut self, ui: &mut Ui, pal: &Palette, show_native_fields: bool, locked: bool) -> Option<Command> {
+        if !show_native_fields {
+            return None;
+        }
+        let width = ui.available_width().max(40.0);
+        let hint = "0x1F, DE AD, \"text\"";
+        let field = bar_field(ui, pal, "hex-command", &mut self.command_input, hint, self.command_focused, width);
+        self.command_focused = field.focused;
+        (field.submitted && !(locked && self.last_command.changes_bytes())).then_some(self.last_command)
     }
 
     fn byte_controls(&mut self, ui: &mut Ui, pal: &Palette, show_native_fields: bool, locked: bool) {
@@ -571,7 +642,7 @@ impl HexEditorState {
         if let Some(b) = selected {
             ui.label(mono(format!("0x{:04X}", self.cursor), pal.ink));
             if show_native_fields && !locked {
-                let hex = byte_field(ui, pal, "hex-byte-edit", &mut self.hex_input, "00", !self.focus_ascii, 34.0);
+                let hex = bar_field(ui, pal, "hex-byte-edit", &mut self.hex_input, "00", !self.focus_ascii, 34.0);
                 if hex.changed {
                     self.focus_ascii = false;
                     if let Some(val) = parse_hex_byte(&self.hex_input) {
@@ -582,7 +653,7 @@ impl HexEditorState {
                     self.select(self.cursor + 1, false);
                 }
 
-                let ascii = byte_field(ui, pal, "hex-ascii-edit", &mut self.ascii_input, ".", self.focus_ascii, 26.0);
+                let ascii = bar_field(ui, pal, "hex-ascii-edit", &mut self.ascii_input, ".", self.focus_ascii, 26.0);
                 if ascii.changed {
                     self.focus_ascii = true;
                     if let Some(ch) = self.ascii_input.chars().last()
@@ -595,7 +666,6 @@ impl HexEditorState {
                 if ascii.submitted && self.cursor + 1 < self.bytes.len() {
                     self.select(self.cursor + 1, true);
                 }
-                ui.label(mono(format!("dec {b}"), pal.text_muted));
             } else {
                 ui.label(mono(format!("{b:02X} '{}' dec {b}", byte_to_ascii(b)), pal.text_secondary));
             }
@@ -613,6 +683,13 @@ impl HexEditorState {
             }
             if !locked && TuiKey::new("+00", KeyLook::Tone(Tone::Read)).show(ui, pal).clicked() {
                 self.append_byte(0);
+            }
+            // What is left of the row: the last command's result, else the byte in decimal.
+            let text = self.notice.clone().or_else(|| {
+                (show_native_fields && !locked).then(|| self.bytes.get(self.cursor).map(|b| format!("dec {b}")))?
+            });
+            if let Some(text) = text {
+                ui.add(egui::Label::new(mono(text, pal.text_muted)).truncate());
             }
         });
     }
