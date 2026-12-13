@@ -3274,9 +3274,24 @@ class AcpManager {
     return { message, stderr: stderrText.trim().slice(-600), hint, timestamp: Date.now() };
   }
 
+  /** Starts agy ahead of the next chat, for someone who has agy chats (Acrux keeps a warm pool;
+   * here one process serves every session, so only its cold start is left to hide). */
+  prewarm() {
+    if (![...this.sessions.values()].some((s) => (s.backend || 'agy') === 'agy')) return;
+    this._prewarmedAt = Date.now();
+    this.ensureStarted('agy').catch((err) => bridgeLog('agy', `prewarm: ${String(err?.message || err).slice(0, 200)}`));
+  }
+
+  /** One start at a time: a second caller joins it instead of sending `initialize` again. */
   async ensureStarted(backend = 'agy') {
     const state = this._acpState(backend);
     if (state.proc && !state.proc.killed && state.initialized) return;
+    state.starting ||= this._startAcp(backend).finally(() => { state.starting = null; });
+    return state.starting;
+  }
+
+  async _startAcp(backend) {
+    const state = this._acpState(backend);
     if (state.proc && !state.proc.killed) {
       await this.initialize(backend);
       return;
@@ -3332,6 +3347,8 @@ class AcpManager {
       }
       state.proc = null;
       state.initialized = false;
+      // Warm up its successor while someone is connected; not more than once a minute.
+      if (backend === 'agy' && this.clients.size && Date.now() - (this._prewarmedAt || 0) > 60_000) this.prewarm();
     });
 
     await this.initialize(backend);
@@ -7503,6 +7520,7 @@ wssAcp.on('connection', (ws, req) => {
   const codexAvailable = codexStatus.available;
   const kimiAvailable = kimiStatus.available;
   if (codexAvailable) refreshCodexModels();
+  if (currentAvailable) acp.prewarm();
   const initialErrors = agentErrorsFrom({ agy: agyStatus, claude: claudeStatus, codex: codexStatus, kimi: kimiStatus });
   const initialAgyError = initialErrors.agy;
   const initialClaudeError = initialErrors.claude;
