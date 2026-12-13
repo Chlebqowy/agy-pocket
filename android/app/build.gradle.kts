@@ -69,7 +69,14 @@ android {
 
 val copyNaronFonts by tasks.registering(Copy::class) {
     from("../../android-egui/assets/fonts") {
-        include("Inter-Regular.ttf", "Inter-SemiBold.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf")
+        include(
+            "Inter-Regular.ttf",
+            "Inter-SemiBold.ttf",
+            "SpaceGrotesk-Medium.ttf",
+            "SpaceGrotesk-Bold.ttf",
+            "JetBrainsMono-Regular.ttf",
+            "JetBrainsMono-Bold.ttf",
+        )
     }
     into(naronFontAssets.resolve("fonts"))
 }

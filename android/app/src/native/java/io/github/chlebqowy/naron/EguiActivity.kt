@@ -122,6 +122,9 @@ class EguiActivity : GameActivity() {
     private val interTypeface: Typeface by lazy {
         assetFamily(Typeface.DEFAULT, "sans-serif", "fonts/Inter-Regular.ttf" to 400, "fonts/Inter-SemiBold.ttf" to 600)
     }
+    private val groteskTypeface: Typeface by lazy {
+        assetFamily(Typeface.DEFAULT, "sans-serif", "fonts/SpaceGrotesk-Medium.ttf" to 500, "fonts/SpaceGrotesk-Bold.ttf" to 700)
+    }
     private val monoTypeface: Typeface by lazy {
         assetFamily(Typeface.MONOSPACE, "monospace", "fonts/JetBrainsMono-Regular.ttf" to 400, "fonts/JetBrainsMono-Bold.ttf" to 700)
     }
@@ -813,7 +816,7 @@ class EguiActivity : GameActivity() {
 
     /** The native TextView over conversation text (see [NaronTextOverlay], font parity). */
     private val textOverlay by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) NaronTextOverlay(this, fieldLayer, interTypeface, monoTypeface) else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) NaronTextOverlay(this, fieldLayer, interTypeface, groteskTypeface, monoTypeface) else null
     }
 
     /** Rust: whether [updateTextOverlay] works here (Android 9+). */

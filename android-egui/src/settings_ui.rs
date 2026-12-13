@@ -2550,17 +2550,16 @@ impl NaronApp {
                 );
             });
             field(ui, pal, &[("Font", false)], |ui| {
-                let cur = usize::from(self.settings.font == FontMode::System);
-                if let Some(i) =
-                    segmented(ui, pal, "font", &["Naron (Default)", "System font"], cur)
-                {
-                    self.settings.font = if i == 0 {
-                        FontMode::Default
-                    } else {
-                        FontMode::System
-                    };
-                    changed = true;
-                }
+                pills_row(ui, |ui| {
+                    for mode in FontMode::ALL {
+                        let selected = self.settings.font == mode;
+                        if peer_pill(ui, pal, mode.label(), None, selected).clicked() && !selected {
+                            self.settings.font = mode;
+                            changed = true;
+                        }
+                    }
+                });
+                hint(ui, pal, self.settings.font.summary());
             });
             field(ui, pal, &[("Effects", false)], |ui| {
                 let cur = match self.settings.effects() {

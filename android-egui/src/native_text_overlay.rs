@@ -17,6 +17,7 @@ pub const MONO: i32 = 1;
 pub const ITALIC: i32 = 2;
 pub const UNDERLINE: i32 = 4;
 pub const STRIKETHROUGH: i32 = 8;
+pub const GEOMETRIC: i32 = 16;
 /// Ints per run: start, end (UTF-16), colour, background, weight, flags, size px, letter spacing px.
 pub const RUN_LEN: usize = 8;
 
@@ -43,7 +44,8 @@ fn argb(c: Color32) -> i32 {
 
 /// Describes `galley` (painted at `pos`) for the native side.
 #[allow(clippy::too_many_arguments)]
-pub fn spec(galley: &Galley, pos: Pos2, viewport: Rect, press: Pos2, fallback: Color32, accent: Color32, ppp: f32, system_font: bool) -> OverlaySpec {
+pub fn spec(galley: &Galley, pos: Pos2, viewport: Rect, press: Pos2, fallback: Color32, accent: Color32, ppp: f32, font_mode: crate::settings::FontMode) -> OverlaySpec {
+    let system_font = font_mode == crate::settings::FontMode::System;
     let px = |v: f32| (v * ppp).round() as i32;
     let job = &galley.job;
     let mut runs = Vec::with_capacity(job.sections.len() * RUN_LEN);
@@ -57,11 +59,14 @@ pub fn spec(galley: &Galley, pos: Pos2, viewport: Rect, press: Pos2, fallback: C
         };
         // `fonts::family_name`: "naron-<family>-<weight>".
         let weight = name.rsplit('-').next().and_then(|w| w.parse().ok()).unwrap_or(400);
+        let is_mono = name.contains("mono") || font_mode == crate::settings::FontMode::Mono;
+        let is_geometric = !is_mono && (name.contains("display") || font_mode == crate::settings::FontMode::Geometric);
         let flags = [
-            (name.contains("mono"), MONO),
+            (is_mono, MONO),
             (f.italics, ITALIC),
             (!f.underline.is_empty(), UNDERLINE),
             (!f.strikethrough.is_empty(), STRIKETHROUGH),
+            (is_geometric, GEOMETRIC),
         ]
         .iter()
         .filter(|(on, _)| *on)

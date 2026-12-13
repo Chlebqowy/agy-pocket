@@ -94,7 +94,9 @@ impl DemoOptions {
                 "font" => {
                     o.font = match v.as_str() {
                         "system" => Some(FontMode::System),
-                        "default" => Some(FontMode::Default),
+                        "geometric" => Some(FontMode::Geometric),
+                        "mono" => Some(FontMode::Mono),
+                        "default" | "orbit" | "naron" => Some(FontMode::Default),
                         _ => None,
                     }
                 }

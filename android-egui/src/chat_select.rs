@@ -379,7 +379,7 @@ impl ChatSelection {
         {
             native.seen = true;
             let ppp = ui.ctx().pixels_per_point();
-            let spec = native_text_overlay::spec(&galley, galley_pos, self.viewport_rect, native.press, fallback_color, pal.agent[0], ppp, text_field::system_font());
+            let spec = native_text_overlay::spec(&galley, galley_pos, self.viewport_rect, native.press, fallback_color, pal.agent[0], ppp, text_field::font_mode());
             if native.sent.as_ref() != Some(&spec) {
                 platform::update_text_overlay(&spec);
                 native.sent = Some(spec);

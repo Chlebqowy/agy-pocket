@@ -280,8 +280,33 @@ impl ThemeMode {
 #[serde(rename_all = "lowercase")]
 pub enum FontMode {
     #[default]
+    #[serde(alias = "orbit", alias = "naron")]
     Default,
+    Geometric,
+    Mono,
     System,
+}
+
+impl FontMode {
+    pub const ALL: [Self; 4] = [Self::Default, Self::Geometric, Self::Mono, Self::System];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Naron",
+            Self::Geometric => "Geometric",
+            Self::Mono => "Mono",
+            Self::System => "System",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Default => "Body: Inter · Headings: Space Grotesk · Code: JetBrains Mono",
+            Self::Geometric => "Body & Headings: Space Grotesk · Code: JetBrains Mono",
+            Self::Mono => "Body, Headings & Code: JetBrains Mono",
+            Self::System => "Body & Headings: OS UI font · Code: JetBrains Mono",
+        }
+    }
 }
 
 /// One agent's own colours in the Custom theme, `#rrggbb` in `fx::TOKENS` order (agent-1..3,

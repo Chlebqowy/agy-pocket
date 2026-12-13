@@ -234,6 +234,26 @@ pub fn definitions(mode: FontMode) -> FontDefinitions {
             // the web synthesises mono bold from 400; the real Bold is the closest face
             vec![(400, add("jetbrains-mono-400", FontData::from_static(MONO_400))), (700, add("jetbrains-mono-700", FontData::from_static(MONO_700)))],
         ],
+        FontMode::Geometric => {
+            let g500 = add("space-grotesk-500", FontData::from_static(GROTESK_500));
+            let g700 = add("space-grotesk-700", FontData::from_static(GROTESK_700));
+            let m400 = add("jetbrains-mono-400", FontData::from_static(MONO_400));
+            let m700 = add("jetbrains-mono-700", FontData::from_static(MONO_700));
+            [
+                vec![(500, g500.clone()), (700, g700.clone())],
+                vec![(500, g500), (700, g700)],
+                vec![(400, m400), (700, m700)],
+            ]
+        }
+        FontMode::Mono => {
+            let m400 = add("jetbrains-mono-400", FontData::from_static(MONO_400));
+            let m700 = add("jetbrains-mono-700", FontData::from_static(MONO_700));
+            [
+                vec![(400, m400.clone()), (700, m700.clone())],
+                vec![(400, m400.clone()), (700, m700.clone())],
+                vec![(400, m400), (700, m700)],
+            ]
+        }
     };
     for (fi, family) in [Family::Sans, Family::Display, Family::Mono].into_iter().enumerate() {
         let avail: Vec<u16> = faces[fi].iter().map(|(w, _)| *w).collect();
@@ -321,7 +341,7 @@ struct Installed(FontMode);
 pub fn install(ctx: &egui::Context, mode: FontMode) {
     ctx.set_fonts(definitions(mode));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("naron-font-mode"), Installed(mode)));
-    crate::text_field::set_system_font(mode == FontMode::System);
+    crate::text_field::set_font_mode(mode);
 }
 
 /// Switches fonts live when `mode` differs from the installed one (cheap to call every frame).
@@ -438,5 +458,23 @@ mod tests {
             assert!(sys > 20.0 && (sys - inter.get()).abs() > 0.1, "system face differs from Inter");
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn geometric_and_mono_font_sets_switch_sans_family() {
+        let geom = definitions(FontMode::Geometric);
+        assert_eq!(
+            geom.families[&FontFamily::Name(family_name(Family::Sans, Weight::W400).into())][0],
+            "space-grotesk-500"
+        );
+        let mono_defs = definitions(FontMode::Mono);
+        assert_eq!(
+            mono_defs.families[&FontFamily::Name(family_name(Family::Sans, Weight::W400).into())][0],
+            "jetbrains-mono-400"
+        );
+        assert_eq!(
+            mono_defs.families[&FontFamily::Name(family_name(Family::Display, Weight::W700).into())][0],
+            "jetbrains-mono-700"
+        );
     }
 }

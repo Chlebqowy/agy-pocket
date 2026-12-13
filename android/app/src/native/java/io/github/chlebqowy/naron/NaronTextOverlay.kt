@@ -37,6 +37,7 @@ class NaronTextOverlay(
     private val activity: Activity,
     private val layer: FrameLayout,
     private val sans: Typeface,
+    private val geometric: Typeface,
     private val mono: Typeface,
 ) {
     private var view: TextView? = null
@@ -74,7 +75,16 @@ class NaronTextOverlay(
             val end = runs[i + 1].coerceIn(start, text.length)
             val flags = runs[i + 5]
             val isMono = flags and 1 != 0
-            val family = if (systemFont) (if (isMono) Typeface.MONOSPACE else Typeface.DEFAULT) else (if (isMono) mono else sans)
+            val isGeometric = flags and 16 != 0
+            val family = if (systemFont) {
+                if (isMono) Typeface.MONOSPACE else Typeface.DEFAULT
+            } else if (isMono) {
+                mono
+            } else if (isGeometric) {
+                geometric
+            } else {
+                sans
+            }
             fun span(what: Any) = out.setSpan(what, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             span(FaceSpan(Typeface.create(family, runs[i + 4], false), runs[i + 6].toFloat(), runs[i + 7].toFloat(), flags and 2 != 0))
             span(ForegroundColorSpan(runs[i + 2]))

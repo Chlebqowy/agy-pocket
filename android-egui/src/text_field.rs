@@ -11,20 +11,37 @@
 //! [`end_frame`] once at the end of the frame (removes fields that weren't drawn).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Settings -> Font = System (`[data-font='system']`): native fields use the platform fonts
-/// instead of the bundled Inter / JetBrains Mono. Set by `fonts::install`.
-static SYSTEM_FONT: AtomicBool = AtomicBool::new(false);
+use crate::settings::FontMode;
 
-/// Native fields follow the font mode (called by `fonts::install` / `fonts::set_mode`).
-pub fn set_system_font(on: bool) {
-    SYSTEM_FONT.store(on, Ordering::Relaxed);
+/// Active font mode (`Default = 0`, `Geometric = 1`, `Mono = 2`, `System = 3`). Set by `fonts::install`.
+static FONT_MODE: AtomicU8 = AtomicU8::new(0);
+
+/// Native fields and conversation overlay follow the font mode (called by `fonts::install` / `fonts::set_mode`).
+pub fn set_font_mode(mode: FontMode) {
+    let code = match mode {
+        FontMode::Default => 0,
+        FontMode::Geometric => 1,
+        FontMode::Mono => 2,
+        FontMode::System => 3,
+    };
+    FONT_MODE.store(code, Ordering::Relaxed);
+}
+
+/// Active [`FontMode`] installed in egui.
+pub fn font_mode() -> FontMode {
+    match FONT_MODE.load(Ordering::Relaxed) {
+        1 => FontMode::Geometric,
+        2 => FontMode::Mono,
+        3 => FontMode::System,
+        _ => FontMode::Default,
+    }
 }
 
 /// Whether native fields use the system fonts.
 pub fn system_font() -> bool {
-    SYSTEM_FONT.load(Ordering::Relaxed)
+    font_mode() == FontMode::System
 }
 
 /// What a field holds: picks the Android keyboard and, for secrets, hides the text.

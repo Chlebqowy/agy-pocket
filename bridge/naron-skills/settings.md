@@ -104,7 +104,7 @@ This tab is read-only. It shows whether a hardware keyboard is detected and list
 - **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.
 - **"Quick accent override"**: "Theme", "Gold", "Cyan", "Ember", "Violet", "Emerald", "Rust" or "Cobalt" — picks one accent ramp across the whole app without editing custom hex colours.
 - **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon. Changing it restarts Naron; save an unsaved file first.
-- **"Font"**: "Naron (Default)" or "System font".
+- **"Font"**: "Naron" (Inter + Space Grotesk + JetBrains Mono), "Geometric" (Space Grotesk + JetBrains Mono), "Mono" (JetBrains Mono everywhere) or "System".
 - **"Effects"**: "Full" (default), "Fast" (still decoration, no blur) or "None" (flat solid colours with no gradients, blur or decorative motion).
 
 **"Shapes, surfaces & backdrop"**
