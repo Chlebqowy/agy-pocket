@@ -792,6 +792,12 @@ fn message_view(
                 }
 
                 if let Some(part) = &tool_part
+                    && !part.background_roots.is_empty()
+                {
+                    background_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel);
+                }
+
+                if let Some(part) = &tool_part
                     && part.has_subagents()
                 {
                     subagents_block(ui, pal, &message.tool_calls, part, fx_clock, msg_key, sel, fold.subagents);
@@ -1091,6 +1097,49 @@ fn tools_block(
     }
 }
 
+/// Shell commands the agent left running in the background, apart from the other tools.
+fn background_block(
+    ui: &mut Ui,
+    pal: &Palette,
+    calls: &[ToolCallItem],
+    part: &ToolPartition,
+    fx_clock: Fx,
+    msg_key: MessageKey,
+    sel: &mut ChatSelection,
+) {
+    let summary = chat_fold::summarize_tool_indices(calls, &part.background_roots);
+    let label = if summary.total == 1 { "1 background command".to_owned() } else { format!("{} background commands", summary.total) };
+    let starting_tag = (summary.running > 0).then(|| format!("{} starting", summary.running));
+    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
+    let mut badges = Vec::with_capacity(2);
+    if let Some(tag) = &starting_tag {
+        badges.push(FoldBadge { text: tag, color: pal.info });
+    }
+    if let Some(tag) = &failed_tag {
+        badges.push(FoldBadge { text: tag, color: pal.danger });
+    }
+    let open = FoldPill {
+        id_salt: "background-open",
+        default_open: true,
+        icon: Icon::Terminal,
+        tone: pal.tone(Tone::Exec),
+        label: &label,
+        badges: &badges,
+        pulse: (summary.running > 0).then_some((pal.info, fx_clock)),
+    }
+    .show(ui);
+
+    if open {
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for &index in &part.background_roots {
+                show_tool(ui, pal, calls, part, index, fx_clock, msg_key, sel);
+            }
+        });
+    }
+}
+
 /// Sub-agents section for an assistant message.
 #[allow(clippy::too_many_arguments)]
 fn subagents_block(
@@ -1202,20 +1251,24 @@ fn show_tool(
         }
 
         let cy = hrect.center().y;
-        // Status chip on right
+        // Status chip on right. A background command "completes" when it is launched, not when it ends.
+        let background = effective_status == ToolStatus::Completed && chat_subagents::is_background_shell(tool);
         let status_text = match (sub_agent, effective_status) {
+            _ if background => "Background",
             (true, ToolStatus::Pending) => "Idle",
             (true, ToolStatus::InProgress) => "Active",
             (true, ToolStatus::Completed) => "Finished",
             _ => status_label(effective_status),
         };
         let (chip_fg, chip_bg, chip_border) = match effective_status {
+            _ if background => (pal.info, pal.info_tint, theme::fade(pal.info, 0.30)),
             ToolStatus::Completed => (pal.success, pal.success_tint, theme::fade(pal.success, 0.30)),
             ToolStatus::Failed => (pal.danger, pal.danger_tint, theme::fade(pal.danger, 0.30)),
             ToolStatus::InProgress | ToolStatus::Pending => (pal.info, pal.info_tint, theme::fade(pal.info, 0.30)),
         };
         let status_g = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS).galley(ui, status_text, chip_fg);
         let lead_w = match effective_status {
+            _ if background => 0.0,
             ToolStatus::Completed | ToolStatus::Failed => 15.0,
             ToolStatus::InProgress => 12.0,
             ToolStatus::Pending => 0.0,
@@ -1226,6 +1279,7 @@ fn show_tool(
         p.rect(chip_rect, 11.0, chip_bg, Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
         let mut cx = chip_rect.left() + 8.0;
         match effective_status {
+            _ if background => {}
             ToolStatus::Completed => {
                 paint_icon(p, Icon::Check, pos2(cx + 5.5, cy), 11.0, chip_fg);
                 cx += lead_w;

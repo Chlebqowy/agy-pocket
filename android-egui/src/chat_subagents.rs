@@ -97,6 +97,42 @@ fn collect_subtree(tree: &[Vec<usize>], index: usize, depth: usize, out: &mut Ve
     }
 }
 
+/// Whether this is a shell command the agent left running in the background: Claude Code's
+/// `Bash`/`PowerShell` with `run_in_background` (or moved there later) and its `Monitor`,
+/// Kimi's `Shell`, or an agy command that went asynchronous. Kept in step with Acrux.
+pub fn is_background_shell(tool: &ToolCallItem) -> bool {
+    let title = tool.title.to_ascii_lowercase();
+    let shell = tool.kind.as_deref() == Some("execute")
+        || matches!(title.as_str(), "bash" | "powershell" | "shell" | "run_command" | "monitor")
+        || title.starts_with("shell:");
+    if !shell || tool.is_sub_agent() {
+        return false;
+    }
+    if title == "monitor" {
+        return true;
+    }
+    let asked = tool.input.as_deref().is_some_and(|input| {
+        input.contains("run_in_background")
+            && serde_json::from_str::<serde_json::Value>(input).is_ok_and(|v| v["run_in_background"] == true)
+    });
+    asked || tool.output.as_deref().is_some_and(launched_in_background)
+}
+
+/// Whether a shell call's result is the launch note of a background command. Only its start is
+/// checked, so a command that merely prints these words isn't one.
+fn launched_in_background(output: &str) -> bool {
+    let block = output.starts_with('[').then(|| serde_json::from_str::<serde_json::Value>(output).ok()).flatten();
+    let text = block.as_ref().and_then(|v| v[0]["text"].as_str()).unwrap_or(output);
+    [
+        "Command running in background with ID",
+        "Command was manually backgrounded",
+        "Tool is running as a background",
+        "Background command ID",
+    ]
+    .iter()
+    .any(|note| text.starts_with(note))
+}
+
 /// Partition of an assistant message's `tool_calls` into regular tools and sub-agents.
 #[derive(Debug, Clone)]
 pub struct ToolPartition {
@@ -105,6 +141,8 @@ pub struct ToolPartition {
     pub regular_roots: Vec<usize>,
     /// All indices belonging to non-subagent tool subtrees (for accurate tool counts).
     pub regular_all: Vec<usize>,
+    /// Root indices of shell commands left running in the background.
+    pub background_roots: Vec<usize>,
     statuses: Vec<ToolStatus>,
     /// Root indices of active sub-agents.
     pub active_subagents: Vec<usize>,
@@ -119,6 +157,7 @@ impl ToolPartition {
         let tree = tool_tree(calls);
         let mut regular_roots = Vec::new();
         let mut regular_all = Vec::new();
+        let mut background_roots = Vec::new();
         let mut active_subagents = Vec::new();
         let mut idle_subagents = Vec::new();
         let mut finished_subagents = Vec::new();
@@ -132,13 +171,15 @@ impl ToolPartition {
                     ToolStatus::Pending => idle_subagents.push(root),
                     ToolStatus::Completed | ToolStatus::Failed => finished_subagents.push(root),
                 }
+            } else if is_background_shell(&calls[root]) {
+                background_roots.push(root);
             } else {
                 regular_roots.push(root);
                 collect_subtree(&tree, root, 0, &mut regular_all);
             }
         }
 
-        Self { tree, regular_roots, regular_all, statuses, active_subagents, idle_subagents, finished_subagents }
+        Self { tree, regular_roots, regular_all, background_roots, statuses, active_subagents, idle_subagents, finished_subagents }
     }
 
     pub fn has_regular_tools(&self) -> bool {
@@ -317,5 +358,35 @@ mod tests {
         let small = split_subagent_children(&calls, &[0, 1, 2]);
         assert!(small.earlier_finished.is_empty());
         assert_eq!(small.visible_direct, [0, 1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod background_shell_tests {
+    use super::*;
+
+    fn call(title: &str, kind: Option<&str>, input: &str, output: &str) -> ToolCallItem {
+        ToolCallItem {
+            id: "t".into(),
+            title: title.into(),
+            kind: kind.map(str::to_owned),
+            status: ToolStatus::Completed,
+            input: Some(input.into()),
+            output: Some(output.into()),
+            parent_id: None,
+            agent_text: None,
+        }
+    }
+
+    #[test]
+    fn only_shell_commands_left_running_are_background() {
+        let asked = r#"{"command":"cargo run","run_in_background":true}"#;
+        assert!(is_background_shell(&call("Bash", None, asked, "")));
+        assert!(is_background_shell(&call("Monitor", None, r#"{"command":"tail -f log"}"#, "")));
+        let moved = r#"[{"type":"text","text":"Command running in background with ID: b1"}]"#;
+        assert!(is_background_shell(&call("sleep 900", Some("execute"), "{}", moved)));
+        let printed = "notes: Command running in background with ID: b1";
+        assert!(!is_background_shell(&call("Bash", None, r#"{"command":"cat notes"}"#, printed)));
+        assert!(!is_background_shell(&call("Read", Some("read"), asked, "")));
     }
 }
