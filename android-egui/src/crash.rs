@@ -2,15 +2,19 @@
 //! here; Java exceptions are appended by `EguiActivity.recordCrashes` (same file and layout).
 
 use std::fs;
+#[cfg(any(target_os = "android", test))]
 use std::io::Write;
 use std::path::Path;
+#[cfg(any(target_os = "android", test))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FILE: &str = "crash.log";
 /// Above this the log is moved to `crash.log.1`.
+#[cfg(any(target_os = "android", test))]
 const MAX_BYTES: u64 = 100_000;
 
 /// Records every panic from now on, then runs the previous hook.
+#[cfg(target_os = "android")]
 pub fn install(dir: &Path) {
     let dir = dir.to_owned();
     let previous = std::panic::take_hook();
@@ -24,6 +28,7 @@ pub fn install(dir: &Path) {
     }));
 }
 
+#[cfg(any(target_os = "android", test))]
 fn append(dir: &Path, report: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE);
