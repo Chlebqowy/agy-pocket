@@ -183,7 +183,7 @@ pub trait FieldHost {
     fn focus(&self, key: i32);
     /// The gutter's diff marks, their ARGB colours and auto-indent; sent when they change.
     fn set_code(&self, _key: i32, _code: &CodeState) {}
-    /// Puts the caret on a 1-based line and column and scrolls there.
+    /// Android counts the 1-based column in UTF-16 code units.
     fn reveal(&self, _key: i32, _line: usize, _column: usize) {}
     fn remove(&self, key: i32);
     fn take_events(&self, key: i32) -> FieldEvents;
@@ -383,7 +383,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         }
         // After `update`, so a field created this frame is there to move in.
         if let Some((line, column)) = code.reveal {
-            host.reveal(field.key, line, column);
+            host.reveal(field.key, line, utf16_column(text, line, column));
         }
     }
     if opts.request_focus {
@@ -399,6 +399,12 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
         ctx.request_repaint();
     }
     TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line, zoom: ev.zoom }
+}
+
+/// Convert the editor's scalar column to Android's UTF-16 column without splitting a surrogate pair.
+fn utf16_column(text: &str, line: usize, column: usize) -> usize {
+    let row = text.split('\n').nth(line.saturating_sub(1)).unwrap_or_default();
+    1 + row.chars().take(column.saturating_sub(1)).map(char::len_utf16).sum::<usize>()
 }
 
 /// The character offset of a 1-based line and column, clamped to the text.
@@ -474,6 +480,15 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn reveal_counts_utf16_units_only_on_the_requested_line() {
+        let text = "🙂\n🪐éx\n";
+        assert_eq!(utf16_column(text, 2, 1), 1);
+        assert_eq!(utf16_column(text, 2, 2), 3);
+        assert_eq!(utf16_column(text, 2, usize::MAX), 5);
+        assert_eq!(utf16_column(text, 3, 5), 1);
+    }
 
     #[derive(Default)]
     struct FakeHost {
