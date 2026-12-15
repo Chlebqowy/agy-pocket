@@ -10,7 +10,7 @@ import android.os.Bundle
 import android.os.Process
 
 /**
- * Switches the launcher icon and reopens the app. Disabling the alias a task was started from
+ * Reopens the native app after a resource change or launcher icon switch. Disabling the alias a task was started from
  * makes Android remove that task, so this runs in a process of its own (`:restart`): it ends the
  * app, switches the aliases and starts it again under the new one.
  */
@@ -19,7 +19,10 @@ class RestartActivity : Activity() {
         super.onCreate(savedInstanceState)
         val target = intent.getStringExtra(EXTRA_ALIAS)
         val pid = intent.getIntExtra(EXTRA_PID, 0)
-        if (target != null && target in ALIASES.values) {
+        if (intent.action == RECREATE && pid > 0) {
+            Process.killProcess(pid)
+            startActivity(Intent.makeRestartActivityTask(ComponentName(this, EguiActivity::class.java)))
+        } else if (target != null && target in ALIASES.values) {
             if (pid > 0) Process.killProcess(pid)
             // The old task is rooted in the old alias: reused, it would be removed again the
             // moment that alias is disabled.
@@ -44,6 +47,7 @@ class RestartActivity : Activity() {
     }
 
     companion object {
+        private const val RECREATE = "io.github.chlebqowy.naron.RECREATE"
         private const val EXTRA_ALIAS = "alias"
         private const val EXTRA_PID = "pid"
         private val ALIASES = mapOf(
@@ -54,13 +58,19 @@ class RestartActivity : Activity() {
             "local" to "io.github.chlebqowy.naron.LauncherLocal",
         )
 
+        private fun restartIntent(context: Context) =
+            Intent(context, RestartActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(EXTRA_PID, Process.myPid())
+
+        fun recreateNativeApp(context: Context) {
+            context.startActivity(restartIntent(context).setAction(RECREATE))
+        }
+
         /** Restarts the calling app under the launcher icon [iconId]. */
         fun switchIcon(context: Context, iconId: String) {
             context.startActivity(
-                Intent(context, RestartActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(EXTRA_ALIAS, ALIASES[iconId] ?: ALIASES.getValue("claude"))
-                    .putExtra(EXTRA_PID, Process.myPid()),
+                restartIntent(context).putExtra(EXTRA_ALIAS, ALIASES[iconId] ?: ALIASES.getValue("claude")),
             )
         }
     }

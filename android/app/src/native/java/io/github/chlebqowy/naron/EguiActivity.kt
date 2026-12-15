@@ -190,6 +190,15 @@ class EguiActivity : GameActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // A system resource overlay can recreate a visible activity even with configChanges.
+        // Hand off before GameActivity.onDestroy waits for winit's process-wide event loop.
+        if (isChangingConfigurations && !isFinishing) {
+            RestartActivity.recreateNativeApp(this)
+        }
+    }
+
     private fun ensureNotificationChannel() {
         val mgr = getSystemService(NotificationManager::class.java) ?: return
         if (mgr.getNotificationChannel(NOTIFY_CHANNEL_ID) != null) return
