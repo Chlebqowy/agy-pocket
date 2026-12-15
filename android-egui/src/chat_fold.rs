@@ -355,7 +355,7 @@ impl<'a> FoldPill<'a> {
         let id = ui.make_persistent_id(self.id_salt);
         let mut open = is_open(ui.ctx(), id, self.default_open);
         let clicked = show_fold_pill(ui, open, self.icon, self.tone, self.label, self.badges, self.pulse);
-        let asked = crate::keyboard::fold_request(ui.ctx(), open).filter(|want| *want != open);
+        let asked = crate::keyboard::fold_request_for(ui.ctx(), open, self.id_salt).filter(|want| *want != open);
         if clicked || asked.is_some() {
             open = !open;
             set_open(ui.ctx(), id, self.default_open, open);

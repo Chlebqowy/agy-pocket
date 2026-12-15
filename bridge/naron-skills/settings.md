@@ -105,6 +105,8 @@ Default highlights:
 | `Ctrl+Shift+P` / `Ctrl+Shift+S` | Slash commands / skills picker |
 | `Alt+1` … `Alt+4` | Switch agent |
 | `Page Up` / `Page Down` | Scroll the conversation |
+| `[` / `]` (Conversation mode) | Jump to the previous / next message with a tool call |
+| `T` (Conversation mode) | Show or hide only the thinking of the highlighted message (`Ctrl+R` does the latest thinking) |
 
 ## Look
 

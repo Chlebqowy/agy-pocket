@@ -66,6 +66,8 @@ pub(crate) struct Chat {
     pub(crate) reveal_cursor: bool,
     /// A keyboard fold of one message: (index, `Some(open)` or toggle).
     pub(crate) fold: Option<(usize, Option<bool>)>,
+    /// Limits `fold` to one header (see [`THINKING_FOLD`]); every header otherwise.
+    pub(crate) fold_only: Option<&'static str>,
     origin: u64,
     model: Option<ChatModel>,
     history: HistoryState,
@@ -73,6 +75,9 @@ pub(crate) struct Chat {
     selection: ChatSelection,
     queue_edit: Option<QueueEdit>,
 }
+
+/// Id salt of a message's thinking pill.
+pub(crate) const THINKING_FOLD: &str = "thinking-open";
 
 struct RenderedMessage {
     bytes: usize,
@@ -428,7 +433,7 @@ impl Chat {
                             for (index, message) in model.messages.iter().enumerate() {
                                 ui.push_id(index, |ui| {
                                     let fold_key = self.fold.filter(|f| f.0 == index).map(|f| f.1);
-                                    crate::keyboard::set_fold_request(ui.ctx(), fold_key);
+                                    crate::keyboard::set_fold_request(ui.ctx(), fold_key, self.fold_only);
                                     let on = self.cursor == Some(index);
                                     let reveal = on && std::mem::take(&mut self.reveal_cursor);
                                     let req = crate::keyboard::cursor_row(ui, pal, "chat", on, reveal, |ui| message_view(
@@ -448,7 +453,8 @@ impl Chat {
                                     }
                                     if fold_key.is_some() {
                                         self.fold = None;
-                                        crate::keyboard::set_fold_request(ui.ctx(), None);
+                                        self.fold_only = None;
+                                        crate::keyboard::set_fold_request(ui.ctx(), None, None);
                                         ui.ctx().request_repaint();
                                     }
                                 });
@@ -1027,7 +1033,7 @@ fn thinking_block(ui: &mut Ui, pal: &Palette, text: &str, active: bool, msg_key:
     let tone = pal.tone(Tone::Search);
     let label = if active { "Thinking…" } else { "Thinking" };
     let open = FoldPill {
-        id_salt: "thinking-open",
+        id_salt: THINKING_FOLD,
         default_open: false,
         icon: Icon::Spark,
         tone,

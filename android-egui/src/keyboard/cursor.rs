@@ -60,21 +60,32 @@ fn fold_id() -> Id {
     Id::unique("keyboard-fold")
 }
 
-/// While set, fold headers drawn take it: `Some(open)`, or `None` to toggle.
-pub(crate) fn set_fold_request(ctx: &Context, request: Option<Option<bool>>) {
+/// While set, fold headers drawn take it: `Some(open)`, or `None` to toggle. `only` limits it to
+/// the header with that id salt (the thinking pill); the others then ignore it.
+pub(crate) fn set_fold_request(ctx: &Context, request: Option<Option<bool>>, only: Option<&'static str>) {
     ctx.data_mut(|d| match request {
         Some(r) => {
-            d.insert_temp(fold_id(), r);
+            d.insert_temp(fold_id(), (r, only));
         }
         None => {
-            d.remove::<Option<bool>>(fold_id());
+            d.remove::<(Option<bool>, Option<&'static str>)>(fold_id());
         }
     });
 }
 
-/// The state a fold header should now have, if the keyboard asked for one.
+fn requested(ctx: &Context, open: bool, id_salt: Option<&str>) -> Option<bool> {
+    let (r, only) = ctx.data(|d| d.get_temp::<(Option<bool>, Option<&'static str>)>(fold_id()))?;
+    (only.is_none() || only == id_salt).then(|| r.unwrap_or(!open))
+}
+
+/// The state a fold header should now have, if the keyboard asked for one of every header.
 pub(crate) fn fold_request(ctx: &Context, open: bool) -> Option<bool> {
-    ctx.data(|d| d.get_temp::<Option<bool>>(fold_id())).map(|r| r.unwrap_or(!open))
+    requested(ctx, open, None)
+}
+
+/// Like [`fold_request`], for the header with this id salt (it also takes a request for it alone).
+pub(crate) fn fold_request_for(ctx: &Context, open: bool, id_salt: &str) -> Option<bool> {
+    requested(ctx, open, Some(id_salt))
 }
 
 /// The keyboard's row in an open menu, and whether Enter picked it this frame.

@@ -250,6 +250,7 @@ impl NaronApp {
             Cmd::Fold => {
                 let last = self.chat.message_count().checked_sub(1);
                 self.chat.fold = self.chat.cursor.or(last).map(|i| (i, None));
+                self.chat.fold_only = None;
             }
             Cmd::Zoom(step) => self.zoom(step),
             Cmd::Agent(i) => {
@@ -299,8 +300,10 @@ impl NaronApp {
             Cmd::Allow => drop(self.answer_permission(&["allow_once", "allow_always"])),
             Cmd::Always => drop(self.answer_permission(&["allow_always", "allow_once"])),
             Cmd::Deny => drop(self.answer_permission(&["reject_once", "reject_always"])),
+            // The latest thinking, as on the PC.
             Cmd::Thought => {
-                self.chat.fold = self.chat.message_count().checked_sub(1).map(|i| (i, None));
+                let latest = self.chat.messages().iter().rposition(|m| !m.thinking.is_empty());
+                self.fold_thinking(latest);
             }
             Cmd::Page(pages) => scroll_by(ctx, pages as f32),
             Cmd::ShellOrTui => {
@@ -322,6 +325,17 @@ impl NaronApp {
             }
         }
         ctx.request_repaint();
+    }
+
+    /// Toggles only the thinking of message `index`.
+    fn fold_thinking(&mut self, index: Option<usize>) {
+        match index {
+            Some(i) if self.chat.messages().get(i).is_some_and(|m| !m.thinking.is_empty()) => {
+                self.chat.fold = Some((i, None));
+                self.chat.fold_only = Some(crate::chat::THINKING_FOLD);
+            }
+            _ => self.toast("No thinking here"),
+        }
     }
 
     /// Composer pills and menus are only drawn on the chat view.
@@ -448,10 +462,28 @@ impl NaronApp {
             ctx.request_repaint();
             return true;
         }
+        // [ and ] jump to the previous / next message with a tool call, as on the PC.
+        let has_tools = |i: &usize| self.chat.messages().get(*i).is_some_and(|m| !m.tool_calls.is_empty());
+        let jump = match key {
+            Key::OpenBracket => (0..at).rev().find(has_tools),
+            Key::CloseBracket => (at + 1..count).find(has_tools),
+            _ => None,
+        };
+        if matches!(key, Key::OpenBracket | Key::CloseBracket) {
+            if jump.is_some() {
+                self.chat.cursor = jump;
+                self.chat.reveal_cursor = true;
+            }
+            ctx.request_repaint();
+            return true;
+        }
+        self.chat.fold_only = None;
         match key {
             Key::ArrowLeft | Key::H => self.chat.fold = Some((at, Some(false))),
             Key::ArrowRight | Key::L => self.chat.fold = Some((at, Some(true))),
-            Key::Enter | Key::Space | Key::O | Key::T => self.chat.fold = Some((at, None)),
+            Key::Enter | Key::Space | Key::O => self.chat.fold = Some((at, None)),
+            // Only the thinking of the message (the PC shows or hides its thinking).
+            Key::T => self.fold_thinking(Some(at)),
             Key::C => {
                 let text = if m.shift { self.chat.last_reply() } else { self.chat.message_text(at) };
                 match text.map(str::to_owned).filter(|t| !t.is_empty()) {
