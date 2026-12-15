@@ -7189,7 +7189,7 @@ function getPairingInfo(includeToken = false, {
     kind,
     label,
     primaryUrl,
-    pairingUri: `naron://pair?${qs.toString()}`,
+    pairingUri: `orbit://pair?${qs.toString()}`,
   };
 }
 

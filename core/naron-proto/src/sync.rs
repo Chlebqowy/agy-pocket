@@ -402,7 +402,7 @@ pub struct PairingInfo {
     pub kind: String,
     pub label: String,
     pub primary_url: String,
-    /// `naron://pair?url=..&kind=..&label=..[&token=..]`.
+    /// `orbit://pair?url=..&kind=..&label=..[&token=..]`.
     pub pairing_uri: String,
 }
 
@@ -490,7 +490,7 @@ mod tests {
         assert!(rc.running && rc.url.ends_with("abc"));
         let ServerEvent::AuthStatus(a) = ev(json!({"type": "auth:status", "authStatus": {"agy": false, "claude": true, "codex": false, "local": true}})) else { panic!() };
         assert!(a.get(Backend::Claude) && !a.get(Backend::Agy));
-        let ServerEvent::PairingInfo(p) = ev(json!({"type": "bridge:pairing_info", "pairing": {"host": "0.0.0.0", "port": 8787, "isLan": true, "ips": ["192.168.1.5"], "token": "tk", "kind": "pc", "label": "PC", "primaryUrl": "http://192.168.1.5:8787", "pairingUri": "naron://pair?url=x&kind=pc&label=PC&token=tk"}})) else { panic!() };
+        let ServerEvent::PairingInfo(p) = ev(json!({"type": "bridge:pairing_info", "pairing": {"host": "0.0.0.0", "port": 8787, "isLan": true, "ips": ["192.168.1.5"], "token": "tk", "kind": "pc", "label": "PC", "primaryUrl": "http://192.168.1.5:8787", "pairingUri": "orbit://pair?url=x&kind=pc&label=PC&token=tk"}})) else { panic!() };
         assert!(p.is_lan && p.port == 8787 && p.ips.len() == 1);
         assert!(matches!(ev(json!({"type": "bridge:update_started", "written": 8, "buildTag": "b1"})), ServerEvent::BridgeUpdateStarted { written: 8, .. }));
         assert_eq!(ev(json!({"type": "setup:started", "target": "claude", "update": true})), ServerEvent::SetupStarted(SetupStarted { target: Some(Backend::Claude), update: true }));

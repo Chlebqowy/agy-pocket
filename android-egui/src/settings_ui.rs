@@ -1697,7 +1697,7 @@ impl NaronApp {
                                         s.fields_live,
                                         "pair",
                                         &mut s.pair,
-                                        "naron://pair?url=http://...&token=...",
+                                        "orbit://pair?url=http://...&token=...",
                                         FieldKind::Url,
                                         true,
                                     )
@@ -1734,7 +1734,7 @@ impl NaronApp {
                                 }
                                 _ => {
                                     s.url_error =
-                                        "Paste an naron://pair?... link or \"<url> <token>\" line."
+                                        "Paste an orbit://pair?... link or \"<url> <token>\" line."
                                             .into()
                                 }
                             }

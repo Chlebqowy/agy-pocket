@@ -119,7 +119,7 @@ impl BridgeTarget {
         Target { base_url: ws, token: (!token.is_empty()).then(|| token.to_owned()), fingerprint: self.fingerprint.clone() }
     }
 
-    /// Encodes this target in Naron's `naron://pair?...` format so another device can pair
+    /// Encodes this target in the `orbit://pair?...` format so another device can pair
     /// by scanning the QR code or pasting the link (PLAN Z3).
     pub fn pairing_link(&self) -> String {
         let mut qs = format!("url={}", percent_encode(self.url.trim()));
@@ -139,7 +139,7 @@ impl BridgeTarget {
         if !label.is_empty() {
             qs.push_str(&format!("&label={}", percent_encode(label)));
         }
-        format!("naron://pair?{qs}")
+        format!("orbit://pair?{qs}")
     }
 }
 
@@ -1083,8 +1083,8 @@ pub struct Pairing {
     pub fingerprint: Option<String>,
 }
 
-/// Parses `naron://pair?url=..&token=..&kind=..&label=..` (and legacy `orbit://pair?...`) or a
-/// `<url> [token]` line (web `parsePairingInput`).
+/// Parses `orbit://pair?url=..&token=..&kind=..&label=..` (the current form; `naron://pair?...` is still
+/// accepted for compatibility with installed versions) or a `<url> [token]` line (web `parsePairingInput`).
 pub fn parse_pairing(raw: &str) -> Option<Pairing> {
     let s = raw.trim();
     let lower = s.to_ascii_lowercase();
@@ -1197,20 +1197,20 @@ mod tests {
 
     #[test]
     fn pairing_links() {
-        let p = parse_pairing("naron://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
+        let p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
         assert_eq!(p.url.as_deref(), Some("http://10.0.0.5:8787"));
         assert_eq!((p.token.as_deref(), p.kind, p.label.as_deref()), (Some("abc"), Some(TargetKind::Phone), Some("Linked Phone")));
-        let legacy_p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
-        assert_eq!(legacy_p.url.as_deref(), Some("http://10.0.0.5:8787"));
+        let compat_p = parse_pairing("naron://pair?url=http%3A%2F%2F10.0.0.5%3A8787&token=abc&kind=phone").unwrap();
+        assert_eq!(compat_p.url.as_deref(), Some("http://10.0.0.5:8787"));
         let p = parse_pairing("http://10.0.0.9:8787 tok").unwrap();
         assert_eq!((p.url.as_deref(), p.token.as_deref(), p.kind), (Some("http://10.0.0.9:8787"), Some("tok"), None));
         assert!(parse_pairing("hello").is_none());
 
         let mut s = Settings::default();
-        let to = s.apply_pairing(PC_ID, parse_pairing("naron://pair?url=http://10.1.1.1:8787&token=x").unwrap());
+        let to = s.apply_pairing(PC_ID, parse_pairing("orbit://pair?url=http://10.1.1.1:8787&token=x").unwrap());
         assert_eq!(to, PC_ID);
         assert_eq!((s.active().id.as_str(), s.target(PC_ID).unwrap().token.as_str()), ("phone", "x"));
-        let to = s.apply_pairing(PHONE_ID, parse_pairing("naron://pair?url=http://10.1.1.2:8787&kind=phone").unwrap());
+        let to = s.apply_pairing(PHONE_ID, parse_pairing("orbit://pair?url=http://10.1.1.2:8787&kind=phone").unwrap());
         assert_eq!(s.target(&to).unwrap().label, "Linked Phone");
         s.remove(&to);
         s.remove(PC_ID);
@@ -1268,7 +1268,7 @@ mod tests {
         pc.url = "http://100.64.0.12:8787".into();
         pc.token = "tok+1/2=3".into();
         let link = pc.pairing_link();
-        assert!(link.starts_with("naron://pair?url="));
+        assert!(link.starts_with("orbit://pair?url="));
         let parsed = parse_pairing(&link).unwrap();
         assert_eq!(parsed.url.as_deref(), Some("http://100.64.0.12:8787"));
         assert_eq!(parsed.token.as_deref(), Some("tok+1/2=3"));

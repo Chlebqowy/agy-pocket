@@ -60,7 +60,7 @@ This tab controls where agents run and how devices link up. See the `connections
 - **"Where agents run"**: "This phone (Termux)" (default) or "A PC bridge".
 - **Peer pills**: Phone, PC and any saved peers. "+ PC" and "+ Phone" add more.
 - **"Link type"**:
-  - "Naron bridge" shows "Quick pair": paste an `naron://pair?...` link and tap "Apply". Both devices then show a code to confirm.
+  - "Naron bridge" shows "Quick pair": paste an `orbit://pair?...` link and tap "Apply". Both devices then show a code to confirm.
   - "Claude Remote Control" takes a `https://claude.ai/code/…` link and has a "Join session" button.
 - **Per-peer fields**:
   - "Peer name"
