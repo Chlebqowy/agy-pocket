@@ -80,10 +80,33 @@ pub(crate) struct Chat {
 pub(crate) const THINKING_FOLD: &str = "thinking-open";
 
 struct RenderedMessage {
-    bytes: usize,
+    source: String,
     highlight: bool,
     theme_key: (Color32, Color32, bool, u32),
     blocks: Vec<markdown::Block>,
+}
+
+impl RenderedMessage {
+    fn blocks_for<'a>(
+        slot: &'a mut Option<Self>,
+        source: &str,
+        highlight: bool,
+        pal: &Palette,
+    ) -> &'a [markdown::Block] {
+        let theme_key = (pal.text, pal.ink, pal.light, platform::font_scale().to_bits());
+        if slot.as_ref().is_some_and(|cached| {
+            cached.source != source || cached.highlight != highlight || cached.theme_key != theme_key
+        }) {
+            *slot = None;
+        }
+        let cached = slot.get_or_insert_with(|| Self {
+            source: source.to_owned(),
+            highlight,
+            theme_key,
+            blocks: markdown::parse(source, highlight, pal),
+        });
+        &cached.blocks
+    }
 }
 
 impl Chat {
@@ -776,19 +799,8 @@ fn message_view(
 
                 if !message.text.is_empty() {
                     if message.role == Role::Assistant {
-                        let highlight = !message.streaming;
-                        let theme_key = (pal.text, pal.ink, pal.light, platform::font_scale().to_bits());
-                        if cache.as_ref().is_none_or(|c| c.bytes != message.text.len() || c.highlight != highlight || c.theme_key != theme_key) {
-                            *cache = Some(RenderedMessage {
-                                bytes: message.text.len(),
-                                highlight,
-                                theme_key,
-                                blocks: markdown::parse(&message.text, highlight, pal),
-                            });
-                        }
-                        if let Some(cache) = cache {
-                            markdown::show(ui, pal, &cache.blocks, msg_key, sel);
-                        }
+                        let blocks = RenderedMessage::blocks_for(cache, &message.text, !message.streaming, pal);
+                        markdown::show(ui, pal, blocks, msg_key, sel);
                     } else {
                         let job = TextStyle::web(Family::Sans, Weight::W400, TEXT_SM)
                             .line_height(1.5)
@@ -1488,6 +1500,20 @@ fn usage_pill(ui: &mut Ui, pal: &Palette, usage: &Usage) {
 mod tests {
     use super::*;
     use naron_proto::AcpUpdate;
+
+    #[test]
+    fn markdown_refreshes_when_an_equal_length_reply_replaces_the_old_one() {
+        use crate::backdrop::Agent;
+        use crate::settings::{CustomPalette, ThemeMode};
+
+        let pal = Palette::of(ThemeMode::Dark, Agent::Claude, &CustomPalette::default());
+        let mut slot = None;
+        for text in ["old", "new"] {
+            let blocks = RenderedMessage::blocks_for(&mut slot, text, true, &pal);
+            let [markdown::Block::Text { job, .. }] = blocks else { panic!("expected one paragraph") };
+            assert_eq!(job.text, text);
+        }
+    }
 
     #[test]
     fn history_replaces_overlapping_deltas_and_resumes_the_same_reply() {
