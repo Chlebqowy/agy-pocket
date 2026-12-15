@@ -99,6 +99,9 @@ impl NaronApp {
     }
 
     pub(super) fn save_editor_to(&mut self, destination: Option<String>, close: bool) {
+        if !self.require_editor_host() {
+            return;
+        }
         if self.editor.locked() || self.editor.mode == EditorMode::Terminal || self.editor.saving() {
             return;
         }

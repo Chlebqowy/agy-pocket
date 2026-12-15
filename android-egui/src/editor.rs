@@ -10,7 +10,7 @@
 
 use crate::NaronApp;
 use crate::chat_select::{ChatSelection, MessageKey};
-use crate::connection::Status;
+use crate::connection::{Connection, FileHost, Status};
 use crate::fonts::{Family, TextStyle, Weight};
 use crate::fx::{self, Fx};
 #[path = "file_manager.rs"]
@@ -195,6 +195,8 @@ pub struct EditorState {
     initialized_browser: bool,
 
     // Open file
+    host: Option<FileHost>,
+    seen_origin: u64,
     pub open_path: Option<String>,
     selected_file: Option<String>,
     pub mode: EditorMode,
@@ -261,6 +263,8 @@ impl Default for EditorState {
             confirm_trash: None,
             trash_req: None,
             initialized_browser: false,
+            host: None,
+            seen_origin: 0,
             open_path: None,
             selected_file: None,
             mode: EditorMode::default(),
@@ -327,7 +331,35 @@ impl EditorState {
             }
     }
 
+    pub(crate) fn bind_host(&mut self, conn: &Connection) {
+        self.host = conn.file_host();
+        self.seen_origin = conn.origin;
+    }
+
+    pub(crate) fn on_host(&self, conn: &Connection) -> bool {
+        self.open_path.is_none() || self.host == conn.file_host()
+    }
+
+    /// Replies belong to one connection. A new bridge may reuse the same request IDs.
+    pub(crate) fn sync_host(&mut self, conn: &Connection) {
+        if self.seen_origin == conn.origin {
+            return;
+        }
+        self.seen_origin = conn.origin;
+        self.reset_for_connection();
+        if self.saving() {
+            self.write_failed();
+        }
+        if self.loading_file {
+            self.read_failed("Connection changed while loading the file".into());
+        }
+        if !self.on_host(conn) && !self.is_dirty() {
+            self.close_file();
+        }
+    }
+
     pub fn close_file(&mut self) {
+        self.host = None;
         self.open_path = None;
         self.clear_document();
         self.term.disconnect();
@@ -643,6 +675,14 @@ pub fn detect_filetype(path: &str) -> String {
 }
 
 impl NaronApp {
+    fn require_editor_host(&mut self) -> bool {
+        if self.editor.on_host(&self.conn) {
+            return true;
+        }
+        self.toast("Switch back to this file’s bridge first");
+        false
+    }
+
     pub(crate) fn open_editor_tab(&mut self, file_path: &str, mode: EditorMode) {
         self.active_tab = crate::ViewTab::Editor;
         let clean = file_path.trim();
@@ -660,14 +700,16 @@ impl NaronApp {
             self.toast("This file is being moved to Trash");
             return;
         }
-        if self.editor.open_path.as_deref() == Some(clean) && self.editor.mode == mode {
+        if self.editor.open_path.as_deref() == Some(clean) && self.editor.mode == mode && self.editor.on_host(&self.conn) {
             return;
         }
         if self.editor.protected() {
             self.toast("Save the current file before opening another one");
             return;
         }
-        self.close_editor();
+        self.editor.close_file();
+        crate::platform::hide_keyboard();
+        self.editor.bind_host(&self.conn);
         self.editor.open_path = Some(clean.to_owned());
         self.editor.selected_file = Some(clean.to_owned());
         self.editor.mode = mode;
@@ -690,6 +732,9 @@ impl NaronApp {
     /// A pick in the mode control: switching between Visual and Preview preserves the live draft;
     /// switching to/from Hex or Terminal is refused while there are unsaved changes.
     pub(crate) fn request_editor_mode(&mut self, mode: EditorMode) {
+        if !self.require_editor_host() {
+            return;
+        }
         let live_toggle = matches!(
             (self.editor.mode, mode),
             (EditorMode::Visual, EditorMode::Preview) | (EditorMode::Preview, EditorMode::Visual)
@@ -709,6 +754,9 @@ impl NaronApp {
     }
 
     pub(crate) fn reload_editor_file(&mut self) {
+        if !self.require_editor_host() {
+            return;
+        }
         if self.editor.protected() {
             self.toast("Save the current file before reloading");
             return;
@@ -744,6 +792,7 @@ impl NaronApp {
     }
 
     pub(crate) fn handle_editor_events(&mut self, events: &[ClientEvent]) {
+        self.editor.sync_host(&self.conn);
         for ev in self.editor.ingest(events) {
             match ev {
                 EditorEvent::CreatedFile(p) => {

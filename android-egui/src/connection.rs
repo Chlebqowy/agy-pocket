@@ -75,7 +75,23 @@ pub struct Connection {
     demo: Option<Status>,
 }
 
+/// Identity of a filesystem on a bridge. Credentials can rotate without moving a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileHost {
+    id: String,
+    url: String,
+    fingerprint: Option<String>,
+}
+
 impl Connection {
+    pub(crate) fn file_host(&self) -> Option<FileHost> {
+        self.key.as_ref().map(|(id, target)| FileHost {
+            id: id.clone(),
+            url: target.base_url.clone(),
+            fingerprint: target.fingerprint.clone(),
+        })
+    }
+
     pub(crate) fn agent_availability(&self, target: &BridgeTarget, agent: Backend) -> AgentAvailability {
         match (self.status(), self.hello.as_ref()) {
             (Status::Connected, Some(hello)) => match hello.available.get(&agent) {
@@ -400,6 +416,33 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirty_editor_can_only_write_back_to_its_original_host() {
+        let mut conn = Connection::default();
+        let mut ed = crate::editor::EditorState::default();
+        let mut pc = BridgeTarget::pc();
+        pc.url = "https://first".into();
+        conn.key = Some((pc.id.clone(), pc.ws_target()));
+        conn.origin = 1;
+        ed.sync_host(&conn);
+        ed.demo_open("/work/a", crate::editor::EditorMode::Visual, "original");
+        ed.bind_host(&conn);
+        ed.draft.push('!');
+        pc.url = "https://second".into();
+        conn.key = Some((pc.id.clone(), pc.ws_target()));
+        conn.origin += 1;
+        ed.sync_host(&conn);
+        assert!(!ed.on_host(&conn));
+        assert_eq!(ed.draft, "original!");
+        pc.url = "https://first".into();
+        pc.token = "rotated".into();
+        conn.key = Some((pc.id.clone(), pc.ws_target()));
+        conn.origin += 1;
+        ed.sync_host(&conn);
+        assert!(ed.on_host(&conn));
+        assert!(ed.is_dirty());
+    }
 
     #[test]
     fn linked_agents_distinguish_disconnection_from_missing_setup() {

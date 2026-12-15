@@ -286,6 +286,9 @@ impl NaronApp {
 
     /// Runs `command` in the open file's folder and shows what it prints.
     pub(super) fn run_in_shell(&mut self, command: &str) {
+        if !self.require_editor_host() {
+            return;
+        }
         if self.editor.tools.shell_running() {
             self.editor.tools.message = "Only one command at a time".into();
             return;
