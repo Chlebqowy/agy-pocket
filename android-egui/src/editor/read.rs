@@ -91,7 +91,7 @@ mod tests {
             ] {
                 let mut ed = EditorState::default();
                 ed.demo_open("file", mode, "original");
-                ed.record_edit("other");
+                ed.set_draft("other".into());
                 ed.read_req = Some(1);
                 ed.loading_file = true;
                 ed.ingest(&[event]);

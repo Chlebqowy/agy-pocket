@@ -20,6 +20,8 @@ mod hex_editor;
 mod bars;
 mod buffer;
 mod endings;
+mod history;
+use history::History;
 mod commands;
 mod read;
 mod save;
@@ -42,7 +44,6 @@ use serde_json::Value;
 use std::sync::OnceLock;
 use syntect::parsing::SyntaxSet;
 
-const MAX_HISTORY: usize = 100;
 #[cfg(not(target_os = "android"))]
 const MAX_HIGHLIGHT_LINES: usize = 4000;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
@@ -212,8 +213,7 @@ pub struct EditorState {
 
     // Visual editor helpers
     endings: endings::LineEndings,
-    history: Vec<String>,
-    history_idx: usize,
+    history: History<String>,
     pub find_open: bool,
     /// The keyboard asks for the text, or the find field, to take the focus.
     pub(crate) focus_text: bool,
@@ -280,8 +280,7 @@ impl Default for EditorState {
             tools: tools::Tools::default(),
             find_shown: Default::default(),
             endings: Default::default(),
-            history: Vec::new(),
-            history_idx: 0,
+            history: History::default(),
             find_open: false,
             focus_text: false,
             focus_find: false,
@@ -375,8 +374,7 @@ impl EditorState {
         self.endings = Default::default();
         self.saved_content.clear();
         self.draft.clear();
-        self.history.clear();
-        self.history_idx = 0;
+        self.history = Default::default();
         self.file_error = None;
         self.unreadable = false;
         self.loading_file = false;
@@ -455,46 +453,34 @@ impl EditorState {
     }
 
     fn reset_history(&mut self, text: &str) {
-        self.history.clear();
-        self.history.push(text.to_owned());
-        self.history_idx = 0;
+        self.history = History::new(text.to_owned());
     }
 
-    pub fn record_edit(&mut self, next: &str) {
-        if self.history.get(self.history_idx).map(String::as_str) == Some(next) {
-            return;
-        }
-        self.history.truncate(self.history_idx + 1);
-        self.history.push(next.to_owned());
-        if self.history.len() > MAX_HISTORY {
-            self.history.remove(0);
-        }
-        self.history_idx = self.history.len().saturating_sub(1);
+    fn record_edit(&mut self) {
+        self.history.record(&self.draft);
     }
 
     pub fn can_undo(&self) -> bool {
-        if self.mode == EditorMode::Hex { self.hex.can_undo() } else { self.history_idx > 0 }
+        if self.mode == EditorMode::Hex { self.hex.can_undo() } else { self.history.can_undo() }
     }
 
     pub fn can_redo(&self) -> bool {
-        if self.mode == EditorMode::Hex { self.hex.can_redo() } else { self.history_idx + 1 < self.history.len() }
+        if self.mode == EditorMode::Hex { self.hex.can_redo() } else { self.history.can_redo() }
     }
 
     pub fn undo(&mut self) {
         if self.mode == EditorMode::Hex {
             self.hex.undo();
-        } else if self.history_idx > 0 {
-            self.history_idx -= 1;
-            self.draft = self.history[self.history_idx].clone();
+        } else if let Some(text) = self.history.undo() {
+            self.draft = text;
         }
     }
 
     pub fn redo(&mut self) {
         if self.mode == EditorMode::Hex {
             self.hex.redo();
-        } else if self.history_idx + 1 < self.history.len() {
-            self.history_idx += 1;
-            self.draft = self.history[self.history_idx].clone();
+        } else if let Some(text) = self.history.redo() {
+            self.draft = text;
         }
     }
 
@@ -1313,8 +1299,7 @@ impl NaronApp {
                         ui.ctx().request_repaint();
                     }
                     if out.changed {
-                        let snapshot = self.editor.draft.clone();
-                        self.editor.record_edit(&snapshot);
+                        self.editor.record_edit();
                     }
                 } else {
                     let _ = ui.allocate_exact_size(vec2(ui.available_width(), inner_h), Sense::hover());
@@ -1630,9 +1615,9 @@ mod tests {
         };
         ed.reset_history("v0");
         ed.draft = "v1".into();
-        ed.record_edit("v1");
+        ed.record_edit();
         ed.draft = "v2".into();
-        ed.record_edit("v2");
+        ed.record_edit();
         assert!(ed.is_dirty());
         ed.undo();
         assert_eq!(ed.draft, "v1");

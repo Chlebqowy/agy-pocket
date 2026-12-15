@@ -16,7 +16,6 @@ mod commands;
 use commands::Command;
 
 pub(crate) const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
-const MAX_HEX_HISTORY: usize = 100;
 
 /// The selected-byte bar with its frame, and each further row of it.
 const EDIT_BAR_H: f32 = 38.0;
@@ -139,8 +138,7 @@ pub(crate) fn parse_hex_byte(text: &str) -> Option<u8> {
 pub(crate) struct HexEditorState {
     pub saved: Vec<u8>,
     pub bytes: Vec<u8>,
-    history: Vec<Vec<u8>>,
-    history_idx: usize,
+    history: super::History<Vec<u8>>,
     /// Selected byte index (`0..bytes.len()`).
     pub cursor: usize,
     /// Pending high nibble when typing a hex byte directly on the grid.
@@ -163,8 +161,7 @@ impl HexEditorState {
     pub fn load(&mut self, bytes: Vec<u8>) {
         self.saved = bytes.clone();
         self.bytes = bytes.clone();
-        self.history = vec![bytes];
-        self.history_idx = 0;
+        self.history = super::History::new(bytes);
         self.cursor = 0;
         self.pending_nibble = None;
         self.focus_ascii = false;
@@ -177,8 +174,7 @@ impl HexEditorState {
         self.notice = None;
         self.saved.clear();
         self.bytes.clear();
-        self.history.clear();
-        self.history_idx = 0;
+        self.history = Default::default();
         self.cursor = 0;
         self.pending_nibble = None;
         self.focus_ascii = false;
@@ -192,17 +188,16 @@ impl HexEditorState {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.history_idx > 0
+        self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        self.history_idx + 1 < self.history.len()
+        self.history.can_redo()
     }
 
     pub fn undo(&mut self) {
-        if self.can_undo() {
-            self.history_idx -= 1;
-            self.bytes = self.history[self.history_idx].clone();
+        if let Some(bytes) = self.history.undo() {
+            self.bytes = bytes;
             self.clamp_cursor();
             self.pending_nibble = None;
             self.synced_cursor = None;
@@ -211,9 +206,8 @@ impl HexEditorState {
     }
 
     pub fn redo(&mut self) {
-        if self.can_redo() {
-            self.history_idx += 1;
-            self.bytes = self.history[self.history_idx].clone();
+        if let Some(bytes) = self.history.redo() {
+            self.bytes = bytes;
             self.clamp_cursor();
             self.pending_nibble = None;
             self.synced_cursor = None;
@@ -222,15 +216,7 @@ impl HexEditorState {
     }
 
     fn record_history(&mut self) {
-        if self.history.get(self.history_idx) == Some(&self.bytes) {
-            return;
-        }
-        self.history.truncate(self.history_idx + 1);
-        self.history.push(self.bytes.clone());
-        if self.history.len() > MAX_HEX_HISTORY {
-            self.history.remove(0);
-        }
-        self.history_idx = self.history.len().saturating_sub(1);
+        self.history.record(&self.bytes);
     }
 
     fn clamp_cursor(&mut self) {

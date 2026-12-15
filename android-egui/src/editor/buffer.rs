@@ -11,8 +11,7 @@ impl EditorState {
     pub(super) fn set_draft(&mut self, text: String) {
         if text != self.draft {
             self.draft = text;
-            let snapshot = self.draft.clone();
-            self.record_edit(&snapshot);
+            self.record_edit();
         }
     }
 
