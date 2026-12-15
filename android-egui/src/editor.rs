@@ -20,6 +20,7 @@ mod hex_editor;
 mod bars;
 mod buffer;
 mod commands;
+mod read;
 mod save;
 mod lines;
 pub(crate) mod micro;
@@ -31,11 +32,10 @@ use crate::terminal::{self, KeyLook, TerminalAction, TerminalSession, TuiKey};
 use crate::text_field::{CodeExtras, FieldKind, TextFieldOptions, text_field};
 use crate::theme::{self, TEXT_SM, TEXT_XS, Tone, fade};
 use file_manager::ls_colors::EntryKind;
-use hex_editor::{HexEditorState, MAX_HEX_BYTES};
+use hex_editor::HexEditorState;
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
 #[cfg(not(target_os = "android"))]
 use egui::{Shape, TextFormat, pos2};
-use naron_proto::pty::decode_base64;
 use naron_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -529,54 +529,9 @@ impl EditorState {
                         }
                     }
                     if self.read_req.is_some() && *req_id == self.read_req {
-                        self.read_req = None;
-                        self.loading_file = false;
-                        match event {
-                            ServerEvent::Other { value, .. } => {
-                                if let Some(p) = value.get("path").and_then(Value::as_str)
-                                    && !p.is_empty()
-                                {
-                                    self.open_path = Some(p.to_owned());
-                                    if self.files.iter().any(|file| file.path == p) {
-                                        self.selected_file = Some(p.to_owned());
-                                    }
-                                }
-                                let (content, refused) = if self.mode == EditorMode::Hex {
-                                    let bytes = decode_base64(value.get("contentBase64").and_then(Value::as_str).unwrap_or(""));
-                                    if bytes.len() > MAX_HEX_BYTES {
-                                        self.hex.clear();
-                                        (String::new(), Some(format!("Too large for hex editor (max {} MB).", MAX_HEX_BYTES / (1024 * 1024))))
-                                    } else {
-                                        self.hex.load(bytes);
-                                        (String::new(), None)
-                                    }
-                                } else {
-                                    let content = value.get("content").and_then(Value::as_str).unwrap_or("");
-                                    // Older bridges send binary files as text; a NUL crashes the native text field.
-                                    if content.contains('\0') {
-                                        (String::new(), Some("Not a text file, so the editor cannot open it.".into()))
-                                    } else {
-                                        (content.to_owned(), None)
-                                    }
-                                };
-                                self.saved_content = content.clone();
-                                self.draft = content;
-                                self.reset_history(&self.saved_content.clone());
-                                self.unreadable = refused.is_some();
-                                self.file_error = refused;
-                                out.push(EditorEvent::Loaded);
-                            }
-                            ServerEvent::Error { message } => {
-                                self.unreadable = true;
-                                self.file_error = Some(if message.is_empty() {
-                                    "Could not read file".into()
-                                } else if message.starts_with("Unknown message type") {
-                                    "Update the bridge to use hex mode.".into()
-                                } else {
-                                    message.clone()
-                                });
-                            }
-                            _ => {}
+                        match self.finish_read(event) {
+                            Ok(()) => out.push(EditorEvent::Loaded),
+                            Err(error) => self.read_failed(error),
                         }
                     }
                     if self.write_req.as_ref().is_some_and(|w| Some(w.id) == *req_id) {
@@ -598,15 +553,19 @@ impl EditorState {
                         self.dir_error = "Could not reach bridge".into();
                     }
                     if self.read_req == Some(*req_id) {
-                        self.read_req = None;
-                        self.loading_file = false;
-                        self.file_error = Some("Could not reach bridge".into());
+                        self.read_failed("Could not reach bridge".into());
                     }
                     if self.write_req.as_ref().is_some_and(|w| w.id == *req_id) {
                         self.write_failed();
                     }
                 }
-                ClientEvent::State(naron_proto::ConnState::Disconnected { .. }) if self.saving() => self.write_failed(),
+                ClientEvent::State(naron_proto::ConnState::Disconnected { .. }) => {
+                    if self.saving() {
+                        self.write_failed();
+                    } else if self.loading_file {
+                        self.read_failed("Could not read file: bridge disconnected".into());
+                    }
+                }
                 _ => {}
             }
         }
@@ -768,6 +727,9 @@ impl NaronApp {
         let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
         let read = if self.editor.mode == EditorMode::Hex { request::file_read_bytes } else { request::file_read };
         self.editor.read_req = self.conn.send(read(&path, cwd));
+        if self.editor.read_req.is_none() {
+            self.editor.read_failed("Could not reach bridge".into());
+        }
     }
 
     pub(crate) fn record_recent_file(&mut self, path: &str) {

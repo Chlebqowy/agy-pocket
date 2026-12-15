@@ -120,6 +120,7 @@ impl NaronApp {
                 self.request_editor_mode(if word == "hex" { EditorMode::Hex } else { EditorMode::Visual });
                 None
             }
+            _ if hex && self.editor.locked() => Some("No file to change".into()),
             _ if hex => Some(self.editor.hex.command(&word, arg).unwrap_or_else(|| format!("Unknown command: {word}"))),
             "goto" => {
                 let (line, col) = arg.split_once(':').unwrap_or((arg, ""));
