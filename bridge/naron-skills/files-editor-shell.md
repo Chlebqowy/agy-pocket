@@ -98,7 +98,7 @@ With nothing open it shows "No file open". Files can be opened from:
 - In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`.
 - There are no splits or multiple cursors.
 
-**Shell bar ("$ Shell"):** runs one command in the file's folder and shows its output (60 s limit, no interactive programs; use the Shell tab for those).
+**Shell bar ("$ Shell"):** runs one command in the file's folder and shows its output (60 s limit, no interactive programs). Use the Shell tab for interactive programs. If submission fails, reconnect and retry.
 
 **micro config:** the bridge machine's `~/.config/micro/settings.json` (`tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`, `ft:` overrides) and `bindings.json` apply. Without them: tabs of width 4, auto-indent and the diff gutter. Saving either file in the editor applies it at once.
 

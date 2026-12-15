@@ -5,7 +5,9 @@ use egui::Color32;
 use naron_proto::{ClientEvent, ServerEvent, request};
 use serde_json::Value;
 
-use super::lines::{diff_marks, mark};
+use super::lines::diff_marks;
+#[cfg(any(not(target_os = "android"), test))]
+use super::lines::mark;
 use super::micro::{self, MicroBindings, MicroSettings};
 use crate::NaronApp;
 use crate::style::Palette;
@@ -163,6 +165,18 @@ impl Tools {
 
     /// Takes the replies to this module's requests. Returns the `softwrap` a config set.
     pub(super) fn ingest(&mut self, event: &ClientEvent) -> Option<bool> {
+        let failed = match event {
+            ClientEvent::SendFailed { req_id } => self.shell_req == Some(*req_id),
+            ClientEvent::State(naron_proto::ConnState::Disconnected { .. }) => self.shell_running(),
+            _ => false,
+        };
+        if failed {
+            self.shell_req = None;
+            if let Some(panel) = self.panel.as_mut() {
+                panel.text = "Could not reach the bridge".into();
+            }
+            return None;
+        }
         let ClientEvent::Event { event, req_id: Some(id) } = event else { return None };
         let value = match event {
             ServerEvent::Other { value, .. } => Some(value),
@@ -221,6 +235,7 @@ pub fn mark_colours(pal: &Palette) -> [Color32; 3] {
     [pal.success, pal.warning, pal.danger]
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn mark_colour(pal: &Palette, kind: u8) -> Option<Color32> {
     (kind != mark::NONE).then(|| mark_colours(pal)[usize::from(kind.min(mark::DELETED_BELOW)) - 1])
 }
@@ -313,6 +328,23 @@ mod tests {
         tools.recall(false);
         tools.recall(false);
         assert_eq!(input(&tools), "");
+    }
+
+    #[test]
+    fn failed_shell_submission_releases_the_next_command() {
+        let mut tools = Tools {
+            shell_req: Some(5),
+            panel: Some(Panel { title: "$ test".into(), text: "Running…".into() }),
+            ..Default::default()
+        };
+        tools.ingest(&ClientEvent::SendFailed { req_id: 4 });
+        assert!(tools.shell_running());
+        tools.ingest(&ClientEvent::SendFailed { req_id: 5 });
+        assert!(!tools.shell_running());
+        assert_eq!(tools.panel.as_ref().unwrap().text, "Could not reach the bridge");
+        tools.shell_req = Some(6);
+        tools.ingest(&ClientEvent::State(naron_proto::ConnState::Disconnected { error: "lost".into() }));
+        assert!(!tools.shell_running());
     }
 
     #[test]
