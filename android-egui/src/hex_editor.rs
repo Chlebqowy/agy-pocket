@@ -187,10 +187,6 @@ impl HexEditorState {
         self.synced_cursor = None;
     }
 
-    pub fn mark_saved(&mut self) {
-        self.saved = self.bytes.clone();
-    }
-
     pub fn is_dirty(&self) -> bool {
         self.bytes != self.saved
     }

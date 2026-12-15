@@ -20,6 +20,7 @@ mod hex_editor;
 mod bars;
 mod buffer;
 mod commands;
+mod save;
 mod lines;
 pub(crate) mod micro;
 mod tools;
@@ -34,7 +35,7 @@ use hex_editor::{HexEditorState, MAX_HEX_BYTES};
 use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, vec2};
 #[cfg(not(target_os = "android"))]
 use egui::{Shape, TextFormat, pos2};
-use naron_proto::pty::{decode_base64, encode_base64};
+use naron_proto::pty::decode_base64;
 use naron_proto::{ClientEvent, PtyKind, ServerEvent, request};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -200,12 +201,11 @@ pub struct EditorState {
     pub saved_content: String,
     pub draft: String,
     pub loading_file: bool,
-    pub saving: bool,
     pub file_error: Option<String>,
     /// The last read failed: there is no text to show or edit.
     unreadable: bool,
     read_req: Option<u64>,
-    write_req: Option<u64>,
+    write_req: Option<save::PendingWrite>,
 
     // Visual editor helpers
     history: Vec<String>,
@@ -227,8 +227,6 @@ pub struct EditorState {
 
     /// Command and shell bars, micro config and the diff gutter.
     pub tools: tools::Tools,
-    /// `wq`: close once the host has confirmed the write.
-    close_when_saved: bool,
     /// The find query and match the text was last scrolled to.
     find_shown: (String, usize),
 
@@ -269,13 +267,11 @@ impl Default for EditorState {
             saved_content: String::new(),
             draft: String::new(),
             loading_file: false,
-            saving: false,
             file_error: None,
             unreadable: false,
             read_req: None,
             write_req: None,
             tools: tools::Tools::default(),
-            close_when_saved: false,
             find_shown: Default::default(),
             history: Vec::new(),
             history_idx: 0,
@@ -303,7 +299,7 @@ pub enum EditorEvent {
     CreatedFile(String),
     CreatedDir(String),
     Trashed(String),
-    Saved(String),
+    Saved { path: String, renamed: bool, close: bool },
 }
 
 impl EditorState {
@@ -348,13 +344,11 @@ impl EditorState {
         self.file_error = None;
         self.unreadable = false;
         self.loading_file = false;
-        self.saving = false;
         self.find_open = false;
         self.md_cache = None;
         self.preview_selection.clear();
         self.hex.clear();
         self.tools.clear_document();
-        self.close_when_saved = false;
         self.find_shown = Default::default();
     }
 
@@ -585,30 +579,8 @@ impl EditorState {
                             _ => {}
                         }
                     }
-                    if self.write_req.is_some() && *req_id == self.write_req {
-                        self.write_req = None;
-                        self.saving = false;
-                        match event {
-                            ServerEvent::Other { value, .. } => {
-                                if self.mode == EditorMode::Hex {
-                                    self.hex.mark_saved();
-                                } else {
-                                    self.saved_content = self.draft.clone();
-                                }
-                                self.file_error = None;
-                                let p = value
-                                    .get("path")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned)
-                                    .or_else(|| self.open_path.clone())
-                                    .unwrap_or_default();
-                                out.push(EditorEvent::Saved(p));
-                            }
-                            ServerEvent::Error { message } => {
-                                self.file_error = Some(if message.is_empty() { "Could not save file".into() } else { message.clone() });
-                            }
-                            _ => {}
-                        }
+                    if self.write_req.as_ref().is_some_and(|w| Some(w.id) == *req_id) {
+                        out.extend(self.finish_write(event));
                     }
                 }
                 ClientEvent::SendFailed { req_id } => {
@@ -630,12 +602,11 @@ impl EditorState {
                         self.loading_file = false;
                         self.file_error = Some("Could not reach bridge".into());
                     }
-                    if self.write_req == Some(*req_id) {
-                        self.write_req = None;
-                        self.saving = false;
-                        self.file_error = Some("Could not save file: bridge disconnected".into());
+                    if self.write_req.as_ref().is_some_and(|w| w.id == *req_id) {
+                        self.write_failed();
                     }
                 }
+                ClientEvent::State(naron_proto::ConnState::Disconnected { .. }) if self.saving() => self.write_failed(),
                 _ => {}
             }
         }
@@ -733,7 +704,7 @@ impl NaronApp {
         if self.editor.open_path.as_deref() == Some(clean) && self.editor.mode == mode {
             return;
         }
-        if self.editor.is_dirty() || self.editor.saving {
+        if self.editor.protected() {
             self.toast("Save the current file before opening another one");
             return;
         }
@@ -771,7 +742,7 @@ impl NaronApp {
             }
             return;
         }
-        if self.editor.is_dirty() || self.editor.saving {
+        if self.editor.protected() {
             self.toast("Save the current file before switching editors");
         } else {
             self.set_editor_mode(mode);
@@ -779,6 +750,10 @@ impl NaronApp {
     }
 
     pub(crate) fn reload_editor_file(&mut self) {
+        if self.editor.protected() {
+            self.toast("Save the current file before reloading");
+            return;
+        }
         let Some(path) = self.editor.open_path.clone() else { return };
         if self.conn.status() != Status::Connected {
             self.editor.file_error = Some("Connect to a bridge to load this file.".into());
@@ -793,23 +768,6 @@ impl NaronApp {
         let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
         let read = if self.editor.mode == EditorMode::Hex { request::file_read_bytes } else { request::file_read };
         self.editor.read_req = self.conn.send(read(&path, cwd));
-    }
-
-    pub(crate) fn save_editor_file(&mut self) {
-        let Some(path) = self.editor.open_path.clone() else { return };
-        if self.conn.status() != Status::Connected || self.editor.saving {
-            return;
-        }
-        let cwd = self.current_cwd();
-        let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
-        let write = if self.editor.mode == EditorMode::Hex {
-            request::file_write_bytes(&path, cwd, &encode_base64(&self.editor.hex.bytes))
-        } else {
-            request::file_write(&path, cwd, &self.editor.draft)
-        };
-        self.editor.saving = true;
-        self.editor.file_error = None;
-        self.editor.write_req = self.conn.send(write);
     }
 
     pub(crate) fn record_recent_file(&mut self, path: &str) {
@@ -861,10 +819,16 @@ impl NaronApp {
                     }
                 }
                 EditorEvent::ShellDone => self.load_baseline(),
-                EditorEvent::Saved(p) => {
+                EditorEvent::Saved { path: p, renamed, close } => {
+                    if renamed {
+                        self.record_recent_file(&p);
+                        if !close && self.editor.mode != EditorMode::Hex {
+                            self.load_baseline();
+                        }
+                    }
                     self.toast(format!("Saved {}", leaf_name(&p)));
                     self.reload_micro_config_after(&p);
-                    if std::mem::take(&mut self.editor.close_when_saved) && !self.editor.is_dirty() {
+                    if close && !self.editor.protected() {
                         self.close_editor();
                     }
                 }
@@ -946,7 +910,7 @@ impl NaronApp {
         let loading = self.editor.loading_file;
         // Nothing to edit, and typing then saving would overwrite the file.
         let locked = loading || self.editor.unreadable;
-        let saving = self.editor.saving;
+        let saving = self.editor.saving();
 
         let mut want_close = false;
         let mut want_mode = None;
@@ -1081,7 +1045,7 @@ impl NaronApp {
                     }
                 }
                 if TuiKey::new("Reload", KeyLook::Tone(Tone::Edit))
-                    .enabled(!loading && connected)
+                    .enabled(!loading && !saving && !dirty && connected)
                     .show(ui, pal)
                     .clicked()
                 {

@@ -338,6 +338,10 @@ impl NaronApp {
     }
 
     fn close_editor(&mut self) {
+        if self.editor.protected() {
+            self.toast("Save or use > discard before closing");
+            return;
+        }
         self.editor.close_file();
         platform::hide_keyboard();
         self.active_tab = self.previous_tab;

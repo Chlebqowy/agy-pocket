@@ -10,12 +10,12 @@ use super::{EditorMode, detect_filetype, find_matches, matching_bracket_line};
 use crate::{NaronApp, ViewTab};
 
 const TEXT_COMMANDS: &[&str] = &[
-    "save", "quit", "wq", "open", "goto", "find", "findnext", "findprevious", "replace", "replaceall", "set", "toggle",
+    "save", "quit", "wq", "discard", "open", "goto", "find", "findnext", "findprevious", "replace", "replaceall", "set", "toggle",
     "undo", "redo", "reload", "run", "term", "hex", "help",
 ];
 
 const HEX_COMMANDS: &[&str] = &[
-    "save", "quit", "wq", "open", "goto", "find", "insert", "fill", "delete", "truncate", "undo", "redo", "reload",
+    "save", "quit", "wq", "discard", "open", "goto", "find", "insert", "fill", "delete", "truncate", "undo", "redo", "reload",
     "run", "term", "text", "help",
 ];
 
@@ -80,19 +80,18 @@ impl NaronApp {
             "save" | "w" => {
                 if !arg.is_empty() {
                     let target = beside(self.editor.open_path.as_deref().unwrap_or(""), arg);
-                    self.editor.open_path = Some(target);
-                    self.save_editor_file();
+                    self.save_editor_to(Some(target), false);
                     None
                 } else {
                     action(self, MicroAction::Save)
                 }
             }
+            "discard" if arg.is_empty() => self.editor.discard(),
             "quit" | "q" | "quitall" | "qa" => action(self, MicroAction::Quit),
             "wq" => {
                 if self.editor.is_dirty() {
                     // Closes once the host has confirmed the write.
-                    self.editor.close_when_saved = true;
-                    self.save_editor_file();
+                    self.save_editor_to(None, true);
                     None
                 } else {
                     action(self, MicroAction::Quit)
@@ -199,7 +198,7 @@ impl NaronApp {
                 }
             }
             // Unsaved changes are never dropped by a key or a command.
-            A::Quit if self.editor.is_dirty() => return Some("Unsaved changes: save first".into()),
+            A::Quit if self.editor.protected() => return Some("Save or use > discard first".into()),
             A::Quit => {
                 self.leave_field(ctx);
                 self.editor.close_file();
@@ -208,7 +207,7 @@ impl NaronApp {
                 self.leave_field(ctx);
                 self.active_tab = ViewTab::Files;
             }
-            A::Reload if self.editor.is_dirty() => return Some("Unsaved changes: save first".into()),
+            A::Reload if self.editor.protected() => return Some("Save or use > discard first".into()),
             A::Reload => self.reload_editor_file(),
             A::Undo => self.editor.undo(),
             A::Redo => self.editor.redo(),

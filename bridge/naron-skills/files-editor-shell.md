@@ -90,7 +90,8 @@ With nothing open it shows "No file open". Files can be opened from:
 **Toolbar:** "Close", mode switch, filename (● when unsaved), Find, "> Cmd", "$ Shell", Undo/Redo, the text tools, zoom, "Reload", and "Save" (shows "Saving…", then "Saved").
 
 **Command bar ("> Cmd"):** micro's commands. Tap a suggestion or type, then "Run" (or the keyboard's Done). ↑ recalls earlier lines.
-- `save [path]`, `quit`, `wq`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
+- `save [path]`, `quit`, `wq`, `discard`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
+- Save As changes the path only after the bridge confirms the write. `wq` keeps the file open if you edit during a save. Close, Back and Reload preserve unsaved edits. Use `discard` to restore the last saved content.
 - `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence).
 - `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.
 - `run <command>` or `term` (opens the shell bar). micro action names such as `togglecomment` also work.
