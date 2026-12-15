@@ -78,6 +78,13 @@ pub struct Hello {
     pub shell: String,
     /// Prompts sent during a turn are queued (older bridges would run them over it).
     pub prompt_queue: bool,
+    /// Optional capabilities the host lists (`flow`: pause, resend, rollover, autoresume, unread;
+    /// `bridge/session-flow.mjs`). Empty from older bridges and from Acrux.
+    pub features: Vec<String>,
+    /// A pause checkpoint is waiting for `/unpause` (`flowPaused`).
+    pub flow_paused: bool,
+    /// The host resumes interrupted turns by itself (`flowAutoresume`).
+    pub flow_autoresume: bool,
     pub host: String,
     pub sessions: Vec<SessionMeta>,
     pub pending_permissions: Vec<Permission>,
@@ -208,6 +215,9 @@ impl ServerEvent {
                     multiple_shells: v["multipleShells"].as_bool().unwrap_or_default(),
                     shell: s("shell"),
                     prompt_queue: v["promptQueue"].as_bool().unwrap_or_default(),
+                    features: serde_json::from_value(de("features")).unwrap_or_default(),
+                    flow_paused: v["flowPaused"].as_bool().unwrap_or_default(),
+                    flow_autoresume: v["flowAutoresume"].as_bool().unwrap_or_default(),
                     host: s("host"),
                     sessions: serde_json::from_value(de("sessions")).unwrap_or_default(),
                     pending_permissions: serde_json::from_value(de("pendingPermissions")).unwrap_or_default(),

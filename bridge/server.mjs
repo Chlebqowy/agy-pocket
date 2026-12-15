@@ -25,6 +25,7 @@ import { discoverSkills } from './skills.mjs';
 import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from './title.mjs';
 import { pushAppConfig, pullAppConfig } from './config-host.mjs';
 import { scanUsageAnalytics } from './telemetry.mjs';
+import { flowHandoffDir, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt } from './session-flow.mjs';
 
 const storage = migrateStorage();
 
@@ -5105,6 +5106,70 @@ ${msg}`);
 
 const acp = new AcpManager(config.agyBin);
 
+// Session flow (bridge/session-flow.mjs): the pause checkpoint and the settings that must work with
+// the app closed. Messages: `flow:pause`, `flow:unpause`, `flow:options`; replies `flow:result`.
+const FLOW_STATE_FILE = path.join(storage.state, 'session-flow.json');
+const flowState = flowLoadState(FLOW_STATE_FILE);
+const FLOW_FEATURES = ['flow'];
+
+function flowBroadcastState() {
+  acp.broadcast({ type: 'flow:state', paused: Boolean(flowState.pause), autoresume: flowState.autoresume });
+}
+
+/** Halts the work of every session that has any (and `activeId`), saving a handoff for each. */
+async function flowPauseAll(activeId) {
+  if (flowState.pause) return { ok: false, message: 'Already paused; /unpause resumes' };
+  const entries = [];
+  for (const session of acp.sessions.values()) {
+    const waiting = [...acp.pendingPermissions.values()].filter((p) => p.sessionId === session.id);
+    const queued = acp.queuedTexts(session);
+    if (!(acp.activeTurns.has(session) || waiting.length || queued.length || session.id === activeId)) continue;
+    entries.push({
+      id: session.id,
+      backend: session.backend || 'agy',
+      cwd: session.cwd,
+      model: session.model,
+      mode: session.mode,
+      effort: session.effort,
+      queued,
+      ...flowSummarize(session.events),
+    });
+  }
+  if (!entries.length) return { ok: false, message: 'Nothing to pause' };
+  // Saved before anything is halted, so a failed save leaves the work running.
+  const pause = flowWritePause(flowHandoffDir(), entries);
+  flowState.pause = pause;
+  flowSaveState(FLOW_STATE_FILE, flowState);
+  for (const entry of entries) {
+    for (const perm of [...acp.pendingPermissions.values()]) {
+      if (perm.sessionId === entry.id) acp.respondPermission(perm.rpcId, null, true);
+    }
+    try { await acp.cancelPrompt(entry.id); } catch {}
+  }
+  flowBroadcastState();
+  return { ok: true, count: entries.length, message: `Paused ${entries.length} session${entries.length === 1 ? '' : 's'}; /unpause resumes` };
+}
+
+/** Sends each paused session its pickup prompt, then the messages that were queued. */
+function flowUnpause() {
+  const pause = flowState.pause;
+  if (!pause) return { ok: false, message: 'No saved pause checkpoint found' };
+  flowState.pause = null;
+  flowSaveState(FLOW_STATE_FILE, flowState);
+  let count = 0;
+  const fail = (err) => acp.broadcast({ type: 'bridge:error', message: err?.message || String(err) });
+  for (const entry of pause.sessions) {
+    const session = acp.sessions.get(entry.id);
+    if (!session) continue;
+    count += 1;
+    const backend = session.backend || 'agy';
+    acp.sendPrompt({ sessionId: session.id, text: flowResumePrompt(entry.handoff), backend }).catch(fail);
+    for (const text of entry.queued || []) acp.sendPrompt({ sessionId: session.id, text, backend }).catch(fail);
+  }
+  flowBroadcastState();
+  return { ok: true, count, message: count ? `Resumed ${count} session${count === 1 ? '' : 's'}` : 'The paused sessions are gone' };
+}
+
 /** Moonshot's official package; `--force` takes `kimi` back from the unscoped `kimi-code`. */
 const KIMI_NPM_INSTALL = ['install', '-g', '--force', '@moonshot-ai/kimi-code@latest'];
 
@@ -7754,6 +7819,9 @@ wssAcp.on('connection', (ws, req) => {
     // Lets the app offer bash next to another default shell (PTY tabs need Linux/Termux).
     shell: process.platform === 'win32' ? '' : path.basename(userShell()),
     promptQueue: true,
+    features: FLOW_FEATURES,
+    flowPaused: Boolean(flowState.pause),
+    flowAutoresume: flowState.autoresume,
     version: BRIDGE_VERSION,
     bridgeBuildTag: runningBuildTag(),
     versionInfo: cachedVersionInfo || getBaselineVersionInfo({
@@ -7870,6 +7938,22 @@ wssAcp.on('connection', (ws, req) => {
             titlePrompt: msg.titlePrompt,
           });
           reply({ type: 'session:prompt_result', result: res });
+          break;
+        }
+        case 'flow:pause': {
+          reply({ type: 'flow:result', action: 'pause', ...await flowPauseAll(msg.sessionId) });
+          break;
+        }
+        case 'flow:unpause': {
+          reply({ type: 'flow:result', action: 'unpause', ...flowUnpause() });
+          break;
+        }
+        case 'flow:options': {
+          if (typeof msg.autoresume === 'boolean' && msg.autoresume !== flowState.autoresume) {
+            flowState.autoresume = msg.autoresume;
+            flowSaveState(FLOW_STATE_FILE, flowState);
+            flowBroadcastState();
+          }
           break;
         }
         case 'session:edit_queued': {
@@ -8414,6 +8498,7 @@ wssAcp.on('connection', (ws, req) => {
             'title.mjs',
             'config-host.mjs',
             'telemetry.mjs',
+            'session-flow.mjs',
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',

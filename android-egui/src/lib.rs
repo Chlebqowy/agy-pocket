@@ -40,6 +40,7 @@ pub mod planet;
 pub mod platform;
 mod revive;
 pub mod settings;
+mod session_flow;
 mod settings_ui;
 mod skills;
 pub mod style;
@@ -427,6 +428,7 @@ impl eframe::App for NaronApp {
         self.ingest_skills(&events, &ctx);
         self.ingest_usage_analytics(&events, &ctx);
         self.handle_composer_events(&events);
+        self.flow_ingest(&events);
         self.handle_editor_events(&events);
         self.ingest_settings(&events);
         self.drawer_ingest(&events);
@@ -1920,6 +1922,8 @@ impl NaronApp {
             },
             "/terminal" => self.run_key(ctx, keyboard::Cmd::TerminalMode),
             "/resume" => self.run_key(ctx, keyboard::Cmd::Resume),
+            "/pause" => self.flow_pause(),
+            "/unpause" => self.flow_unpause(),
             _ => self.send_prompt(trimmed.to_owned(), None, ctx),
         }
     }

@@ -180,3 +180,25 @@ for automatic. The bridge keeps them in memory (the app resends them with every 
 `agy5h`/`agy7d` as the denominators of agy's estimated `pct5h`/`pct7d` ahead of its calibrated or default caps
 (no 95% soft cap when set). `claude*` are accepted and not used for percentages (Claude reports exact windows
 only), as on Acrux where only the Antigravity caps feed the limits scanner. Old bridges ignore the field.
+
+## Session flow (optional; `bridge/session-flow.mjs`)
+Everything here is optional. A host that supports it lists `"flow"` in `bridge:hello.features` (absent from
+older bridges and from Acrux). Clients must not send `flow:*` or `session:seen` to a host without it (an
+old bridge would answer `bridge:error`, Acrux ignores them): they show a plain toast instead. Unknown
+fields and messages must be ignored. No `P` or `B` change.
+
+- Hello adds `features: string[]`, `flowPaused: bool` (a pause checkpoint waits) and `flowAutoresume: bool`.
+- Reply to every `flow:*` request: `flow:result {action: "pause"|"unpause"|..., ok: bool, message: string,
+  count?: int, ...}` (carries the request's `reqId`; `message` is a one-line toast text, also on failure).
+- Broadcast `flow:state {paused: bool, autoresume: bool}` whenever either changes.
+
+### Pause (`/pause`, `/unpause`, `Alt+Z`)
+- `flow:pause {sessionId?}`: for the session on screen (`sessionId`, kept even when idle) and every session
+  with a running turn, queued prompts or an open approval: a handoff Markdown is written to
+  `~/.gemini/handoffs/<time>-<n>-naron-paused.md` on the host (steps, recent tools and messages, queued
+  texts), the checkpoint goes to `session-flow.json` in the bridge state directory, then the turns are
+  cancelled, queues dropped and open approvals cancelled. A failed save halts nothing. `ok:false` with
+  "Already paused" or "Nothing to pause" otherwise. Acrux's own `/pause` does the same for its panes.
+- `flow:unpause {}`: loads and deletes the checkpoint and sends each still-existing session
+  `/pickup <handoff> Resume the paused work, including any interrupted steps, skills, and subagents.`, then
+  the prompts that were queued (Acrux drops them). `ok:false` "No saved pause checkpoint found" if none.

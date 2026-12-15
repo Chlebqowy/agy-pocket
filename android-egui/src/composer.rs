@@ -392,6 +392,8 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/terminal", description: "Open the Shell tab", hint: None },
     SlashCommand { name: "/settings", description: "Open Settings (optional tab)", hint: Some("/settings keys") },
     SlashCommand { name: "/resume", description: "Resume a session (opens Sessions)", hint: None },
+    SlashCommand { name: "/pause", description: "Pause all work and save where it stopped (Alt+Z)", hint: None },
+    SlashCommand { name: "/unpause", description: "Resume the paused work", hint: None },
     SlashCommand { name: "/shell", description: "Open the Shell tab (full terminal)", hint: None },
     SlashCommand { name: "/reconnect", description: "Restart / reconnect bridge", hint: None },
     SlashCommand { name: "/update-bridge", description: "Re-run termux-setup.sh and restart Termux bridge", hint: None },

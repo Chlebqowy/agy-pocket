@@ -59,6 +59,7 @@ pub enum Cmd {
     CloudSync,
     CloudNext,
     Stop,
+    Pause,
     Allow,
     Always,
     Deny,

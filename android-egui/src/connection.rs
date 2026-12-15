@@ -207,6 +207,12 @@ impl Connection {
                             }
                             self.hello = Some(hello);
                         }
+                        ServerEvent::Other { kind, value } if kind == "flow:state" => {
+                            if let Some(hello) = self.hello.as_mut() {
+                                hello.flow_paused = value.get("paused").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                                hello.flow_autoresume = value.get("autoresume").and_then(serde_json::Value::as_bool).unwrap_or(hello.flow_autoresume);
+                            }
+                        }
                         ServerEvent::Other { kind, value } if kind == "local:status" => {
                             if let (Some(hello), Some(available)) = (self.hello.as_mut(), value.get("available").and_then(serde_json::Value::as_bool)) {
                                 hello.available.insert(Backend::Local, available);

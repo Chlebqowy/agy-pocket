@@ -36,6 +36,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/files`, `/shell`, `/terminal` | Switches to the Files or Shell tab |
 | `/settings [tab]` | Opens Settings, on the named tab if given (`accounts`, `agents`, `bridges`, `editor`, `keys`, `look`, `conversation-ui`, `sync`, `about`) |
 | `/resume` | Opens the Sessions list (same as `Ctrl+S`) |
+| `/pause`, `/unpause` | `/pause` stops the work of every session that has any (running turns, queued messages, open approvals) plus the one on screen, and saves a handoff for each in `~/.gemini/handoffs/` on the bridge's machine. `/unpause` sends each of them `/pickup <handoff> Resume the paused work…` and puts its queued messages back. `Alt+Z` toggles. Needs a Naron bridge with the flow feature: an older bridge or Acrux shows a toast and does nothing. |
 | `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
 | `/cloud next` | Switches to the next cloud location (`Alt+L`) |
 | `/cloud repo [url [branch]]` | Shows the active location's repository, or sets its URL (and branch) |
@@ -95,5 +96,6 @@ Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
 | `Ctrl+O` | Mode |
 | `Ctrl+E` | Effort |
 | `Alt+1`…`Alt+4`, `Alt+9` | Switch agent (agy, Claude, Codex, Local, Kimi) |
+| `Alt+Z` | Pause all work, or resume it when paused |
 
 The `settings` skill (Keys tab) has the full list.

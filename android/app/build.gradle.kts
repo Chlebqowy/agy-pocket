@@ -85,7 +85,7 @@ val copyNaronFonts by tasks.registering(Copy::class) {
 // bash on the phone) and a build tag `<bridge version>-<content hash>`: deterministic, and it
 // changes whenever a file does, which is what makes the app push an update to Termux.
 val bridgeFiles = listOf(
-    "package.json", "server.mjs", "skills.mjs", "title.mjs", "config-host.mjs", "telemetry.mjs", "pty-helper.py", "termux-setup.sh",
+    "package.json", "server.mjs", "skills.mjs", "title.mjs", "config-host.mjs", "telemetry.mjs", "session-flow.mjs", "pty-helper.py", "termux-setup.sh",
     "install-agy.sh", "install-claude.sh", "install-codex.sh", "install-kimi.sh",
 )
 val bundleBridge by tasks.registering {
@@ -134,6 +134,11 @@ val bundleBridge by tasks.registering {
                     .filterNot { it.startsWith("import ") }
                     .joinToString("\n")
                     .replace("export function ", "function ")
+                val flowImport = Regex("import \\{[^}]*\\} from './session-flow.mjs';").find(source)!!.value
+                val flow = src.resolve("session-flow.mjs").readText().lineSequence()
+                    .filterNot { it.startsWith("import ") }
+                    .joinToString("\n")
+                    .replace("export function ", "function ")
                 val telemetryImport = "import { scanUsageAnalytics } from './telemetry.mjs';"
                 check(source.contains(telemetryImport))
                 val telemetry = src.resolve("telemetry.mjs").readText().lineSequence()
@@ -152,6 +157,7 @@ val bundleBridge by tasks.registering {
                     .replace(titleImport, titleHelper)
                     .replace(configHostImport, configHost)
                     .replace(telemetryImport, telemetry)
+                    .replace(flowImport, flow)
                     .replace(skillsDecl, "const BUNDLED_NARON_SKILLS = ${groovy.json.JsonOutput.toJson(skills)};")
             } else source
             out.resolve(name).writeText(text)

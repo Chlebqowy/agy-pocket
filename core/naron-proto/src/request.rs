@@ -68,6 +68,17 @@ pub fn cancel(session_id: &str) -> Value {
     obj("session:cancel", json!({"sessionId": session_id}))
 }
 
+/// Pause all work (`flow:pause`; the reply is `flow:result`). Only for hosts whose hello lists the
+/// `flow` feature. `session_id` is the session on screen, saved even when idle.
+pub fn flow_pause(session_id: Option<&str>) -> Value {
+    obj("flow:pause", json!({"sessionId": session_id}))
+}
+
+/// Resume what `flow_pause` saved.
+pub fn flow_unpause() -> Value {
+    obj("flow:unpause", json!({}))
+}
+
 pub fn history(session_id: &str) -> Value {
     obj("session:history", json!({"sessionId": session_id}))
 }
