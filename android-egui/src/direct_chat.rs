@@ -57,6 +57,23 @@ pub struct DirectSession {
 }
 
 impl DirectSession {
+    /// A model switch during streaming applies to the next request.
+    fn record_usage(&mut self, model: String, u: &mut Usage) {
+        self.total_input_tokens += u.input_tokens;
+        self.total_output_tokens += u.output_tokens;
+        self.turns += 1;
+        self.usage_log.push(DirectUsageRecord {
+            timestamp: (now_ms() / 1000.0) as i64,
+            model,
+            input_tokens: u.input_tokens,
+            cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
+            output_tokens: u.output_tokens,
+        });
+        u.total_input_tokens = self.total_input_tokens;
+        u.total_output_tokens = self.total_output_tokens;
+        u.turns = self.turns;
+    }
+
     pub fn to_meta(&self) -> SessionMeta {
         let usage = (self.turns > 0).then(|| Usage {
             total_input_tokens: self.total_input_tokens,
@@ -103,6 +120,7 @@ impl DirectSession {
 }
 
 struct ActiveStream {
+    request_model: String,
     session_id: String,
     stream: DirectApiStream,
     reply_text: String,
@@ -257,8 +275,10 @@ impl DirectChatManager {
         self.save();
 
         let wake = ctx.clone();
+        let request_model = req.model.clone();
         let stream = DirectApiStream::start(req, move || wake.request_repaint());
         self.active = Some(ActiveStream {
+            request_model,
             session_id: session_id.to_owned(),
             stream,
             reply_text: String::new(),
@@ -287,7 +307,7 @@ impl DirectChatManager {
         let mut out = Vec::new();
         let mut finished = false;
         let mut completed_text: Option<String> = None;
-        let mut usage_update: Option<Usage> = None;
+        let mut usage_update = None;
         let mut generated_title: Option<String> = None;
 
         for ev in raw {
@@ -317,7 +337,7 @@ impl DirectChatManager {
                     }));
                 }
                 ApiEvent::Usage(u) => {
-                    usage_update = Some(u);
+                    usage_update = Some((active.request_model.clone(), u));
                 }
                 ApiEvent::Done => {
                     if let Some(filter) = active.title_filter.as_mut() {
@@ -380,21 +400,9 @@ impl DirectChatManager {
         {
             self.append_assistant(&sid, text);
         }
-        if let Some(mut u) = usage_update {
+        if let Some((model, mut u)) = usage_update {
             if let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid) {
-                s.total_input_tokens += u.input_tokens;
-                s.total_output_tokens += u.output_tokens;
-                s.turns += 1;
-                s.usage_log.push(DirectUsageRecord {
-                    timestamp: (now_ms() / 1000.0) as i64,
-                    model: s.model.clone(),
-                    input_tokens: u.input_tokens,
-                    cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
-                    output_tokens: u.output_tokens,
-                });
-                u.total_input_tokens = s.total_input_tokens;
-                u.total_output_tokens = s.total_output_tokens;
-                u.turns = s.turns;
+                s.record_usage(model, &mut u);
                 self.save();
             }
             out.push(wrap(ServerEvent::SessionUsage {
@@ -468,4 +476,22 @@ fn save_sessions(dir: &Path, sessions: &[DirectSession]) -> std::io::Result<()> 
     let json = serde_json::to_string_pretty(sessions).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, dir.join(DirectChatManager::FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_selection_does_not_relabel_in_flight_usage() {
+        let mut manager = DirectChatManager::default();
+        let id = manager.create_session(Backend::Claude, "original");
+        let request_model = manager.sessions[0].model.clone();
+        manager.set_model(&id, "next");
+        let mut usage = Usage { input_tokens: 40, output_tokens: 7, ..Default::default() };
+        manager.sessions[0].record_usage(request_model, &mut usage);
+        assert_eq!(manager.sessions[0].model, "next");
+        assert_eq!(manager.telemetry_calls()[0].model, "original");
+        assert_eq!((usage.total_input_tokens, usage.total_output_tokens, usage.turns), (40, 7, 1));
+    }
 }
