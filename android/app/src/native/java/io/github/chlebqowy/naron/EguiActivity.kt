@@ -164,11 +164,19 @@ class EguiActivity : GameActivity() {
         fieldLayer.isFocusableInTouchMode = true
         addContentView(fieldLayer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         nativeOnHardwareKeyboard(resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY)
-        // Naron is its own app (io.github.chlebqowy.naron): it needs its own RUN_COMMAND grant.
-        if (ContextCompat.checkSelfPermission(this, Termux.PERMISSION_RUN) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
-        }
+        if (savedInstanceState == null) requestTermuxPermission()
         ensureNotificationChannel()
+    }
+
+    private fun requestTermuxPermission() {
+        if (hasTermuxPermission()) return
+        // Without Termux, Android would open a permission activity for a grant it cannot give.
+        try {
+            packageManager.getPermissionInfo(Termux.PERMISSION_RUN, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return
+        }
+        ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
     }
 
     override fun onResume() {
