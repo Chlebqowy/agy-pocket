@@ -210,6 +210,21 @@ fields and messages must be ignored. No `P` or `B` change.
   The reply comes at the end: `flow:result {action:"rollover", sessionId, newSessionId, ok, message}`;
   `ok:false` if the session is busy or the handoff turn failed or was stopped. A client moves to
   `newSessionId` only if it still shows `sessionId`. The new session also arrives in `sessions:list`.
+- `flow:options {autoresume: bool}` (no reply; a change is broadcast as `flow:state`): the Autoresume setting, kept
+  by the host in `session-flow.json` (default false, as on Acrux). The app sends it on connecting when
+  it differs from `bridge:hello.flowAutoresume`, and when the user toggles it.
+- `flow:resumed {sessionId, reason}` (broadcast): the bridge is continuing a cut-off turn by sending
+  `Continue the interrupted work from where you left off.` as an ordinary prompt (it appears as a user
+  message and `acp:prompt_started`). Rules, all on the bridge (`flowResumeDecision`): a turn is
+  *interrupted* when the bridge started with it open in `sessions.json` (crash, kill, restart) or when its
+  agent process exited during it (an error naming an exit/signal, not a limit or sign-in error). It is
+  continued only if Autoresume is on (or `bridge:restart`, `bridge:run_setup`, `bridge:enable_lan` or
+  `bridge:update_files` cut it off, which continues whatever the setting says), the agent had produced
+  output (otherwise the prompt was never seen: nothing is resent, `/resend` offers it), no approval or
+  question was open, it was not itself an automatic resume (one in a row, so it can't loop), the session's
+  folder exists, the agent's usage limit (`limitState`) isn't reached and the session isn't in a pause
+  checkpoint. The continue prompt runs ahead of the session's queued prompts, which follow. A client
+  that merely disconnects changes nothing: the turn keeps running on the bridge.
 - `flow:unpause {}`: loads and deletes the checkpoint and sends each still-existing session
   `/pickup <handoff> Resume the paused work, including any interrupted steps, skills, and subagents.`, then
   the prompts that were queued (Acrux drops them). `ok:false` "No saved pause checkpoint found" if none.

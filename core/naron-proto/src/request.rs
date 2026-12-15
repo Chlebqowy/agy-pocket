@@ -79,6 +79,11 @@ pub fn flow_unpause() -> Value {
     obj("flow:unpause", json!({}))
 }
 
+/// The app's Autoresume setting (`flow:options`); the host keeps it, so it holds with the app closed.
+pub fn flow_options(autoresume: bool) -> Value {
+    obj("flow:options", json!({"autoresume": autoresume}))
+}
+
 /// `/resend`: the host sends the messages the agent never saw, as one prompt.
 pub fn flow_resend(session_id: &str) -> Value {
     obj("flow:resend", json!({"sessionId": session_id}))

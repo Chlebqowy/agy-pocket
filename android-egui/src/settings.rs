@@ -643,6 +643,9 @@ pub struct Settings {
     pub config_host: crate::config_host::AppConfigSync,
     /// Native Android background notifications when an agent finishes, asks, or needs approval.
     pub notifications_enabled: bool,
+    /// Continue a turn an interruption cut off (the bridge restarting, its agent process exiting), as
+    /// Acrux's Autoresume. Off by default. The host does it (`flow:options`), so it holds with the app closed.
+    pub autoresume: bool,
 }
 
 impl Default for Settings {
@@ -676,6 +679,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             config_host: crate::config_host::AppConfigSync::default(),
             notifications_enabled: true,
+            autoresume: false,
         }
     }
 }

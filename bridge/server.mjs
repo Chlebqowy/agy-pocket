@@ -28,6 +28,7 @@ import { scanUsageAnalytics } from './telemetry.mjs';
 import {
   flowHandoffDir, flowLatestHandoff, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
   flowHandoffPrompt, flowPickupPrompt, flowBeginTurn, flowSeen, flowWaiting, flowEndTurn, flowUndelivered,
+  flowContinuePrompt, flowCutOff, flowIsProcessExit, flowResumeDecision,
 } from './session-flow.mjs';
 
 const storage = migrateStorage();
@@ -3137,6 +3138,7 @@ class AcpManager {
     this.turnStarts = new Map(); // sessionId -> when the running turn started (ms)
     this.queues = new Map(); // session -> prompts sent while its turn was running
     this._resumingQueues = new WeakSet(); // prevents duplicate resume triggers for restored queues
+    this._flowResuming = new WeakSet(); // sessions whose interrupted turn is about to be continued
     this._loadSessions();
   }
 
@@ -4242,10 +4244,56 @@ class AcpManager {
     this.broadcast(this.queueEvent(session));
   }
 
+  /**
+   * Continues a turn that was cut off, once, when the rules in `flowResumeDecision` allow it: Autoresume
+   * is on (or a restart the user asked for cut it off), the agent had the prompt, nothing waited for an
+   * answer, it wasn't resumed already, the folder exists, no usage limit and no pause hold the session.
+   * Runs on the bridge, so it works with the app closed; a phone that merely disconnected never gets here.
+   */
+  flowAutoResume(session, turn, why, delayMs) {
+    const backend = session.backend || 'agy';
+    const limit = limitState[backend];
+    const limited = Boolean(limit && (limit.resetsAt ? limit.resetsAt > Date.now() : Date.now() - (limit.at || 0) < 3600_000));
+    const decision = flowResumeDecision(turn, {
+      autoresume: flowState.autoresume,
+      cwdExists: Boolean(session.cwd) && fs.existsSync(session.cwd),
+      limited,
+      paused: Boolean(flowState.pause?.sessions.some((p) => p.id === session.id)),
+    });
+    if (!decision.ok) {
+      if (turn) bridgeLog('flow', `not continuing ${session.id}: ${decision.reason}`);
+      return false;
+    }
+    const resumes = (turn.resumes || 0) + 1;
+    this._flowResuming.add(session);
+    const timer = setTimeout(() => {
+      this._flowResuming.delete(session);
+      if (!this.sessions.has(session.id) || this.activeTurns.has(session) || flowState.pause) return;
+      bridgeLog('flow', `continuing ${session.id}: ${why}`);
+      this.broadcast({ type: 'flow:resumed', sessionId: session.id, reason: decision.reason });
+      // Straight into a turn, ahead of its queued prompts, which follow when it ends (as on Acrux).
+      this._runPrompt(session, flowContinuePrompt(), { flow: { auto: true, resumes } })
+        .catch((err) => this.broadcast({ type: 'bridge:error', message: err?.message || String(err) }));
+    }, delayMs);
+    timer.unref?.();
+    return true;
+  }
+
+  /** At start: each turn the last run left open is continued or dropped (never left to go stale). */
+  flowResumeInterrupted() {
+    for (const session of this.sessions.values()) {
+      const turn = session.flow?.turn;
+      if (!turn) continue;
+      flowEndTurn(session, 'error');
+      this.flowAutoResume(session, turn, 'the bridge restarted', 3000);
+    }
+    this._saveSessionsNow();
+  }
+
   /** Auto-sends persisted queued prompts once a restored session reconnects while idle. */
   resumeQueued(session) {
     if (!session || this.activeTurns.has(session) || !this.queuedTexts(session).length) return;
-    if (this._resumingQueues.has(session)) return;
+    if (this._resumingQueues.has(session) || this._flowResuming.has(session)) return;
     this._resumingQueues.add(session);
     setImmediate(() => {
       this._resumingQueues.delete(session);
@@ -4320,6 +4368,7 @@ class AcpManager {
     this.activeTurns.set(session, (this.activeTurns.get(session) || 0) + 1);
     let drainAfter = false;
     let outcome = 'done';
+    let exited = false;
     try {
       const res = await this._dispatchPrompt(session, text, titleNote);
       drainAfter = res?.stopReason !== 'error' && res?.stopReason !== 'cancelled';
@@ -4329,6 +4378,7 @@ class AcpManager {
     } catch (err) {
       outcome = 'error';
       const msg = err?.message || String(err);
+      exited = flowIsProcessExit(msg);
       if (noteLimitError(backendId, msg)) {
         const lim = limitState[backendId];
         broadcastUsageLimits();
@@ -4346,8 +4396,12 @@ ${msg}`);
         this.activeTurns.delete(session);
         this.turnStarts.delete(session.id);
         if (session._flowCancelled) { outcome = 'cancelled'; session._flowCancelled = false; }
-        flowEndTurn(session, outcome);
-        this._scheduleSaveSessions();
+        // A bridge that is going down leaves the turn marked: the next start decides whether to continue it.
+        if (!flowGoingDown) {
+          const ended = flowEndTurn(session, outcome);
+          this._saveSessionsNow();
+          if (exited && outcome === 'error') this.flowAutoResume(session, ended, 'its agent process exited', 2000);
+        }
         if (drainAfter) this._drainQueue(session);
       }
       if (backendId === 'codex') broadcastUsageLimits();
@@ -5134,6 +5188,7 @@ const acp = new AcpManager(config.agyBin);
 const FLOW_STATE_FILE = path.join(storage.state, 'session-flow.json');
 const flowState = flowLoadState(FLOW_STATE_FILE);
 const FLOW_FEATURES = ['flow'];
+acp.flowResumeInterrupted();
 
 /** `/resend`: sends the messages the agent never saw (a turn that failed before it had them), as one prompt. */
 function flowResend(sessionId) {
@@ -5167,6 +5222,15 @@ async function flowRollover(sessionId) {
   acp.sendPrompt({ sessionId: fresh.id, text: flowPickupPrompt(handoff), backend })
     .catch((err) => acp.broadcast({ type: 'bridge:error', message: err?.message || String(err) }));
   return { ok: true, sessionId, newSessionId: fresh.id, message: 'Rolled over to a fresh session' };
+}
+
+let flowGoingDown = false;
+
+/** A restart the user asked for: running turns are marked so the next start continues them. */
+function flowCutOffAll() {
+  flowGoingDown = true;
+  for (const session of acp.sessions.values()) flowCutOff(session);
+  acp._saveSessionsNow();
 }
 
 function flowBroadcastState() {
@@ -8165,7 +8229,7 @@ wssAcp.on('connection', (ws, req) => {
           acp.broadcast({ type: 'bridge:restarting' });
           const startScript = path.join(os.homedir(), '.naron', 'start-bridge.sh');
           setTimeout(() => {
-            acp._saveSessionsNow();
+            flowCutOffAll();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -8209,7 +8273,7 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'bridge:setup_started', script: setupScript });
           acp.broadcast({ type: 'bridge:restarting', reason: 'termux-setup' });
           setTimeout(() => {
-            acp._saveSessionsNow();
+            flowCutOffAll();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -8604,6 +8668,7 @@ wssAcp.on('connection', (ws, req) => {
               fs.copyFileSync(path.join(stagingDir, name), path.join(__dirname, name));
             }
           }
+          flowCutOffAll();
           reply({ type: 'bridge:update_started', written, buildTag: String(msg.buildTag || '') });
           const bashBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : 'bash';
           setTimeout(() => {
@@ -9161,7 +9226,7 @@ wssAcp.on('connection', (ws, req) => {
           });
           const startScript = path.join(os.homedir(), '.naron', 'start-bridge.sh');
           setTimeout(() => {
-            acp._saveSessionsNow();
+            flowCutOffAll();
             try { acp.proc?.kill('SIGTERM'); } catch {}
             acp.shutdownAllClaude();
             server.close(() => {});
@@ -9633,6 +9698,7 @@ process.on('uncaughtException', (err) => {
 });
 for (const sig of ['SIGTERM', 'SIGINT']) { // not SIGHUP: nohup ignores it on Termux
   process.on(sig, () => {
+    flowGoingDown = true;
     acp._saveSessionsNow();
     bridgeLog('process', `received ${sig}, exiting`);
     process.exit(sig === 'SIGINT' ? 130 : 143);

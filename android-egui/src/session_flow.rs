@@ -92,9 +92,28 @@ impl NaronApp {
         }
     }
 
+    /// Settings > Conversation UI > Autoresume: the host keeps it. Quietly nothing on a host without the flow.
+    pub(crate) fn flow_set_autoresume(&mut self, on: bool) {
+        if self.flow_supported() {
+            self.conn.send(request::flow_options(on));
+        }
+    }
+
     /// Folds the host's flow messages: the result toast of a request and the paused state.
     pub(crate) fn flow_ingest(&mut self, events: &[ClientEvent]) {
         for event in events {
+            // On connecting, the host is told the app's setting when it differs.
+            if let ClientEvent::Event { event: ServerEvent::Hello(hello), .. } = event
+                && hello.features.iter().any(|f| f == "flow")
+                && hello.flow_autoresume != self.settings.autoresume
+            {
+                self.conn.send(request::flow_options(self.settings.autoresume));
+            }
+            if let ClientEvent::Event { event: ServerEvent::Other { kind, .. }, .. } = event
+                && kind == "flow:resumed"
+            {
+                self.toast("Continuing the turn an interruption cut off");
+            }
             let ClientEvent::Event { event: ServerEvent::Other { kind, value }, .. } = event else { continue };
             if kind != "flow:result" {
                 continue;
