@@ -91,6 +91,7 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Command bar ("> Cmd"):** micro's commands. Tap a suggestion or type, then "Run" (or the keyboard's Done). ↑ recalls earlier lines.
 - `save [path]`, `quit`, `wq`, `discard`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
+- Text saves preserve LF or CRLF. Mixed files keep terminators by row, using the first row’s convention for extra lines.
 - Save As changes the path only after the bridge confirms the write. `wq` keeps the file open if you edit during a save. Close, Back and Reload preserve unsaved edits. Use `discard` to restore the last saved content.
 - `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence).
 - `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.

@@ -19,6 +19,7 @@ mod file_manager;
 mod hex_editor;
 mod bars;
 mod buffer;
+mod endings;
 mod commands;
 mod read;
 mod save;
@@ -210,6 +211,7 @@ pub struct EditorState {
     write_req: Option<save::PendingWrite>,
 
     // Visual editor helpers
+    endings: endings::LineEndings,
     history: Vec<String>,
     history_idx: usize,
     pub find_open: bool,
@@ -277,6 +279,7 @@ impl Default for EditorState {
             write_req: None,
             tools: tools::Tools::default(),
             find_shown: Default::default(),
+            endings: Default::default(),
             history: Vec::new(),
             history_idx: 0,
             find_open: false,
@@ -369,6 +372,7 @@ impl EditorState {
     fn clear_document(&mut self) {
         self.read_req = None;
         self.write_req = None;
+        self.endings = Default::default();
         self.saved_content.clear();
         self.draft.clear();
         self.history.clear();
@@ -394,11 +398,9 @@ impl EditorState {
         self.open_path = Some(path.to_owned());
         self.selected_file = Some(path.to_owned());
         self.mode = mode;
-        self.saved_content = content.to_owned();
-        self.draft = content.to_owned();
+        self.load_text(content);
         self.hex.load(content.as_bytes().to_vec());
         self.loading_file = false;
-        self.reset_history(content);
     }
 
     /// demo: the Open-a-file card with realistic sample bridge entries.
