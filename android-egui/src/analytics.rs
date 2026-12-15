@@ -4,6 +4,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use naron_proto::{ClientEvent, ServerEvent, request};
 use serde::{Deserialize, Serialize};
 
+mod groups;
+
+pub(crate) use groups::{AgentInfo, Group, Period};
+
 use crate::{NaronApp, connection::Status};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
@@ -60,6 +64,8 @@ pub(crate) struct TelemetryCall {
     pub thinking_tokens: u64,
     pub web_searches: u32,
     pub fast: bool,
+    /// Index into the reply's `agents`; absent from older bridges and for Direct API records.
+    pub agent: Option<u32>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -222,13 +228,14 @@ pub(crate) struct GroupRow {
     pub total: Totals,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Analysis {
     pub total: Totals,
     pub models: Vec<GroupRow>,
     pub projects: Vec<GroupRow>,
     pub sessions: Vec<GroupRow>,
-    pub days: Vec<GroupRow>,
+    /// Rows of Categories, Subagents or Over time, whichever is open.
+    pub breakdown: Result<Vec<GroupRow>, &'static str>,
     pub unpriced: BTreeSet<String>,
 }
 
@@ -248,7 +255,9 @@ pub(crate) enum Screen {
     Models,
     Projects,
     Sessions,
-    Days,
+    Categories,
+    Subagents,
+    OverTime,
 }
 
 #[derive(Debug, Default)]
@@ -290,6 +299,13 @@ pub(crate) struct UsageAnalytics {
     pub error: Option<String>,
     pub filters: Filters,
     pub screen: Screen,
+    /// Categories: the key to group by and the optional second level.
+    pub group: Group,
+    pub split: Option<Group>,
+    /// Over time: the bucket size.
+    pub period: Period,
+    /// The reply's optional `agents` table (empty for an older bridge).
+    pub agents: Vec<AgentInfo>,
     pub now: i64,
     request: Option<(u64, Instant)>,
 }
@@ -305,34 +321,45 @@ struct AnalyticsReply {
     bad_lines: usize,
     #[serde(default)]
     bad_files: usize,
+    #[serde(default)]
+    agents: Vec<AgentInfo>,
 }
 
 impl UsageAnalytics {
-    pub fn analysis(&self, direct: &[TelemetryCall]) -> Result<Analysis, &'static str> {
+    /// The calls (bridge scan plus Direct API) that pass the provider, project and date filters.
+    pub(crate) fn selected<'a>(&'a self, direct: &'a [TelemetryCall]) -> Result<Vec<&'a TelemetryCall>, &'static str> {
         let (from, to) = self.filters.bounds(self.now)?;
         let query = self.filters.project.trim().to_lowercase();
-        let mut analysis = Analysis::default();
+        Ok(self
+            .calls
+            .iter()
+            .chain(direct)
+            .filter(|call| {
+                call.timestamp >= from
+                    && call.timestamp < to
+                    && self.filters.provider.is_none_or(|provider| provider == call.provider)
+                    && (query.is_empty() || call.project.to_lowercase().contains(&query))
+            })
+            .collect())
+    }
+
+    pub fn analysis(&self, direct: &[TelemetryCall]) -> Result<Analysis, &'static str> {
+        let calls = self.selected(direct)?;
+        let mut total = Totals::default();
+        let mut unpriced = BTreeSet::new();
         let mut models = BTreeMap::<String, Totals>::new();
         let mut projects = BTreeMap::<String, Totals>::new();
         let mut sessions = BTreeMap::<(Provider, String), (String, String, Totals)>::new();
-        let mut days = BTreeMap::<i64, Totals>::new();
-        for call in self.calls.iter().chain(direct) {
-            if call.timestamp < from || call.timestamp >= to
-                || self.filters.provider.is_some_and(|provider| provider != call.provider)
-                || (!query.is_empty() && !call.project.to_lowercase().contains(&query))
-            {
-                continue;
-            }
-            analysis.total.add(call);
+        for call in &calls {
+            total.add(call);
             models.entry(call.model.clone()).or_default().add(call);
             projects.entry(if call.project.is_empty() { "Unknown project".into() } else { call.project.clone() }).or_default().add(call);
             let session = sessions.entry((call.provider, call.session_id.clone())).or_insert_with(|| {
                 (if call.title.is_empty() { call.session_id.clone() } else { call.title.clone() }, call.project.clone(), Totals::default())
             });
             session.2.add(call);
-            days.entry(call.timestamp.div_euclid(86_400) * 86_400).or_default().add(call);
             if call.cost().is_none() {
-                analysis.unpriced.insert(call.model.clone());
+                unpriced.insert(call.model.clone());
             }
         }
         fn sorted(rows: BTreeMap<String, Totals>) -> Vec<GroupRow> {
@@ -340,17 +367,20 @@ impl UsageAnalytics {
             rows.sort_by(|a, b| b.total.total_tokens().cmp(&a.total.total_tokens()).then_with(|| b.total.total_cost().total_cmp(&a.total.total_cost())));
             rows
         }
-        analysis.models = sorted(models);
-        analysis.projects = sorted(projects);
         let mut session_rows: Vec<_> = sessions.into_iter().map(|((provider, _), (title, project, total))| GroupRow {
             label: title,
             detail: format!("{} · {}", provider.label(), if project.is_empty() { "Unknown project" } else { &project }),
             total,
         }).collect();
         session_rows.sort_by(|a, b| b.total.total_tokens().cmp(&a.total.total_tokens()));
-        analysis.sessions = session_rows;
-        analysis.days = days.into_iter().rev().map(|(day, total)| GroupRow { label: format_date(day), detail: "UTC".into(), total }).collect();
-        Ok(analysis)
+        // Only the open view's grouping is worked out: this runs every frame.
+        let breakdown = match self.screen {
+            Screen::Categories => self.category_rows(&calls),
+            Screen::Subagents => self.subagent_cards(&calls),
+            Screen::OverTime => Ok(self.timeline_rows(&calls)),
+            _ => Ok(Vec::new()),
+        };
+        Ok(Analysis { total, models: sorted(models), projects: sorted(projects), sessions: session_rows, breakdown, unpriced })
     }
 
     pub fn demo() -> Self {
@@ -378,9 +408,36 @@ impl UsageAnalytics {
                 thinking_tokens: 600,
                 web_searches: u32::from(provider == Provider::Agy),
                 fast: false,
+                // Even entries of the agent table are main threads, odd ones the subagent of
+                // the same session; the second call of Claude and Antigravity is the subagent's.
+                agent: (provider != Provider::DirectApi).then_some(index as u32 * 2 + u32::from(part == 1 && matches!(provider, Provider::Claude | Provider::Agy))),
             })
         }).collect();
-        Self { open: true, calls, files: 10, now, ..Default::default() }
+        let agents = specs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (day, provider, _, _, _))| {
+                let main = AgentInfo {
+                    id: format!("session-{day}"),
+                    kind: "main".into(),
+                    category: if matches!(provider, Provider::Codex | Provider::Gemini) { "main" } else { "main thread" }.into(),
+                    category_source: "main thread".into(),
+                    ..Default::default()
+                };
+                let (description, category) = [("Explore: layout borders", "explore"), ("Review: usage pricing", "review"), ("", "untagged"), ("", "untagged"), ("", "untagged")][index];
+                let sub = AgentInfo {
+                    id: format!("agent-{day}"),
+                    sub: true,
+                    kind: "general-purpose".into(),
+                    description: description.into(),
+                    category: category.into(),
+                    category_source: "tag".into(),
+                    depth: 1,
+                };
+                [main, sub]
+            })
+            .collect();
+        Self { open: true, calls, agents, files: 10, now, ..Default::default() }
     }
 }
 
@@ -422,6 +479,7 @@ impl NaronApp {
                     match serde_json::from_value::<AnalyticsReply>(value.clone()) {
                         Ok(reply) => {
                             self.analytics.calls = reply.calls;
+                            self.analytics.agents = reply.agents;
                             self.analytics.calls.sort_by_key(|call| call.timestamp);
                             self.analytics.files = reply.files;
                             self.analytics.bad_lines = reply.bad_lines;

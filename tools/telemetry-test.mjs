@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { scanUsageAnalytics } from '../bridge/telemetry.mjs';
+import { scanUsageAnalytics, telemetryCategorize } from '../bridge/telemetry.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-telemetry-'));
 try {
@@ -113,6 +113,38 @@ try {
     }),
   ].join('\n'));
 
+  // 5. Subagents: a Claude subagent file with .meta.json, an Antigravity child conversation
+  // started with invoke_subagent, and a Codex thread spawned from another rollout.
+  const subDir = path.join(claudeDir, 'sess-c1', 'subagents');
+  fs.mkdirSync(subDir, { recursive: true });
+  fs.writeFileSync(path.join(subDir, 'agent-a1.meta.json'), JSON.stringify({ agentType: 'general-purpose', description: 'Review: server code', spawnDepth: 1 }));
+  fs.writeFileSync(path.join(subDir, 'agent-a1.jsonl'), JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-13T10:01:00Z',
+    sessionId: 'sess-c1',
+    cwd: '/home/user/app',
+    message: { id: 'msg-sub', model: 'claude-sonnet-5-5', usage: { input_tokens: 10, output_tokens: 5 } },
+  }));
+  const parentConv = '11111111-2222-3333-4444-555555555555';
+  const childConv = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  for (const id of [parentConv, childConv]) fs.mkdirSync(path.join(tmp, 'agy', id, '.system_generated', 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'agy', parentConv, '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'Parent task' }),
+    JSON.stringify({
+      step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-13T11:30:00Z', model: 'gemini-4-neon', input_tokens: 100, output_tokens: 10,
+      tool_calls: [{ name: 'invoke_subagent', args: { TypeName: '"research"', Role: '"find: callers"' } }],
+    }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', content: `Subagent started with conversationId: ${childConv}` }),
+  ].join('\n'));
+  fs.writeFileSync(path.join(tmp, 'agy', childConv, '.system_generated', 'logs', 'transcript.jsonl'), JSON.stringify({
+    step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-13T11:31:00Z', model: 'gemini-4-neon', input_tokens: 50, output_tokens: 5,
+  }));
+  fs.writeFileSync(path.join(codexDir, 'rollout-2026-12-13-sub.jsonl'), [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'codex-2', cwd: '/home/user/app', agent_nickname: 'Test: fixtures', source: { subagent: { thread_spawn: { parent_thread_id: 'codex-1' } } } } }),
+    JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-5.4' } }),
+    JSON.stringify({ type: 'event_msg', timestamp: '2026-12-13T13:05:00Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 700, cached_input_tokens: 0, output_tokens: 70, reasoning_output_tokens: 0 } } } }),
+  ].join('\n'));
+
   const res = scanUsageAnalytics({
     claudeRoot: path.join(tmp, 'claude'),
     agyRoots: [path.join(tmp, 'agy')],
@@ -120,10 +152,10 @@ try {
     codexRoots: [path.join(tmp, 'codex')],
   });
 
-  assert.equal(res.files, 4);
+  assert.equal(res.files, 9);
   assert.equal(res.badFiles, 0);
   assert.equal(res.badLines, 0);
-  assert.equal(res.calls.length, 5);
+  assert.equal(res.calls.length, 9);
 
   const claude = res.calls.find((c) => c.provider === 'claude');
   assert.equal(claude.outputTokens, 450);
@@ -132,7 +164,7 @@ try {
   assert.equal(claude.title, 'Fix build');
   console.log('ok   Claude transcripts deduplicate by message.id and split 5m/1h cache writes');
 
-  const agy = res.calls.find((c) => c.provider === 'agy');
+  const agy = res.calls.find((c) => c.provider === 'agy' && c.title === 'Audit usage');
   assert.equal(agy.title, 'Audit usage');
   assert.equal(agy.webSearches, 1);
   assert.equal(agy.cacheReadTokens, 12000);
@@ -150,6 +182,27 @@ try {
   assert.equal(codex[1].inputTokens, 1000); // 2000 - 1000
   assert.equal(codex[1].cacheReadTokens, 1000);
   console.log('ok   Codex rollout transcripts compute per-call counter deltas');
+
+  const agentOf = (c) => res.agents[c.agent];
+  const sub = res.calls.find((c) => c.provider === 'claude' && agentOf(c).sub);
+  assert.deepEqual([agentOf(sub).category, agentOf(sub).categorySource, agentOf(sub).depth], ['review', 'tag', 1]);
+  assert.equal(agentOf(claude).category, 'main thread');
+  const agyChild = res.calls.find((c) => c.provider === 'agy' && agentOf(c).sub);
+  assert.deepEqual([agentOf(agyChild).type, agentOf(agyChild).category], ['research', 'find']);
+  assert.equal(agyChild.sessionId, parentConv);
+  assert.equal(agyChild.title, 'Parent task');
+  const codexSub = res.calls.find((c) => c.provider === 'codex' && agentOf(c).sub);
+  assert.equal(codexSub.sessionId, 'codex-1');
+  assert.equal(agentOf(codexSub).category, 'test');
+  assert.equal(codexSub.title, 'Check tests');
+  console.log('ok   Subagents are classified and merged into their parent session');
+
+  assert.deepEqual(telemetryCategorize('[Review] server', 'x'), ['review', 'tag']);
+  assert.deepEqual(telemetryCategorize('Fix the build', 'x'), ['fix', 'keyword']);
+  assert.deepEqual(telemetryCategorize('Client code', 'Explore'), ['Explore', 'agent type']);
+  assert.deepEqual(telemetryCategorize('Kite classes', 'general-purpose'), ['untagged', 'agent type']);
+  assert.equal(telemetryCategorize('Look at this: the thing', 'x')[1], 'keyword');
+  console.log('ok   Categories follow the tag, keyword, agent type order');
   console.log('all passed');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

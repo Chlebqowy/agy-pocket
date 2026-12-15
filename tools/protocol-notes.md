@@ -146,3 +146,30 @@ Request builders in `request.rs`, typed events in `ServerEvent` (all replies car
   <target>Available}`; `setup:update {target}` behaves the same with `update:true`.
 - Web client state to mirror (localStorage): `naron.sync.v1` = `SyncConfig`, `naron.cloud.v1` =
   `CloudConfig` (Rust: `sync::SyncConfig`, `sync::CloudConfig`, each with `configure_request()`).
+
+## Usage analytics (`usage:analytics`)
+Request: `{type:"usage:analytics", reqId}` (no fields). Reply, echoing `reqId`:
+`usage:analytics {calls, files, badLines, badFiles, agents?}` (`bridge:error` if the scan throws).
+All times are Unix seconds and every bucket the clients draw is UTC (hours, days, weeks starting Monday).
+- `calls[]` (one per API response, sorted by `timestamp`): `timestamp` int s, `provider`
+  (`claude|agy|gemini|codex`; the app adds `directApi` for its own records), `project` string,
+  `sessionId` string, `title` string, `model` string, `inputTokens`, `cacheWrite5mTokens`,
+  `cacheWrite1hTokens`, `cacheReadTokens`, `outputTokens`, `thinkingTokens` (ints, fresh input excludes
+  cache reads), `webSearches` int, `fast` bool, and **optional `agent`**: int index into `agents`.
+- `agents?[]` (**optional**; only agents that have calls): `{id string, sub bool, type string (agent type
+  or "main"/"subagent"), description string, category string, categorySource "tag"|"keyword"|"agent type"
+  |"main thread"|"main", depth int (0 main, 1+ subagent)}`.
+- Absent `agents` / `agent` = an older bridge: clients show Categories and Subagents as unavailable
+  (never zeros) and Over time without per-category lines. Unknown fields must be ignored.
+- Classification is Acrux's `categorize`: `[tag] ...` or `tag: ...` prefix of the description (valid tag:
+  <=24 chars, <=2 words, letters/digits/space/-/_//), else the first word through a keyword table
+  (review, research, build, test, fix, read, plan, security), else the agent type (`untagged` for
+  ""/general-purpose/fork/claude/self). Main threads: `main thread` (Claude, Antigravity), `main`
+  (Gemini, Codex), as on the PC. Sources: Claude `subagents/agent-*.jsonl` + `.meta.json`
+  {agentType, description, spawnDepth}; Antigravity `invoke_subagent`/`swarm add` tool calls matched to the
+  child conversation ids in the next `GENERIC` line (child usage joins the root conversation's session);
+  Gemini `kind:"subagent"`; Codex `session_meta.source.subagent` (+ `thread_spawn.parent_thread_id`).
+- Client-side only: Group by / Then by (category, provider, agent type, model, project, chat, agent),
+  Over time (hour/day/week) and the subagent CSV (`provider,category,description,model,chat,project,
+  tokens,records,duration_seconds,estimated_usd,unpriced_records`, CRLF, quoted, cells starting with
+  `= + - @` get a leading `'`).

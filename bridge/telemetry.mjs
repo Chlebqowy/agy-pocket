@@ -31,6 +31,105 @@ function telemetryCleanTitle(raw) {
   return '';
 }
 
+
+// ---- Agents and categories (ported from Acrux `src/telemetry/data.rs`) --------------------------
+// Every call belongs to an agent: a main thread or a subagent. `scanUsageAnalytics` returns the
+// agents once in `agents` and each call points at its agent with `agent` (an index).
+
+const CATEGORY_KEYWORDS = {
+  review: ['review', 'reviews', 'audit', 'critique', 'assess', 'evaluate', 'grade'],
+  research: ['research', 'investigate', 'explore', 'find', 'search', 'locate', 'survey', 'look', 'analyze', 'analyse', 'study', 'compare', 'map', 'scan'],
+  build: ['implement', 'build', 'write', 'create', 'add', 'make', 'port', 'generate', 'refactor', 'update', 'convert', 'migrate', 'draft', 'compose'],
+  test: ['test', 'tests', 'verify', 'validate', 'check', 'run', 'benchmark', 'qa'],
+  fix: ['fix', 'debug', 'diagnose', 'repair', 'patch'],
+  read: ['fetch', 'read', 'summarize', 'summarise', 'download'],
+  plan: ['design', 'plan', 'architect', 'outline'],
+  security: ['exploit', 'attack', 'pentest', 'security', 'threat'],
+};
+const GENERIC_AGENT_TYPES = new Set(['', 'general-purpose', 'fork', 'claude', 'self']);
+
+/** Category of a subagent: an explicit "tag: ..." / "[tag] ..." prefix on its description, else a
+ * keyword from the description's first word, else its agent type. Returns [category, source]. */
+export function telemetryCategorize(description, agentType) {
+  const d = String(description || '').trim();
+  const valid = (raw) => {
+    const c = raw.trim();
+    return c.length > 0 && c.length <= 24 && c.split(/\s+/).length <= 2 && /^[\p{L}\p{N} _\-/]+$/u.test(c);
+  };
+  if (d.startsWith('[')) {
+    const end = d.indexOf(']');
+    if (end > 0 && valid(d.slice(1, end))) return [d.slice(1, end).trim().toLowerCase(), 'tag'];
+  }
+  const colon = d.indexOf(':');
+  if (colon >= 0 && valid(d.slice(0, colon)) && d.slice(colon + 1).trim()) {
+    return [d.slice(0, colon).trim().toLowerCase(), 'tag'];
+  }
+  const first = (d.split(/\s+/)[0] || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
+  for (const [category, words] of Object.entries(CATEGORY_KEYWORDS)) {
+    if (words.includes(first)) return [category, 'keyword'];
+  }
+  if (GENERIC_AGENT_TYPES.has(agentType || '')) return ['untagged', 'agent type'];
+  return [String(agentType), 'agent type'];
+}
+
+function telemetryMainAgent(id, category = 'main thread', description = '') {
+  return { id, sub: false, type: 'main', description, category, categorySource: category, depth: 0 };
+}
+
+function telemetrySubAgent(id, type, description, depth) {
+  const [category, categorySource] = telemetryCategorize(description, type);
+  return { id, sub: true, type, description, category, categorySource, depth };
+}
+
+/** Gemini CLI and Codex recordings: one agent per recording, merged into the parent's session. */
+function telemetryInsertRecording(reg, provider, rec) {
+  if (!rec.calls.length || reg.seen.has(`${provider}\0${rec.id}`)) return;
+  reg.seen.add(`${provider}\0${rec.id}`);
+  const sid = rec.parent || rec.id;
+  const key = `${provider}\0${sid}`;
+  let session = reg.sessions.get(key);
+  if (!session) {
+    session = { id: sid, project: rec.project, title: '' };
+    reg.sessions.set(key, session);
+  }
+  if (sid === rec.id) {
+    session.title = rec.title;
+    session.project = rec.project;
+  }
+  const agent = rec.subagent
+    ? telemetrySubAgent(rec.id, 'subagent', rec.title, 1)
+    : telemetryMainAgent(rec.id, 'main', rec.title);
+  for (const call of rec.calls) {
+    call.provider = provider;
+    call._agent = agent;
+    call._session = session;
+    reg.calls.push(call);
+  }
+}
+
+/** Copies session fields onto calls and replaces agent references by indexes into `agents`. */
+function telemetryFinish(reg) {
+  const agents = [];
+  const index = new Map();
+  for (const call of reg.calls) {
+    if (call._session) {
+      call.sessionId = call._session.id;
+      call.project = call._session.project;
+      call.title = call._session.title;
+      delete call._session;
+    }
+    const agent = call._agent;
+    delete call._agent;
+    if (!agent) continue;
+    if (!index.has(agent)) {
+      index.set(agent, agents.length);
+      agents.push(agent);
+    }
+    call.agent = index.get(agent);
+  }
+  return agents;
+}
+
 function telemetryCollectFiles(root, predicate, counters, skipDirs = new Set()) {
   const out = [];
   if (!root || !fs.existsSync(root)) return out;
@@ -57,7 +156,8 @@ function telemetryCollectFiles(root, predicate, counters, skipDirs = new Set()) 
   return out;
 }
 
-function telemetryScanClaude(root, calls, counters) {
+function telemetryScanClaude(root, reg, counters) {
+  const calls = reg.calls;
   if (!root || !fs.existsSync(root)) return;
   const skip = new Set(['tool-results', 'memory', '.system_generated']);
   const files = telemetryCollectFiles(root, (_full, name) => name.endsWith('.jsonl'), counters, skip);
@@ -67,6 +167,7 @@ function telemetryScanClaude(root, calls, counters) {
   const sessionTitle = new Map();
   const byMsg = new Map();
   const claudeCalls = [];
+  const mainAgents = new Map();
 
   for (const file of files) {
     const rel = path.relative(root, file);
@@ -74,6 +175,23 @@ function telemetryScanClaude(root, calls, counters) {
     const isSub = path.basename(path.dirname(file)) === 'subagents';
     const stem = path.basename(file, '.jsonl');
     const parentSid = isSub ? path.basename(path.dirname(path.dirname(file))) : stem;
+
+    let subAgent = null;
+    if (isSub) {
+      let meta = {};
+      try {
+        meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')) || {};
+      } catch {
+        // A subagent without a .meta.json is still a subagent, just untyped.
+      }
+      const depth = Number(meta.spawnDepth);
+      subAgent = telemetrySubAgent(
+        stem.replace(/^agent-/, ''),
+        typeof meta.agentType === 'string' ? meta.agentType : '',
+        typeof meta.description === 'string' ? meta.description : '',
+        Number.isFinite(depth) && depth >= 0 ? depth : 1,
+      );
+    }
 
     let raw;
     try {
@@ -141,6 +259,7 @@ function telemetryScanClaude(root, calls, counters) {
         webSearches,
         fast,
         _projectDir: projectDir,
+        _agent: subAgent || mainAgents.get(sid) || mainAgents.set(sid, telemetryMainAgent(sid)).get(sid),
       };
       const mid = typeof msg.id === 'string' ? msg.id : '';
       if (mid && byMsg.has(mid)) {
@@ -171,7 +290,46 @@ function telemetryScanClaude(root, calls, counters) {
   }
 }
 
-function telemetryScanAgy(roots, calls, counters) {
+function telemetryUnquote(value) {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return typeof parsed === 'string' ? parsed : value;
+    } catch {
+      return value;
+    }
+  }
+  return value === undefined || value === null ? '' : JSON.stringify(value);
+}
+
+/** First 80 characters of a request with whitespace collapsed (a subagent's description). */
+function telemetryAgyDescription(content) {
+  let body = String(content || '');
+  const start = body.indexOf('<USER_REQUEST>');
+  if (start !== -1) body = body.slice(start + '<USER_REQUEST>'.length);
+  const end = body.indexOf('</USER_REQUEST>');
+  if (end !== -1) body = body.slice(0, end);
+  const collapsed = body.split(/\s+/).filter(Boolean).join(' ');
+  const chars = [...collapsed];
+  return chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : collapsed;
+}
+
+/** Known conversation ids mentioned in `text` (36 characters with dashes at 8, 13, 18, 23). */
+function telemetryKnownIds(text, known, exclude) {
+  const out = [];
+  for (let i = 0; i + 36 <= text.length; i += 1) {
+    if (text[i + 8] !== '-' || text[i + 13] !== '-' || text[i + 18] !== '-' || text[i + 23] !== '-') continue;
+    const candidate = text.slice(i, i + 36);
+    if (candidate !== exclude && known.has(candidate)) {
+      if (!out.includes(candidate)) out.push(candidate);
+      i += 35;
+    }
+  }
+  return out;
+}
+
+function telemetryScanAgy(roots, reg, counters) {
+  const transcripts = [];
   const seenConvs = new Set();
   for (const root of roots) {
     if (!root || !fs.existsSync(root)) continue;
@@ -183,105 +341,159 @@ function telemetryScanAgy(roots, calls, counters) {
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const convId = entry.name;
-      if (seenConvs.has(convId)) continue;
-      const transcript = path.join(root, convId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!entry.isDirectory() || seenConvs.has(entry.name)) continue;
+      const transcript = path.join(root, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
       if (!fs.existsSync(transcript)) continue;
-      seenConvs.add(convId);
-      counters.files += 1;
+      seenConvs.add(entry.name);
+      transcripts.push([entry.name, transcript]);
+    }
+  }
 
-      let raw;
+  const convs = [];
+  const childMeta = new Map(); // child conversation id -> { parent, type, description }
+  for (const [convId, transcript] of transcripts) {
+    counters.files += 1;
+    let raw;
+    try {
+      raw = fs.readFileSync(transcript, 'utf8');
+    } catch {
+      counters.badFiles += 1;
+      continue;
+    }
+    let title = '';
+    let project = '';
+    const calls = [];
+    const seenSteps = new Set();
+    const pendingSpawns = [];
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const wantTitle = !title && trimmed.includes('"USER_INPUT"');
+      const isPlanner = trimmed.includes('"PLANNER_RESPONSE"');
+      const maybeSpawnResult = pendingSpawns.length > 0 && trimmed.includes('"GENERIC"');
+      if (!wantTitle && !isPlanner && !maybeSpawnResult) continue;
+      let obj;
       try {
-        raw = fs.readFileSync(transcript, 'utf8');
+        obj = JSON.parse(trimmed);
       } catch {
-        counters.badFiles += 1;
+        counters.badLines += 1;
         continue;
       }
-      let title = '';
-      let project = '';
-      const convCalls = [];
-      const seenSteps = new Set();
-      for (const line of raw.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const wantTitle = !title && trimmed.includes('"USER_INPUT"');
-        const isPlanner = trimmed.includes('"PLANNER_RESPONSE"');
-        if (!wantTitle && !isPlanner) continue;
-        let obj;
-        try {
-          obj = JSON.parse(trimmed);
-        } catch {
-          counters.badLines += 1;
-          continue;
+      if (obj.type === 'USER_INPUT' && !title && typeof obj.content === 'string') {
+        title = telemetryCleanTitle(obj.content);
+        continue;
+      }
+      if (obj.type === 'GENERIC' && pendingSpawns.length > 0 && typeof obj.content === 'string') {
+        for (const childId of telemetryKnownIds(obj.content, seenConvs, convId)) {
+          if (childMeta.has(childId)) continue;
+          const [type, description] = pendingSpawns.shift() || ['subagent', ''];
+          childMeta.set(childId, { parent: convId, type, description });
         }
-        if (obj.type === 'USER_INPUT' && !title && typeof obj.content === 'string') {
-          title = telemetryCleanTitle(obj.content);
-          continue;
-        }
-        if (obj.type !== 'PLANNER_RESPONSE') continue;
-        let webSearches = 0;
-        if (Array.isArray(obj.tool_calls)) {
-          for (const tc of obj.tool_calls) {
-            if (tc?.name === 'search_web') webSearches += 1;
-            if (!project && tc?.args && typeof tc.args === 'object') {
-              for (const k of ['Path', 'Cwd', 'TargetFile', 'AbsolutePath', 'SearchPath', 'DirectoryPath']) {
-                const v = tc.args[k];
-                if (typeof v === 'string' && v.trim()) {
-                  const clean = v.replace(/^"|"$/g, '');
-                  const dir = path.extname(clean) ? path.dirname(clean) : clean;
-                  if (dir && dir !== '.') {
-                    project = dir;
-                    break;
-                  }
+        continue;
+      }
+      if (obj.type !== 'PLANNER_RESPONSE') continue;
+      let webSearches = 0;
+      if (Array.isArray(obj.tool_calls)) {
+        for (const tc of obj.tool_calls) {
+          if (tc?.name === 'search_web') webSearches += 1;
+          const args = tc?.args && typeof tc.args === 'object' ? tc.args : null;
+          if (!args) continue;
+          if (!project) {
+            for (const k of ['Path', 'Cwd', 'TargetFile', 'AbsolutePath', 'SearchPath', 'DirectoryPath']) {
+              const v = args[k];
+              if (typeof v === 'string' && v.trim()) {
+                const clean = v.replace(/^"|"$/g, '');
+                const dir = path.extname(clean) ? path.dirname(clean) : clean;
+                if (dir && dir !== '.') {
+                  project = dir;
+                  break;
                 }
               }
             }
           }
+          if (tc.name === 'invoke_subagent') {
+            const role = telemetryUnquote(args.Role);
+            pendingSpawns.push([
+              telemetryUnquote(args.TypeName),
+              role || (args.Prompt === undefined ? '' : telemetryAgyDescription(telemetryUnquote(args.Prompt))),
+            ]);
+          } else if (tc.name === 'swarm' && telemetryUnquote(args.action) === 'add') {
+            pendingSpawns.push(['swarm', telemetryUnquote(args.name)]);
+          }
         }
-        const model = typeof obj.model === 'string' ? obj.model : '';
-        if (!model || model.startsWith('<')) continue;
-        if (obj.input_tokens === undefined && obj.output_tokens === undefined && obj.cache_read_tokens === undefined) {
-          continue;
-        }
-        const ts = telemetryParseTs(obj.created_at);
-        if (ts === null) continue;
-        if (typeof obj.step_index === 'number') {
-          if (seenSteps.has(obj.step_index)) continue;
-          seenSteps.add(obj.step_index);
-        }
-        const inputTokens = telemetryNonNeg(obj.input_tokens);
-        const cacheReadTokens = telemetryNonNeg(obj.cache_read_tokens);
-        const outputTokens = telemetryNonNeg(obj.output_tokens);
-        const thinkingTokens = telemetryNonNeg(obj.thinking_tokens);
-        if (inputTokens === 0 && cacheReadTokens === 0 && outputTokens === 0) continue;
-        convCalls.push({
-          timestamp: ts,
-          provider: 'agy',
-          project: '',
-          sessionId: convId,
-          title: '',
-          model,
-          inputTokens,
-          cacheWrite5mTokens: 0,
-          cacheWrite1hTokens: 0,
-          cacheReadTokens,
-          outputTokens,
-          thinkingTokens,
-          webSearches,
-          fast: false,
-        });
       }
-      for (const rec of convCalls) {
-        rec.project = project;
-        rec.title = title;
-        calls.push(rec);
+      const model = typeof obj.model === 'string' ? obj.model : '';
+      if (!model || model.startsWith('<')) continue;
+      if (obj.input_tokens === undefined && obj.output_tokens === undefined && obj.cache_read_tokens === undefined) {
+        continue;
       }
+      const ts = telemetryParseTs(obj.created_at);
+      if (ts === null) continue;
+      if (typeof obj.step_index === 'number') {
+        if (seenSteps.has(obj.step_index)) continue;
+        seenSteps.add(obj.step_index);
+      }
+      const inputTokens = telemetryNonNeg(obj.input_tokens);
+      const cacheReadTokens = telemetryNonNeg(obj.cache_read_tokens);
+      const outputTokens = telemetryNonNeg(obj.output_tokens);
+      const thinkingTokens = telemetryNonNeg(obj.thinking_tokens);
+      if (inputTokens === 0 && cacheReadTokens === 0 && outputTokens === 0) continue;
+      calls.push({
+        timestamp: ts,
+        provider: 'agy',
+        project: '',
+        sessionId: '',
+        title: '',
+        model,
+        inputTokens,
+        cacheWrite5mTokens: 0,
+        cacheWrite1hTokens: 0,
+        cacheReadTokens,
+        outputTokens,
+        thinkingTokens,
+        webSearches,
+        fast: false,
+      });
+    }
+    convs.push({ id: convId, title, project, calls });
+  }
+
+  // A subagent's conversation belongs to the session of the conversation that started it.
+  const byId = new Map(convs.map((conv) => [conv.id, conv]));
+  const resolveRoot = (id) => {
+    let cur = id;
+    let depth = 0;
+    const seen = new Set();
+    while (childMeta.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = childMeta.get(cur).parent;
+      depth += 1;
+    }
+    return [cur, depth];
+  };
+  const mainAgents = new Map();
+  for (const conv of convs) {
+    if (!conv.calls.length) continue;
+    const [rootId, depth] = resolveRoot(conv.id);
+    const root = byId.get(rootId) || conv;
+    const session = { id: rootId, project: root.project || conv.project, title: root.title };
+    let agent;
+    if (depth === 0) {
+      agent = mainAgents.get(rootId) || telemetryMainAgent(conv.id);
+      mainAgents.set(rootId, agent);
+    } else {
+      const meta = childMeta.get(conv.id);
+      agent = telemetrySubAgent(conv.id, meta?.type || '', meta?.description || conv.title, depth);
+    }
+    for (const call of conv.calls) {
+      call._agent = agent;
+      call._session = session;
+      reg.calls.push(call);
     }
   }
 }
 
-function telemetryScanGemini(root, calls, counters) {
+function telemetryScanGemini(root, reg, counters) {
   if (!root || !fs.existsSync(root)) return;
   const files = telemetryCollectFiles(
     root,
@@ -292,7 +504,6 @@ function telemetryScanGemini(root, calls, counters) {
     },
     counters,
   );
-  const seenSessions = new Set();
   for (const file of files.reverse()) {
     counters.files += 1;
     let raw;
@@ -307,6 +518,7 @@ function telemetryScanGemini(root, calls, counters) {
     const project = chatsIdx > 0 ? parts[chatsIdx - 1] : '';
     let sessionId = '';
     let title = '';
+    let subagent = false;
     const byMsg = new Map();
 
     const applyMessage = (row) => {
@@ -353,6 +565,7 @@ function telemetryScanGemini(root, calls, counters) {
       const meta = val.$set && typeof val.$set === 'object' ? val.$set : val;
       if (typeof meta.sessionId === 'string' && meta.sessionId) sessionId = meta.sessionId;
       if (typeof meta.summary === 'string' && meta.summary.trim()) title = meta.summary.trim().slice(0, 120);
+      if (typeof meta.kind === 'string') subagent = meta.kind === 'subagent';
       if (Array.isArray(meta.messages)) {
         for (const row of meta.messages) applyMessage(row);
       } else {
@@ -378,18 +591,13 @@ function telemetryScanGemini(root, calls, counters) {
         }
       }
     }
-    if (!sessionId || seenSessions.has(sessionId)) continue;
-    seenSessions.add(sessionId);
-    for (const rec of byMsg.values()) {
-      rec.sessionId = sessionId;
-      rec.title = title;
-      calls.push(rec);
-    }
+    if (!sessionId) continue;
+    const recCalls = [...byMsg.values()].sort((a, b) => a.timestamp - b.timestamp);
+    telemetryInsertRecording(reg, 'gemini', { id: sessionId, parent: null, project, title, subagent, calls: recCalls });
   }
 }
 
-function telemetryScanCodex(roots, calls, counters) {
-  const seenSessions = new Set();
+function telemetryScanCodex(roots, reg, counters) {
   for (const root of roots) {
     if (!root || !fs.existsSync(root)) continue;
     const files = telemetryCollectFiles(
@@ -407,6 +615,8 @@ function telemetryScanCodex(roots, calls, counters) {
         continue;
       }
       let sessionId = '';
+      let parent = null;
+      let subagent = false;
       let project = '';
       let title = '';
       let model = '';
@@ -427,6 +637,9 @@ function telemetryScanCodex(roots, calls, counters) {
         if (ev.type === 'session_meta') {
           if (typeof p.id === 'string' && p.id) sessionId = p.id;
           if (typeof p.cwd === 'string') project = p.cwd;
+          subagent = Boolean(p.source && typeof p.source === 'object' && 'subagent' in p.source);
+          const spawn = p.source?.subagent?.thread_spawn?.parent_thread_id;
+          parent = typeof spawn === 'string' && spawn ? spawn : null;
           if (typeof p.agent_nickname === 'string' && p.agent_nickname) title = p.agent_nickname;
         } else if (ev.type === 'turn_context') {
           if (typeof p.model === 'string' && p.model) model = p.model;
@@ -500,14 +713,8 @@ function telemetryScanCodex(roots, calls, counters) {
           }
         }
       }
-      if (!sessionId || seenSessions.has(sessionId)) continue;
-      seenSessions.add(sessionId);
-      for (const rec of fileCalls) {
-        rec.sessionId = sessionId;
-        rec.project = project;
-        rec.title = title;
-        calls.push(rec);
-      }
+      if (!sessionId) continue;
+      telemetryInsertRecording(reg, 'codex', { id: sessionId, parent, project, title, subagent, calls: fileCalls });
     }
   }
 }
@@ -526,15 +733,18 @@ export function scanUsageAnalytics(roots = null) {
       path.join(home, '.codex', 'archived_sessions'),
     ],
   };
-  const calls = [];
+  const reg = { calls: [], sessions: new Map(), seen: new Set() };
   const counters = { files: 0, badLines: 0, badFiles: 0 };
-  telemetryScanClaude(cfg.claudeRoot, calls, counters);
-  telemetryScanAgy(cfg.agyRoots || [], calls, counters);
-  telemetryScanGemini(cfg.geminiRoot, calls, counters);
-  telemetryScanCodex(cfg.codexRoots || [], calls, counters);
+  telemetryScanClaude(cfg.claudeRoot, reg, counters);
+  telemetryScanAgy(cfg.agyRoots || [], reg, counters);
+  telemetryScanGemini(cfg.geminiRoot, reg, counters);
+  telemetryScanCodex(cfg.codexRoots || [], reg, counters);
+  const agents = telemetryFinish(reg);
+  const calls = reg.calls;
   calls.sort((a, b) => a.timestamp - b.timestamp);
   return {
     calls,
+    agents,
     files: counters.files,
     badLines: counters.badLines,
     badFiles: counters.badFiles,

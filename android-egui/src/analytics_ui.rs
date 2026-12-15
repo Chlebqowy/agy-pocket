@@ -1,6 +1,7 @@
 use egui::{Id, Rect, RichText, Sense, Ui, vec2};
 
-use crate::analytics::{GroupRow, Provider, Range, Screen, Totals};
+use crate::analytics::{GroupRow, Group, Period, Provider, Range, Screen, Totals};
+use crate::platform;
 use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{ButtonKind, Icon, Palette, button, card, field_box, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
@@ -13,12 +14,14 @@ const RANGES: [(Range, &str); 4] = [
     (Range::Custom, "Custom"),
 ];
 
-const SCREENS: [(Screen, &str); 5] = [
+const SCREENS: [(Screen, &str); 7] = [
     (Screen::Summary, "Summary"),
     (Screen::Models, "Models"),
     (Screen::Projects, "Projects"),
     (Screen::Sessions, "Sessions"),
-    (Screen::Days, "Days"),
+    (Screen::Categories, "Categories"),
+    (Screen::Subagents, "Subagents"),
+    (Screen::OverTime, "Over time"),
 ];
 
 impl NaronApp {
@@ -84,6 +87,10 @@ impl NaronApp {
         let mut from = self.analytics.filters.from.clone();
         let mut through = self.analytics.filters.through.clone();
         let mut view = self.analytics.screen;
+        let mut group = self.analytics.group;
+        let mut split = self.analytics.split;
+        let mut period = self.analytics.period;
+        let mut copy_csv = false;
         let loading = self.analytics.loading;
         let files = self.analytics.files;
         let bad_lines = self.analytics.bad_lines;
@@ -141,23 +148,7 @@ impl NaronApp {
 
                     // Screen tabs stay pinned under the header; filters & content scroll together
                     // so landscape screens still have plenty of room for the breakdown.
-                    ui.horizontal_wrapped(|ui| {
-                        for (sc, label) in SCREENS {
-                            let selected = view == sc;
-                            if button(
-                                ui,
-                                if selected { ButtonKind::Primary } else { ButtonKind::Secondary },
-                                None,
-                                label,
-                                pal,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                view = sc;
-                            }
-                        }
-                    });
+                    pills(ui, pal, SCREENS, &mut view);
 
                     let scroll_h = (inner.bottom() - ui.cursor().top()).max(110.0);
                     egui::ScrollArea::vertical()
@@ -166,43 +157,10 @@ impl NaronApp {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             // Provider filter pills
-                            ui.horizontal_wrapped(|ui| {
-                                for p in Provider::FILTERS {
-                                    let label = p.map_or("All", Provider::short_label);
-                                    let selected = provider == p;
-                                    if button(
-                                        ui,
-                                        if selected { ButtonKind::Primary } else { ButtonKind::Secondary },
-                                        None,
-                                        label,
-                                        pal,
-                                        true,
-                                    )
-                                    .clicked()
-                                    {
-                                        provider = p;
-                                    }
-                                }
-                            });
+                            pills(ui, pal, Provider::FILTERS.map(|p| (p, p.map_or("All", Provider::short_label))), &mut provider);
 
                             // Date range pills (UTC)
-                            ui.horizontal_wrapped(|ui| {
-                                for (r, label) in RANGES {
-                                    let selected = range == r;
-                                    if button(
-                                        ui,
-                                        if selected { ButtonKind::Primary } else { ButtonKind::Secondary },
-                                        None,
-                                        label,
-                                        pal,
-                                        true,
-                                    )
-                                    .clicked()
-                                    {
-                                        range = r;
-                                    }
-                                }
-                            });
+                            pills(ui, pal, RANGES, &mut range);
 
                             if range == Range::Custom {
                                 ui.horizontal(|ui| {
@@ -253,7 +211,27 @@ impl NaronApp {
                                     Screen::Models => render_rows(ui, pal, &data.models),
                                     Screen::Projects => render_rows(ui, pal, &data.projects),
                                     Screen::Sessions => render_rows(ui, pal, &data.sessions),
-                                    Screen::Days => render_rows(ui, pal, &data.days),
+                                    Screen::Categories => {
+                                        section_label(ui, pal, "Group by");
+                                        pills(ui, pal, Group::LIST.map(|g| (g, g.label())), &mut group);
+                                        section_label(ui, pal, "Then by");
+                                        let then = std::iter::once((None, "None")).chain(Group::LIST.into_iter().filter(|g| *g != group).map(|g| (Some(g), g.label())));
+                                        pills(ui, pal, then, &mut split);
+                                        render_breakdown(ui, pal, &data.breakdown, "No usage matches these filters.");
+                                    }
+                                    Screen::Subagents => {
+                                        if matches!(&data.breakdown, Ok(rows) if !rows.is_empty())
+                                            && button(ui, ButtonKind::Secondary, None, "Copy subagent CSV", pal, true).clicked()
+                                        {
+                                            copy_csv = true;
+                                        }
+                                        render_breakdown(ui, pal, &data.breakdown, "No subagent usage matches these filters.");
+                                    }
+                                    Screen::OverTime => {
+                                        pills(ui, pal, Period::OPTIONS, &mut period);
+                                        ui.label(RichText::new("Time buckets are in UTC; weeks start on Monday.").size(11.0).color(pal.text_muted));
+                                        render_breakdown(ui, pal, &data.breakdown, "No usage matches these filters.");
+                                    }
                                 },
                             }
                         });
@@ -266,6 +244,18 @@ impl NaronApp {
         self.analytics.filters.from = from;
         self.analytics.filters.through = through;
         self.analytics.screen = view;
+        self.analytics.group = group;
+        self.analytics.split = split.filter(|s| *s != group);
+        self.analytics.period = period;
+        if copy_csv {
+            match self.analytics.subagent_csv(&direct_calls) {
+                Some(csv) => {
+                    platform::copy_to_clipboard(ctx, &csv);
+                    self.toast("Copied subagent CSV");
+                }
+                None => self.toast("No subagent rows to copy"),
+            }
+        }
         if close {
             self.analytics.open = false;
         }
@@ -273,6 +263,36 @@ impl NaronApp {
             self.refresh_usage(ctx);
         }
         true
+    }
+}
+
+/// A wrapped row of segmented buttons: the selected one is primary.
+fn pills<T: Copy + PartialEq>(ui: &mut Ui, pal: &Palette, options: impl IntoIterator<Item = (T, &'static str)>, value: &mut T) {
+    ui.horizontal_wrapped(|ui| {
+        for (option, label) in options {
+            let kind = if *value == option { ButtonKind::Primary } else { ButtonKind::Secondary };
+            if button(ui, kind, None, label, pal, true).clicked() {
+                *value = option;
+            }
+        }
+    });
+}
+
+fn section_label(ui: &mut Ui, pal: &Palette, text: &str) {
+    ui.label(RichText::new(text).size(11.0).strong().color(pal.text_muted));
+}
+
+/// Rows of Categories, Subagents or Over time, or the plain reason they are unavailable.
+fn render_breakdown(ui: &mut Ui, pal: &Palette, rows: &Result<Vec<GroupRow>, &'static str>, empty: &str) {
+    match rows {
+        Err(reason) => card(ui, pal, Some(pal.warning), |ui| {
+            ui.label(RichText::new("Unavailable").size(12.5).strong().color(pal.warning));
+            ui.label(RichText::new(*reason).size(12.0).color(pal.text_secondary));
+        }),
+        Ok(rows) if rows.is_empty() => {
+            ui.label(RichText::new(empty).size(12.0).color(pal.text_muted));
+        }
+        Ok(rows) => render_rows(ui, pal, rows),
     }
 }
 
@@ -406,7 +426,8 @@ fn render_rows(ui: &mut Ui, pal: &Palette, rows: &[GroupRow]) {
         return;
     }
     let top_tokens = rows.iter().map(|r| r.total.total_tokens()).max().unwrap_or(1).max(1) as f32;
-    for row in rows.iter().take(120) {
+    const SHOWN: usize = 120;
+    for row in rows.iter().take(SHOWN) {
         let t: &Totals = &row.total;
         card(ui, pal, None, |ui| {
             ui.horizontal(|ui| {
@@ -437,6 +458,9 @@ fn render_rows(ui: &mut Ui, pal: &Palette, rows: &[GroupRow]) {
             }
         });
         ui.add_space(4.0);
+    }
+    if rows.len() > SHOWN {
+        ui.label(RichText::new(format!("Showing the first {SHOWN} of {} rows. Narrow the date range to see the rest.", rows.len())).size(11.0).color(pal.text_muted));
     }
 }
 
