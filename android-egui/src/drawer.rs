@@ -1504,8 +1504,7 @@ impl NaronApp {
                     {
                         rename_row(ui, rename, can_change, selected, pal)
                     } else {
-                        let unread = !selected && crate::notify::is_unread(&session.id);
-                        session_row(ui, session, selected, armed, can_change, unread, pal, &custom)
+                        session_row(ui, session, selected, armed, can_change, pal, &custom)
                     }
                 })
                 .inner);
@@ -1846,7 +1845,6 @@ fn session_row(
     selected: bool,
     armed: bool,
     can_change: bool,
-    unread: bool,
     pal: &Palette,
     custom: &CustomPalette,
 ) -> RowAction {
@@ -1958,6 +1956,7 @@ fn session_row(
     {
         action = RowAction::Delete;
     }
+    let unread = !selected && crate::notify::is_unread(&session.id);
     let tag = pal.with_agent(agent_of(session.backend()), custom);
     // .session-row: padding 8, padding-right 4
     row_content(
