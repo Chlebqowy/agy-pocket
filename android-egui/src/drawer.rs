@@ -611,6 +611,57 @@ impl NaronApp {
         }
     }
 
+    /// `/cloud` with its arguments: `next`, `repo [url [branch]]` and `open <id|title>` as on the
+    /// PC, else [`Self::cloud_slash`].
+    pub(crate) fn cloud_command(&mut self, args: &[String]) {
+        let sub = args.first().map(|a| a.to_ascii_lowercase());
+        match sub.as_deref() {
+            Some("next") => {
+                let locations = &self.settings.cloud.locations;
+                let at = locations.iter().position(|l| l.id == self.settings.cloud.active_location_id).unwrap_or(0);
+                let Some(next) = locations.get((at + 1) % locations.len().max(1)).cloned() else { return };
+                self.cloud_select_location(next.id);
+                self.toast(format!("Cloud location: {}", next.name));
+            }
+            Some("repo") => match args.get(1) {
+                None => {
+                    let active = self.settings.cloud.active_location(None);
+                    let repo = if active.repo_url.is_empty() { "(not set)" } else { active.repo_url.as_str() };
+                    self.toast(format!("Cloud repo: {repo} (branch: {})", active.branch));
+                }
+                Some(url) => {
+                    let cloud = &mut self.settings.cloud;
+                    let active = cloud.active_location_id.clone();
+                    if let Some(l) = cloud.locations.iter_mut().find(|l| l.id == active) {
+                        l.repo_url = url.clone();
+                        if let Some(branch) = args.get(2) {
+                            l.branch = branch.clone();
+                        }
+                    }
+                    crate::settings::mirror_active_location(cloud);
+                    self.mark_dirty();
+                    self.conn.send(self.settings.cloud.configure_request());
+                    self.toast(format!("Cloud repo set to {url}"));
+                }
+            },
+            Some("open" | "load") => {
+                let query = args[1..].join(" ").to_ascii_lowercase();
+                let found = self.drawer.cloud.conversations.iter().find(|c| {
+                    !query.is_empty()
+                        && (c.id.to_ascii_lowercase().starts_with(&query) || c.title.to_ascii_lowercase().contains(&query))
+                });
+                match found.map(|c| (c.id.clone(), c.location_id.clone())) {
+                    Some((id, location)) => self.cloud_open(&id, &location),
+                    None => {
+                        self.conn.send(request::cloud_list(None));
+                        self.toast("No matching cloud conversation found");
+                    }
+                }
+            }
+            _ => self.cloud_slash(sub.as_deref()),
+        }
+    }
+
     /// `handleSelectCloudLocation`: saves the config (`sync:configure`) and refreshes the list.
     fn cloud_select_location(&mut self, id: String) {
         self.settings.cloud.active_location_id = id;

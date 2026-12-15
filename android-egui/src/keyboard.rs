@@ -56,6 +56,7 @@ pub enum Cmd {
     Resume,
     CloudSave,
     CloudSync,
+    CloudNext,
     Stop,
     Allow,
     Always,

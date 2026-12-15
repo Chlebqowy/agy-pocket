@@ -294,6 +294,7 @@ impl NaronApp {
             Cmd::Resume => self.run_key(ctx, Cmd::SidebarMode),
             Cmd::CloudSave => self.cloud_slash(Some("save")),
             Cmd::CloudSync => self.cloud_slash(Some("sync")),
+            Cmd::CloudNext => self.cloud_command(&["next".to_owned()]),
             Cmd::Stop => self.stop_turn(),
             Cmd::Allow => drop(self.answer_permission(&["allow_once", "allow_always"])),
             Cmd::Always => drop(self.answer_permission(&["allow_always", "allow_once"])),

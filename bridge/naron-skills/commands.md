@@ -37,6 +37,13 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/settings [tab]` | Opens Settings, on the named tab if given (`accounts`, `agents`, `bridges`, `editor`, `keys`, `look`, `conversation-ui`, `sync`, `about`) |
 | `/resume` | Opens the Sessions list (same as `Ctrl+S`) |
 | `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
+| `/cloud next` | Switches to the next cloud location (`Alt+L`) |
+| `/cloud repo [url [branch]]` | Shows the active location's repository, or sets its URL (and branch) |
+| `/cloud open <id or title>` | Opens a saved cloud conversation from the list |
+| `/copy` | Copies the last reply |
+| `/allow`, `/always`, `/deny` | Answer the pending tool approval like the card's buttons (`Alt+Y`, `Alt+A`, `Alt+N`). A toast says so when none is pending. |
+| `/top`, `/bottom` | Scroll the conversation to the start or the latest message (`Alt+PageUp`, `Alt+PageDown`) |
+| `/hex [path]` | Opens a file in the Editor's Hex mode. With no path, switches the open file to Hex. |
 | `/login` | Opens Settings → Accounts and starts sign-in for the current agent |
 | `/theme [name]` | Sets the theme by id or name (`dark`, `black-hole`, `light`, `light-color`, `slate`, `laptop`, `custom`). With no name, cycles to the next one. An unknown name shows a toast and changes nothing. |
 | `/reconnect` | Restarts the bridge if connected. Otherwise starts the Termux bridge or reconnects. |

@@ -1696,7 +1696,7 @@ impl NaronApp {
             "/skills" => self.open_skills(ctx),
             "/changes" => self.open_changes(),
             "/usage" => self.open_usage(ctx),
-            "/cloud" => self.cloud_slash(rest.first().map(String::as_str)),
+            "/cloud" => self.cloud_command(&rest),
             "/rename" => {
                 if rest_text.is_empty() {
                     if let Some(meta) = self
@@ -1872,6 +1872,36 @@ impl NaronApp {
                         }
                     }
                     self.sheet = Some(sheet);
+                }
+            }
+            "/copy" => match self.chat.last_reply().map(str::to_owned) {
+                Some(text) => {
+                    platform::copy_to_clipboard(ctx, &text);
+                    self.toast("Copied the last reply");
+                }
+                None => self.toast("No reply to copy yet"),
+            },
+            "/allow" | "/always" | "/deny" => {
+                let kinds: &[&str] = match head.as_str() {
+                    "/allow" => &["allow_once", "allow_always"],
+                    "/always" => &["allow_always", "allow_once"],
+                    _ => &["reject_once", "reject_always"],
+                };
+                if !self.answer_permission(kinds) {
+                    self.toast("No approval is pending");
+                }
+            }
+            "/top" => self.run_key(ctx, keyboard::Cmd::Page(-1000)),
+            "/bottom" => self.run_key(ctx, keyboard::Cmd::Page(1000)),
+            "/hex" => {
+                if !rest_text.is_empty() {
+                    self.open_editor_tab(rest_text, editor::EditorMode::Hex);
+                } else if self.editor.open_path.is_some() {
+                    self.active_tab = ViewTab::Editor;
+                    self.request_editor_mode(editor::EditorMode::Hex);
+                } else {
+                    self.active_tab = ViewTab::Editor;
+                    self.toast("Usage: /hex <path>");
                 }
             }
             "/files" => self.active_tab = ViewTab::Files,
