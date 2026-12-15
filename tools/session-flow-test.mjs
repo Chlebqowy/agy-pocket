@@ -7,6 +7,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
   flowLatestHandoff, flowSummarize, flowRenderPause, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
+  flowBeginTurn, flowSeen, flowWaiting, flowCutOff, flowEndTurn, flowUndelivered, flowIsProcessExit, flowResumeDecision,
+  flowHandoffPrompt, flowPickupPrompt, flowContinuePrompt,
 } from '../bridge/session-flow.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-flow-'));
@@ -64,6 +66,74 @@ try {
   step('flowResumePrompt picks the handoff up, or just resumes', () => {
     assert.ok(flowResumePrompt('/h.md').startsWith('/pickup /h.md Resume the paused work'));
     assert.ok(!flowResumePrompt('').startsWith('/'));
+  });
+
+  step('a prompt the agent never saw stays for /resend; Stop and a seen prompt clear it', () => {
+    const s = {};
+    flowBeginTurn(s, 'one');
+    assert.deepEqual(flowUndelivered(s), ['one']);
+    flowEndTurn(s, 'error');
+    assert.deepEqual(flowUndelivered(s), ['one']);
+    flowBeginTurn(s, 'two');
+    flowEndTurn(s, 'error');
+    assert.deepEqual(flowUndelivered(s), ['one', 'two']);
+    flowBeginTurn(s, 'one\n\ntwo', { resend: true });
+    assert.deepEqual(flowUndelivered(s), ['one\n\ntwo']);
+    assert.equal(flowSeen(s), true);
+    assert.equal(flowSeen(s), false);
+    assert.deepEqual(flowUndelivered(s), []);
+    flowEndTurn(s, 'error');
+    assert.equal(s.flow, undefined);
+    flowBeginTurn(s, 'three');
+    flowEndTurn(s, 'cancelled');
+    assert.deepEqual(flowUndelivered(s), []);
+  });
+
+  step('process exits are told from errors the agent reported', () => {
+    assert.ok(flowIsProcessExit('claude exited with code 1'));
+    assert.ok(flowIsProcessExit('agy acp exited (SIGKILL)'));
+    assert.ok(!flowIsProcessExit('Usage limit reached for claude. It resets at 5pm'));
+    assert.ok(!flowIsProcessExit('Claude Code isn\'t signed in. Use /login (claude exited with code 1)'));
+    assert.ok(!flowIsProcessExit(''));
+  });
+
+  step('resume rules: never an unseen prompt, a waiting turn, a second resume, a limit or a pause', () => {
+    const ctx = { autoresume: true, cwdExists: true, limited: false, paused: false };
+    const turn = { seen: true, waiting: false, resumes: 0 };
+    assert.equal(flowResumeDecision(turn, ctx).ok, true);
+    assert.equal(flowResumeDecision(null, ctx).ok, false);
+    assert.equal(flowResumeDecision({ ...turn, seen: false }, ctx).ok, false);
+    assert.equal(flowResumeDecision({ ...turn, waiting: true }, ctx).ok, false);
+    assert.equal(flowResumeDecision({ ...turn, resumes: 1 }, ctx).ok, false);
+    assert.equal(flowResumeDecision(turn, { ...ctx, cwdExists: false }).ok, false);
+    assert.equal(flowResumeDecision(turn, { ...ctx, limited: true }).ok, false);
+    assert.equal(flowResumeDecision(turn, { ...ctx, paused: true }).ok, false);
+    assert.equal(flowResumeDecision(turn, { ...ctx, autoresume: false }).ok, false);
+    // a restart the user asked for continues the turn whatever the setting says, but not past the other rules
+    const cut = { ...turn, cutOff: true };
+    assert.equal(flowResumeDecision(cut, { ...ctx, autoresume: false }).ok, true);
+    assert.equal(flowResumeDecision(cut, { ...ctx, autoresume: false, limited: true }).ok, false);
+    assert.equal(flowResumeDecision({ ...cut, waiting: true }, ctx).ok, false);
+  });
+
+  step('the turn record: waiting, cut-off and a continued turn count their resumes', () => {
+    const s = {};
+    flowBeginTurn(s, 'go');
+    assert.equal(flowWaiting(s, true), true);
+    assert.equal(flowWaiting(s, true), false);
+    assert.equal(flowCutOff(s), true);
+    const ended = flowEndTurn(s, 'done');
+    assert.equal(ended.waiting && ended.cutOff, true);
+    assert.equal(s.flow, undefined);
+    flowBeginTurn(s, flowContinuePrompt(), { auto: true, resumes: 1 });
+    assert.equal(s.flow.turn.resumes, 1);
+    assert.equal(flowUndelivered(s).length, 0);
+  });
+
+  step('rollover prompts follow Acrux', () => {
+    assert.ok(flowHandoffPrompt().startsWith('/handoff Write a complete handoff file to ~/.gemini/handoffs/'));
+    assert.equal(flowPickupPrompt('/h.md'), '/pickup /h.md');
+    assert.equal(flowPickupPrompt(null), '/pickup');
   });
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

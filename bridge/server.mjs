@@ -25,7 +25,10 @@ import { discoverSkills } from './skills.mjs';
 import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from './title.mjs';
 import { pushAppConfig, pullAppConfig } from './config-host.mjs';
 import { scanUsageAnalytics } from './telemetry.mjs';
-import { flowHandoffDir, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt } from './session-flow.mjs';
+import {
+  flowHandoffDir, flowLatestHandoff, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
+  flowHandoffPrompt, flowPickupPrompt, flowBeginTurn, flowSeen, flowWaiting, flowEndTurn, flowUndelivered,
+} from './session-flow.mjs';
 
 const storage = migrateStorage();
 
@@ -3190,6 +3193,7 @@ class AcpManager {
           createdAt: Number(s.createdAt) || Date.now(),
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
+          flow: s.flow && typeof s.flow === 'object' ? s.flow : undefined,
           _needsAgyLoad: backend === 'agy' || backend === 'kimi',
         };
         this.sessions.set(session.id, session);
@@ -3229,7 +3233,7 @@ class AcpManager {
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .slice(0, 100)
         .map((session) => {
-          const { _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, ...s } = session;
+          const { _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, _flowCancelled, ...s } = session;
           const queued = this.queuedTexts(session);
           const out = {
             ...s,
@@ -3299,6 +3303,15 @@ class AcpManager {
 
   broadcast(payload) {
     if (payload?.type === 'acp:prompt_started' && !this.turnStarts.has(payload.sessionId)) this.turnStarts.set(payload.sessionId, Date.now());
+    if (payload?.type === 'acp:permission_request') {
+      const waiting = this.sessions.get(payload.permission?.sessionId);
+      if (waiting && flowWaiting(waiting, true)) this._scheduleSaveSessions();
+    } else if (payload?.type === 'acp:permission_resolved') {
+      setImmediate(() => {
+        const open = new Set([...this.pendingPermissions.values()].map((p) => p.sessionId));
+        for (const s of this.sessions.values()) if (s.flow?.turn && flowWaiting(s, open.has(s.id))) this._scheduleSaveSessions();
+      });
+    }
     if (payload?.type === 'acp:prompt_finished' && payload.sessionId) {
       try { this._reportChangedFiles(payload.sessionId); } catch {}
       try { autoSaveSessionToCloud(payload.sessionId); } catch {}
@@ -3558,6 +3571,7 @@ class AcpManager {
       if (!filtered.text) return '';
       out = { ...update, content: { ...update.content, text: filtered.text } };
     }
+    flowSeen(session);
     session.updatedAt = Date.now();
     session.events.push({ ts: Date.now(), update: out });
     if (session.events.length > 1500) session.events.shift();
@@ -4160,12 +4174,12 @@ class AcpManager {
     });
   }
 
-  async sendPrompt({ sessionId, text, backend = 'agy', autoTitle, titlePrompt }) {
+  async sendPrompt({ sessionId, text, backend = 'agy', autoTitle, titlePrompt, flow }) {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
     }
-    const titleOpts = { autoTitle, titlePrompt };
+    const titleOpts = { autoTitle, titlePrompt, flow };
     if (this.activeTurns.has(session)) return this._enqueue(session, text);
     if (this.queuedTexts(session).length) {
       const pending = this._enqueue(session, text);
@@ -4298,17 +4312,22 @@ class AcpManager {
       session._modelTitleRequested = true;
       session._titleFilter = createTitleFilter();
     }
+    flowBeginTurn(session, text, titleOpts.flow);
     this._recordUserMessage(session, text);
     this.broadcast({ type: 'sessions:list', sessions: this.listSessions() });
 
     const backendId = session.backend || 'agy';
     this.activeTurns.set(session, (this.activeTurns.get(session) || 0) + 1);
     let drainAfter = false;
+    let outcome = 'done';
     try {
       const res = await this._dispatchPrompt(session, text, titleNote);
       drainAfter = res?.stopReason !== 'error' && res?.stopReason !== 'cancelled';
+      if (res?.stopReason === 'cancelled') outcome = 'cancelled';
+      else if (res?.stopReason === 'error') outcome = 'error';
       return res;
     } catch (err) {
+      outcome = 'error';
       const msg = err?.message || String(err);
       if (noteLimitError(backendId, msg)) {
         const lim = limitState[backendId];
@@ -4326,6 +4345,9 @@ ${msg}`);
       else {
         this.activeTurns.delete(session);
         this.turnStarts.delete(session.id);
+        if (session._flowCancelled) { outcome = 'cancelled'; session._flowCancelled = false; }
+        flowEndTurn(session, outcome);
+        this._scheduleSaveSessions();
         if (drainAfter) this._drainQueue(session);
       }
       if (backendId === 'codex') broadcastUsageLimits();
@@ -4831,6 +4853,7 @@ ${msg}`);
 
   async cancelPrompt(sessionId) {
     const session = this.sessions.get(sessionId);
+    if (session && this.activeTurns.has(session)) session._flowCancelled = true;
     // Claude would still run a message it holds after the interrupt: restart its worker then
     if (session && this._clearQueue(session)) {
       const worker = this.claudeClients.get(sessionId);
@@ -5030,7 +5053,7 @@ ${msg}`);
   }
 
   _sessionMeta(session) {
-    const { events, _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, ...meta } = session;
+    const { events, flow, _flowCancelled, _needsAgyLoad, _naronContextSent, _titleFilter, _modelTitleRequested, ...meta } = session;
     return { ...meta, eventCount: Array.isArray(events) ? events.length : 0 };
   }
 
@@ -5111,6 +5134,40 @@ const acp = new AcpManager(config.agyBin);
 const FLOW_STATE_FILE = path.join(storage.state, 'session-flow.json');
 const flowState = flowLoadState(FLOW_STATE_FILE);
 const FLOW_FEATURES = ['flow'];
+
+/** `/resend`: sends the messages the agent never saw (a turn that failed before it had them), as one prompt. */
+function flowResend(sessionId) {
+  const session = acp.sessions.get(sessionId);
+  if (!session) return { ok: false, message: 'Select a session first' };
+  const texts = flowUndelivered(session);
+  if (!texts.length) return { ok: false, message: 'No unseen messages to send' };
+  if (acp.activeTurns.has(session)) return { ok: false, message: 'A turn is running; wait for it or stop it' };
+  acp.sendPrompt({ sessionId, text: texts.join('\n\n'), backend: session.backend || 'agy', flow: { resend: true } })
+    .catch((err) => acp.broadcast({ type: 'bridge:error', message: err?.message || String(err) }));
+  return { ok: true, count: texts.length, message: `Sent ${texts.length} unseen message${texts.length === 1 ? '' : 's'}` };
+}
+
+/**
+ * `/rollover`, as Acrux's macro: the session writes a handoff, a fresh session (same agent, folder,
+ * model, mode and effort) is made, and picks it up. Runs here so it finishes with the app closed.
+ * The reply comes when the fresh session has its pickup prompt.
+ */
+async function flowRollover(sessionId) {
+  const old = acp.sessions.get(sessionId);
+  if (!old) return { ok: false, message: 'Select a session first' };
+  if (acp.activeTurns.has(old)) return { ok: false, message: 'A turn is running; wait for it or stop it' };
+  const backend = old.backend || 'agy';
+  const since = Date.now() - 1000;
+  const written = await acp.sendPrompt({ sessionId, text: flowHandoffPrompt(), backend });
+  if (written?.stopReason === 'error' || written?.stopReason === 'cancelled') {
+    return { ok: false, message: 'Rollover stopped: the handoff was not written' };
+  }
+  const handoff = flowLatestHandoff(flowHandoffDir(), since);
+  const fresh = await acp.createSession({ cwd: old.cwd, backend, mode: old.mode, model: old.model, effort: old.effort });
+  acp.sendPrompt({ sessionId: fresh.id, text: flowPickupPrompt(handoff), backend })
+    .catch((err) => acp.broadcast({ type: 'bridge:error', message: err?.message || String(err) }));
+  return { ok: true, sessionId, newSessionId: fresh.id, message: 'Rolled over to a fresh session' };
+}
 
 function flowBroadcastState() {
   acp.broadcast({ type: 'flow:state', paused: Boolean(flowState.pause), autoresume: flowState.autoresume });
@@ -7946,6 +8003,16 @@ wssAcp.on('connection', (ws, req) => {
         }
         case 'flow:unpause': {
           reply({ type: 'flow:result', action: 'unpause', ...flowUnpause() });
+          break;
+        }
+        case 'flow:resend': {
+          reply({ type: 'flow:result', action: 'resend', sessionId: msg.sessionId, ...flowResend(msg.sessionId) });
+          break;
+        }
+        case 'flow:rollover': {
+          let result;
+          try { result = await flowRollover(msg.sessionId); } catch (err) { result = { ok: false, message: err?.message || String(err) }; }
+          reply({ type: 'flow:result', action: 'rollover', ...result });
           break;
         }
         case 'flow:options': {

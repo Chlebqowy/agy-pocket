@@ -394,6 +394,9 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/resume", description: "Resume a session (opens Sessions)", hint: None },
     SlashCommand { name: "/pause", description: "Pause all work and save where it stopped (Alt+Z)", hint: None },
     SlashCommand { name: "/unpause", description: "Resume the paused work", hint: None },
+    SlashCommand { name: "/continue", description: "Continue the latest session of this agent", hint: None },
+    SlashCommand { name: "/resend", description: "Send the messages the agent hasn't seen (Alt+Enter)", hint: None },
+    SlashCommand { name: "/rollover", description: "Hand the work over to a fresh session", hint: None },
     SlashCommand { name: "/shell", description: "Open the Shell tab (full terminal)", hint: None },
     SlashCommand { name: "/reconnect", description: "Restart / reconnect bridge", hint: None },
     SlashCommand { name: "/update-bridge", description: "Re-run termux-setup.sh and restart Termux bridge", hint: None },
@@ -993,7 +996,7 @@ impl ComposerState {
         };
         if mounted {
             // Desktop: Enter without Shift submits
-            let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+            let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift && !i.modifiers.alt);
             // The field is centred in the textarea (11 px padding at its tallest in portrait, 7 px in landscape)
             let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + textarea_max_h)));
             field_ui.set_clip_rect(ui.clip_rect().intersect(area));

@@ -300,6 +300,7 @@ impl NaronApp {
             Cmd::CloudNext => self.cloud_command(&["next".to_owned()]),
             Cmd::Stop => self.stop_turn(),
             Cmd::Pause => self.flow_toggle_pause(),
+            Cmd::Resend => self.flow_resend(),
             Cmd::Allow => drop(self.answer_permission(&["allow_once", "allow_always"])),
             Cmd::Always => drop(self.answer_permission(&["allow_always", "allow_once"])),
             Cmd::Deny => drop(self.answer_permission(&["reject_once", "reject_always"])),

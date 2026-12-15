@@ -60,6 +60,7 @@ pub enum Cmd {
     CloudNext,
     Stop,
     Pause,
+    Resend,
     Allow,
     Always,
     Deny,

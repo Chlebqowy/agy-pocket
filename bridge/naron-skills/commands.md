@@ -36,6 +36,9 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/files`, `/shell`, `/terminal` | Switches to the Files or Shell tab |
 | `/settings [tab]` | Opens Settings, on the named tab if given (`accounts`, `agents`, `bridges`, `editor`, `keys`, `look`, `conversation-ui`, `sync`, `about`) |
 | `/resume` | Opens the Sessions list (same as `Ctrl+S`) |
+| `/continue` | Opens the current agent's latest session (in the current folder if it has one there). Runs in the app only. |
+| `/resend` | `Alt+Enter`. Sends again, as one prompt, the messages you sent that the agent never saw: a turn that failed before the agent produced anything (the bridge or the agent process went away). A toast says so when there are none. Needs a Naron bridge with the flow feature. |
+| `/rollover` | The session writes a handoff (`/handoff …`), a fresh session with the same agent, folder, model, mode and effort starts, and picks it up (`/pickup <file>`); Naron moves you to it. It runs on the bridge, so it finishes even if the app is closed. Refused while a turn runs. Needs the flow feature. |
 | `/pause`, `/unpause` | `/pause` stops the work of every session that has any (running turns, queued messages, open approvals) plus the one on screen, and saves a handoff for each in `~/.gemini/handoffs/` on the bridge's machine. `/unpause` sends each of them `/pickup <handoff> Resume the paused work…` and puts its queued messages back. `Alt+Z` toggles. Needs a Naron bridge with the flow feature: an older bridge or Acrux shows a toast and does nothing. |
 | `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
 | `/cloud next` | Switches to the next cloud location (`Alt+L`) |
@@ -97,5 +100,6 @@ Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
 | `Ctrl+E` | Effort |
 | `Alt+1`…`Alt+4`, `Alt+9` | Switch agent (agy, Claude, Codex, Local, Kimi) |
 | `Alt+Z` | Pause all work, or resume it when paused |
+| `Alt+Enter` | Resend the messages the agent hasn't seen |
 
 The `settings` skill (Keys tab) has the full list.

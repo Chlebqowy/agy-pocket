@@ -48,6 +48,50 @@ impl NaronApp {
         }
     }
 
+    /// `/continue`: opens the agent's latest session, in the current folder when it has one there
+    /// (Acrux: continues the most recent session of the backend).
+    pub(crate) fn flow_continue(&mut self) {
+        let agent = self.settings.agent;
+        let cwd = self.current_cwd();
+        let latest = |here: bool| {
+            self.conn
+                .sessions
+                .iter()
+                .filter(|s| s.backend() == agent && (!here || s.cwd == cwd))
+                .max_by(|a, b| a.updated_at.total_cmp(&b.updated_at))
+                .map(|s| (s.id.clone(), crate::drawer::session_title(s).to_owned()))
+        };
+        match latest(true).or_else(|| latest(false)) {
+            Some((id, _)) if self.active_session.as_deref() == Some(id.as_str()) => self.toast("Already on the latest session"),
+            Some((id, title)) => {
+                self.select_session(&id);
+                self.toast(format!("Continued session: {title}"));
+            }
+            None => self.toast("No earlier session to continue"),
+        }
+    }
+
+    /// `/resend` (Alt+Enter): the messages the agent never saw go out again, as one prompt.
+    pub(crate) fn flow_resend(&mut self) {
+        match self.active_session.clone() {
+            Some(id) => {
+                self.flow_send(request::flow_resend(&id));
+            }
+            None => self.toast("No unseen messages to send"),
+        }
+    }
+
+    /// `/rollover`: a handoff, a fresh session, and its pickup, all on the host.
+    pub(crate) fn flow_rollover(&mut self) {
+        let Some(id) = self.active_session.clone() else {
+            self.toast("Select a session first");
+            return;
+        };
+        if self.flow_send(request::flow_rollover(&id)) {
+            self.toast("Rollover: writing the handoff…");
+        }
+    }
+
     /// Folds the host's flow messages: the result toast of a request and the paused state.
     pub(crate) fn flow_ingest(&mut self, events: &[ClientEvent]) {
         for event in events {
@@ -58,6 +102,13 @@ impl NaronApp {
             let message = value.get("message").and_then(|m| m.as_str()).unwrap_or_default();
             if !message.is_empty() {
                 self.toast(message.to_owned());
+            }
+            // A rollover moves the user on only if they are still looking at the session it left.
+            let id = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+            if let (Some(from), Some(to)) = (id("sessionId"), id("newSessionId"))
+                && self.active_session.as_deref() == Some(from.as_str())
+            {
+                self.select_session(&to);
             }
         }
     }

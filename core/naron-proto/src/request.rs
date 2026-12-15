@@ -79,6 +79,17 @@ pub fn flow_unpause() -> Value {
     obj("flow:unpause", json!({}))
 }
 
+/// `/resend`: the host sends the messages the agent never saw, as one prompt.
+pub fn flow_resend(session_id: &str) -> Value {
+    obj("flow:resend", json!({"sessionId": session_id}))
+}
+
+/// `/rollover`: the host has the session write a handoff, starts a fresh session and has it pick the
+/// handoff up. The reply (`flow:result`, with `newSessionId`) comes when the fresh session was started.
+pub fn flow_rollover(session_id: &str) -> Value {
+    obj("flow:rollover", json!({"sessionId": session_id}))
+}
+
 pub fn history(session_id: &str) -> Value {
     obj("session:history", json!({"sessionId": session_id}))
 }

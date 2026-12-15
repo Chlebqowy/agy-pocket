@@ -1924,6 +1924,9 @@ impl NaronApp {
             "/resume" => self.run_key(ctx, keyboard::Cmd::Resume),
             "/pause" => self.flow_pause(),
             "/unpause" => self.flow_unpause(),
+            "/continue" => self.flow_continue(),
+            "/resend" => self.flow_resend(),
+            "/rollover" | "/handoff-new" | "/cycle-session" => self.flow_rollover(),
             _ => self.send_prompt(trimmed.to_owned(), None, ctx),
         }
     }

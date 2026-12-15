@@ -144,3 +144,106 @@ export function flowResumePrompt(handoff) {
     ? `/pickup ${handoff} Resume the paused work, including any interrupted steps, skills, and subagents.`
     : 'Resume the paused work from where we stopped, including any interrupted steps, skills, and subagents.';
 }
+
+// --- Turns: what a session remembers (`session.flow`, saved with the session) so that an interruption
+// can be told from a normal end, a prompt the agent never got can be resent, and a cut-off turn can
+// be continued once. `session.flow = { turn?: {...}, undelivered?: [text] }`.
+
+/** What `/rollover` asks the old session to write first (Acrux `start_rollover_macro`). */
+export function flowHandoffPrompt() {
+  return '/handoff Write a complete handoff file to ~/.gemini/handoffs/ so a fresh session can immediately pick up this work.';
+}
+
+/** What the fresh session of a `/rollover` starts with. */
+export function flowPickupPrompt(handoff) {
+  return handoff ? `/pickup ${handoff}` : '/pickup';
+}
+
+/** What a continued turn is asked (Acrux: "Continue the interrupted work from where you left off."). */
+export function flowContinuePrompt() {
+  return 'Continue the interrupted work from where you left off.';
+}
+
+/**
+ * A prompt starts a turn. `auto` marks the continue prompt of an automatic resume (it is not a user
+ * message, so it can't be "unseen"); `resumes` counts the automatic resumes in a row;
+ * `resend` replaces the unseen messages, which this prompt contains.
+ */
+export function flowBeginTurn(session, text, { auto = false, resumes = 0, resend = false } = {}) {
+  const flow = session.flow && typeof session.flow === 'object' ? session.flow : (session.flow = {});
+  flow.turn = { startedAt: Date.now(), seen: false, waiting: false, resumes: auto ? resumes : 0 };
+  if (auto) return;
+  flow.undelivered = [...(resend ? [] : flow.undelivered || []), String(text)];
+}
+
+/** The agent produced something, so it has the prompt. Returns whether anything changed. */
+export function flowSeen(session) {
+  const flow = session.flow;
+  if (!flow?.turn || flow.turn.seen) return false;
+  flow.turn.seen = true;
+  delete flow.undelivered;
+  return true;
+}
+
+/** An approval or question is open (or answered) in the running turn. */
+export function flowWaiting(session, waiting) {
+  const turn = session.flow?.turn;
+  if (!turn || turn.waiting === waiting) return false;
+  turn.waiting = waiting;
+  return true;
+}
+
+/** A deliberate bridge restart cuts the running turn off: it is continued whatever Autoresume says. */
+export function flowCutOff(session) {
+  const turn = session.flow?.turn;
+  if (!turn) return false;
+  turn.cutOff = true;
+  return true;
+}
+
+/**
+ * The turn ended: 'done', 'cancelled' (Stop) or 'error'. Returns the turn record. Messages the agent
+ * never saw stay for `/resend`, unless the user stopped the turn.
+ */
+export function flowEndTurn(session, outcome) {
+  const flow = session.flow;
+  if (!flow) return null;
+  const turn = flow.turn || null;
+  delete flow.turn;
+  if (outcome !== 'error' || turn?.seen) delete flow.undelivered;
+  if (!flow.undelivered?.length) delete flow.undelivered;
+  if (!Object.keys(flow).length) delete session.flow;
+  return turn;
+}
+
+/** The messages the agent hasn't seen, oldest first. */
+export function flowUndelivered(session) {
+  return Array.isArray(session.flow?.undelivered) ? session.flow.undelivered.filter((t) => typeof t === 'string' && t.trim()) : [];
+}
+
+/** An error that means the agent's process went away, as opposed to one it reported itself. */
+export function flowIsProcessExit(message) {
+  const text = String(message || '');
+  if (/usage limit|rate.?limit|quota|unauthor|not signed in|\/login|invalid api key|credential|authenticat/i.test(text)) return false;
+  return /exited|exit code|killed|SIGKILL|SIGTERM|SIGSEGV|SIGABRT|ECONNRESET|EPIPE|not running|stdin|process (ended|closed)|terminated/i.test(text);
+}
+
+/**
+ * Whether a turn that was cut off is continued. `ctx`: `autoresume` (the setting), `cwdExists`,
+ * `limited` (the agent's usage limit is hit), `paused` (a pause checkpoint holds the session).
+ * Never: a prompt the agent didn't see (it would be sent twice), an open approval or question, a
+ * second resume in a row, a limit, a pause. Acrux has the first three as its "waiting" and
+ * "continuing" rules.
+ */
+export function flowResumeDecision(turn, ctx) {
+  const no = (reason) => ({ ok: false, reason });
+  if (!turn) return no('no turn');
+  if (!turn.seen) return no('the agent never saw the prompt; /resend sends it');
+  if (turn.waiting) return no('it was waiting for an answer');
+  if ((turn.resumes || 0) >= 1) return no('already resumed once');
+  if (ctx.paused) return no('paused');
+  if (!ctx.cwdExists) return no('its folder is gone');
+  if (ctx.limited) return no('the usage limit is reached');
+  if (!(ctx.autoresume || turn.cutOff)) return no('autoresume is off');
+  return { ok: true, reason: turn.cutOff && !ctx.autoresume ? 'cut off by a restart' : 'interrupted' };
+}

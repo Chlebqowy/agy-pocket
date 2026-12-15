@@ -262,6 +262,7 @@ pub const BINDINGS: &[BindingDef] = &[
     BindingDef { group: Group::Chat, label: "Next cloud location", slash: "/cloud next", default_key: "Alt+L", scope: Scope::Chat, cmd: Cmd::CloudNext, editable: true },
     BindingDef { group: Group::Chat, label: "Stop generation", slash: "/halt", default_key: "Alt+X", scope: Scope::Chat, cmd: Cmd::Stop, editable: true },
     BindingDef { group: Group::Chat, label: "Pause or resume all work", slash: "/pause", default_key: "Alt+Z", scope: Scope::Chat, cmd: Cmd::Pause, editable: true },
+    BindingDef { group: Group::Chat, label: "Resend unseen messages", slash: "/resend", default_key: "Alt+Enter", scope: Scope::Chat, cmd: Cmd::Resend, editable: true },
     BindingDef { group: Group::Chat, label: "Antigravity", slash: "/backend agy", default_key: "Alt+1", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Agy), editable: true },
     BindingDef { group: Group::Chat, label: "Claude Code", slash: "/claude", default_key: "Alt+2", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Claude), editable: true },
     BindingDef { group: Group::Chat, label: "Codex", slash: "/codex", default_key: "Alt+3", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Codex), editable: true },

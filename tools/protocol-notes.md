@@ -199,6 +199,17 @@ fields and messages must be ignored. No `P` or `B` change.
   texts), the checkpoint goes to `session-flow.json` in the bridge state directory, then the turns are
   cancelled, queues dropped and open approvals cancelled. A failed save halts nothing. `ok:false` with
   "Already paused" or "Nothing to pause" otherwise. Acrux's own `/pause` does the same for its panes.
+- `flow:resend {sessionId}`: sends the session's *unseen* messages as one prompt (joined by a blank line). Unseen =
+  prompts of a turn that ended in an error (or was cut off by a restart) before the agent produced any
+  update; the bridge keeps them in `session.flow.undelivered` (saved with the session) until the agent
+  produces output, the turn ends otherwise, or the user stops it. `ok:false` "No unseen messages to send"
+  or, while a turn runs, "A turn is running...". Reply `flow:result {action:"resend", sessionId, ok, count?, message}`.
+- `flow:rollover {sessionId}`: runs `/handoff Write a complete handoff file to ~/.gemini/handoffs/ ...` in the
+  session, waits for the turn, takes the newest handoff written since, creates a session with the same
+  backend, cwd, model, mode and effort and sends it `/pickup <file>` (`/pickup` when none was written).
+  The reply comes at the end: `flow:result {action:"rollover", sessionId, newSessionId, ok, message}`;
+  `ok:false` if the session is busy or the handoff turn failed or was stopped. A client moves to
+  `newSessionId` only if it still shows `sessionId`. The new session also arrives in `sessions:list`.
 - `flow:unpause {}`: loads and deletes the checkpoint and sends each still-existing session
   `/pickup <handoff> Resume the paused work, including any interrupted steps, skills, and subagents.`, then
   the prompts that were queued (Acrux drops them). `ok:false` "No saved pause checkpoint found" if none.
