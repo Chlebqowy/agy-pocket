@@ -40,6 +40,7 @@ From top to bottom:
 3. **Bridge address**: has an eye toggle to hide it.
 4. **"SESSIONS (n)"**: sessions sorted by last activity, with a "New" button.
    - Each row shows the title, folder, agent tag and age.
+   - A dot with a blue ring at the corner of a row's avatar (Acrux's unread mark) means that session finished a turn or asked a question or approval while you were looking at another one. Opening it clears the mark. With a Naron bridge the mark is kept on the bridge, so it is also there when the app was closed; with an older bridge or Acrux it only reflects what happened while the app was running.
    - Tap a row to open it.
    - The pencil renames the session.
    - Trash needs a second tap on the red "Delete" within 3.5 s.

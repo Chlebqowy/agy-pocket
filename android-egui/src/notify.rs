@@ -4,7 +4,7 @@
 //! Invoked directly from `naron-proto`'s background bridge thread (`BridgeClient::connect_with_observer`)
 //! so notifications fire even while Android's `GameActivity` UI loop is paused in the background.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -41,6 +41,10 @@ struct SessionInfo {
 struct State {
     sessions: HashMap<String, SessionInfo>,
     default_backend: Backend,
+    /// Sessions that finished a turn or asked something and weren't shown since (the drawer's marker).
+    unread: HashSet<String>,
+    /// The host keeps the unread marks itself (`flow` feature), so what it reports as read is read.
+    flow_host: bool,
 }
 
 fn state() -> &'static Mutex<State> {
@@ -90,6 +94,25 @@ fn source_label(backend: Backend, place: &str) -> String {
     } else {
         format!("{} · {place}", agent_label(backend))
     }
+}
+
+/// The host's own mark wins when it keeps one; otherwise only what the events here showed counts.
+fn sync_unread(st: &mut State, meta: &SessionMeta) {
+    if meta.unread {
+        st.unread.insert(meta.id.clone());
+    } else if st.flow_host {
+        st.unread.remove(&meta.id);
+    }
+}
+
+/// Whether the drawer marks this session: it finished or asked while it wasn't on screen.
+pub fn is_unread(id: &str) -> bool {
+    state().lock().is_ok_and(|st| st.unread.contains(id))
+}
+
+/// The session is on screen: clears its mark. True if it was marked (the host is told then).
+pub fn clear_unread(id: &str) -> bool {
+    state().lock().is_ok_and(|mut st| st.unread.remove(id))
 }
 
 fn remember_meta(map: &mut HashMap<String, SessionInfo>, meta: &SessionMeta, fallback: Backend) {
@@ -162,19 +185,39 @@ fn build_permission_notice(backend: Backend, place: &str, perm: &Permission) -> 
 fn process_event(st: &mut State, event: &ServerEvent) -> Option<Notice> {
     match event {
         ServerEvent::Hello(h) => {
+            st.flow_host = h.features.iter().any(|f| f == "flow");
             for s in &h.sessions {
                 remember_meta(&mut st.sessions, s, st.default_backend);
+                sync_unread(st, s);
             }
             None
         }
         ServerEvent::Sessions(list) => {
             for s in list {
                 remember_meta(&mut st.sessions, s, st.default_backend);
+                sync_unread(st, s);
             }
             None
         }
         ServerEvent::SessionCreated(s) | ServerEvent::SessionRenamed(s) => {
             remember_meta(&mut st.sessions, s, st.default_backend);
+            sync_unread(st, s);
+            None
+        }
+        ServerEvent::SessionsDeleted(ids) => {
+            for id in ids {
+                st.unread.remove(id);
+            }
+            None
+        }
+        ServerEvent::Other { kind, value } if kind == "session:unread" => {
+            if let Some(id) = value.get("sessionId").and_then(|v| v.as_str()) {
+                if value.get("unread").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    st.unread.insert(id.to_owned());
+                } else {
+                    st.unread.remove(id);
+                }
+            }
             None
         }
         ServerEvent::PromptStarted { session_id, .. } => {
@@ -211,6 +254,7 @@ fn process_event(st: &mut State, event: &ServerEvent) -> Option<Notice> {
             {
                 return None;
             }
+            st.unread.insert(session_id.clone());
             let (backend, pl) = st
                 .sessions
                 .get(session_id)
@@ -227,6 +271,7 @@ fn process_event(st: &mut State, event: &ServerEvent) -> Option<Notice> {
             })
         }
         ServerEvent::PermissionRequest(perm) => {
+            st.unread.insert(perm.session_id.clone());
             let (backend, pl) = st
                 .sessions
                 .get(&perm.session_id)
@@ -312,6 +357,28 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn unread_follows_finished_turns_questions_and_the_hosts_own_mark() {
+        let mut st = State::default();
+        let finished = |id: &str, reason: &str| ServerEvent::PromptFinished { session_id: id.into(), stop_reason: reason.into() };
+        process_event(&mut st, &finished("a", "cancelled"));
+        assert!(st.unread.is_empty());
+        process_event(&mut st, &finished("a", "end_turn"));
+        assert!(st.unread.contains("a"));
+        // A host without the flow feature always reports false: that must not clear what the events showed.
+        let list = |unread: bool| ServerEvent::Sessions(vec![SessionMeta { id: "a".into(), unread, ..Default::default() }]);
+        process_event(&mut st, &list(false));
+        assert!(st.unread.contains("a"));
+        // A host that keeps the mark is believed, in both directions.
+        st.flow_host = true;
+        process_event(&mut st, &list(false));
+        assert!(!st.unread.contains("a"));
+        process_event(&mut st, &ServerEvent::Other { kind: "session:unread".into(), value: json!({"sessionId": "b", "unread": true}) });
+        assert!(st.unread.contains("b"));
+        process_event(&mut st, &ServerEvent::SessionsDeleted(vec!["b".into()]));
+        assert!(st.unread.is_empty());
     }
 
     #[test]

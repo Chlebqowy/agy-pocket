@@ -79,6 +79,12 @@ pub fn flow_unpause() -> Value {
     obj("flow:unpause", json!({}))
 }
 
+/// The session was shown (`session:seen`, no reply): the host clears its unread mark. Only for hosts
+/// whose hello lists the `flow` feature.
+pub fn session_seen(session_id: &str) -> Value {
+    obj("session:seen", json!({"sessionId": session_id}))
+}
+
 /// The app's Autoresume setting (`flow:options`); the host keeps it, so it holds with the app closed.
 pub fn flow_options(autoresume: bool) -> Value {
     obj("flow:options", json!({"autoresume": autoresume}))

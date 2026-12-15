@@ -96,6 +96,7 @@ impl DirectSession {
             created_at: self.created_at,
             updated_at: self.updated_at,
             event_count: self.messages.len() as u64,
+            unread: false,
         }
     }
 

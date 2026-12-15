@@ -99,6 +99,18 @@ impl NaronApp {
         }
     }
 
+    /// Each frame: the session on screen is read. Its unread mark goes, and a host that keeps the marks
+    /// (`flow` feature) is told, so the mark is gone from other clients and when the app opens again.
+    pub(crate) fn flow_mark_viewed(&mut self) {
+        if !crate::platform::is_foreground() {
+            return;
+        }
+        let Some(id) = self.active_session.clone() else { return };
+        if crate::notify::clear_unread(&id) && self.flow_supported() {
+            self.conn.send(request::session_seen(&id));
+        }
+    }
+
     /// Folds the host's flow messages: the result toast of a request and the paused state.
     pub(crate) fn flow_ingest(&mut self, events: &[ClientEvent]) {
         for event in events {

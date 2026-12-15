@@ -3196,6 +3196,7 @@ class AcpManager {
           updatedAt: Number(s.updatedAt) || Date.now(),
           events: Array.isArray(s.events) ? s.events.slice(-200) : [],
           flow: s.flow && typeof s.flow === 'object' ? s.flow : undefined,
+          unread: s.unread === true ? true : undefined,
           _needsAgyLoad: backend === 'agy' || backend === 'kimi',
         };
         this.sessions.set(session.id, session);
@@ -3308,6 +3309,7 @@ class AcpManager {
     if (payload?.type === 'acp:permission_request') {
       const waiting = this.sessions.get(payload.permission?.sessionId);
       if (waiting && flowWaiting(waiting, true)) this._scheduleSaveSessions();
+      this._setUnread(payload.permission?.sessionId, true);
     } else if (payload?.type === 'acp:permission_resolved') {
       setImmediate(() => {
         const open = new Set([...this.pendingPermissions.values()].map((p) => p.sessionId));
@@ -3315,6 +3317,7 @@ class AcpManager {
       });
     }
     if (payload?.type === 'acp:prompt_finished' && payload.sessionId) {
+      if (payload.stopReason !== 'cancelled' && !flowGoingDown) this._setUnread(payload.sessionId, true);
       try { this._reportChangedFiles(payload.sessionId); } catch {}
       try { autoSaveSessionToCloud(payload.sessionId); } catch {}
     }
@@ -3322,6 +3325,20 @@ class AcpManager {
     for (const ws of this.clients) {
       if (ws.readyState === 1) ws.send(raw);
     }
+  }
+
+  /**
+   * A session that finished a turn or needs an answer is unread until a client says it showed it
+   * (`session:seen`) or the user sends something. Kept in the session, so it survives a restart and
+   * shows when the app opens again; the apps' background notifications (notify.rs) share the trigger.
+   */
+  _setUnread(sessionId, unread) {
+    const session = this.sessions.get(sessionId);
+    if (!session || Boolean(session.unread) === unread) return;
+    if (unread) session.unread = true;
+    else delete session.unread;
+    this._scheduleSaveSessions();
+    this.broadcast({ type: 'session:unread', sessionId: session.id, unread });
   }
 
   _acpState(backend = 'agy') {
@@ -8051,6 +8068,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'session:prompt': {
+          acp._setUnread(msg.sessionId, false);
           const res = await acp.sendPrompt({
             sessionId: msg.sessionId,
             text: msg.text,
@@ -8059,6 +8077,10 @@ wssAcp.on('connection', (ws, req) => {
             titlePrompt: msg.titlePrompt,
           });
           reply({ type: 'session:prompt_result', result: res });
+          break;
+        }
+        case 'session:seen': {
+          acp._setUnread(msg.sessionId, false);
           break;
         }
         case 'flow:pause': {

@@ -225,6 +225,13 @@ fields and messages must be ignored. No `P` or `B` change.
   folder exists, the agent's usage limit (`limitState`) isn't reached and the session isn't in a pause
   checkpoint. The continue prompt runs ahead of the session's queued prompts, which follow. A client
   that merely disconnects changes nothing: the turn keeps running on the bridge.
+- Unread (`session.unread`, in every session meta of hello / `sessions:list` / `session:created`): set by
+  the bridge when a turn ends (any `stopReason` except `cancelled`) or an approval/question opens, kept in
+  `sessions.json`, cleared by `session:seen` or when that session gets a `session:prompt`. Broadcast
+  `session:unread {sessionId, unread: bool}` on every change. `session:seen {sessionId}` (client, no
+  reply): the client showed the session. Clients keep their own mark from `acp:prompt_finished` and
+  `acp:permission_request` (the same triggers as the background notifications, `android-egui/src/notify.rs`)
+  and treat the host's `unread:false` as authoritative only when hello listed `flow`.
 - `flow:unpause {}`: loads and deletes the checkpoint and sends each still-existing session
   `/pickup <handoff> Resume the paused work, including any interrupted steps, skills, and subagents.`, then
   the prompts that were queued (Acrux drops them). `ok:false` "No saved pause checkpoint found" if none.

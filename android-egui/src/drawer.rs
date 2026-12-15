@@ -1504,7 +1504,8 @@ impl NaronApp {
                     {
                         rename_row(ui, rename, can_change, selected, pal)
                     } else {
-                        session_row(ui, session, selected, armed, can_change, pal, &custom)
+                        let unread = !selected && crate::notify::is_unread(&session.id);
+                        session_row(ui, session, selected, armed, can_change, unread, pal, &custom)
                     }
                 })
                 .inner);
@@ -1734,6 +1735,7 @@ impl NaronApp {
                     false,
                     (agent_short(c.backend), &tag),
                     &relative_time(c.updated_at as f64),
+                    false,
                     pal,
                 );
                 if r.clicked() {
@@ -1844,6 +1846,7 @@ fn session_row(
     selected: bool,
     armed: bool,
     can_change: bool,
+    unread: bool,
     pal: &Palette,
     custom: &CustomPalette,
 ) -> RowAction {
@@ -1967,6 +1970,7 @@ fn session_row(
         true,
         (agent_short(session.backend()), &tag),
         &relative_time(session.updated_at),
+        unread,
         pal,
     );
     if select.clicked() {
@@ -1987,6 +1991,7 @@ fn row_content(
     folder: bool,
     tag: (&str, &Palette),
     time: &str,
+    unread: bool,
     pal: &Palette,
 ) {
     let p = ui.painter();
@@ -2001,6 +2006,12 @@ fn row_content(
         &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]),
     );
     fx::inset_highlight(p, avatar, 11.0, 1.0, Color32::from_white_alpha(64));
+    if unread {
+        // Acrux's unread mark (tab strip): the agent's dot with a ring in the info colour.
+        let dot = avatar.right_top() + vec2(-2.0, 2.0);
+        p.circle_filled(dot, 4.0, tag.1.agent[0]);
+        p.circle_stroke(dot, 6.0, Stroke::new(1.5, pal.info));
+    }
     let g = TextStyle::web(Family::Display, Weight::W700, 12.0).galley(
         ui,
         &session_initials(title),

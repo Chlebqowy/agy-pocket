@@ -87,6 +87,9 @@ pub struct SessionMeta {
     pub created_at: f64,
     pub updated_at: f64,
     pub event_count: u64,
+    /// Finished a turn or needs an answer, and no client has shown it since (`unread`; only hosts with
+    /// the `flow` feature set it).
+    pub unread: bool,
 }
 
 impl SessionMeta {

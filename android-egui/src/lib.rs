@@ -432,6 +432,7 @@ impl eframe::App for NaronApp {
         self.handle_editor_events(&events);
         self.ingest_settings(&events);
         self.drawer_ingest(&events);
+        self.flow_mark_viewed();
         if let Some(created) = self.workspace.ingest(&events) {
             self.toast("Created folder");
             self.browse_workspace(Some(&created));
