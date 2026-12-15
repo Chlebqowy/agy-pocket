@@ -115,8 +115,15 @@ impl HexEditorState {
                 return Some(message);
             }
             "delete" => {
-                let count = arg.parse().unwrap_or(1).min(self.bytes.len() - self.cursor.min(self.bytes.len()));
-                self.bytes.drain(self.cursor..self.cursor + count);
+                let count = if arg.is_empty() {
+                    1
+                } else {
+                    let Some(count) = parse_number(arg) else { return Some("Delete: [count]".into()) };
+                    count
+                };
+                let start = self.cursor.min(self.bytes.len());
+                let count = count.min(self.bytes.len() - start);
+                self.bytes.drain(start..start + count);
                 self.commit();
                 return Some(format!("Deleted {count} B"));
             }
@@ -145,7 +152,7 @@ impl HexEditorState {
             }
             Command::Insert => {
                 let (new, _) = parse_pattern(input).ok_or("Ins: DE AD or \"text\"")?;
-                check_size(len + new.len())?;
+                check_size(len.saturating_add(new.len()))?;
                 let at = self.cursor.min(len);
                 let count = new.len();
                 self.bytes.splice(at..at, new);
@@ -163,7 +170,10 @@ impl HexEditorState {
                 };
                 // Overwrites from the cursor on, growing the file at its end.
                 let start = self.cursor.min(len);
-                let end = start.saturating_add(count.max(1));
+                if count == 0 || words.next().is_some() {
+                    return Err(USAGE.into());
+                }
+                let end = start.saturating_add(count);
                 check_size(end.max(len))?;
                 self.bytes.resize(end.max(len), 0);
                 self.bytes[start..end].fill(value);
@@ -227,6 +237,19 @@ mod tests {
         assert_eq!(h.cursor, 1);
         assert_eq!(h.command("delete", "9").unwrap(), "Deleted 1 B");
         assert_eq!(h.command("set", "tabsize 2"), None);
+    }
+
+    #[test]
+    fn invalid_counts_leave_bytes_intact_and_large_deletes_stop_at_eof() {
+        let mut h = editor(&[1, 2, 3]);
+        h.cursor = 1;
+        for count in ["0".to_owned(), usize::MAX.to_string(), "99999999999999999999999999".into()] {
+            h.command("fill", &format!("ff {count}"));
+        }
+        h.command("delete", "not-a-number");
+        assert_eq!(h.bytes, [1, 2, 3]);
+        h.command("delete", &usize::MAX.to_string());
+        assert_eq!(h.bytes, [1]);
     }
 
     #[test]

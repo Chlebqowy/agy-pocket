@@ -95,7 +95,7 @@ With nothing open it shows "No file open". Files can be opened from:
 - `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence).
 - `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.
 - `run <command>` or `term` (opens the shell bar). micro action names such as `togglecomment` also work.
-- In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`.
+- In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`. Use a positive fill count. Invalid counts leave the file unchanged.
 - There are no splits or multiple cursors.
 
 **Shell bar ("$ Shell"):** runs one command in the file's folder and shows its output (60 s limit, no interactive programs). Use the Shell tab for interactive programs. If submission fails, reconnect and retry.
