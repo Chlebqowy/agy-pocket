@@ -152,7 +152,9 @@ try {
     codexRoots: [path.join(tmp, 'codex')],
   });
 
-  assert.equal(res.files, 9);
+  // Two Claude transcripts (the metadata sidecar is not a transcript),
+  // three Antigravity conversations, one Gemini session and two Codex rollouts.
+  assert.equal(res.files, 2 + 3 + 1 + 2);
   assert.equal(res.badFiles, 0);
   assert.equal(res.badLines, 0);
   assert.equal(res.calls.length, 9);
@@ -176,14 +178,16 @@ try {
   assert.equal(gem.outputTokens, 550); // 400 + 150 thoughts
   console.log('ok   Gemini CLI transcripts parse cached, tool, and thought tokens');
 
-  const codex = res.calls.filter((c) => c.provider === 'codex');
+  const agentOf = (c) => res.agents[c.agent];
+  const rollouts = res.calls.filter((c) => c.provider === 'codex');
+  assert.equal(rollouts.length, 3);
+  const codex = rollouts.filter((c) => !agentOf(c).sub);
   assert.equal(codex.length, 2);
   assert.equal(codex[0].inputTokens, 2500); // 4000 - 1500
   assert.equal(codex[1].inputTokens, 1000); // 2000 - 1000
   assert.equal(codex[1].cacheReadTokens, 1000);
   console.log('ok   Codex rollout transcripts compute per-call counter deltas');
 
-  const agentOf = (c) => res.agents[c.agent];
   const sub = res.calls.find((c) => c.provider === 'claude' && agentOf(c).sub);
   assert.deepEqual([agentOf(sub).category, agentOf(sub).categorySource, agentOf(sub).depth], ['review', 'tag', 1]);
   assert.equal(agentOf(claude).category, 'main thread');
@@ -192,6 +196,7 @@ try {
   assert.equal(agyChild.sessionId, parentConv);
   assert.equal(agyChild.title, 'Parent task');
   const codexSub = res.calls.find((c) => c.provider === 'codex' && agentOf(c).sub);
+  assert.deepEqual([codexSub.inputTokens, codexSub.outputTokens], [700, 70]);
   assert.equal(codexSub.sessionId, 'codex-1');
   assert.equal(agentOf(codexSub).category, 'test');
   assert.equal(codexSub.title, 'Check tests');
