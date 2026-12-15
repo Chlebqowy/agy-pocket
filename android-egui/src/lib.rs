@@ -1831,7 +1831,16 @@ impl NaronApp {
             }
             "/files" => self.active_tab = ViewTab::Files,
             "/shell" => self.active_tab = ViewTab::Shell,
-            "/edit" | "/open" => self.open_editor_tab(rest_text, editor::EditorMode::Visual),
+            "/edit" | "/open" | "/editor" => self.open_editor_tab(rest_text, editor::EditorMode::Visual),
+            "/settings" => match rest.first() {
+                None => self.open_settings(SettingsTab::Accounts),
+                Some(name) => match SettingsTab::from_name(name) {
+                    Some(tab) => self.open_settings(tab),
+                    None => self.toast(format!("Unknown settings tab: {name}")),
+                },
+            },
+            "/terminal" => self.run_key(ctx, keyboard::Cmd::TerminalMode),
+            "/resume" => self.run_key(ctx, keyboard::Cmd::Resume),
             _ => self.send_prompt(trimmed.to_owned(), None, ctx),
         }
     }

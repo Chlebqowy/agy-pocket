@@ -32,8 +32,10 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/model <id>` | Sets the model. The model pill is easier. |
 | `/mode <id>` | Sets the approval mode (see below). Shortcuts: `/auto`, `/manual`, `/accept-edits`. |
 | `/effort <level>` | Sets reasoning effort |
-| `/edit <path>`, `/open <path>` | Opens a file in the Editor tab (Vis mode) |
-| `/files`, `/shell` | Switches to the Files or Shell tab |
+| `/edit <path>`, `/open <path>`, `/editor [path]` | Opens a file in the Editor tab (Vis mode). `/editor` with no path just shows the Editor tab. |
+| `/files`, `/shell`, `/terminal` | Switches to the Files or Shell tab |
+| `/settings [tab]` | Opens Settings, on the named tab if given (`accounts`, `agents`, `bridges`, `editor`, `keys`, `look`, `conversation-ui`, `sync`, `about`) |
+| `/resume` | Opens the Sessions list (same as `Ctrl+S`) |
 | `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
 | `/login` | Opens Settings → Accounts and starts sign-in for the current agent |
 | `/theme` | Cycles to the next colour theme |

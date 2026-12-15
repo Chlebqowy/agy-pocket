@@ -190,7 +190,7 @@ impl NaronApp {
         self.chat.reveal_cursor = true;
     }
 
-    fn run_key(&mut self, ctx: &Context, cmd: Cmd) {
+    pub(crate) fn run_key(&mut self, ctx: &Context, cmd: Cmd) {
         let mode = self.key_mode();
         match cmd {
             Cmd::ComposerMode if mode == Mode::Composer && self.composer.is_focused() => self.conversation_mode(ctx),
@@ -295,9 +295,9 @@ impl NaronApp {
             Cmd::CloudSave => self.cloud_slash(Some("save")),
             Cmd::CloudSync => self.cloud_slash(Some("sync")),
             Cmd::Stop => self.stop_turn(),
-            Cmd::Allow => self.answer_permission(&["allow_once", "allow_always"]),
-            Cmd::Always => self.answer_permission(&["allow_always", "allow_once"]),
-            Cmd::Deny => self.answer_permission(&["reject_once", "reject_always"]),
+            Cmd::Allow => drop(self.answer_permission(&["allow_once", "allow_always"])),
+            Cmd::Always => drop(self.answer_permission(&["allow_always", "allow_once"])),
+            Cmd::Deny => drop(self.answer_permission(&["reject_once", "reject_always"])),
             Cmd::Thought => {
                 self.chat.fold = self.chat.message_count().checked_sub(1).map(|i| (i, None));
             }
@@ -348,16 +348,18 @@ impl NaronApp {
         }
     }
 
-    fn answer_permission(&mut self, kinds: &[&str]) {
-        let Some(request) = self.chat.active_permission() else { return };
+    /// Answers the pending approval like its card's buttons; false if none is pending.
+    pub(crate) fn answer_permission(&mut self, kinds: &[&str]) -> bool {
+        let Some(request) = self.chat.active_permission() else { return false };
         let option = kinds.iter().find_map(|kind| request.options.iter().find(|o| o.kind == *kind));
-        let Some(option) = option else { return };
+        let Some(option) = option else { return false };
         let action = PermissionAction::Option {
             rpc_id: request.rpc_id.clone(),
             option_id: option.option_id.clone(),
             cancelled: option.kind.starts_with("reject"),
         };
         self.handle_permission_action(action);
+        true
     }
 
     fn menu_key(&mut self, ctx: &Context, key: Key) -> bool {
