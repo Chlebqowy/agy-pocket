@@ -12,6 +12,8 @@ use std::sync::{OnceLock, RwLock};
 
 use egui::{Key, Modifiers};
 
+use naron_proto::Backend;
+
 use super::{Cmd, Mode};
 
 pub type Overrides = BTreeMap<String, String>;
@@ -259,10 +261,11 @@ pub const BINDINGS: &[BindingDef] = &[
     BindingDef { group: Group::Chat, label: "Cloud sync", slash: "/sync", default_key: "Ctrl+Shift+G", scope: Scope::Chat, cmd: Cmd::CloudSync, editable: true },
     BindingDef { group: Group::Chat, label: "Next cloud location", slash: "/cloud next", default_key: "Alt+L", scope: Scope::Chat, cmd: Cmd::CloudNext, editable: true },
     BindingDef { group: Group::Chat, label: "Stop generation", slash: "/halt", default_key: "Alt+X", scope: Scope::Chat, cmd: Cmd::Stop, editable: true },
-    BindingDef { group: Group::Chat, label: "Agent 1", slash: "", default_key: "Alt+1", scope: Scope::Chat, cmd: Cmd::Agent(0), editable: true },
-    BindingDef { group: Group::Chat, label: "Agent 2", slash: "", default_key: "Alt+2", scope: Scope::Chat, cmd: Cmd::Agent(1), editable: true },
-    BindingDef { group: Group::Chat, label: "Agent 3", slash: "", default_key: "Alt+3", scope: Scope::Chat, cmd: Cmd::Agent(2), editable: true },
-    BindingDef { group: Group::Chat, label: "Agent 4", slash: "", default_key: "Alt+4", scope: Scope::Chat, cmd: Cmd::Agent(3), editable: true },
+    BindingDef { group: Group::Chat, label: "Antigravity", slash: "/backend agy", default_key: "Alt+1", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Agy), editable: true },
+    BindingDef { group: Group::Chat, label: "Claude Code", slash: "/claude", default_key: "Alt+2", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Claude), editable: true },
+    BindingDef { group: Group::Chat, label: "Codex", slash: "/codex", default_key: "Alt+3", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Codex), editable: true },
+    BindingDef { group: Group::Chat, label: "Local LLM", slash: "/local", default_key: "Alt+4", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Local), editable: true },
+    BindingDef { group: Group::Chat, label: "Kimi", slash: "/backend kimi", default_key: "Alt+9", scope: Scope::Chat, cmd: Cmd::Agent(Backend::Kimi), editable: true },
     BindingDef { group: Group::Chat, label: "Allow tool", slash: "/allow", default_key: "Alt+Y", scope: Scope::ChatNoSidebar, cmd: Cmd::Allow, editable: true },
     BindingDef { group: Group::Chat, label: "Always allow tool", slash: "/always", default_key: "Alt+A", scope: Scope::ChatNoSidebar, cmd: Cmd::Always, editable: true },
     BindingDef { group: Group::Chat, label: "Deny tool", slash: "/deny", default_key: "Alt+N", scope: Scope::ChatNoSidebar, cmd: Cmd::Deny, editable: true },
@@ -398,6 +401,22 @@ pub fn lookup(mode: Mode, key: Key, m: Modifiers) -> Option<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_keys_match_the_pc_and_old_overrides_still_load() {
+        let key = |spec: &str, backend| {
+            let table = apply(&Overrides::new()).unwrap();
+            let want = KeySpec::parse(spec).unwrap();
+            assert!(table.iter().any(|b| b.key == want && b.cmd == Cmd::Agent(backend)), "{spec}");
+        };
+        key("Alt+4", Backend::Local);
+        key("Alt+9", Backend::Kimi);
+        let mut ov = Overrides::new();
+        ov.insert("Alt+1".into(), "F8".into());
+        ov.insert("Alt+4".into(), "F9".into());
+        let table = apply(&ov).expect("saved overrides load");
+        assert!(table.iter().any(|b| b.key == KeySpec::parse("F9").unwrap() && b.cmd == Cmd::Agent(Backend::Local)));
+    }
 
     #[test]
     fn all_default_bindings_parse_without_conflicts() {

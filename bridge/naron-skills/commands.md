@@ -94,6 +94,6 @@ Set effort with the "Effort: …" pill (tap cycles) or with `/effort`.
 | `Ctrl+Shift+S` | Skill picker |
 | `Ctrl+O` | Mode |
 | `Ctrl+E` | Effort |
-| `Alt+1`…`Alt+5` | Switch agent |
+| `Alt+1`…`Alt+4`, `Alt+9` | Switch agent (agy, Claude, Codex, Local, Kimi) |
 
 The `settings` skill (Keys tab) has the full list.

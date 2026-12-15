@@ -103,7 +103,7 @@ Default highlights:
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo (`micro`) |
 | `Ctrl+M` / `Ctrl+O` / `Ctrl+E` | Model / mode / effort picker |
 | `Ctrl+Shift+P` / `Ctrl+Shift+S` | Slash commands / skills picker |
-| `Alt+1` … `Alt+4` | Switch agent |
+| `Alt+1` / `Alt+2` / `Alt+3` / `Alt+4` / `Alt+9` | Switch to agy / Claude / Codex / Local (PC bridge only) / Kimi, as in Acrux. A remap saved under `Alt+4` now belongs to Local; Kimi's default is `Alt+9`. |
 | `Page Up` / `Page Down` | Scroll the conversation |
 | `[` / `]` (Conversation mode) | Jump to the previous / next message with a tool call |
 | `T` (Conversation mode) | Show or hide only the thinking of the highlighted message (`Ctrl+R` does the latest thinking) |

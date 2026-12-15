@@ -8,6 +8,7 @@ use super::cursor::{MenuRow, menu_id, scroll_by, scroll_here};
 use super::{Cmd, FieldContext, Mode, shortcut, takes_from_field};
 use crate::editor::{CreateKind, EditorMode};
 use crate::permissions::PermissionAction;
+use crate::settings::TargetKind;
 use crate::settings_ui::SettingsTab;
 use crate::{NaronApp, ViewTab, platform};
 
@@ -253,10 +254,11 @@ impl NaronApp {
                 self.chat.fold_only = None;
             }
             Cmd::Zoom(step) => self.zoom(step),
-            Cmd::Agent(i) => {
-                if let Some(&next) = Backend::ALL.get(i)
-                    && next != self.settings.agent
-                {
+            Cmd::Agent(Backend::Local) if self.settings.active().kind != TargetKind::Pc => {
+                self.toast("Local LLM is only available when connected to a PC bridge");
+            }
+            Cmd::Agent(next) => {
+                if next != self.settings.agent {
                     self.switch_backend(next);
                     self.active_session = None;
                 }

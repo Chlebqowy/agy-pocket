@@ -16,6 +16,7 @@ pub use shortcuts::{Overrides as ShortcutOverrides, set_active as set_shortcuts}
 
 use crate::editor::micro::{self, MicroAction};
 use egui::{Key, Modifiers};
+use naron_proto::Backend;
 
 /// Where the keyboard is, read from the app's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,7 +47,7 @@ pub enum Cmd {
     Theme(i32),
     Fold,
     Zoom(i8),
-    Agent(usize),
+    Agent(Backend),
     Model,
     Mode,
     Effort,
