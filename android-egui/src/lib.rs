@@ -499,7 +499,7 @@ impl eframe::App for NaronApp {
                     now_ms,
                 );
                 if decision.send_now {
-                    self.conn.send(request::usage_refresh());
+                    self.conn.send(self.usage_refresh_request());
                 }
                 if let Some(after) = decision.next_check_after {
                     ctx.request_repaint_after(after);
@@ -1426,7 +1426,7 @@ impl NaronApp {
             ComposerAction::ChangeModel(model) => self.change_model(&model),
             ComposerAction::RefreshUsage => {
                 self.usage_auto_refresh.note_manual_refresh(Instant::now());
-                self.conn.send(request::usage_refresh());
+                self.conn.send(self.usage_refresh_request());
                 self.toast("Refreshing usage…");
             }
         }

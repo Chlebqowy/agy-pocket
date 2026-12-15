@@ -492,7 +492,10 @@ impl NaronApp {
                 ])).unwrap_or_default();
             }
             Some(DemoOpen::Changes) => app.open_changes(),
-            Some(DemoOpen::Usage) => app.analytics = crate::analytics::UsageAnalytics::demo(),
+            Some(DemoOpen::Usage) => {
+                app.analytics = crate::analytics::UsageAnalytics::demo();
+                app.settings.agents.usage_budgets = ["1.3M", "10M", "450k", "10M"].map(str::to_owned);
+            }
             None => {
                 if let Some(tab) = opts.settings_tab {
                     app.open_settings(tab);

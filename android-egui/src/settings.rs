@@ -478,6 +478,24 @@ pub struct AgentDefaults {
     pub auto_title: bool,
     /// Custom prompt for model-generated titles (blank uses `naron_core::title::DEFAULT_TITLE_PROMPT`).
     pub title_prompt: String,
+    /// Token budgets as typed ("25M", "500k"; empty = automatic): Antigravity 5 h and 7 d, then
+    /// Claude 5 h and 7 d, as in Acrux's Settings > Agents > Usage budgets.
+    pub usage_budgets: [String; 4],
+}
+
+/// Names of the four usage budgets, in `AgentDefaults::usage_budgets` order.
+pub const BUDGET_NAMES: [&str; 4] = ["Antigravity, 5 hours", "Antigravity, 7 days", "Claude, 5 hours", "Claude, 7 days"];
+
+/// A token count typed as `25M`, `500k` or `25000000`, copied from Acrux's `parse_token_cap`.
+pub fn parse_token_cap(s: &str) -> Option<u64> {
+    let t = s.trim().to_ascii_lowercase();
+    if let Some(m) = t.strip_suffix('m') {
+        return m.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).map(|v| (v * 1_000_000.0).round() as u64);
+    }
+    if let Some(k) = t.strip_suffix('k') {
+        return k.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).map(|v| (v * 1_000.0).round() as u64);
+    }
+    t.parse::<u64>().ok()
 }
 
 impl Default for AgentDefaults {
@@ -492,11 +510,17 @@ impl Default for AgentDefaults {
             ollama_url: String::new(),
             auto_title: true,
             title_prompt: String::new(),
+            usage_budgets: Default::default(),
         }
     }
 }
 
 impl AgentDefaults {
+    /// The four budgets in tokens; `None` is automatic (empty or not a number).
+    pub fn budgets(&self) -> [Option<u64>; 4] {
+        self.usage_budgets.each_ref().map(|text| parse_token_cap(text).filter(|n| *n > 0))
+    }
+
     /// Mode a new session for `backend` should start in: explicit startup mode wins, then
     /// remembered last mode (when `persist_mode` is on), else `fallback`.
     pub fn effective_mode<'a>(&'a self, backend: Backend, fallback: &'a str) -> &'a str {
@@ -554,6 +578,9 @@ impl AgentDefaults {
             !v.is_empty()
         });
         self.ollama_url = self.ollama_url.trim().to_owned();
+        for budget in &mut self.usage_budgets {
+            *budget = budget.trim().to_owned();
+        }
         self.title_prompt = naron_core::title::normalize_prompt_for_storage(&self.title_prompt);
     }
 

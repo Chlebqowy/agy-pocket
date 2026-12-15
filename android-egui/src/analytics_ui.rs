@@ -2,6 +2,10 @@ use egui::{Id, Rect, RichText, Sense, Ui, vec2};
 
 use crate::analytics::{GroupRow, Group, Period, Provider, Range, Screen, Totals};
 use crate::platform;
+use naron_proto::Backend;
+
+mod budgets;
+use budgets::{BudgetRow, render_budgets};
 use crate::fx::{self, Floating, Fx, Motion};
 use crate::style::{ButtonKind, Icon, Palette, button, card, field_box, paint_icon};
 use crate::text_field::{FieldKind, TextFieldOptions, text_field};
@@ -76,6 +80,9 @@ impl NaronApp {
         }
 
         let direct_calls = self.direct_chat.telemetry_calls();
+        let used = |backend| self.conn.limits_for(backend).map_or((None, None), |l| (l.tokens5h, l.tokens7d));
+        let (agy, claude) = (used(Backend::Agy), used(Backend::Claude));
+        let budget_rows = BudgetRow::all(self.settings.agents.budgets(), [agy.0, agy.1, claude.0, claude.1]);
         let analysis = self.analytics.analysis(&direct_calls);
         let fields_live = open && !pres.exiting && pres.opacity > 0.95;
 
@@ -207,7 +214,7 @@ impl NaronApp {
                                     });
                                 }
                                 Ok(data) => match view {
-                                    Screen::Summary => render_summary(ui, pal, data, bad_lines, bad_files),
+                                    Screen::Summary => render_summary(ui, pal, data, &budget_rows, bad_lines, bad_files),
                                     Screen::Models => render_rows(ui, pal, &data.models),
                                     Screen::Projects => render_rows(ui, pal, &data.projects),
                                     Screen::Sessions => render_rows(ui, pal, &data.sessions),
@@ -335,6 +342,7 @@ fn render_summary(
     ui: &mut Ui,
     pal: &Palette,
     data: &crate::analytics::Analysis,
+    budget_rows: &[BudgetRow],
     bad_lines: usize,
     bad_files: usize,
 ) {
@@ -357,6 +365,8 @@ fn render_summary(
                 .color(pal.text_secondary),
         );
     });
+
+    render_budgets(ui, pal, budget_rows);
 
     ui.add_space(4.0);
     card(ui, pal, None, |ui| {

@@ -449,6 +449,11 @@ impl NaronApp {
         self.refresh_usage(ctx);
     }
 
+    /// `usage:refresh` with the budgets of Settings > Agents attached for the bridge.
+    pub(crate) fn usage_refresh_request(&self) -> serde_json::Value {
+        request::usage_refresh_with_budgets(self.settings.agents.budgets())
+    }
+
     pub(crate) fn refresh_usage(&mut self, ctx: &egui::Context) {
         self.analytics.now = unix_now();
         self.analytics.error = None;

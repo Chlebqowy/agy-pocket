@@ -16,6 +16,7 @@
 //! fps row in the versions grid.
 
 mod agents_ui;
+mod budgets;
 mod direct_api_ui;
 mod keys_ui;
 mod search;

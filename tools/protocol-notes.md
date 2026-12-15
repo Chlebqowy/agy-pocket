@@ -173,3 +173,10 @@ All times are Unix seconds and every bucket the clients draw is UTC (hours, days
   Over time (hour/day/week) and the subagent CSV (`provider,category,description,model,chat,project,
   tokens,records,duration_seconds,estimated_usd,unpriced_records`, CRLF, quoted, cells starting with
   `= + - @` get a leading `'`).
+
+### Usage budgets (optional field of `usage:refresh`)
+`usage:refresh {budgets?: {agy5h, agy7d, claude5h, claude7d}}`: each a token count (int >= 1000) or null/absent
+for automatic. The bridge keeps them in memory (the app resends them with every refresh) and uses
+`agy5h`/`agy7d` as the denominators of agy's estimated `pct5h`/`pct7d` ahead of its calibrated or default caps
+(no 95% soft cap when set). `claude*` are accepted and not used for percentages (Claude reports exact windows
+only), as on Acrux where only the Antigravity caps feed the limits scanner. Old bridges ignore the field.

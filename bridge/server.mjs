@@ -1663,6 +1663,17 @@ function scanAgyTranscripts(cutoff5h, cutoff7d) {
 const rateWindows = { agy: {}, claude: {}, codex: {}, kimi: {}, local: {} }; // backend -> { five_hour|seven_day: {pct, resetsAt, at} }
 const limitState = { agy: null, claude: null, codex: null, kimi: null, local: null }; // backend -> { resetsAt, message, at } | null
 const calibratedCaps = { agy: { cap5h: null, cap7d: null, updatedAt: null } };
+// Token budgets the user set in the app (Settings > Agents > Usage budgets, as on Acrux). They arrive
+// with `usage:refresh`, live in memory only (the app resends them) and replace agy's calibrated or
+// default denominators. The Claude budgets are accepted but not used: Claude only reports exact windows.
+const userBudgets = { agy5h: null, agy7d: null, claude5h: null, claude7d: null };
+function setUserBudgets(raw) {
+  if (!raw || typeof raw !== 'object') return;
+  for (const key of Object.keys(userBudgets)) {
+    const n = Number(raw[key]);
+    userBudgets[key] = Number.isFinite(n) && n >= 1000 ? Math.round(n) : null;
+  }
+}
 
 function loadUsageState() {
   try {
@@ -2029,13 +2040,13 @@ async function scanUsageLimits(force = false) {
 
   // For agy, avoid falsely claiming ~100% when no limit error has been hit yet:
   // softly cap uncalibrated estimates at 95% until a real limit calibrates the denominator.
-  const agyCap5 = calibratedCaps.agy.cap5h || AGY_DEFAULT_CAP_5H;
-  const agyCap7 = calibratedCaps.agy.cap7d || AGY_DEFAULT_CAP_7D;
+  const agyCap5 = userBudgets.agy5h || calibratedCaps.agy.cap5h || AGY_DEFAULT_CAP_5H;
+  const agyCap7 = userBudgets.agy7d || calibratedCaps.agy.cap7d || AGY_DEFAULT_CAP_7D;
   const agySoftMax = limitState.agy ? 1 : 0.95;
-  const agyPct5 = calibratedCaps.agy.cap5h
+  const agyPct5 = userBudgets.agy5h || calibratedCaps.agy.cap5h
     ? clamp01(agyTok.tokens5h / agyCap5)
     : Math.min(agySoftMax, clamp01(agyTok.tokens5h / agyCap5));
-  const agyPct7 = calibratedCaps.agy.cap7d
+  const agyPct7 = userBudgets.agy7d || calibratedCaps.agy.cap7d
     ? clamp01(agyTok.tokens7d / agyCap7)
     : Math.min(agySoftMax, clamp01(agyTok.tokens7d / agyCap7));
 
@@ -7979,6 +7990,7 @@ wssAcp.on('connection', (ws, req) => {
           break;
         }
         case 'usage:refresh': {
+          setUserBudgets(msg.budgets);
           const limits = await scanUsageLimits(true);
           acp.broadcast({ type: 'usage:limits', limits });
           reply({ type: 'usage:limits', limits });

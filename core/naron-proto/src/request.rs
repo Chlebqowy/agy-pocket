@@ -163,6 +163,13 @@ pub fn usage_refresh() -> Value {
     obj("usage:refresh", json!({}))
 }
 
+/// `usage:refresh` carrying the token budgets from Settings > Agents (optional `budgets`:
+/// `agy5h`, `agy7d`, `claude5h`, `claude7d`). Old bridges ignore the field.
+pub fn usage_refresh_with_budgets(budgets: [Option<u64>; 4]) -> Value {
+    let [agy5h, agy7d, claude5h, claude7d] = budgets;
+    obj("usage:refresh", json!({ "budgets": { "agy5h": agy5h, "agy7d": agy7d, "claude5h": claude5h, "claude7d": claude7d } }))
+}
+
 /// Reply: `usage:analytics {calls, files, badLines, badFiles}`.
 pub fn usage_analytics() -> Value {
     obj("usage:analytics", json!({}))

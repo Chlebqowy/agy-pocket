@@ -52,6 +52,7 @@ A bridge on this phone prefers the auto link. A PC bridge prefers the manual lin
 - **"Default modes"**: pick `"Use usual mode"` or an explicit startup mode for each agent (`agy`, `Claude`, `Codex`, `Kimi`, `Local`).
 - **"Default models"**: set a default model ID per agent (or tap one of the quick picks; leave blank for the agent's own default).
 - **"Local LLM"**: optional Ollama server address for PC local sessions.
+- **"Usage budgets"**: four token budgets as on Acrux (Antigravity 5 hours and 7 days, Claude 5 hours and 7 days; `25M`, `500k` or a plain number, empty = automatic). The Antigravity budgets become the divisor of its estimated meter and notice; all four show against use in /usage > Summary, with a warning from 90%.
 
 ## Bridges
 

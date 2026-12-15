@@ -229,5 +229,6 @@ impl NaronApp {
                 );
             });
         });
+        super::budgets::budgets_section(ui, pal, live, &mut s.agents);
     }
 }
