@@ -359,16 +359,14 @@ impl HexEditorState {
                             (self.cursor + cols).min(self.bytes.len() - 1),
                             self.focus_ascii,
                         ),
-                            Key::Tab => {
-                                self.focus_ascii = !self.focus_ascii;
-                                self.pending_nibble = None;
-                            }
-                            Key::Backspace => {
-                                if self.pending_nibble.take().is_none() {
-                                    self.select(self.cursor.saturating_sub(1), self.focus_ascii);
-                                }
-                            }
-                            _ => {}
+                        Key::Tab => {
+                            self.focus_ascii = !self.focus_ascii;
+                            self.pending_nibble = None;
+                        }
+                        Key::Backspace if self.pending_nibble.take().is_none() => {
+                            self.select(self.cursor.saturating_sub(1), self.focus_ascii);
+                        }
+                        _ => {}
                     },
                     egui::Event::Text(text) => {
                         for ch in text.chars() {

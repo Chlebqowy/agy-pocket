@@ -101,10 +101,10 @@ impl ChangeSummary {
                         failed: usize::from(call.status == ToolStatus::Failed),
                     });
                 }
-                if call.title.eq_ignore_ascii_case("skill") {
-                    if let Some(skill) = input_field(call.input.as_deref(), &["skill", "command", "name"]) {
-                        push_unique(&mut summary.skills, skill.trim_start_matches(['/', '$']).to_owned());
-                    }
+                if call.title.eq_ignore_ascii_case("skill")
+                    && let Some(skill) = input_field(call.input.as_deref(), &["skill", "command", "name"])
+                {
+                    push_unique(&mut summary.skills, skill.trim_start_matches(['/', '$']).to_owned());
                 }
                 if let Some(input) = call.input.as_deref()
                     && let Some(skill) = skill_file(input)

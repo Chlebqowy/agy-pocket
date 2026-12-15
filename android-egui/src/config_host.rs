@@ -152,8 +152,7 @@ mod tests {
 
     #[test]
     fn secrets_and_device_targets_never_leave_the_device() {
-        let mut local = Settings::default();
-        local.theme = ThemeMode::Laptop;
+        let mut local = Settings { theme: ThemeMode::Laptop, ..Settings::default() };
         local.shortcuts.insert("Ctrl+B".into(), "F8".into());
         local.targets.push(BridgeTarget {
             id: "work-pc".into(),

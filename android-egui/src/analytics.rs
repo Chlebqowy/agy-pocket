@@ -372,7 +372,7 @@ impl UsageAnalytics {
             detail: format!("{} · {}", provider.label(), if project.is_empty() { "Unknown project" } else { &project }),
             total,
         }).collect();
-        session_rows.sort_by(|a, b| b.total.total_tokens().cmp(&a.total.total_tokens()));
+        session_rows.sort_by_key(|row| std::cmp::Reverse(row.total.total_tokens()));
         // Only the open view's grouping is worked out: this runs every frame.
         let breakdown = match self.screen {
             Screen::Categories => self.category_rows(&calls),

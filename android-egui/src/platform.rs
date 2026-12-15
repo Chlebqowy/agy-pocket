@@ -711,6 +711,13 @@ mod android {
     }
 }
 
+/// The bridge token of this phone's own Termux, handed to Termux with every start.
+static PHONE_TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_phone_token(token: &str) {
+    token.trim().clone_into(&mut PHONE_TOKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,11 +728,4 @@ mod tests {
         assert_eq!(insets_px(), [0.0, 96.0, 0.0, 0.0]);
         set_insets([0; 4]);
     }
-}
-
-/// The bridge token of this phone's own Termux, handed to Termux with every start.
-static PHONE_TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-pub fn set_phone_token(token: &str) {
-    token.trim().clone_into(&mut PHONE_TOKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
 }

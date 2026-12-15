@@ -119,8 +119,7 @@ fn run_card_scenario(
     state: &mut PermissionState,
     perm: &Permission,
     screen_size: egui::Vec2,
-    card_w: f32,
-    max_h: f32,
+    card_size: egui::Vec2,
     expect_visible: bool,
     label: &str,
 ) -> (f32, Vec<(String, Rect)>) {
@@ -128,6 +127,7 @@ fn run_card_scenario(
     let mut card_height = 0.0;
     let mut last_texts = Vec::new();
     let origin = pos2(12.0, 20.0);
+    let max_h = card_size.y;
 
     // Run 3 frames so presence animation & height feedback settle completely.
     let mut prev_height = 0.0;
@@ -138,7 +138,7 @@ fn run_card_scenario(
             ..Default::default()
         };
         let mut output = ctx.run_ui(raw, |ui| {
-            let area = Rect::from_min_size(origin, vec2(card_w, max_h));
+            let area = Rect::from_min_size(origin, card_size);
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let top = ui.cursor().top();
@@ -157,7 +157,7 @@ fn run_card_scenario(
         output.textures_delta.clear();
     }
 
-    let bounds = Rect::from_min_size(origin, vec2(card_w, max_h));
+    let bounds = Rect::from_min_size(origin, card_size);
     assert!(
         card_height <= max_h + 0.5,
         "{label}: card height {card_height:.1} exceeded max_height {max_h:.1}"
@@ -209,7 +209,7 @@ fn tool_approval_never_overflows_with_keyboard_or_landscape() {
     ];
 
     for (name, screen, w, max_h, visible) in cases {
-        let (_, texts) = run_card_scenario(&ctx, &mut state, &perm, screen, w, max_h, visible, name);
+        let (_, texts) = run_card_scenario(&ctx, &mut state, &perm, screen, vec2(w, max_h), visible, name);
         if visible {
             let head = texts.iter().find(|(t, _)| t.contains("APPROVAL REQUIRED"));
             assert!(head.is_some(), "{name}: header text missing");
@@ -260,7 +260,7 @@ fn unbroken_long_tokens_never_overflow_horizontally() {
         ("unbroken-landscape", 776.0, 120.0),
         ("unbroken-ultra-tight", 336.0, 72.0),
     ] {
-        run_card_scenario(&ctx, &mut state, &perm, vec2(w + 24.0, 400.0), w, max_h, true, name);
+        run_card_scenario(&ctx, &mut state, &perm, vec2(w + 24.0, 400.0), vec2(w, max_h), true, name);
     }
 }
 
@@ -277,7 +277,7 @@ fn wrapped_buttons_and_question_card_stay_within_bounds() {
         ("narrow-wrapped-60", 336.0, 60.0),
         ("landscape-wrapped-120", 776.0, 120.0),
     ] {
-        run_card_scenario(&ctx, &mut tool_state, &wrapped, vec2(w + 24.0, 400.0), w, max_h, true, name);
+        run_card_scenario(&ctx, &mut tool_state, &wrapped, vec2(w + 24.0, 400.0), vec2(w, max_h), true, name);
     }
 
     let mut q_state = PermissionState::default();
@@ -289,7 +289,7 @@ fn wrapped_buttons_and_question_card_stay_within_bounds() {
         ("question-landscape-130", 796.0, 130.0),
         ("question-landscape-60", 796.0, 60.0),
     ] {
-        run_card_scenario(&ctx, &mut q_state, &q, vec2(w + 24.0, 450.0), w, max_h, true, name);
+        run_card_scenario(&ctx, &mut q_state, &q, vec2(w + 24.0, 450.0), vec2(w, max_h), true, name);
     }
 }
 

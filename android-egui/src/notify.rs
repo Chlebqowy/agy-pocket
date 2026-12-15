@@ -191,12 +191,10 @@ fn process_event(st: &mut State, event: &ServerEvent) -> Option<Notice> {
             });
             match update {
                 AcpUpdate::UserMessage { .. } => entry.last_reply.clear(),
-                AcpUpdate::AgentChunk { text } => {
-                    if entry.last_reply.len() < REPLY_BUF_MAX {
-                        let room = REPLY_BUF_MAX - entry.last_reply.len();
-                        let take = text.floor_char_boundary(room.min(text.len()));
-                        entry.last_reply.push_str(&text[..take]);
-                    }
+                AcpUpdate::AgentChunk { text } if entry.last_reply.len() < REPLY_BUF_MAX => {
+                    let room = REPLY_BUF_MAX - entry.last_reply.len();
+                    let take = text.floor_char_boundary(room.min(text.len()));
+                    entry.last_reply.push_str(&text[..take]);
                 }
                 _ => {}
             }

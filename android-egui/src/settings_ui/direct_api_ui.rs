@@ -138,7 +138,7 @@ impl NaronApp {
                     ui,
                     pal,
                     s.fields_live,
-                    &format!("{id_prefix}-key"),
+                    format!("{id_prefix}-key"),
                     &mut draft.api_key,
                     if provider == ApiProvider::Custom {
                         "Optional Bearer token…"
@@ -167,7 +167,7 @@ impl NaronApp {
                     ui,
                     pal,
                     s.fields_live,
-                    &format!("{id_prefix}-model"),
+                    format!("{id_prefix}-model"),
                     &mut draft.model,
                     model_hint,
                     FieldKind::Text,
@@ -192,7 +192,7 @@ impl NaronApp {
                     ui,
                     pal,
                     s.fields_live,
-                    &format!("{id_prefix}-url"),
+                    format!("{id_prefix}-url"),
                     &mut draft.base_url,
                     url_hint,
                     FieldKind::Url,
