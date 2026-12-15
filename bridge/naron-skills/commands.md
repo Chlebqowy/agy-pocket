@@ -38,10 +38,11 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/resume` | Opens the Sessions list (same as `Ctrl+S`) |
 | `/cloud [sync\|save\|list\|init\|status]` | Cloud conversations. With no argument, runs `sync`. `list` opens the drawer. |
 | `/login` | Opens Settings → Accounts and starts sign-in for the current agent |
-| `/theme` | Cycles to the next colour theme |
+| `/theme [name]` | Sets the theme by id or name (`dark`, `black-hole`, `light`, `light-color`, `slate`, `laptop`, `custom`). With no name, cycles to the next one. An unknown name shows a toast and changes nothing. |
 | `/reconnect` | Restarts the bridge if connected. Otherwise starts the Termux bridge or reconnects. |
 | `/update-bridge`, `/termux-setup` | Reruns `termux-setup.sh` on the bridge and restarts it. Needs a connection. |
-| `/sync`, `/rc` | Open Settings → Bridges. Despite the menu hints, they don't run anything. Config sync is in Settings → Sync, and Claude Remote Control is in Settings → Bridges. |
+| `/sync [pull\|push\|status]` | Runs that config-sync action (the Sync tab's Pull & Apply, Commit & Push, Status) and opens Settings → Sync to show the log. Needs a connection. With no argument, just opens Settings → Sync. |
+| `/rc [link]` | With an `https://claude.ai/code…` link, joins that Claude Remote Control session. With an `orbit://pair?…` link (or `<url> <token>`), starts pairing in Settings → Bridges, where the code must be confirmed on both devices. With no argument, opens the Claude Remote Control box in Settings → Bridges. |
 
 ## Listed in the menu but passed to the agent
 

@@ -1708,36 +1708,7 @@ impl NaronApp {
                                 || out.submitted;
                         });
                         if apply {
-                            match settings::parse_pairing(&s.pair) {
-                                Some(p) if p.url.is_some() && p.invite.is_some() => {
-                                    let mut target = BridgeTarget::pc();
-                                    target.url = p.url.clone().unwrap_or_default();
-                                    let repaint = ctx.clone();
-                                    match PairClient::start(&target.ws_target().base_url, p.invite.as_deref().unwrap_or_default(), p.fingerprint.as_deref().unwrap_or_default(), move || repaint.request_repaint()) {
-                                        Ok(client) => {
-                                            s.deck_pair = Some(DeckPair { client, target: p, code: None, confirmed: false });
-                                            s.pair.clear();
-                                            s.url_error.clear();
-                                        }
-                                        Err(error) => s.url_error = error,
-                                    }
-                                }
-                                Some(p) if p.url.is_some() => {
-                                    let mut tmp = Settings {
-                                        targets: s.targets.clone(),
-                                        ..Settings::default()
-                                    };
-                                    s.editing = tmp.apply_pairing(&s.editing, p);
-                                    s.targets = tmp.targets;
-                                    s.pair.clear();
-                                    s.url_error.clear();
-                                }
-                                _ => {
-                                    s.url_error =
-                                        "Paste an orbit://pair?... link or \"<url> <token>\" line."
-                                            .into()
-                                }
-                            }
+                            Self::apply_pair_input(s, &ctx);
                         }
                     },
                 );
@@ -1995,8 +1966,43 @@ impl NaronApp {
         });
     }
 
+    /// Quick pair: starts the confirmed pairing for an invitation link, or fills in the
+    /// edited target for a plain `<url> <token>` one. Sets `url_error` otherwise.
+    pub(crate) fn apply_pair_input(s: &mut SettingsSheet, ctx: &egui::Context) {
+        match settings::parse_pairing(&s.pair) {
+            Some(p) if p.url.is_some() && p.invite.is_some() => {
+                let mut target = BridgeTarget::pc();
+                target.url = p.url.clone().unwrap_or_default();
+                let repaint = ctx.clone();
+                match PairClient::start(&target.ws_target().base_url, p.invite.as_deref().unwrap_or_default(), p.fingerprint.as_deref().unwrap_or_default(), move || repaint.request_repaint()) {
+                    Ok(client) => {
+                        s.deck_pair = Some(DeckPair { client, target: p, code: None, confirmed: false });
+                        s.pair.clear();
+                        s.url_error.clear();
+                    }
+                    Err(error) => s.url_error = error,
+                }
+            }
+            Some(p) if p.url.is_some() => {
+                let mut tmp = Settings {
+                    targets: s.targets.clone(),
+                    ..Settings::default()
+                };
+                s.editing = tmp.apply_pairing(&s.editing, p);
+                s.targets = tmp.targets;
+                s.pair.clear();
+                s.url_error.clear();
+            }
+            _ => {
+                s.url_error =
+                    "Paste an orbit://pair?... link or \"<url> <token>\" line."
+                        .into()
+            }
+        }
+    }
+
     /// web `handleOpenClaudeRc`: only `https://claude.ai/code...` links.
-    fn open_claude_rc(&mut self, ctx: &egui::Context, raw: &str) -> bool {
+    pub(crate) fn open_claude_rc(&mut self, ctx: &egui::Context, raw: &str) -> bool {
         let url = raw.trim();
         let ok = url.strip_prefix("https://claude.ai").is_some_and(|rest| {
             rest == "/code" || rest.starts_with("/code/") || rest.starts_with("/code?")
@@ -3643,7 +3649,7 @@ impl NaronApp {
     }
 
     /// web Pull & Apply / Commit & Push / Status and the branch merges.
-    fn run_setup_sync(
+    pub(crate) fn run_setup_sync(
         &mut self,
         action: &str,
         dir: Option<BranchSyncDirection>,

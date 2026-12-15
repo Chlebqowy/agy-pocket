@@ -367,7 +367,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/cd", description: "Change working directory", hint: Some("/cd ~/projects") },
     SlashCommand { name: "/clear", description: "Clear chat stream", hint: None },
     SlashCommand { name: "/halt", description: "Stop active agent turn", hint: None },
-    SlashCommand { name: "/theme", description: "Switch color theme", hint: None },
+    SlashCommand { name: "/theme", description: "Switch color theme (name, or cycle)", hint: Some("/theme slate") },
     SlashCommand { name: "/backend", description: "Switch agent (agy, claude, codex, local)", hint: Some("/backend claude") },
     SlashCommand { name: "/claude", description: "Switch to Claude Code (optional prompt)", hint: Some("/claude ") },
     SlashCommand { name: "/codex", description: "Switch to OpenAI Codex (optional prompt)", hint: Some("/codex ") },

@@ -1817,17 +1817,62 @@ impl NaronApp {
                 }
             }
             "/theme" => {
-                self.settings.theme = self.settings.theme.next();
-                self.mark_dirty();
-                self.toast(format!("Theme: {}", self.settings.theme.label()));
+                let next = if rest_text.is_empty() {
+                    Some(self.settings.theme.next())
+                } else {
+                    let key = |t: &str| t.to_ascii_lowercase().replace([' ', '-', '_'], "");
+                    let want = key(rest_text);
+                    settings::ThemeMode::ALL.into_iter().find(|t| key(t.id()) == want || key(t.label()) == want)
+                };
+                match next {
+                    Some(theme) => {
+                        self.settings.theme = theme;
+                        self.mark_dirty();
+                        self.toast(format!("Theme: {}", theme.label()));
+                    }
+                    None => self.toast(format!("Unknown theme: {rest_text}")),
+                }
             }
             "/login" => {
                 let b = self.settings.agent;
                 self.open_settings(SettingsTab::Accounts);
                 self.start_auth(b);
             }
-            "/sync" | "/rc" => {
+            "/sync" => match rest.first().map(|a| a.to_ascii_lowercase()).as_deref() {
+                None => self.open_settings(SettingsTab::Sync),
+                Some(action @ ("pull" | "push" | "status")) => {
+                    if self.conn.status() != Status::Connected && !self.conn.is_demo() {
+                        self.toast("Connect to a bridge first");
+                        return;
+                    }
+                    self.open_settings(SettingsTab::Sync);
+                    if let Some(mut sheet) = self.sheet.take() {
+                        self.run_setup_sync(action, None, &mut sheet);
+                        self.sheet = Some(sheet);
+                    }
+                }
+                Some(_) => self.toast("Usage: /sync pull|push|status"),
+            },
+            "/rc" => {
+                if rest_text.starts_with("https://claude.ai") {
+                    self.open_claude_rc(ctx, rest_text);
+                    return;
+                }
                 self.open_settings(SettingsTab::Bridges);
+                if let Some(mut sheet) = self.sheet.take() {
+                    if rest_text.is_empty() {
+                        sheet.link_type = settings_ui::LinkType::Claude;
+                    } else {
+                        // The pairing flow asks for the code to be confirmed on both devices.
+                        sheet.pair = rest_text.to_owned();
+                        Self::apply_pair_input(&mut sheet, ctx);
+                        if !sheet.url_error.is_empty() {
+                            let error = sheet.url_error.clone();
+                            self.toast(error);
+                        }
+                    }
+                    self.sheet = Some(sheet);
+                }
             }
             "/files" => self.active_tab = ViewTab::Files,
             "/shell" => self.active_tab = ViewTab::Shell,
