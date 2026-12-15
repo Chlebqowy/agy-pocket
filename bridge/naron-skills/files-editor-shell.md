@@ -115,7 +115,7 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Unsaved changes:**
 - Naron won't open another file, or switch to or from Hex or Term, until the current one is saved ("Save the current file before…").
-- The **"Close" button discards unsaved changes without asking**. Tell users to Save first. Ctrl+Q is guarded.
+- Close, Back and Ctrl+Q keep the file open until you save or explicitly run `discard`. Wait for pending saves to finish.
 
 **Keys** (hardware keyboard; `bindings.json` can change them): `Ctrl+S` save, `Ctrl+F` find, `Ctrl+N`/`Ctrl+P` next/previous match, `Ctrl+L` go to line, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl+K` cut line, `Alt+Up`/`Down` move line, `Alt+/` comment, `Shift+Tab` dedent, `Alt+Z` wrap, `Ctrl+E` command bar, `Alt+E` shell bar, `Ctrl+G` help, `Ctrl++`/`-`/`0` zoom, `Ctrl+R` reload, `Ctrl+O` Files, `Ctrl+Q` close (refused with unsaved changes). In a bar: Tab completes, Up/Down recall, Esc closes.
 
