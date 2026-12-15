@@ -78,10 +78,12 @@ class EguiActivity : GameActivity() {
         }
 
         private const val ACTION_EDIT = "io.github.chlebqowy.naron.EDIT"
+        const val ACTION_APPS = "io.github.chlebqowy.naron.APPS"
         private const val NOTIFY_CHANNEL_ID = "naron_agent_events"
         private const val REQ_POST_NOTIFICATIONS = 1002
 
         @JvmStatic external fun nativeOpenFile(path: String)
+        @JvmStatic external fun nativeOpenApps()
         @JvmStatic external fun nativeOnForeground(foreground: Boolean)
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
@@ -96,8 +98,8 @@ class EguiActivity : GameActivity() {
         @JvmStatic external fun nativeFieldHeights(key: Int, layoutHeight: Int, lineHeight: Int)
         /** The keyboard's action key (Done) on a single-line field. */
         @JvmStatic external fun nativeFieldSubmit(key: Int)
-        /** 1-based logical cursor line in code mode. */
-        @JvmStatic external fun nativeFieldCursorLine(key: Int, line: Int)
+        /** First and last selected line (1-based, logical) in code mode. */
+        @JvmStatic external fun nativeFieldCursorLines(key: Int, first: Int, last: Int)
         @JvmStatic external fun nativeFieldZoom(key: Int, factor: Float)
 
         private var recordingCrashes = false
@@ -156,7 +158,7 @@ class EguiActivity : GameActivity() {
         reportTypography(resources.configuration)
         // Not on recreation or from Recents: those redeliver an old request.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            openRequestedFile(intent)
+            handleRequest(intent)
         }
         fieldLayer = FrameLayout(this)
         // Somewhere for the focus to go when a field is left with a keyboard: otherwise
@@ -278,11 +280,13 @@ class EguiActivity : GameActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        openRequestedFile(intent)
+        handleRequest(intent)
     }
 
-    /** `naron-edit` in the Termux app (`bridge/termux-setup.sh`) starts us with a file to edit. */
-    private fun openRequestedFile(intent: Intent) {
+    /** `naron-edit` in the Termux app (`bridge/termux-setup.sh`) starts us with a file to edit,
+     *  [HomeActivity] to show Apps. */
+    private fun handleRequest(intent: Intent) {
+        if (intent.action == ACTION_APPS) nativeOpenApps()
         if (intent.action != ACTION_EDIT) return
         intent.getStringExtra("path")?.takeIf { it.startsWith("/") }?.let { nativeOpenFile(it) }
     }
@@ -454,7 +458,7 @@ class EguiActivity : GameActivity() {
         var markColours = intArrayOf(Color.GREEN, Color.YELLOW, Color.RED)
         var autoIndent = false
         private val markPaint = Paint()
-        private var lastReportedLine: Int = -1
+        private var reportedLines = 0 to 0
         private var highlighting = false
         private val gutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val gutterBgPaint = Paint()
@@ -575,14 +579,17 @@ class EguiActivity : GameActivity() {
                 if (fieldKey >= 0 && selStart >= 0) {
                     val src = text
                     if (src != null) {
-                        val end = selStart.coerceAtMost(src.length)
-                        var line = 1
-                        for (i in 0 until end) {
-                            if (src[i] == '\n') line++
-                        }
-                        if (line != lastReportedLine) {
-                            lastReportedLine = line
-                            nativeFieldCursorLine(fieldKey, line)
+                        val start = minOf(selStart, selEnd).coerceIn(0, src.length)
+                        // A selection ending before a line's first character leaves that line out.
+                        val end = (maxOf(selStart, selEnd) - 1).coerceIn(start, src.length)
+                        var first = 1
+                        for (i in 0 until start) if (src[i] == '\n') first++
+                        var last = first
+                        for (i in start until end) if (src[i] == '\n') last++
+                        val lines = first to last
+                        if (lines != reportedLines) {
+                            reportedLines = lines
+                            nativeFieldCursorLines(fieldKey, first, last)
                         }
                     }
                 }
@@ -1017,6 +1024,26 @@ class EguiActivity : GameActivity() {
     /** Rust: decrypt an API key read from settings.json (legacy plaintext passes through). */
     @Suppress("unused") // called through JNI
     fun decryptSecret(value: String): String = KeystoreCrypto.decrypt(value)
+
+    /** Rust: the launchable apps, their icons and starting one ([Apps]). */
+    @Suppress("unused") // called through JNI
+    fun listApps(): String = Apps.list(this)
+
+    @Suppress("unused") // called through JNI
+    fun appIcon(component: String, px: Int): ByteArray = Apps.icon(this, component, px)
+
+    @Suppress("unused") // called through JNI
+    fun launchApp(component: String): Boolean = Apps.launch(this, component)
+
+    @Suppress("unused") // called through JNI
+    fun isHomeApp(): Boolean = Apps.isHome(this)
+
+    /** Rust: offer Naron as a home app and open Android's choice of one, or stop offering it. */
+    @Suppress("unused") // called through JNI
+    fun setHomeApp(on: Boolean): Boolean {
+        Apps.offerAsHome(this, on)
+        return !on || openSettings(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+    }
 
     /** Rust: restart under another launcher icon (`claude`, `agy`, `codex`, `kimi`, `local`). */
     @Suppress("unused") // called through JNI

@@ -22,6 +22,14 @@ impl EditorState {
         self.tools.reveal = Some((self.active_line, col.max(1)));
     }
 
+    /// First and last selected line; only the active one once the app itself moved the caret.
+    pub(super) fn selected_lines(&self) -> (usize, usize) {
+        let total = self.draft.split('\n').count();
+        let first = self.active_line.clamp(1, total);
+        let last = if self.selection.0 == first { self.selection.1 } else { first };
+        (first, last.clamp(first, total))
+    }
+
     /// The next (`step` 1) or previous (-1) find match.
     pub(crate) fn step_match(&mut self, step: i32) {
         let matches = find_matches(&self.draft, &self.find_query);

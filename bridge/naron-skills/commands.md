@@ -19,6 +19,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/new` | New session for the current agent, in the bridge's default folder |
 | `/skills` | Discover project and user skills on the bridge and open the picker. `Ctrl+Shift+S` also opens it. Selecting a skill inserts the agent's native invocation. |
 | `/changes` | Opens the Changes sheet. Switch between the whole conversation and the latest turn to see skills and tools used, files modified, diff counts, and Open/Edit actions. |
+| `/apps [search]` | Android only: opens Apps, which lists the phone's installed apps. Type to search, tap one to launch it. The last 5 launched are on top. |
 | `/usage` | Opens the Usage analytics sheet (`F3` on a hardware keyboard) showing token counts, cache hit rate, and estimated API cost across Claude, Antigravity, Gemini CLI, Codex, and Direct API sessions, filterable by provider, project, and UTC date range. Tabs: Summary, Models, Projects, Sessions, Categories (Group by / Then by), Subagents (with Copy subagent CSV) and Over time (Hour / Day / Week, UTC). Categories and Subagents need a current bridge and say so otherwise. Summary also shows the usage budgets from Settings > Agents. |
 | `/rename [title]` | Renames the session. With no title, opens the rename field in the top bar. |
 | `/cd [path]`, `/workspace [path]` | Changes the session's working folder (the folder must exist). With no path, opens the folder picker. |

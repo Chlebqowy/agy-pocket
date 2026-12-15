@@ -219,6 +219,8 @@ pub struct EditorState {
     pub find_query: String,
     pub match_idx: usize,
     pub active_line: usize,
+    /// First and last line of the text field's selection, as it last reported them.
+    selection: (usize, usize),
     pub wrap: bool,
     /// Visual editor font size in points (default 13.0, zoomable 8.0..=24.0).
     pub font_size: f32,
@@ -285,6 +287,7 @@ impl Default for EditorState {
             find_query: String::new(),
             match_idx: 0,
             active_line: 1,
+            selection: (1, 1),
             wrap: true,
             font_size: DEFAULT_FONT_SIZE,
             md_cache: None,
@@ -785,9 +788,7 @@ impl NaronApp {
         if clean.is_empty() {
             return;
         }
-        self.settings.recent_files.retain(|p| p != clean);
-        self.settings.recent_files.insert(0, clean.to_owned());
-        self.settings.recent_files.truncate(8);
+        crate::settings::push_recent(&mut self.settings.recent_files, clean, 8);
         self.mark_dirty();
     }
 
@@ -927,6 +928,8 @@ impl NaronApp {
         let mut want_mode = None;
         let mut want_reload = false;
         let mut want_save = false;
+        let mut want_link = false;
+        let mut want_open = false;
 
         let total_lines = self.editor.draft.split('\n').count().max(1);
         if self.editor.active_line == 0 || self.editor.active_line > total_lines {
@@ -963,6 +966,14 @@ impl NaronApp {
                 {
                     want_close = true;
                 }
+                if TuiKey::new("Open", KeyLook::Tone(Tone::Read))
+                    .icon(Icon::Folder, 13.0)
+                    .show(ui, pal)
+                    .on_hover_text("Open another file (Ctrl+O)")
+                    .clicked()
+                {
+                    want_open = true;
+                }
                 want_mode = mode_switch(ui, pal, self.editor.mode, can_preview);
                 let badge = if dirty {
                     format!("{file_name} ●")
@@ -992,6 +1003,24 @@ impl NaronApp {
                     for (label, kind) in [("> Cmd", tools::BarKind::Command), ("$ Shell", tools::BarKind::Shell)] {
                         if TuiKey::new(label, toggle(self.editor.tools.is_open(kind))).show(ui, pal).clicked() {
                             self.editor.tools.toggle_bar(kind);
+                        }
+                    }
+                    if TuiKey::new("Keys", toggle(self.editor.tools.help_open()))
+                        .show(ui, pal)
+                        .on_hover_text("Commands and hardware keys (Ctrl+G)")
+                        .clicked()
+                    {
+                        self.micro_action(ui.ctx(), micro::MicroAction::ToggleHelp);
+                    }
+                    if !hex {
+                        let label = format!("Link {}", lines::line_label(self.editor.selected_lines()));
+                        if TuiKey::new(&label, KeyLook::Tone(Tone::Search))
+                            .enabled(!locked)
+                            .show(ui, pal)
+                            .on_hover_text("Add the selected lines to the chat draft")
+                            .clicked()
+                        {
+                            want_link = true;
                         }
                     }
                     if TuiKey::new("Undo", KeyLook::Tone(Tone::Web))
@@ -1303,8 +1332,9 @@ impl NaronApp {
                             }).inner
                         })
                         .inner;
-                    if let Some(ln) = out.cursor_line {
-                        self.editor.active_line = ln.clamp(1, total_lines);
+                    if let Some(lines) = out.cursor_lines {
+                        self.editor.active_line = lines.0.clamp(1, total_lines);
+                        self.editor.selection = lines;
                     }
                     if let Some(factor) = out.zoom {
                         self.editor.zoom_scale(factor);
@@ -1454,6 +1484,10 @@ impl NaronApp {
             self.reload_editor_file();
         } else if want_save && dirty {
             self.save_editor_file();
+        } else if want_open {
+            self.micro_action(ui.ctx(), micro::MicroAction::OpenFile);
+        } else if want_link && let Some(problem) = self.link_lines_to_chat(None) {
+            self.toast(problem);
         }
     }
 }

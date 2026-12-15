@@ -87,14 +87,18 @@ With nothing open it shows "No file open". Files can be opened from:
   - Text typed in the input bar goes to the editor. "Kbd" types directly.
   - Tapping the editor badge opens Settings → Editor.
 
-**Toolbar:** "Close", mode switch, filename (● when unsaved), Find, "> Cmd", "$ Shell", Undo/Redo, the text tools, zoom, "Reload", and "Save" (shows "Saving…", then "Saved").
+**Toolbar:** "Close", "Open" (goes to Files), mode switch, filename (● when unsaved), Find, "> Cmd", "$ Shell", "Keys" (lists the commands and hardware keys), "Link L…", Undo/Redo, the text tools, zoom, "Reload", and "Save" (shows "Saving…", then "Saved").
+
+**Linking lines to the agent ("Link L12" / "Link L12–18", Vis only):** adds `File: "<path>" (lines 12-18)` to the chat draft and switches to Chat. Select text first to link several lines; without a selection it links the caret's line. When you get such a reference, read those lines of the file. It is refused while the file has unsaved changes, because the line numbers would not match the file on disk.
 
 **Command bar ("> Cmd"):** micro's commands. Tap a suggestion or type, then "Run" (or the keyboard's Done). ↑ recalls earlier lines.
 - `save [path]`, `quit`, `wq`, `discard`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
 - Save As changes the path only after the bridge confirms the write. `wq` keeps the file open if you edit during a save. Close, Back and Reload preserve unsaved edits. Use `discard` to restore the last saved content.
-- `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence).
+- `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence; replace has no button or key of its own).
+- `link [first[-last]]` links lines to the chat draft (the selected ones without a range).
+- Line actions: `togglecomment`, `cutline`, `deleteline`, `duplicateline`, `movelinesup`, `movelinesdown`, `jumptomatchingbrace`.
 - `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.
-- `run <command>` or `term` (opens the shell bar). micro action names such as `togglecomment` also work.
+- `run <command>` or `term` (opens the shell bar). Other micro action names also work.
 - In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`. Use a positive fill count. Invalid counts leave the file unchanged.
 - There are no splits or multiple cursors.
 

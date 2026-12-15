@@ -52,11 +52,11 @@ Add [x] to each part of the plan when completed.
   - [ ] Colour files in the file manager using terminal LS_COLORS values.
   Add usage limit info
   Add arrows and modifier keys (ctrl, shift and alt) to the terminal composer
-  Add replace and micro commands for editor
+  [x] Add micro commands for editor, with buttons (replace stays a command: Ctrl+E, `replace`)
   Improve animations, particularly fading ones
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
-  Add a way to link certain lines of code to the agent from the editor    
-  Bring it back as an usable app for launching apps
+  [x] Add a way to link certain lines of code to the agent from the editor
+  [x] Bring it back as an usable app for launching apps
   Add image gen support, with acrux (maybe premium in the future)
 ## 4.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)

@@ -50,7 +50,7 @@ From top to bottom:
    - "Sync" pulls, or "Set up" opens Settings → Sync.
    - Location pills appear if there are several locations. Tap a row to load that conversation.
    - A handle between Sessions and Cloud resizes the two sections.
-6. **Footer**: "Theme: <name>" (cycles), "Restart bridge" / "Start bridge", "Run Termux setup" (this phone only) and "Settings".
+6. **Footer**: "Theme: <name>" (cycles), "Restart bridge" / "Start bridge", "Run Termux setup" (this phone only), "Apps" (Android, phone icon; same as `/apps`) and "Settings".
 
 ## Workspace bar
 

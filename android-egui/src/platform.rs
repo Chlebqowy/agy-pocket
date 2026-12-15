@@ -86,6 +86,13 @@ pub fn take_external_open() -> Option<String> {
     EXTERNAL_OPEN.lock().ok()?.take()
 }
 
+/// The Home button was pressed with Naron as the home app.
+static OPEN_APPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_open_apps() -> bool {
+    OPEN_APPS.swap(false, Ordering::Relaxed)
+}
+
 /// Called once the egui context exists.
 pub fn attach(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
@@ -209,6 +216,24 @@ mod desktop {
         false
     }
     pub fn can_change_launcher_icon() -> bool {
+        false
+    }
+    pub fn can_launch_apps() -> bool {
+        false
+    }
+    pub fn list_apps() -> Option<String> {
+        None
+    }
+    pub fn app_icon(_component: &str, _px: usize) -> Option<Vec<u8>> {
+        None
+    }
+    pub fn launch_app(_component: &str) -> bool {
+        false
+    }
+    pub fn is_home_app() -> bool {
+        false
+    }
+    pub fn set_home_app(_on: bool) -> bool {
         false
     }
     pub fn supports_notifications() -> bool {
@@ -408,6 +433,42 @@ mod android {
 
     pub fn can_change_launcher_icon() -> bool {
         true
+    }
+
+    pub fn can_launch_apps() -> bool {
+        true
+    }
+
+    /// The launchable apps as JSON (`Apps.kt`). Slow: call it off the UI thread.
+    pub fn list_apps() -> Option<String> {
+        call_string("listApps")
+    }
+
+    /// An app's icon, `px` square, as premultiplied RGBA.
+    pub fn app_icon(component: &str, px: usize) -> Option<Vec<u8>> {
+        with_activity("appIcon", |env, activity| {
+            let component = env.new_string(component)?;
+            let args = [JValue::Object(&component), JValue::Int(px as i32)];
+            let bytes = env.call_method(activity, "appIcon", "(Ljava/lang/String;I)[B", &args)?.l()?;
+            env.convert_byte_array(jni::objects::JByteArray::from(bytes))
+        })
+    }
+
+    pub fn launch_app(component: &str) -> bool {
+        with_activity("launchApp", |env, activity| {
+            let component = env.new_string(component)?;
+            env.call_method(activity, "launchApp", "(Ljava/lang/String;)Z", &[JValue::Object(&component)])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn is_home_app() -> bool {
+        call_bool("isHomeApp", "()Z", &[])
+    }
+
+    /// Offers Naron as a home app and opens Android's choice of one, or stops offering it.
+    pub fn set_home_app(on: bool) -> bool {
+        call_bool("setHomeApp", "(Z)Z", &[JValue::Bool(on.into())])
     }
 
     pub fn supports_notifications() -> bool {
@@ -676,8 +737,8 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldCursorLine(_env: JNIEnv, _class: JClass, key: jint, line: jint) {
-        with_inbox(key, |ev| ev.cursor_line = Some(line.max(1) as usize));
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeFieldCursorLines(_env: JNIEnv, _class: JClass, key: jint, first: jint, last: jint) {
+        with_inbox(key, |ev| ev.cursor_lines = Some((first.max(1) as usize, last.max(first).max(1) as usize)));
     }
 
     #[unsafe(no_mangle)]
@@ -698,6 +759,12 @@ mod android {
         if let Ok(mut pending) = super::EXTERNAL_OPEN.lock() {
             *pending = Some(path);
         }
+        super::wake();
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOpenApps(_env: JNIEnv, _class: JClass) {
+        super::OPEN_APPS.store(true, std::sync::atomic::Ordering::Relaxed);
         super::wake();
     }
 

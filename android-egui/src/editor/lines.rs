@@ -84,6 +84,18 @@ fn close_hunk(marks: &mut [u8], end: usize, removed: usize, added: usize) {
     }
 }
 
+/// `L12` or `L12–18`, for the Link key.
+pub fn line_label((first, last): (usize, usize)) -> String {
+    if first == last { format!("L{first}") } else { format!("L{first}–{last}") }
+}
+
+/// `12`, `12-18` or `12:18` as a first and last line within `total`.
+pub fn parse_lines(text: &str, total: usize) -> Option<(usize, usize)> {
+    let (first, last) = text.split_once(['-', ':']).unwrap_or((text, text));
+    let (first, last): (usize, usize) = (first.trim().parse().ok()?, last.trim().parse().ok()?);
+    (1 <= first && first <= last && first <= total).then_some((first, last.min(total)))
+}
+
 /// The line-comment prefix (and suffix) of a filetype as `detect_filetype` names it.
 fn comment_of(filetype: &str) -> (&'static str, &'static str) {
     match filetype.to_ascii_lowercase().as_str() {
@@ -160,6 +172,18 @@ mod tests {
             assert_eq!(toggle_comment(commented, filetype), plain);
         }
         assert_eq!(toggle_comment("", "Rust"), "");
+    }
+
+    #[test]
+    fn line_ranges_parse_and_read_back() {
+        assert_eq!(parse_lines("12", 40), Some((12, 12)));
+        assert_eq!(parse_lines("12-18", 40), Some((12, 18)));
+        assert_eq!(parse_lines("12 : 99", 40), Some((12, 40)));
+        for bad in ["", "0", "x", "9-3", "41"] {
+            assert_eq!(parse_lines(bad, 40), None, "{bad}");
+        }
+        assert_eq!(line_label((3, 3)), "L3");
+        assert_eq!(line_label((3, 9)), "L3–9");
     }
 
     #[test]

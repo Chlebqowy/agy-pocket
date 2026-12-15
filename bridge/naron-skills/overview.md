@@ -17,7 +17,8 @@ The agents run on a **bridge** in Termux on the phone or on a PC. Naron shows th
 ## Screens at a glance
 
 - **Top bar**: menu (drawer), session title, connection chip, agent chip, and the tabs **Chat · Files · Editor · Shell**.
-- **Drawer**: bridges, agents, sessions, cloud conversations, theme, Settings.
+- **Drawer**: bridges, agents, sessions, cloud conversations, theme, Apps, Settings.
+- **Apps** (Android): search and launch the phone's apps, from the drawer or `/apps`. Naron can also be the phone's home app.
 - **Chat**: the workspace bar (current folder), messages, approval cards, and the composer with mode, effort, model, slash and usage pills.
 - **Files**: browse the bridge's folders. Open, edit, link to chat, or trash files.
 - **Editor**: Vis (text), View (Markdown preview), Hex, and Term (micro, nano, vim…).
@@ -31,7 +32,7 @@ The agents run on a **bridge** in Termux on the phone or on a PC. Naron shows th
 | Slash commands, approval modes, effort levels | `commands` |
 | Top bar, drawer, messages, approvals, composer, queueing, usage | `chat` |
 | Files, Editor and Shell tabs, `naron-edit` | `files-editor-shell` |
-| Every Settings tab and control | `settings` |
+| Every Settings tab and control, Naron as the home app | `settings` |
 | Termux and PC bridges, pairing, Remote Control, Direct API, cloud and config sync, updates, troubleshooting | `connections` |
 
 ## What this means for you, the agent

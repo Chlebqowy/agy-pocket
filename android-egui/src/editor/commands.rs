@@ -3,15 +3,17 @@
 
 use egui::Context;
 
-use super::lines::{outdent, replace_all, toggle_comment};
+use super::lines::{outdent, parse_lines, replace_all, toggle_comment};
 use super::micro::{self, MicroAction};
-use super::tools::{BarKind, Panel};
+use super::tools::{BarKind, HELP_TITLE, Panel};
 use super::{EditorMode, detect_filetype, find_matches, matching_bracket_line};
 use crate::{NaronApp, ViewTab};
 
 const TEXT_COMMANDS: &[&str] = &[
     "save", "quit", "wq", "discard", "open", "goto", "find", "findnext", "findprevious", "replace", "replaceall", "set", "toggle",
-    "undo", "redo", "reload", "run", "term", "hex", "help",
+    "undo", "redo", "reload", "run", "term", "hex", "help", "link",
+    // Line actions: on a touchscreen these have no key of their own.
+    "togglecomment", "cutline", "deleteline", "duplicateline", "movelinesup", "movelinesdown", "jumptomatchingbrace",
 ];
 
 const HEX_COMMANDS: &[&str] = &[
@@ -146,6 +148,10 @@ impl NaronApp {
                     None => Some(format!("No match: {arg}")),
                 }
             }
+            "link" if !arg.is_empty() => match parse_lines(arg, self.editor.draft.split('\n').count()) {
+                Some(lines) => self.link_lines_to_chat(Some(lines)),
+                None => usage("link [first[-last]]"),
+            },
             "findnext" => action(self, MicroAction::FindNext),
             "findprevious" | "findprev" => action(self, MicroAction::FindPrevious),
             "set" | "setlocal" => {
@@ -176,6 +182,21 @@ impl NaronApp {
                 None => Some(format!("Unknown command: {other}")),
             },
         }
+    }
+
+    /// Adds `lines` of the open file (else the selected ones) to the chat draft. Returns what is in
+    /// the way, if anything: the agent reads the file from disk, so unsaved edits would shift them.
+    pub(super) fn link_lines_to_chat(&mut self, lines: Option<(usize, usize)>) -> Option<String> {
+        if self.editor.locked() {
+            return Some("No file to link".into());
+        }
+        if self.editor.is_dirty() {
+            return Some("Unsaved changes: save the file before linking its lines".into());
+        }
+        let path = self.editor.open_path.clone()?;
+        let lines = lines.unwrap_or_else(|| self.editor.selected_lines());
+        self.link_to_chat(&path, Some(lines));
+        None
     }
 
     /// One micro action, from a key or the command bar.
@@ -251,9 +272,10 @@ impl NaronApp {
             A::CommandMode => self.editor.tools.open_bar(BarKind::Command),
             A::ShellMode => self.editor.tools.open_bar(BarKind::Shell),
             A::ToggleHelp => {
-                let help = self.editor.tools.panel.as_ref().is_some_and(|p| p.title == "Help");
-                self.editor.tools.panel = (!help).then(|| help_panel(hex));
+                self.editor.tools.panel = (!self.editor.tools.help_open()).then(|| help_panel(hex));
             }
+            A::LinkLines if hex => return Some("Not available here".into()),
+            A::LinkLines => return self.link_lines_to_chat(None),
             A::ToggleSoftWrap => self.editor.wrap = !self.editor.wrap,
             A::ZoomIn => self.editor.zoom_by(1.0),
             A::ZoomOut => self.editor.zoom_by(-1.0),
@@ -270,7 +292,7 @@ fn help_panel(hex: bool) -> Panel {
         b.help().map(|(key, what)| format!("{key:<14}{what}")).collect::<Vec<_>>().join("\n")
     });
     Panel {
-        title: "Help".into(),
+        title: HELP_TITLE.into(),
         text: format!("Commands (>)\n{}\n\nHardware keys\n{keys}", commands.join("  ")),
     }
 }
@@ -284,9 +306,31 @@ mod tests {
         assert_eq!(complete("re", false).as_deref(), Some("re"));
         assert_eq!(complete("repl", false).as_deref(), Some("replace"));
         assert_eq!(complete("go", false).as_deref(), Some("goto "));
+        assert_eq!(complete("li", false).as_deref(), Some("link "));
         assert_eq!(complete("ins", true).as_deref(), Some("insert "));
         assert_eq!(complete("zz", false), None);
         assert!(completions("goto 1", false).is_empty());
+    }
+
+    #[test]
+    fn linking_lines_writes_the_draft_and_waits_for_a_save() {
+        let mut app = NaronApp::for_tests();
+        app.editor.demo_open("/p/a.rs", EditorMode::Visual, "a\nb\nc\nd");
+        app.active_tab = ViewTab::Editor;
+        app.editor.active_line = 2;
+        app.editor.selection = (2, 3);
+        assert_eq!(app.link_lines_to_chat(None), None);
+        assert_eq!(app.composer.draft, "File: \"/p/a.rs\" (lines 2-3)\n");
+        assert_eq!(app.active_tab, ViewTab::Chat);
+        // The app moved the caret: the old selection no longer counts.
+        app.editor.goto_line(4, 1);
+        assert_eq!(app.editor.selected_lines(), (4, 4));
+        let ctx = Context::default();
+        assert_eq!(app.run_command(&ctx, "link 1-2"), None);
+        assert!(app.composer.draft.ends_with("(lines 1-2)\n"));
+        assert!(app.run_command(&ctx, "link 9").is_some_and(|m| m.starts_with("Usage")));
+        app.editor.set_draft("changed".into());
+        assert!(app.link_lines_to_chat(None).is_some_and(|m| NaronApp::is_error_message(&m)));
     }
 
     #[test]

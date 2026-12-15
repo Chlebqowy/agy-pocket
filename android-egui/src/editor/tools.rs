@@ -13,6 +13,7 @@ use crate::NaronApp;
 use crate::style::Palette;
 
 const MAX_BAR_HISTORY: usize = 50;
+pub(super) const HELP_TITLE: &str = "Help";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarKind {
@@ -85,6 +86,11 @@ impl Tools {
 
     pub fn is_open(&self, kind: BarKind) -> bool {
         self.bar.as_ref().is_some_and(|bar| bar.kind == kind)
+    }
+
+    /// Whether the panel shows the help rather than a command's output.
+    pub fn help_open(&self) -> bool {
+        self.panel.as_ref().is_some_and(|panel| panel.title == HELP_TITLE)
     }
 
     /// Closes the topmost thing Esc dismisses. False when there was none.

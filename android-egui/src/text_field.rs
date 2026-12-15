@@ -127,8 +127,8 @@ pub struct TextFieldOutput {
     /// Single-line: the keyboard's action key (Done) was pressed.
     pub submitted: bool,
     pub focused: bool,
-    /// 1-based logical line of the caret when known (multiline editors).
-    pub cursor_line: Option<usize>,
+    /// First and last selected line (1-based, equal for a bare caret) when known (multiline editors).
+    pub cursor_lines: Option<(usize, usize)>,
     /// Native code editors: a pinch's scale factor.
     pub zoom: Option<f32>,
 }
@@ -141,8 +141,8 @@ pub struct FieldEvents {
     /// (text layout height, line height) in physical pixels.
     pub heights: Option<(i32, i32)>,
     pub submitted: bool,
-    /// 1-based logical line of the caret when the selection moved.
-    pub cursor_line: Option<usize>,
+    /// First and last selected line (1-based) when the selection moved.
+    pub cursor_lines: Option<(usize, usize)>,
     /// Pinch over a code editor: the scale factor since the last frame.
     pub zoom: Option<f32>,
 }
@@ -398,7 +398,7 @@ pub fn native_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: 
     if changed {
         ctx.request_repaint();
     }
-    TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_line: ev.cursor_line, zoom: ev.zoom }
+    TextFieldOutput { response, changed, submitted: ev.submitted, focused, cursor_lines: ev.cursor_lines, zoom: ev.zoom }
 }
 
 /// The character offset of a 1-based line and column, clamped to the text.
@@ -411,6 +411,14 @@ fn char_index(text: &str, line: usize, column: usize) -> usize {
         at += content.chars().count() + 1;
     }
     text.chars().count()
+}
+
+/// The first and last line (1-based) a selection of characters `start..end` touches. One that ends
+/// before a line's first character leaves that line out, as `EguiActivity` does.
+fn selected_lines(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let line_at = |index: usize| text.chars().take(index).filter(|&c| c == '\n').count() + 1;
+    let first = line_at(start);
+    (first, line_at(end.saturating_sub(1).max(start)).max(first))
 }
 
 /// The desktop path: an egui `TextEdit` with the same options.
@@ -455,19 +463,19 @@ pub fn egui_text_field(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, text: &m
         let row = egui::Rect::from_x_y_ranges(response.rect.left()..=response.rect.left() + 1.0, top..=top + row_h);
         ui.scroll_to_rect(row, Some(egui::Align::Center));
     }
-    let cursor_line = if opts.multiline {
+    let cursor_lines = if opts.multiline {
         egui::TextEdit::load_state(ui.ctx(), id)
             .and_then(|st| st.cursor.char_range())
             .map(|range| {
-                let char_idx = range.primary.index;
-                text.chars().take(char_idx.into()).filter(|&c| c == '\n').count() + 1
+                let [start, end] = range.sorted_cursors().map(|cursor| cursor.index.into());
+                selected_lines(text, start, end)
             })
     } else {
         None
     };
     let submitted = !opts.multiline && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     // egui sees its own pinch and Ctrl+scroll; only the native field has to report one.
-    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), cursor_line, zoom: None, response }
+    TextFieldOutput { changed: response.changed(), submitted, focused: response.has_focus(), cursor_lines, zoom: None, response }
 }
 
 #[cfg(test)]
@@ -537,6 +545,16 @@ mod tests {
         text.clear(); // send
         frame(&ctx, &host, &mut text, true);
         assert_eq!(host.texts.borrow().last().unwrap(), &(1, String::new()));
+    }
+
+    #[test]
+    fn a_selection_covers_the_lines_it_touches() {
+        let text = "ab\ncd\nef";
+        assert_eq!(selected_lines(text, 4, 4), (2, 2), "a caret");
+        assert_eq!(selected_lines(text, 1, 5), (1, 2));
+        assert_eq!(selected_lines(text, 0, 3), (1, 1), "up to the start of line 2");
+        assert_eq!(selected_lines(text, 0, 8), (1, 3));
+        assert_eq!(selected_lines(text, 3, 3), (2, 2), "a caret at a line's start");
     }
 
     #[test]

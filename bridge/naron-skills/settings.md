@@ -118,6 +118,7 @@ Default highlights:
 - **"Colours follow the active agent"** (on by default) tints the UI by the selected agent.
 - **"Quick accent override"**: "Theme", "Gold", "Cyan", "Ember", "Violet", "Emerald", "Rust" or "Cobalt" — picks one accent ramp across the whole app without editing custom hex colours.
 - **"App icon"**: Claude, agy, Codex, Kimi or Local. This changes the Android launcher icon. Changing it restarts Naron; save an unsaved file first.
+- **"Home app"** (Android): "On" opens Android's home app settings, where the user picks Naron. The Home button then opens Naron's Apps. "Off" gives Home back to another launcher.
 - **"Font"**: "Naron" (Inter + Space Grotesk + JetBrains Mono), "Geometric" (Space Grotesk + JetBrains Mono), "Mono" (JetBrains Mono everywhere) or "System".
 - **"Effects"**: "Full" (default), "Fast" (still decoration, no blur) or "None" (flat solid colours with no gradients, blur or decorative motion).
 

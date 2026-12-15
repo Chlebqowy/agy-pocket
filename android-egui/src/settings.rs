@@ -483,6 +483,13 @@ pub struct AgentDefaults {
     pub usage_budgets: [String; 4],
 }
 
+/// Puts `item` at the front of a most-recent-first list of at most `max`.
+pub fn push_recent(list: &mut Vec<String>, item: &str, max: usize) {
+    list.retain(|known| known != item);
+    list.insert(0, item.to_owned());
+    list.truncate(max);
+}
+
 /// Names of the four usage budgets, in `AgentDefaults::usage_budgets` order.
 pub const BUDGET_NAMES: [&str; 4] = ["Antigravity, 5 hours", "Antigravity, 7 days", "Claude, 5 hours", "Claude, 7 days"];
 
@@ -610,6 +617,8 @@ pub struct Settings {
     pub custom_palette: CustomPalette,
     pub recent_cwds: Vec<String>,
     pub recent_files: Vec<String>,
+    /// Launcher activities started from Apps, latest first.
+    pub recent_apps: Vec<String>,
     /// Cloud conversations (web localStorage `naron.cloud.v1`); saving also sends
     /// `configure_request()`. Settings > Sync and the drawer's Cloud section.
     pub cloud: naron_proto::sync::CloudConfig,
@@ -664,6 +673,7 @@ impl Default for Settings {
             custom_palette: CustomPalette::default(),
             recent_cwds: Vec::new(),
             recent_files: Vec::new(),
+            recent_apps: Vec::new(),
             cloud: Default::default(),
             session_split: 0.5,
             sync: Default::default(),

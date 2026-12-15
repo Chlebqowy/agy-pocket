@@ -402,7 +402,7 @@ impl NaronApp {
             self.open_editor_tab(&path, EditorMode::Preview);
         } else if let Some(path) = link_file {
             self.editor.confirm_trash = None;
-            self.link_file_to_chat(&path);
+            self.link_to_chat(&path, None);
         } else if let Some(p) = open_file {
             self.editor.confirm_trash = None;
             self.open_editor_tab(&p, EditorMode::Visual);
@@ -445,8 +445,9 @@ impl NaronApp {
         }
     }
 
-    pub(crate) fn link_file_to_chat(&mut self, path: &str) {
-        let reference = format!("File: {}", serde_json::Value::String(path.to_owned()));
+    /// Adds a reference to a file, or to some of its lines, to the chat draft and shows it.
+    pub(crate) fn link_to_chat(&mut self, path: &str, lines: Option<(usize, usize)>) {
+        let reference = file_reference(path, lines);
         let mut draft = self.composer.draft.clone();
         if !draft.lines().any(|line| line == reference) {
             if !draft.is_empty() && !draft.ends_with('\n') {
@@ -477,6 +478,16 @@ impl NaronApp {
             self.keys.file = Some(0);
             self.browse_editor_dir(Some(&parent));
         }
+    }
+}
+
+/// How the draft points the agent at a file: `File: "/p/a.rs" (lines 12-18)`.
+fn file_reference(path: &str, lines: Option<(usize, usize)>) -> String {
+    let path = serde_json::Value::String(path.to_owned());
+    match lines {
+        None => format!("File: {path}"),
+        Some((first, last)) if first == last => format!("File: {path} (line {first})"),
+        Some((first, last)) => format!("File: {path} (lines {first}-{last})"),
     }
 }
 
@@ -578,4 +589,16 @@ fn entry_row(
         resp
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_name_the_file_and_its_lines() {
+        assert_eq!(file_reference("/a b.rs", None), "File: \"/a b.rs\"");
+        assert_eq!(file_reference("/a.rs", Some((3, 3))), "File: \"/a.rs\" (line 3)");
+        assert_eq!(file_reference("/a.rs", Some((3, 9))), "File: \"/a.rs\" (lines 3-9)");
+    }
 }
