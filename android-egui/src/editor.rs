@@ -25,6 +25,7 @@ mod endings;
 mod history;
 use history::History;
 mod commands;
+mod comments;
 mod read;
 mod save;
 mod lines;

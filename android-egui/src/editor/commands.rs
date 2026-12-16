@@ -3,7 +3,7 @@
 
 use egui::Context;
 
-use super::lines::{outdent, replace_all, toggle_comment};
+use super::lines::{outdent, replace_all};
 use super::micro::{self, MicroAction};
 use super::tools::{BarKind, Panel};
 use super::{EditorMode, detect_filetype, find_matches, matching_bracket_line};
@@ -231,7 +231,10 @@ impl NaronApp {
                 let width = self.editor.tools.settings.tabsize_for(&filetype);
                 self.editor.change_line(line, |text| outdent(text, width).to_owned());
             }
-            A::ToggleComment => self.editor.change_line(line, |text| toggle_comment(text, &filetype)),
+            A::ToggleComment => {
+                let text = super::comments::toggle(&self.editor.draft, &[line], &filetype);
+                self.editor.set_draft(text);
+            }
             A::Find => {
                 self.editor.find_open = !self.editor.find_open;
                 self.editor.focus_find = self.editor.find_open;
