@@ -27,6 +27,9 @@ use history::History;
 mod commands;
 mod comments;
 mod read;
+mod search;
+#[cfg(test)]
+use search::{find_matches, parse_goto_line};
 mod save;
 mod lines;
 pub(crate) mod micro;
@@ -222,7 +225,7 @@ pub struct EditorState {
     pub(crate) focus_text: bool,
     pub(crate) focus_find: bool,
     pub find_query: String,
-    pub match_idx: usize,
+    search: search::Search,
     pub active_line: usize,
     pub wrap: bool,
     /// Visual editor font size in points (default 13.0, zoomable 8.0..=24.0).
@@ -234,8 +237,6 @@ pub struct EditorState {
 
     /// Command and shell bars, micro config and the diff gutter.
     pub tools: tools::Tools,
-    /// The find query and match the text was last scrolled to.
-    find_shown: (String, usize),
 
     // Virtualized hex + ASCII editor
     hex: HexEditorState,
@@ -281,14 +282,13 @@ impl Default for EditorState {
             read_req: None,
             write_req: None,
             tools: tools::Tools::default(),
-            find_shown: Default::default(),
             endings: Default::default(),
             history: History::default(),
             find_open: false,
             focus_text: false,
             focus_find: false,
             find_query: String::new(),
-            match_idx: 0,
+            search: Default::default(),
             active_line: 1,
             wrap: true,
             font_size: DEFAULT_FONT_SIZE,
@@ -386,7 +386,7 @@ impl EditorState {
         self.preview_selection.clear();
         self.hex.clear();
         self.tools.clear_document();
-        self.find_shown = Default::default();
+        self.search = Default::default();
     }
 
     pub(crate) fn clear_preview_selection(&mut self) {
@@ -620,35 +620,6 @@ fn parse_entries(v: Option<&Value>, dirs: bool, ls: Option<&lscolors::LsColors>)
 
 fn leaf_name(p: &str) -> &str {
     p.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(p)
-}
-
-/// Case-insensitive substring search returning `(1-based line, 1-based col, line_preview)` matches.
-pub fn find_matches(text: &str, query: &str) -> Vec<(usize, usize, String)> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let q_low = q.to_lowercase();
-    let mut hits = Vec::new();
-    for (idx, line) in text.lines().enumerate() {
-        let low = line.to_lowercase();
-        // A lowercase expansion such as İ → i + combining dot still occupies one source column.
-        let mut source = line.chars();
-        let mut folded_end = 0;
-        let mut char_col = 0;
-        for (byte_col, _) in low.match_indices(&q_low) {
-            while folded_end <= byte_col {
-                let Some(ch) = source.next() else { break };
-                folded_end += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-                char_col += 1;
-            }
-            hits.push((idx + 1, char_col, line.trim().chars().take(60).collect()));
-            if hits.len() >= 500 {
-                return hits;
-            }
-        }
-    }
-    hits
 }
 
 fn syntax_set() -> &'static SyntaxSet {
@@ -1070,84 +1041,63 @@ impl NaronApp {
         ui.add_space(gap);
 
         // 2. Find & Go-to-line bar (.ve-findbar)
-        let goto_line = if !preview && self.editor.find_open {
-            parse_goto_line(&self.editor.find_query, total_lines)
-        } else {
-            None
-        };
-        let matches = if !preview && self.editor.find_open && goto_line.is_none() && !self.editor.find_query.trim().is_empty() {
-            find_matches(&self.editor.draft, &self.editor.find_query)
-        } else {
-            Vec::new()
-        };
-        if !matches.is_empty() && self.editor.match_idx >= matches.len() {
-            self.editor.match_idx = 0;
-        }
-        let target = goto_line.map(|ln| (ln, 1)).or_else(|| matches.get(self.editor.match_idx).map(|&(ln, col, _)| (ln, col)));
-        let shown = (self.editor.find_query.clone(), self.editor.match_idx);
-        if let Some((ln, col)) = target.filter(|_| !preview && self.editor.find_open && shown != self.editor.find_shown) {
-            self.editor.find_shown = shown;
-            self.editor.goto_line(ln, col);
-        }
         if !preview && self.editor.find_open {
+            self.editor.search.refresh(&self.editor.draft, &self.editor.find_query, total_lines);
             bars::bar_card(ui, pal, |ui| {
-                    let count = if let Some(ln) = goto_line {
-                        format!("Ln {ln}")
-                    } else if self.editor.find_query.trim().is_empty() {
-                        String::new()
-                    } else if matches.is_empty() {
-                        "0/0".into()
+                let count = self.editor.search.count_label();
+                let has_matches = self.editor.search.hit().is_some();
+                let prev = TuiKey::new("↑", KeyLook::Tone(Tone::Read)).enabled(has_matches);
+                let next = TuiKey::new("↓", KeyLook::Tone(Tone::Read)).enabled(has_matches);
+                let close = TuiKey::new("", KeyLook::Tone(Tone::Other)).icon(Icon::Close, 13.0);
+                let count_w = if count.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.layout_no_wrap(count.clone(), FontId::monospace(11.0), pal.text_secondary)).size().x + 6.0 };
+                let controls_w = prev.width(ui) + next.width(ui) + close.width(ui) + 3.0 * 6.0 + count_w;
+                ui.horizontal(|ui| {
+                    let (sr, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
+                    style::paint_icon(ui.painter(), Icon::Search, sr.center(), 13.0, pal.text_muted);
+                    let avail = (ui.available_width() - controls_w - 6.0).max(80.0);
+                    if show_native_fields {
+                        let opts = TextFieldOptions {
+                            hint: "Find or :line",
+                            request_focus: std::mem::take(&mut self.editor.focus_find),
+                            kind: FieldKind::Url,
+                            accent: pal.agent[1],
+                            font_size: 13.0,
+                            ..Default::default()
+                        };
+                        let out = ui
+                            .allocate_ui_with_layout(vec2(avail, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                field_box(ui, false, pal, |ui| text_field(ui, "editor-find", &mut self.editor.find_query, &opts))
+                            })
+                            .inner;
+                        if out.changed {
+                            self.editor.find_first();
+                            ui.ctx().request_repaint();
+                        } else if out.submitted {
+                            self.editor.step_match(true);
+                        }
                     } else {
-                        format!("{}/{}", self.editor.match_idx + 1, matches.len())
-                    };
-                    let has_matches = !matches.is_empty();
-                    let prev = TuiKey::new("↑", KeyLook::Tone(Tone::Read)).enabled(has_matches);
-                    let next = TuiKey::new("↓", KeyLook::Tone(Tone::Read)).enabled(has_matches);
-                    let close = TuiKey::new("", KeyLook::Tone(Tone::Other)).icon(Icon::Close, 13.0);
-                    let count_w = if count.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.layout_no_wrap(count.clone(), FontId::monospace(11.0), pal.text_secondary)).size().x + 6.0 };
-                    let controls_w = prev.width(ui) + next.width(ui) + close.width(ui) + 3.0 * 6.0 + count_w;
-                    ui.horizontal(|ui| {
-                        let (sr, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
-                        style::paint_icon(ui.painter(), Icon::Search, sr.center(), 13.0, pal.text_muted);
-                        let avail = (ui.available_width() - controls_w - 6.0).max(80.0);
-                        if show_native_fields {
-                            let opts = TextFieldOptions {
-                                hint: "Find or :line",
-                                request_focus: std::mem::take(&mut self.editor.focus_find),
-                                kind: FieldKind::Url,
-                                accent: pal.agent[1],
-                                font_size: 13.0,
-                                ..Default::default()
-                            };
-                            let out = ui
-                                .allocate_ui_with_layout(vec2(avail, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    field_box(ui, false, pal, |ui| text_field(ui, "editor-find", &mut self.editor.find_query, &opts))
-                                })
-                                .inner;
-                            if out.submitted && !matches.is_empty() {
-                                self.editor.match_idx = (self.editor.match_idx + 1) % matches.len();
-                            }
-                        } else {
-                            let _ = ui.allocate_exact_size(vec2(avail, 30.0), Sense::hover());
-                        }
-                        if !count.is_empty() {
-                            ui.label(RichText::new(count).size(11.0).monospace().color(pal.text_secondary));
-                        }
-                        if prev.show(ui, pal).on_hover_text("Previous match").clicked() {
-                            self.editor.match_idx = if self.editor.match_idx == 0 { matches.len() - 1 } else { self.editor.match_idx - 1 };
-                        }
-                        if next.show(ui, pal).on_hover_text("Next match").clicked() {
-                            self.editor.match_idx = (self.editor.match_idx + 1) % matches.len();
-                        }
-                        if close.show(ui, pal).on_hover_text("Close find").clicked() {
-                            self.editor.find_open = false;
-                        }
-                    });
-                    if let Some((ln, col, snippet)) = matches.get(self.editor.match_idx) {
-                        ui.add(egui::Label::new(RichText::new(format!("Ln {ln}, Col {col}: {snippet}")).size(11.0).monospace().color(pal.ink)).truncate());
+                        let _ = ui.allocate_exact_size(vec2(avail, 30.0), Sense::hover());
                     }
+                    if !count.is_empty() {
+                        ui.label(RichText::new(count).size(11.0).monospace().color(pal.text_secondary));
+                    }
+                    if prev.show(ui, pal).on_hover_text("Previous match").clicked() {
+                        self.editor.step_match(false);
+                    }
+                    if next.show(ui, pal).on_hover_text("Next match").clicked() {
+                        self.editor.step_match(true);
+                    }
+                    if close.show(ui, pal).on_hover_text("Close find").clicked() {
+                        self.editor.find_open = false;
+                    }
+                });
+                if let Some((ln, col, snippet)) = self.editor.search.hit() {
+                    ui.add(egui::Label::new(RichText::new(format!("Ln {ln}, Col {col}: {snippet}")).size(11.0).monospace().color(pal.ink)).truncate());
+                }
             });
             ui.add_space(gap);
+        } else {
+            self.editor.search.release_results();
         }
 
         if !preview {
@@ -1548,12 +1498,6 @@ fn paint_gutter(ui: &mut egui::Ui, pal: &Palette, lines: usize, active_line: usi
         return Some((idx + 1).clamp(1, shown));
     }
     None
-}
-
-/// Micro-style `:42` go-to-line parser.
-pub fn parse_goto_line(query: &str, max_lines: usize) -> Option<usize> {
-    let n: usize = query.trim().strip_prefix(':')?.trim().parse().ok()?;
-    (n >= 1).then_some(n.min(max_lines.max(1)))
 }
 
 #[cfg(test)]

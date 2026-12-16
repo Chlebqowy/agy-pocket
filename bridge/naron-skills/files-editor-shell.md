@@ -105,7 +105,7 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Find bar:**
 - "Find or :line". Type text, or a number (or `:N`) to jump to that line.
-- ↑ and ↓ (or Enter) step through matches.
+- ↑ and ↓ (or Enter) step through matches. Changing the query selects the first match. Closing Find leaves the position available to the next and previous shortcuts.
 
 **Footer:** file type, "Ln a/b", bracket match for the last bracket on the active line, Wrap, zoom, and the save state ("Saved" / "● Modified") with the path.
 
