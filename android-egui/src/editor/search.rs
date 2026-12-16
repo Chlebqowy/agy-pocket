@@ -164,3 +164,27 @@ mod tests {
         assert!(search.source.is_empty());
     }
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn toolbar_find_routes_typing_to_search_instead_of_the_document() {
+    use crate::{DemoOptions, NaronApp};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let demo = DemoOptions::from_hash("state=visual").unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(412.0, 915.0))
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_eframe(move |cc| NaronApp::with_demo(cc, demo));
+    harness.run_steps(5);
+    let original = harness.state().editor.draft.clone();
+    harness.get_by_label("Find").click();
+    harness.run_steps(4);
+    harness.event(egui::Event::Text("fn".into()));
+    harness.run_steps(4);
+    let editor = &harness.state().editor;
+    assert_eq!(editor.find_query, "fn");
+    assert_eq!(editor.draft, original);
+    assert!(editor.search.hit().is_some());
+}

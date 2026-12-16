@@ -227,11 +227,7 @@ impl NaronApp {
                 let text = super::comments::toggle(&self.editor.draft, &[line], &filetype);
                 self.editor.set_draft(text);
             }
-            A::Find => {
-                self.editor.find_open = !self.editor.find_open;
-                self.editor.focus_find = self.editor.find_open;
-                self.editor.focus_text = !self.editor.find_open;
-            }
+            A::Find => self.editor.toggle_find(),
             A::FindNext | A::FindPrevious => self.editor.step_match(action == A::FindNext),
             A::JumpLine => {
                 self.editor.tools.open_bar(BarKind::Command);

@@ -954,7 +954,7 @@ impl NaronApp {
                             .show(ui, pal)
                             .clicked()
                     {
-                        self.editor.find_open = !self.editor.find_open;
+                        self.editor.toggle_find();
                     }
                     for (label, kind) in [("> Cmd", tools::BarKind::Command), ("$ Shell", tools::BarKind::Shell)] {
                         if TuiKey::new(label, toggle(self.editor.tools.is_open(kind))).show(ui, pal).clicked() {
@@ -1088,7 +1088,7 @@ impl NaronApp {
                         self.editor.step_match(true);
                     }
                     if close.show(ui, pal).on_hover_text("Close find").clicked() {
-                        self.editor.find_open = false;
+                        self.editor.toggle_find();
                     }
                 });
                 if let Some((ln, col, snippet)) = self.editor.search.hit() {

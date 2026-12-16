@@ -21,6 +21,12 @@ impl EditorState {
         self.tools.reveal = Some((self.active_line, col.max(1)));
     }
 
+    pub(super) fn toggle_find(&mut self) {
+        self.find_open = !self.find_open;
+        self.focus_find = self.find_open;
+        self.focus_text = !self.find_open;
+    }
+
     pub(super) fn find_first(&mut self) -> bool {
         self.search.refresh(&self.draft, &self.find_query, self.draft.split('\n').count());
         let Some((line, col)) = self.search.first() else { return false };
