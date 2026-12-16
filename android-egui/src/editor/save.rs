@@ -162,6 +162,17 @@ mod tests {
     }
 
     #[test]
+    fn clean_save_as_blocks_launcher_restart_until_confirmation() {
+        let mut app = NaronApp::for_tests();
+        app.editor.demo_open("/old", EditorMode::Visual, "a");
+        app.editor.submitted(1, "/new".into(), false);
+        assert!(!app.editor.is_dirty());
+        assert!(app.launcher_restart_blocker().is_some());
+        app.editor.ingest(&[saved(1)]);
+        assert!(app.launcher_restart_blocker().is_none());
+    }
+
+    #[test]
     fn wq_keeps_newer_text_and_byte_edits_open() {
         for mode in [EditorMode::Visual, EditorMode::Hex] {
             let mut ed = EditorState::default();

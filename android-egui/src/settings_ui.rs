@@ -19,6 +19,7 @@ mod agents_ui;
 mod budgets;
 mod direct_api_ui;
 mod keys_ui;
+mod launcher;
 mod search;
 mod termux_appearance;
 mod tos_modal;
@@ -2604,14 +2605,13 @@ impl NaronApp {
                         .clicked()
                             && !active
                         {
-                            // The switch restarts the app, so save first and lose no edits.
-                            if platform::can_change_launcher_icon() && self.editor.is_dirty() {
-                                self.toast("Save the open file first — changing the icon restarts Naron");
+                            if platform::can_change_launcher_icon() {
+                                if let Err(message) = self.switch_launcher_icon(icon, platform::set_launcher_icon) {
+                                    self.toast(message);
+                                }
                             } else {
                                 self.settings.launcher_icon = icon;
                                 self.mark_dirty();
-                                self.save_if_due(ui.ctx(), true);
-                                platform::set_launcher_icon(icon.id());
                             }
                         }
                     }
