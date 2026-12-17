@@ -96,7 +96,7 @@ User messages are bubbles on the right. An agent reply shows these parts, in ord
 - Images that Codex generates with its own tool are added to the reply by the bridge. Don't embed them again.
 - Images on the web are never loaded by themselves; they show as a link. Download the file first to show it.
 - Tap an image to open it in the device's image app.
-- Needs a Naron bridge with the images feature; Markdown previews in the Editor show images the same way.
+- Needs a Naron bridge or an Acrux with the images feature; Markdown previews in the Editor show images the same way.
 
 **Changes sheet**
 - `/changes` lists skills used, tool-call counts and failures, and files modified across the conversation or latest turn.
