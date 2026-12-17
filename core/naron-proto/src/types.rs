@@ -68,6 +68,8 @@ pub struct ModelInfo {
     pub description: Option<String>,
     pub efforts: Vec<String>,
     pub restricted: bool,
+    /// Whether the model takes images; absent when the host doesn't know.
+    pub images: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

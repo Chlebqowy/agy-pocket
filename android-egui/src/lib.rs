@@ -9,6 +9,7 @@
 mod analytics;
 mod apps;
 mod analytics_ui;
+mod attachments;
 pub mod backdrop;
 mod chat;
 mod changes;
@@ -30,6 +31,7 @@ pub mod fonts;
 pub mod fx;
 mod guide;
 pub mod icons;
+mod images;
 mod keep_running;
 mod layout;
 pub mod keyboard;
@@ -438,6 +440,7 @@ impl eframe::App for NaronApp {
         self.handle_editor_events(&events);
         self.ingest_settings(&events);
         self.drawer_ingest(&events);
+        self.poll_images(&events, &ctx);
         self.flow_mark_viewed();
         if let Some(created) = self.workspace.ingest(&events) {
             self.toast("Created folder");
@@ -1158,6 +1161,7 @@ impl NaronApp {
                         disabled_reason,
                         is_streaming: self.chat.is_streaming(),
                         can_queue: !direct_ready && self.can_queue(),
+                        can_attach: !direct_ready && self.conn.has_feature("images"),
                         backend: agent,
                         agent_unavailable: unavailable,
                         session_mode: active.as_ref().and_then(|s| s.mode.as_deref()),
@@ -1199,6 +1203,7 @@ impl NaronApp {
             }
             match self.active_tab {
                 ViewTab::Chat => {
+                    images::set_base(ui.ctx(), &self.current_cwd());
                     let fold = chat_fold::FoldDefaults {
                         tools_expanded: self.settings.expand_tools_by_default,
                         subagents: self.settings.subagent_visibility,
@@ -1439,6 +1444,7 @@ impl NaronApp {
         match action {
             ComposerAction::Send(text) => self.send_prompt(text, None, ctx),
             ComposerAction::RunCommand(cmd) => self.execute_command(&cmd, ctx),
+            ComposerAction::AttachImage => self.attach_image(""),
             ComposerAction::Stop => self.stop_turn(),
             ComposerAction::ChangeMode(mode) => self.change_mode(&mode),
             ComposerAction::ChangeEffort(effort) => self.change_effort(&effort),
@@ -1921,6 +1927,7 @@ impl NaronApp {
             }
             "/top" => self.run_key(ctx, keyboard::Cmd::Page(-1000)),
             "/bottom" => self.run_key(ctx, keyboard::Cmd::Page(1000)),
+            "/image" => self.attach_image(rest_text),
             "/hex" => {
                 if !rest_text.is_empty() {
                     self.open_editor_tab(rest_text, editor::EditorMode::Hex);

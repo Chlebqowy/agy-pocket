@@ -385,6 +385,11 @@ impl Connection {
         self.client.as_ref().map(|c| c.send(msg))
     }
 
+    /// Whether the connected host lists the optional capability `name`.
+    pub(crate) fn has_feature(&self, name: &str) -> bool {
+        self.hello.as_ref().is_some_and(|h| h.features.iter().any(|f| f == name))
+    }
+
     pub fn limits_for(&self, backend: Backend) -> Option<&Limits> {
         self.limits.get(&backend)
     }

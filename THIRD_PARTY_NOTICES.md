@@ -33,6 +33,7 @@ It bundles or depends on the following open-source libraries, all under MIT-comp
 - **vt100** — MIT License — VT100/ANSI terminal emulation for native Shell, TUI, and terminal editor tabs.
 - **Noto Emoji** (`android-egui/assets/fonts/NotoEmoji.ttf`) — SIL Open Font License 1.1 — Copyright Google LLC. Full text: `android-egui/assets/fonts/NOTO_EMOJI_OFL.txt`.
 - **resvg / usvg** — Apache-2.0 OR MIT License — Copyright (c) the resvg authors. Rasterises the web UI's SVG icons (`android-egui/src/icons.rs`).
+- **image** (with **png**, **gif**, **image-webp**, **zune-jpeg**, **weezl**, **color_quant**) — MIT / Apache-2.0 License (zune-jpeg also Zlib) — Copyright (c) the image-rs developers. Decodes the images shown in chat.
 - **tiny-skia** — BSD 3-Clause License — Copyright (c) 2011 Google Inc., 2020 Yevhenii Reizner. 2D rasteriser used by resvg.
 - **Inter** (`android-egui/assets/fonts/Inter-Regular.ttf`, `Inter-SemiBold.ttf`, v4.1 from github.com/rsms/inter) — SIL Open Font License 1.1 — Copyright (c) 2016 The Inter Project Authors. Full text: `android-egui/assets/fonts/INTER_OFL.txt`. Also shipped as an APK asset for the native text fields.
 - **Space Grotesk** (`android-egui/assets/fonts/SpaceGrotesk-Medium.ttf`, `SpaceGrotesk-Bold.ttf`, v2.0.0 from github.com/floriankarsten/space-grotesk) — SIL Open Font License 1.1 — Copyright 2020 The Space Grotesk Project Authors. Full text: `android-egui/assets/fonts/SPACE_GROTESK_OFL.txt`.

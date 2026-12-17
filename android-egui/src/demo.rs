@@ -331,6 +331,19 @@ fn build(state: &str, now: f64) -> Snapshot {
                 ServerEvent::Phase { session_id: first.clone(), phase: "launching".into() },
             ];
         }
+        "images" => {
+            s.backend = Some(Backend::Codex);
+            s.chat = vec![history(
+                vec![
+                    AcpUpdate::UserMessage { text: "Make the sun warmer and give me a tall version for the phone.\n\n![sunrise.png](/demo/sunrise.png)".into() },
+                    AcpUpdate::AgentChunk {
+                        text: "Both are ready. The wide one keeps your framing:\n\n![Warmer sunrise](/demo/warm.png)\n\nAnd the phone wallpaper:\n\n![Tall sunrise](/demo/tall.png)\n\nThe first draft is gone:\n\n![First draft](/demo/missing.png)".into(),
+                    },
+                ],
+                &first,
+                false,
+            )];
+        }
         "shell" => {
             s.tab = ViewTab::Shell;
             s.chat.push(plan);
@@ -440,6 +453,7 @@ impl NaronApp {
             host: String::new(),
             multiple_shells: true,
             prompt_queue: true,
+            features: vec!["images".into()],
             sessions: sessions.clone(),
             pending_permissions: Vec::new(),
             limits,
@@ -454,6 +468,11 @@ impl NaronApp {
         let target = app.settings.active().clone();
         app.conn.demo_set(snap.status, hello.clone(), snap.error.clone(), &target);
         app.settings_live.ingest(&[ClientEvent::Event { event: ServerEvent::Hello(Box::new(hello)), req_id: None }]);
+
+        if opts.state == "images" {
+            app.composer.attachments.demo_add("sunrise.png", false);
+            app.composer.attachments.demo_add("Screenshot_20261217-160233_Gallery.png", true);
+        }
 
         // The selected session and its chat.
         app.active_session = snap.active_session.clone();

@@ -1274,6 +1274,8 @@ impl NaronApp {
                                         if cache.blocks.is_empty() {
                                             ui.label(RichText::new("Empty document").size(13.0).color(pal.text_muted));
                                         } else {
+                                            let file = self.editor.open_path.as_deref().unwrap_or_default();
+                                            crate::images::set_base(ui.ctx(), file.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir));
                                             markdown::show(ui, pal, &cache.blocks, MessageKey::Sent(0), &mut self.editor.preview_selection);
                                         }
                                     }

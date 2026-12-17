@@ -91,6 +91,13 @@ User messages are bubbles on the right. An agent reply shows these parts, in ord
 **To give the user a tappable file**
 - Mention it with a `file://` URL or its full path as it exists on the bridge.
 
+**Images in a reply**
+- To show one, write `![short description](/absolute/path.png)` with a path on the bridge's machine (`~/…` works too). PNG, JPEG, GIF (first frame) and WebP, up to 10 MB. Put it on its own line, not in a table or a link.
+- Images that Codex generates with its own tool are added to the reply by the bridge. Don't embed them again.
+- Images on the web are never loaded by themselves; they show as a link. Download the file first to show it.
+- Tap an image to open it in the device's image app.
+- Needs a Naron bridge with the images feature; Markdown previews in the Editor show images the same way.
+
 **Changes sheet**
 - `/changes` lists skills used, tool-call counts and failures, and files modified across the conversation or latest turn.
 - Switch between "Conversation" and "This turn" at the top.
@@ -135,6 +142,9 @@ These cards appear above the composer, one request at a time (the oldest first).
 - **"Effort: …"**: tap to cycle the effort level.
 - **Model pill**: opens the model menu, which ends with a custom model-ID field and "Use".
 - **Slash icon**: opens the slash command menu.
+- **Image icon**: attaches images to the message. On Android it opens the system photo picker; on desktop use `/image <path>`. It is hidden when the agent or model can't see images, on an older bridge, and in Direct API mode.
+  - Attached images show in a row above the text; tap one to remove it. They upload to the bridge at once, and sending waits for them. A folded composer shows "N images" instead.
+  - Photos are shrunk to 2000 px and lose their metadata (such as location) first.
 - **`/skills` or `Ctrl+Shift+S`**: opens the bridge-discovered project and user skill picker. Selecting a skill inserts its native invocation at the start of the draft; Claude and agy use `/name`, Codex uses `$name`, and a collision or unsupported native form uses the skill's path in an instruction.
 - **Usage pill**: shows "5h X% · 7d Y%" (Kimi shows monthly), tokens, "ctx N%" and tok/s. A "~" means the value is estimated. Tap it to refresh.
 

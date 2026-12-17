@@ -30,6 +30,10 @@ import {
   flowHandoffPrompt, flowPickupPrompt, flowBeginTurn, flowSeen, flowWaiting, flowEndTurn, flowUndelivered,
   flowContinuePrompt, flowCutOff, flowIsProcessExit, flowResumeDecision,
 } from './session-flow.mjs';
+import {
+  imageClaudeContent, imageList, imageMarkdown, imageNotShown, imagePrompt, imageRead, imageResolvePath,
+  imageSave, imageStripData, imageStripMarkdown,
+} from './images.mjs';
 
 const storage = migrateStorage();
 
@@ -112,10 +116,11 @@ function naronRuntimeNote(skills, root) {
     : '';
   return '[Naron runtime] You are running inside Naron (mobile/PC bridge UI). Naron intercepts these client commands: '
     + '/cd <path>, /rename <title>, /new, /clear, /halt, /theme, /backend, /model, /mode, /effort, /cloud, /sync, /rc, '
-    + `/login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>).${guides} Keep mobile replies concise when helpful.`;
+    + `/login, /reconnect, /update-bridge, /run <cmd> (or !<cmd>). Show images in chat with ![alt](/absolute/path).${guides} Keep mobile replies concise when helpful.`;
 }
 // --- end naron skills ---
 
+const IMAGE_DIR = path.join(storage.state, 'images');
 const NARON_SKILLS_DIR = path.join(storage.state, 'naron-skills');
 let naronSkills = [];
 try {
@@ -751,6 +756,7 @@ function parseCodexCatalog(stdout) {
     name: row.display_name || row.slug.trim(),
     description: row.description || '',
     efforts: (row.supported_reasoning_levels || []).map((level) => level?.effort).filter(Boolean),
+    ...(Array.isArray(row.input_modalities) && { images: row.input_modalities.includes('image') }),
   }));
 }
 
@@ -786,7 +792,7 @@ function codexEffortArgs(model, effort) {
 
 const LOCAL_DEFAULT_MODELS = [
   { id: 'gemma4:12b', name: 'Gemma 4 12B (Ollama)' },
-  { id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' },
+  { id: 'coder', name: 'Qwen2.5-Coder 14B (coder)', images: false },
 ];
 
 /** Extra env for agent CLIs on Termux. Claude Code needs $SHELL to be bash or zsh, but Termux
@@ -891,6 +897,24 @@ const termuxAgyArchitectureHint = 'The bundled Termux Antigravity installer requ
 
 let cachedLocalModels = [...LOCAL_DEFAULT_MODELS];
 
+const ollamaVision = new Map(); // model -> whether it takes images
+
+async function ollamaTakesImages(model) {
+  if (!ollamaVision.has(model)) {
+    try {
+      const resp = await fetch(`${config.ollamaUrl.replace(/\/+$/, '')}/api/show`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!resp.ok) return false;
+      ollamaVision.set(model, Boolean((await resp.json())?.capabilities?.includes('vision')));
+    } catch { return false; }
+  }
+  return ollamaVision.get(model);
+}
+
 async function probeLocalLlm() {
   if (isTermuxEnv) {
     return { available: false, ollamaUp: false, coderAvailable: false, models: [], error: { message: 'Local LLM is only available on PC.', hint: 'Switch target to PC to use Ollama or local coder.' } };
@@ -912,13 +936,14 @@ async function probeLocalLlm() {
         for (const m of data.models) {
           if (m?.name) models.push({ id: m.name, name: `${m.name} (Ollama)` });
         }
+        await Promise.all(models.map(async (m) => { m.images = await ollamaTakesImages(m.id); }));
       }
     }
   } catch {}
 
   const ollamaInstalled = ollamaUp || checkCliStatus('ollama', ['--version']).available;
   if (coderAvailable && !models.some((m) => m.id === 'coder')) {
-    models.push({ id: 'coder', name: 'Qwen2.5-Coder 14B (coder)' });
+    models.push({ id: 'coder', name: 'Qwen2.5-Coder 14B (coder)', images: false });
   }
   if (models.length === 0 && (ollamaInstalled || coderAvailable)) {
     models.push(...LOCAL_DEFAULT_MODELS);
@@ -3542,6 +3567,10 @@ class AcpManager {
         : this.sessions.get(acpSessionId);
       if (s) {
         const emitExtra = (extra) => this._pushAgyUpdate(s, extra);
+        if (rawUpdate?.sessionUpdate === 'agent_message_chunk' && rawUpdate.content?.type === 'image') {
+          this._emitImageData(s, rawUpdate.content);
+          return;
+        }
         const update = normalizeAgyUpdate(s, rawUpdate, emitExtra);
         this._pushAgyUpdate(s, update);
         if (backend === 'agy') {
@@ -3597,6 +3626,23 @@ class AcpManager {
     this._scheduleSaveSessions();
     this.broadcast({ type: 'acp:update', sessionId: session.id, update: out });
     return typeof out?.content?.text === 'string' ? out.content.text : '';
+  }
+
+  /** Shows an image file in the reply. */
+  _emitImage(session, file, alt = 'Generated image') {
+    this._emitSessionUpdate(session, { sessionUpdate: 'agent_message_chunk', content: { text: `\n\n${imageMarkdown(alt, file)}\n\n` } });
+  }
+
+  /** An image an ACP agent sent as data or as a link to a file. */
+  _emitImageData(session, { data, uri }) {
+    try {
+      const file = data
+        ? imageSave(path.join(IMAGE_DIR, 'generated'), Buffer.from(data, 'base64'))
+        : imageResolvePath(uri, session.cwd);
+      if (file) this._emitImage(session, file);
+    } catch (err) {
+      bridgeLog('images', `image from ${session.backend || 'agy'}: ${err.message}`);
+    }
   }
 
   _flushTitleFilter(session) {
@@ -3993,7 +4039,7 @@ class AcpManager {
                 sessionUpdate: 'tool_call_update',
                 toolCallId: block.tool_use_id,
                 status: block.is_error ? 'failed' : 'completed',
-                rawOutput: block.content,
+                rawOutput: imageStripData(block.content),
               });
             }
           }
@@ -4163,6 +4209,7 @@ class AcpManager {
   }
 
   async _sendClaudePrompt(session, text, titleNote = '') {
+    const prompt = imagePrompt(text);
     const client = this._ensureClaudeClient(session);
     client.sawStreamDeltas = false;
     client.stderrTail = [];
@@ -4175,13 +4222,13 @@ class AcpManager {
         const prefixes = [];
         if (useInlineNote) prefixes.push(NARON_RUNTIME_NOTE);
         if (titleNote) prefixes.push(titleNote);
-        const promptContent = prefixes.length ? `${prefixes.join('\n\n')}\n\n${text}` : text;
+        const promptText = prefixes.length ? `${prefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
         session._naronContextSent = true;
         this._sendClaudeJson(client, {
           type: 'user',
           message: {
             role: 'user',
-            content: promptContent,
+            content: imageClaudeContent(promptText, prompt.images),
           },
         });
       } catch (err) {
@@ -4221,7 +4268,8 @@ class AcpManager {
       const canSteer = session.backend === 'claude' && client?.alive && client.pendingTurn
         && !client.restartAfterTurn && client.replays && queue.every((q) => q.steered);
       if (canSteer) {
-        this._sendClaudeJson(client, { type: 'user', uuid: item.id, message: { role: 'user', content: text } });
+        const prompt = imagePrompt(text);
+        this._sendClaudeJson(client, { type: 'user', uuid: item.id, message: { role: 'user', content: imageClaudeContent(prompt.text, prompt.images) } });
         item.steered = true;
       }
       queue.push(item);
@@ -4370,7 +4418,7 @@ class AcpManager {
     const autoTitle = titleOpts.autoTitle !== undefined ? Boolean(titleOpts.autoTitle) : true;
     const wantModelTitle = autoTitle && isPlaceholder && !session._modelTitleRequested;
     if (isPlaceholder) {
-      session.title = text.slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
+      session.title = imageStripMarkdown(text).slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
     const titleNote = wantModelTitle ? buildTitleInstruction(titleOpts.titlePrompt) : '';
     if (wantModelTitle) {
@@ -4473,11 +4521,16 @@ ${msg}`);
     const acpPrefixes = [];
     if (!session._naronContextSent) acpPrefixes.push(NARON_RUNTIME_NOTE);
     if (titleNote) acpPrefixes.push(titleNote);
-    const acpPromptText = acpPrefixes.length ? `${acpPrefixes.join('\n\n')}\n\n${text}` : text;
+    const prompt = imagePrompt(text);
+    const acpPromptText = acpPrefixes.length ? `${acpPrefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
+    const acpImages = this._acpState(backend).agentCapabilities?.promptCapabilities?.image ? prompt.images : [];
     session._naronContextSent = true;
     const res = await this.request('session/prompt', {
       sessionId: acpSessionId,
-      prompt: [{ type: 'text', text: acpPromptText }],
+      prompt: [
+        { type: 'text', text: acpPromptText },
+        ...acpImages.map((i) => ({ type: 'image', mimeType: i.mime, data: i.data })),
+      ],
     }, 600000, backend);
     const stopReason = res?.stopReason || 'end_turn';
     if (backend === 'agy') {
@@ -4536,9 +4589,21 @@ ${msg}`);
     const codexPrefixes = [];
     if (!session._naronContextSent && !session.codexThreadId) codexPrefixes.push(NARON_RUNTIME_NOTE);
     if (titleNote) codexPrefixes.push(titleNote);
-    const codexPromptText = codexPrefixes.length ? `${codexPrefixes.join('\n\n')}\n\n${text}` : text;
+    const prompt = imagePrompt(text);
+    const codexPromptText = codexPrefixes.length ? `${codexPrefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
     session._naronContextSent = true;
-    args.push(codexPromptText);
+    if (codexModelList().find((m) => m.id === session.model)?.images !== false) {
+      // `--image` splits its value at commas
+      args.push(...prompt.images.filter((i) => !i.path.includes(',')).map((i) => `--image=${i.path}`));
+    }
+    args.push('--', codexPromptText);
+
+    // `codex exec --json` doesn't report images Codex generates: it only saves them here.
+    const generatedImages = () => (session.codexThreadId
+      ? imageList(path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images', session.codexThreadId))
+      : []);
+    const imagesBefore = new Set(generatedImages());
+    let reply = '';
 
     this.broadcast({ type: 'acp:prompt_started', sessionId: session.id, text });
 
@@ -4576,7 +4641,7 @@ ${msg}`);
             const item = ev.item;
             if (!item) continue;
             if (item.type === 'agent_message' && ev.type === 'item.completed' && item.text) {
-              pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: item.text } });
+              reply += `${pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: item.text } })}\n`;
             } else if (item.type === 'reasoning' && ev.type === 'item.completed' && item.text) {
               pushUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: item.text } });
             } else if (item.type === 'command_execution') {
@@ -4637,7 +4702,9 @@ ${msg}`);
 
       proc.on('close', (code) => {
         this.auxProcs.delete(session.id);
-        this._flushTitleFilter(session);
+        reply += this._flushTitleFilter(session);
+        const made = generatedImages().filter((file) => !imagesBefore.has(file));
+        for (const file of imageNotShown(made, reply, session.cwd)) this._emitImage(session, file);
         const ok = code === 0 && !turnError;
         this.broadcast({ type: 'acp:prompt_finished', sessionId: session.id, stopReason: ok ? 'end_turn' : 'error' });
         if (ok) resolve({ stopReason: 'end_turn' });
@@ -4648,6 +4715,20 @@ ${msg}`);
         }
       });
     });
+  }
+
+  /** The chat history for Ollama, with the latest few images for a model that takes them. */
+  async _localMessages(session, model) {
+    const messages = [];
+    let left = await ollamaTakesImages(model) ? 4 : 0;
+    for (const m of [...session.localHistory].reverse()) {
+      if (m.role !== 'user') { messages.unshift(m); continue; }
+      const prompt = imagePrompt(m.content);
+      const images = prompt.images.slice(0, left).map((i) => i.data);
+      left -= images.length;
+      messages.unshift({ role: 'user', content: prompt.text, ...(images.length && { images }) });
+    }
+    return messages;
   }
 
   async _sendLocalPrompt(session, text, titleNote = '') {
@@ -4678,7 +4759,7 @@ ${msg}`);
       session.model === 'coder' ||
       session.model === 'qwen2.5-coder-14b'
     ) {
-      return this._runCoderAgent(session, text, pushUpdate, titleNote);
+      return this._runCoderAgent(session, imagePrompt(text).text, pushUpdate, titleNote);
     }
 
     // Mode 2: Ollama streaming /api/chat
@@ -4708,7 +4789,7 @@ ${msg}`);
         role: 'system',
         content: systemParts.join('\n'),
       },
-      ...session.localHistory,
+      ...await this._localMessages(session, model),
     ];
 
     try {
@@ -7957,7 +8038,7 @@ wssAcp.on('connection', (ws, req) => {
     // Lets the app offer bash next to another default shell (PTY tabs need Linux/Termux).
     shell: process.platform === 'win32' ? '' : path.basename(userShell()),
     promptQueue: true,
-    features: FLOW_FEATURES,
+    features: [...FLOW_FEATURES, 'images'],
     flowPaused: Boolean(flowState.pause),
     flowAutoresume: flowState.autoresume,
     version: BRIDGE_VERSION,
@@ -8571,6 +8652,30 @@ wssAcp.on('connection', (ws, req) => {
           reply({ type: 'file:opened', path: full });
           break;
         }
+        case 'image:read': { // an image of the chat, as base64; `unchanged` when the app's copy is current
+          const full = imageResolvePath(msg.path, msg.cwd || config.workspaceRoot);
+          try {
+            const known = Number(msg.mtimeMs) || 0;
+            if (known && fs.statSync(full, { throwIfNoEntry: false })?.mtimeMs === known) {
+              reply({ type: 'image:content', path: full, unchanged: true });
+              break;
+            }
+            const image = imageRead(full);
+            reply({ type: 'image:content', path: full, mime: image.mime, mtimeMs: image.mtimeMs, contentBase64: image.bytes.toString('base64') });
+          } catch (err) {
+            reply({ type: 'image:content', path: full, error: err.message });
+          }
+          break;
+        }
+        case 'image:upload': { // a picked image, stored here so a prompt can name it
+          try {
+            const bytes = Buffer.from(String(msg.contentBase64 || ''), 'base64');
+            reply({ type: 'image:uploaded', path: imageSave(path.join(IMAGE_DIR, 'uploads'), bytes, msg.name) });
+          } catch (err) {
+            reply({ type: 'image:uploaded', error: err.message });
+          }
+          break;
+        }
         case 'editor:config': // the editor's micro settings and bindings
           reply({ type: 'editor:config', settings: readMicroConfig('settings.json'), bindings: readMicroConfig('bindings.json') });
           break;
@@ -8652,6 +8757,7 @@ wssAcp.on('connection', (ws, req) => {
             'config-host.mjs',
             'telemetry.mjs',
             'session-flow.mjs',
+            'images.mjs',
             'tls-identity.mjs',
             'pty-helper.py',
             'termux-setup.sh',

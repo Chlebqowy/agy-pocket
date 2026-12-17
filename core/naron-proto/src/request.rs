@@ -163,6 +163,17 @@ pub fn file_write_bytes(path: &str, cwd: Option<&str>, content_base64: &str) -> 
     obj("file:write_bytes", json!({"path": path, "cwd": cwd, "contentBase64": content_base64}))
 }
 
+/// An image of the chat (hosts with the `images` feature). Reply: `image:content {path, mime, mtimeMs,
+/// contentBase64}` or `{error}`; `{unchanged}` when the file still has `mtime_ms` (0 = not loaded yet).
+pub fn image_read(path: &str, cwd: &str, mtime_ms: f64) -> Value {
+    obj("image:read", json!({"path": path, "cwd": (!cwd.is_empty()).then_some(cwd), "mtimeMs": (mtime_ms > 0.0).then_some(mtime_ms)}))
+}
+
+/// A picked image for the next prompt. Reply: `image:uploaded {path}` or `{error}`.
+pub fn image_upload(name: &str, content_base64: &str) -> Value {
+    obj("image:upload", json!({"name": name, "contentBase64": content_base64}))
+}
+
 /// The host's micro config. Reply: `editor:config {settings, bindings}`, each text or null.
 pub fn editor_config() -> Value {
     obj("editor:config", json!({}))

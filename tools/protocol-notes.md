@@ -181,6 +181,18 @@ for automatic. The bridge keeps them in memory (the app resends them with every 
 (no 95% soft cap when set). `claude*` are accepted and not used for percentages (Claude reports exact windows
 only), as on Acrux where only the Antigravity caps feed the limits scanner. Old bridges ignore the field.
 
+## Images (optional; `bridge/images.mjs`)
+A host that supports it lists `"images"` in `bridge:hello.features`. Don't send `image:*` to one without it.
+An image in a prompt or a reply is always Markdown, `![alt](path)`, with a path on the host's machine, so
+history, the queue and older clients need nothing new.
+
+- `image:read {path, cwd?, mtimeMs?}` -> `image:content {path, mime, mtimeMs, contentBase64}`, or
+  `{path, unchanged: true}` when `mtimeMs` still matches, or `{path, error}`.
+- `image:upload {name, contentBase64}` -> `image:uploaded {path}` or `{error}`. Stored in `images/uploads`
+  of the bridge's state directory; the client then names `path` in the prompt.
+- 10 MB per image at most. PNG, JPEG, GIF and WebP, checked by content, not by name.
+- `models:list` entries may carry `images: bool`; absent = unknown, treat as able.
+
 ## Session flow (optional; `bridge/session-flow.mjs`)
 Everything here is optional. A host that supports it lists `"flow"` in `bridge:hello.features` (absent from
 older bridges and from Acrux). Clients must not send `flow:*` or `session:seen` to a host without it (an

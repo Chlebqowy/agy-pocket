@@ -8,6 +8,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -49,6 +50,8 @@ import android.webkit.MimeTypeMap
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -84,6 +87,7 @@ class EguiActivity : GameActivity() {
 
         @JvmStatic external fun nativeOpenFile(path: String)
         @JvmStatic external fun nativeOpenApps()
+        @JvmStatic external fun nativeImagePicked(name: String, bytes: ByteArray)
         @JvmStatic external fun nativeOnForeground(foreground: Boolean)
 
         /** Rust (`android-egui/src/platform.rs`): safe-area insets in physical pixels. */
@@ -171,6 +175,34 @@ class EguiActivity : GameActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Termux.PERMISSION_RUN), 1001)
         }
         ensureNotificationChannel()
+    }
+
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        if (uris.isNotEmpty()) Thread {
+            for (uri in uris) {
+                try {
+                    val (name, bytes) = PickedImage.read(contentResolver, uri)
+                    nativeImagePicked(name, bytes)
+                } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, "Could not read the image: ${e.message}", Toast.LENGTH_LONG).show() }
+                } catch (_: OutOfMemoryError) {
+                    runOnUiThread { Toast.makeText(this, "The image is too large", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }.start()
+    }
+
+    /** Rust: choose images for the next message; each comes back through [nativeImagePicked]. */
+    @Suppress("unused") // called through JNI
+    fun pickImages(): Boolean {
+        runOnUiThread {
+            try {
+                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, "No app to choose images with", Toast.LENGTH_LONG).show()
+            }
+        }
+        return true
     }
 
     override fun onResume() {
