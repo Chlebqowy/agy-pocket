@@ -615,6 +615,8 @@ pub struct Settings {
     pub cloud: naron_proto::sync::CloudConfig,
     /// Fraction of the drawer's session area used for local sessions.
     pub session_split: f32,
+    /// The composer is folded to one row in compact windows (its chevron).
+    pub composer_collapsed: bool,
     /// Agent config git sync (web `naron.sync.v1`); saving also sends `configure_request()`.
     pub sync: naron_proto::sync::SyncConfig,
     /// Preferred terminal editor (web `naron.editor.v1`): `auto` or a command name.
@@ -666,6 +668,7 @@ impl Default for Settings {
             recent_files: Vec::new(),
             cloud: Default::default(),
             session_split: 0.5,
+            composer_collapsed: false,
             sync: Default::default(),
             editor_pref: "auto".into(),
             shell_bash: false,
@@ -1198,6 +1201,7 @@ mod tests {
         s.set_effects(Effects::Fast);
         s.follow_agent = false;
         s.session_split = 0.65;
+        s.composer_collapsed = true;
         s.save(&dir).unwrap();
         let back = Settings::load(&dir);
         assert_eq!(back, s);

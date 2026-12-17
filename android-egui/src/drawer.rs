@@ -43,6 +43,9 @@ const ROW_H: f32 = 54.0;
 const SESSION_LIST_OUTSET: f32 = 2.0;
 /// `.session-rename-form` (border + 8 + 32 + 8 + border).
 const RENAME_H: f32 = 50.0;
+/// Less height than this for the sessions (heading, both lists and their divider) and the whole
+/// sidebar scrolls instead.
+const MIN_SESSIONS_H: f32 = 240.0;
 /// A cloud request that never got its reply stops counting as busy after this.
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -52,9 +55,23 @@ pub(crate) struct DrawerState {
     armed_delete: Option<(String, Instant)>,
     /// Cloud conversations (web `cloudConversations`, `cloudBusy`, `cloudLog`).
     pub(crate) cloud: CloudState,
+    /// Height of everything above the sessions, measured last frame.
+    controls_h: f32,
+    /// The whole sidebar scrolls above its footer, because the sessions' own lists wouldn't fit.
+    scrolls: bool,
+    /// Visible height of the scrolling sidebar last frame.
+    view_h: f32,
 }
 
 impl DrawerState {
+    /// Which of the two layouts fits depends on it, so a change needs another frame.
+    fn set_controls_h(&mut self, ctx: &egui::Context, height: f32) {
+        if (height - self.controls_h).abs() > 0.5 {
+            self.controls_h = height;
+            ctx.request_repaint();
+        }
+    }
+
     pub(crate) fn cancel_rename(&mut self) -> bool {
         self.rename.take().is_some()
     }
@@ -973,11 +990,79 @@ impl NaronApp {
         let right = panel.right() - 1.0;
         let connected = self.conn.status() == Status::Connected;
 
-        // ---- .drawer-head: padding 12 16 8, padding-top max(12, safe top) ----
-        let head_top = panel.top() + (safe.top() - screen.top()).max(12.0);
+        // ---- .drawer-foot: padding 8 12, padding-bottom max(8, safe bottom), border-top ----
+        let pad_b = (screen.bottom() - safe.bottom()).max(8.0);
+        let foot_top = panel.bottom() - pad_b - 44.0 - 8.0 - 1.0;
+        painter.hline(left..=right, foot_top + 0.5, Stroke::new(1.0, pal.border));
+        self.drawer_footer(
+            ui,
+            Rect::from_min_max(
+                pos2(left + 12.0, foot_top + 9.0),
+                pos2(right - 12.0, foot_top + 53.0),
+            ),
+            connected,
+            pal,
+            &mut act,
+        );
+
+        // .drawer-head: padding 12 16 8, padding-top max(12, safe top)
+        let inset_t = (safe.top() - screen.top()).max(0.0);
+        let head_pad = (12.0 - inset_t).max(0.0);
+        let view = Rect::from_min_max(pos2(panel.left(), panel.top() + inset_t), pos2(right, foot_top));
+        // A rename keeps its place when the keyboard takes the height
+        if self.drawer.rename.is_none() {
+            self.drawer.scrolls = view.height() - self.drawer.controls_h < MIN_SESSIONS_H;
+        }
+        // ---- .drawer-section.drawer-sessions: border-top, padding 10 16 0, gap 8 ----
+        let section_at = |y: f32| Rect::from_min_max(pos2(left + PAD, y + 1.0 + 10.0), pos2(right - PAD, foot_top));
+        if self.drawer.scrolls {
+            let resized = (view.height() - self.drawer.view_h).abs() > 0.5;
+            self.drawer.view_h = view.height();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
+                ui.shrink_clip_rect(view);
+                egui::ScrollArea::vertical().id_salt("drawer-scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    let origin = ui.cursor().min;
+                    let y = self.drawer_controls(ui, left, right, origin.y + head_pad, docked, pal, &mut act);
+                    self.drawer.set_controls_h(ui.ctx(), y - origin.y);
+                    ui.painter().hline(left..=right, y + 0.5, Stroke::new(1.0, pal.border));
+                    let bottom = self.drawer_sessions(ui, section_at(y), connected, true, resized, pal, &mut act);
+                    ui.advance_cursor_after_rect(Rect::from_min_max(origin, pos2(origin.x + view.width(), bottom)));
+                });
+            });
+        } else {
+            let y = self.drawer_controls(ui, left, right, view.top() + head_pad, docked, pal, &mut act);
+            self.drawer.set_controls_h(ui.ctx(), y - view.top());
+            painter.hline(left..=right, y + 0.5, Stroke::new(1.0, pal.border));
+            let section = section_at(y);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(section), |ui| {
+                let clip = section.expand2(vec2(SESSION_LIST_OUTSET, 0.0));
+                ui.set_clip_rect(clip.intersect(ui.clip_rect()));
+                self.drawer_sessions(ui, section, connected, false, false, pal, &mut act);
+            });
+        }
+        act
+    }
+
+    /// The brand row, target switch, agent tiles and bridge address, from `head_top` down.
+    /// Returns the bottom.
+    #[allow(clippy::too_many_arguments)]
+    fn drawer_controls(
+        &mut self,
+        ui: &mut Ui,
+        left: f32,
+        right: f32,
+        head_top: f32,
+        docked: bool,
+        pal: &Palette,
+        act: &mut DrawerActions,
+    ) -> f32 {
+        let painter = ui.painter().clone();
+        // Tighter in a short window, so the sessions start higher up
+        let short = crate::layout::is_short(ui.ctx());
+        let tile_h = if short { 40.0 } else { 48.0 };
         let head = Rect::from_min_max(
             pos2(left + PAD, head_top),
-            pos2(right - PAD, head_top + 44.0),
+            pos2(right - PAD, head_top + if short { 36.0 } else { 44.0 }),
         );
         paint_naron_mark(
             &painter,
@@ -1006,9 +1091,9 @@ impl NaronApp {
         }
 
         // Leave less space between the fixed-size header buttons and the first controls.
-        let mut y = head.bottom() + 12.0;
+        let mut y = head.bottom() + if short { 8.0 } else { 12.0 };
         let (sl, sr) = (left + PAD, right - PAD);
-        y = self.target_switch(ui, sl, sr, y, pal, &mut act) + 6.0;
+        y = self.target_switch(ui, sl, sr, y, pal, act) + 6.0;
         let agents: &[Backend] = if self.settings.active().kind == TargetKind::Pc {
             &Backend::ALL
         } else {
@@ -1019,8 +1104,8 @@ impl NaronApp {
             let col = (i % 2) as f32;
             let row = (i / 2) as f32;
             let tile = Rect::from_min_size(
-                pos2(sl + col * (tile_w + 6.0), y + row * (48.0 + 6.0)),
-                vec2(tile_w, 48.0),
+                pos2(sl + col * (tile_w + 6.0), y + row * (tile_h + 6.0)),
+                vec2(tile_w, tile_h),
             );
             let selected = self.settings.agent == agent;
             if self.agent_tile(ui, tile, agent, selected, pal).clicked() && !selected {
@@ -1028,7 +1113,7 @@ impl NaronApp {
             }
         }
         let rows = agents.len().div_ceil(2) as f32;
-        y += rows * 48.0 + (rows - 1.0) * 6.0 + 6.0;
+        y += rows * tile_h + (rows - 1.0) * 6.0 + 6.0;
         // .target-url-row
         let target = self.settings.active().clone();
         let url_row = Rect::from_min_max(pos2(sl, y), pos2(sr, y + 28.0));
@@ -1049,32 +1134,7 @@ impl NaronApp {
         if icon_button(ui, toggle, &label, icon, 14.0, true, pal).clicked() {
             act.toggle_url = Some(target.id.clone());
         }
-        y = url_row.bottom() + 14.0;
-
-        // ---- .drawer-foot: padding 8 12, padding-bottom max(8, safe bottom), border-top ----
-        let pad_b = (screen.bottom() - safe.bottom()).max(8.0);
-        let foot_top = panel.bottom() - pad_b - 44.0 - 8.0 - 1.0;
-        painter.hline(left..=right, foot_top + 0.5, Stroke::new(1.0, pal.border));
-        self.drawer_footer(
-            ui,
-            Rect::from_min_max(
-                pos2(left + 12.0, foot_top + 9.0),
-                pos2(right - 12.0, foot_top + 53.0),
-            ),
-            connected,
-            pal,
-            &mut act,
-        );
-
-        // ---- .drawer-section.drawer-sessions: border-top, padding 10 16 0, gap 8 ----
-        painter.hline(left..=right, y + 0.5, Stroke::new(1.0, pal.border));
-        let section = Rect::from_min_max(pos2(sl, y + 1.0 + 10.0), pos2(sr, foot_top));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(section), |ui| {
-            let clip = section.expand2(vec2(SESSION_LIST_OUTSET, 0.0));
-            ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-            self.drawer_sessions(ui, section, connected, pal, &mut act);
-        });
-        act
+        url_row.bottom() + if short { 4.0 } else { 14.0 }
     }
 
     /// `.segmented.target-switch` (two targets + Link) or `.peer-pills`. Returns the bottom.
@@ -1330,15 +1390,21 @@ impl NaronApp {
         })
     }
 
-    /// `.drawer-sessions` content: heading + New, the session list (scrolls), the Cloud section.
+    /// `.drawer-sessions` content: heading + New, the session list, the Cloud section. The lists
+    /// scroll on their own with a divider between them, or with `inline` follow each other at full
+    /// height inside the scrolling sidebar. `resized`: that sidebar's height just changed.
+    /// Returns the bottom.
+    #[allow(clippy::too_many_arguments)]
     fn drawer_sessions(
         &mut self,
         ui: &mut Ui,
         section: Rect,
         connected: bool,
+        inline: bool,
+        resized: bool,
         pal: &Palette,
         act: &mut DrawerActions,
-    ) {
+    ) -> f32 {
         let can_change = self.conn.can_change_session();
         let direct_ready = self.settings.direct_api.is_ready(self.settings.agent);
         let can_new = direct_ready || (can_change && connected);
@@ -1393,9 +1459,19 @@ impl NaronApp {
 
         const HANDLE_H: f32 = 24.0;
         let list_top = head.bottom() + 8.0;
+        if inline {
+            let below = |top: f32| egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(section.left(), top), pos2(section.right(), f32::INFINITY)));
+            let list = ui
+                .scope_builder(below(list_top), |ui| self.session_list(ui, &sessions, can_change, resized, pal))
+                .response
+                .rect;
+            painter.hline(section.x_range(), list.bottom() + 4.0, Stroke::new(1.0, pal.border));
+            let area = Rect::from_min_max(pos2(section.left(), list.bottom() + 12.0), pos2(section.right(), f32::INFINITY));
+            return area.top() + self.drawer_cloud(ui, area, connected, pal, act);
+        }
         let room = section.bottom() - list_top - HANDLE_H;
         if room <= 0.0 {
-            return;
+            return section.bottom();
         }
         let min_local = ROW_H.min(room * 0.4);
         let min_cloud = (ROW_H + 36.0).min(room * 0.5);
@@ -1445,19 +1521,7 @@ impl NaronApp {
                 .id_salt("drawer-sessions")
                 .max_height(local.height())
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                    if sessions.is_empty() {
-                        let g = TextStyle::web(Family::Sans, Weight::W400, 12.0)
-                            .galley_wrapped(ui, "No sessions yet.", pal.text_muted, section.width());
-                        ui.add_space(8.0);
-                        let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
-                        ui.painter().galley(rect.min + vec2(SESSION_LIST_OUTSET, 0.0), g, pal.text_muted);
-                    } else {
-                        self.session_rows(ui, &sessions, can_change, pal);
-                    }
-                    ui.add_space(8.0);
-                });
+                .show(ui, |ui| self.session_list(ui, &sessions, can_change, false, pal));
         });
 
         let cloud = Rect::from_min_max(pos2(section.left(), handle_rect(height).bottom()), section.max);
@@ -1473,6 +1537,21 @@ impl NaronApp {
                     ui.advance_cursor_after_rect(Rect::from_min_size(area.min, vec2(area.width(), used)));
                 });
         });
+        section.bottom()
+    }
+
+    /// The local sessions, or a line saying there are none.
+    fn session_list(&mut self, ui: &mut Ui, sessions: &[SessionMeta], can_change: bool, resized: bool, pal: &Palette) {
+        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+        if sessions.is_empty() {
+            let g = TextStyle::web(Family::Sans, Weight::W400, 12.0).galley_wrapped(ui, "No sessions yet.", pal.text_muted, ui.available_width());
+            ui.add_space(8.0);
+            let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+            ui.painter().galley(rect.min + vec2(SESSION_LIST_OUTSET, 0.0), g, pal.text_muted);
+        } else {
+            self.session_rows(ui, sessions, can_change, resized, pal);
+        }
+        ui.add_space(8.0);
     }
 
     fn session_rows(
@@ -1480,6 +1559,7 @@ impl NaronApp {
         ui: &mut Ui,
         sessions: &[SessionMeta],
         can_change: bool,
+        resized: bool,
         pal: &Palette,
     ) {
         let custom = self.settings.custom_palette.clone();
@@ -1502,6 +1582,11 @@ impl NaronApp {
                         .as_mut()
                         .filter(|rename| rename.id == session.id)
                     {
+                        if resized {
+                            // The keyboard took part of the sidebar: keep the field in view
+                            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), RENAME_H));
+                            ui.scroll_to_rect(row, None);
+                        }
                         rename_row(ui, rename, can_change, selected, pal)
                     } else {
                         session_row(ui, session, selected, armed, can_change, pal, &custom)
@@ -2665,6 +2750,58 @@ mod tests {
 
         assert!(harness.state().settings.session_split < 0.5);
         assert!(harness.get_by_label("Save").rect().top() < save);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn short_sidebar_scrolls_as_one_list() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let harness = |height| {
+            let mut harness = Harness::builder()
+                .with_size(vec2(412.0, height))
+                .with_accessibility_check(false)
+                .allow_missing_glyphs()
+                .build_eframe(|cc| NaronApp::with_demo(cc, crate::DemoOptions::from_hash("state=populated&open=drawer&effects=fast").unwrap()));
+            harness.run_steps(20);
+            harness
+        };
+        let tall = harness(915.0);
+        assert!(!tall.state().drawer.scrolls);
+        tall.get_by_label("Resize local and cloud sessions");
+
+        let mut short = harness(360.0);
+        assert!(short.state().drawer.scrolls);
+        assert!(short.query_by_label("Resize local and cloud sessions").is_none(), "one scroll area has no panes to resize");
+        let footer = short.get_by_label("Restart bridge").rect();
+        assert!(footer.bottom() <= 360.0);
+        assert!(short.get_by_label("Save").rect().top() > footer.top(), "the Cloud section starts below the fold");
+        short.event(egui::Event::PointerMoved(pos2(150.0, 150.0)));
+        short.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -2000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE });
+        short.run_steps(30);
+        assert!(short.get_by_label("Save").rect().bottom() <= footer.top(), "scrolling reaches the Cloud section");
+        assert_eq!(short.get_by_label("Restart bridge").rect(), footer, "the footer stays put");
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn rename_stays_in_view_when_the_keyboard_shortens_the_sidebar() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut harness = Harness::builder()
+            .with_size(vec2(412.0, 500.0))
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_eframe(|cc| NaronApp::with_demo(cc, crate::DemoOptions::from_hash("state=populated&open=drawer&effects=fast").unwrap()));
+        harness.run_steps(20);
+        let last = harness.state().conn.sessions.iter().min_by(|a, b| a.updated_at.total_cmp(&b.updated_at)).unwrap().id.clone();
+        harness.state_mut().rename_session_row(&last);
+        harness.run_steps(5);
+        harness.set_size(vec2(412.0, 300.0));
+        harness.run_steps(30);
+        assert!(harness.state().drawer.renaming());
+        let field = harness.get_by_label("Cancel rename").rect();
+        assert!(field.top() >= 0.0 && field.bottom() <= harness.get_by_label("Restart bridge").rect().top(), "{field:?}");
     }
 
     #[test]

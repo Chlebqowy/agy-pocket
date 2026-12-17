@@ -9,7 +9,7 @@ The main tab bar is "Chat", "Files", "Editor", "Shell". On narrow screens only t
 
 All three of these tabs share one toolbar style:
 - **Portrait:** buttons wrap onto several lines.
-- **Landscape:** buttons sit on one row that scrolls sideways.
+- **Landscape or a short window:** buttons sit on one row that scrolls sideways.
 
 ## Files
 

@@ -154,8 +154,12 @@ impl NaronApp {
                     });
 
                     // Screen tabs stay pinned under the header; filters & content scroll together
-                    // so landscape screens still have plenty of room for the breakdown.
-                    pills(ui, pal, SCREENS, &mut view);
+                    // so landscape screens still have plenty of room for the breakdown. A short
+                    // window scrolls the tabs too.
+                    let short = crate::layout::is_short(ui.ctx());
+                    if !short {
+                        pills(ui, pal, SCREENS, &mut view);
+                    }
 
                     let scroll_h = (inner.bottom() - ui.cursor().top()).max(110.0);
                     egui::ScrollArea::vertical()
@@ -163,6 +167,9 @@ impl NaronApp {
                         .max_height(scroll_h)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            if short {
+                                pills(ui, pal, SCREENS, &mut view);
+                            }
                             // Provider filter pills
                             pills(ui, pal, Provider::FILTERS.map(|p| (p, p.map_or("All", Provider::short_label))), &mut provider);
 

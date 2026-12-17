@@ -413,21 +413,13 @@ pub(crate) fn segmented(
     clicked
 }
 
-/// Whether the current viewport is in landscape orientation (`width > height`).
-/// On Android, `content_rect()` is edge-to-edge (IME is tracked separately), so this stays
-/// stable even when the soft keyboard is open.
-pub(crate) fn is_landscape(ctx: &egui::Context) -> bool {
-    let r = ctx.content_rect();
-    r.width() > r.height()
-}
-
-/// Vertical gap between `.tui-toolbar` and the bordered work surface (tighter in landscape).
+/// Vertical gap between `.tui-toolbar` and the bordered work surface (tighter when compact).
 pub(crate) fn toolbar_gap(ctx: &egui::Context) -> f32 {
-    if is_landscape(ctx) { 6.0 } else { GAP }
+    if crate::layout::is_compact(ctx) { 6.0 } else { GAP }
 }
 
-/// `.tui-toolbar`: in landscape, a single `height`-tall row that scrolls sideways (no scrollbar),
-/// with `right` (`right_w` wide) pushed to the right when everything fits. In portrait, wraps
+/// `.tui-toolbar`: when compact (landscape or a short window), a single `height`-tall row that scrolls sideways (no scrollbar),
+/// with `right` (`right_w` wide) pushed to the right when everything fits. Otherwise it wraps
 /// quick shortcut pills onto multiple lines so they are all reachable without sideways scrolling.
 pub(crate) fn toolbar<R>(
     ui: &mut Ui,
@@ -438,7 +430,7 @@ pub(crate) fn toolbar<R>(
     right: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let vw = ui.available_width();
-    if is_landscape(ui.ctx()) {
+    if crate::layout::is_compact(ui.ctx()) {
         let (outer, _) = ui.allocate_exact_size(vec2(vw, height), Sense::hover());
         let mut child = ui.new_child(
             UiBuilder::new()
@@ -880,7 +872,7 @@ impl TerminalSession {
         let is_editor = matches!(kind, PtyKind::Editor { .. });
         let is_shell = kind.is_shell();
 
-        // 1. `.tui-toolbar` (single scrolled row in landscape, wrapped multi-line in portrait)
+        // 1. `.tui-toolbar` (single scrolled row when compact, else wrapped)
         let tb_h = if is_editor { SEG_H } else { KEY_H };
         let tb_bounds = Rect::from_min_max(area.min, pos2(area.right(), area.bottom()));
         let mut tb = ui.new_child(
@@ -893,7 +885,7 @@ impl TerminalSession {
         let zoom_in = TuiKey::new("A+", KeyLook::Tone(Tone::Read));
         let pct = format!("{}%", ((self.font_size / FONT_SIZE) * 100.0).round() as i32);
         let zoom_reset = ((self.font_size - FONT_SIZE).abs() > 0.25).then(|| TuiKey::new(&pct, KeyLook::Agent));
-        let spacing = if is_landscape(tb.ctx()) { 8.0 } else { 6.0 };
+        let spacing = if crate::layout::is_compact(tb.ctx()) { 8.0 } else { 6.0 };
         let right_w = [Some(&zoom_out), zoom_reset.as_ref(), Some(&zoom_in), Some(&restart_key)]
             .into_iter()
             .flatten()
@@ -1060,11 +1052,11 @@ impl TerminalSession {
         }
 
         // Reserve space for the input bar while direct keyboard mode is off.
-        let landscape = is_landscape(ui.ctx());
+        let compact = crate::layout::is_compact(ui.ctx());
         let gap = toolbar_gap(ui.ctx());
         let input_h = terminal_input_height(ui.ctx());
         let composer = !self.direct_kbd;
-        let composer_pad_b = if landscape { 2.0 } else { 4.0 };
+        let composer_pad_b = if compact { 2.0 } else { 4.0 };
         let composer_space = if composer {
             input_h + gap + composer_pad_b
         } else {
@@ -1979,6 +1971,8 @@ mod tests {
             pos2(0.0, 0.0),
             vec2(780.0, 360.0),
         ));
+        let short_h = measure_height(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 400.0)));
+        assert!(short_h <= KEY_H + 8.0, "a short window also keeps one scrolled row, got {short_h}");
         assert!(
             portrait_h > KEY_H * 1.5,
             "portrait toolbar should wrap to multiple rows, got {portrait_h}"
