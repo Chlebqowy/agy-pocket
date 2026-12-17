@@ -524,8 +524,13 @@ const S3: f32 = 12.0;
 /// `.meta-pill` min-height and radius (`--radius-pill` 1rem, capped at half the height).
 const PILL_H: f32 = 30.0;
 const PILL_R: f32 = 15.0;
+/// The model pill still names the model family at this width.
+const MODEL_PILL_MIN_W: f32 = 72.0;
 /// `.composer` radius, `--control-h`, `.composer-textarea` max-height and radius.
 const CONTROL_H: f32 = 44.0;
+const COMPACT_CONTROL_H: f32 = 34.0;
+/// The chevron that folds and opens the composer in compact windows.
+const TOGGLE_W: f32 = 28.0;
 const TEXTAREA_MAX_H: f32 = 140.0;
 const TEXTAREA_R: f32 = 14.0;
 /// `.slash-menu` max-width / max-height, `.slash-item` min-height.
@@ -571,6 +576,9 @@ pub struct ComposerState {
     focused: bool,
     /// The custom model ID field had focus last frame (`.text-input:focus-visible`).
     custom_focused: bool,
+    /// Opened to write one message; sending it folds the composer again.
+    peek: bool,
+    approval_waiting: bool,
 }
 
 impl Default for ComposerState {
@@ -600,6 +608,8 @@ impl Default for ComposerState {
             input_h: CONTROL_H,
             focused: false,
             custom_focused: false,
+            peek: false,
+            approval_waiting: false,
         }
     }
 }
@@ -619,6 +629,10 @@ pub struct ComposerProps<'a> {
     pub usage: Option<&'a Usage>,
     pub limits: Option<&'a Limits>,
     pub show_native_fields: bool,
+    /// `Settings::composer_collapsed`; only compact windows fold the composer.
+    pub collapsed: bool,
+    /// An approval or question card is open above the composer.
+    pub approval_waiting: bool,
     /// The backdrop's blur source for the glass (`Backdrop::frost`); `None` = tinted fill only.
     pub frost: Option<fx::Frost>,
 }
@@ -632,9 +646,30 @@ pub enum ComposerAction {
     ChangeEffort(String),
     ChangeModel(String),
     RefreshUsage,
+    SetCollapsed(bool),
 }
 
 impl ComposerState {
+    /// Whether to draw the one-row composer this frame. The user's choice applies in compact
+    /// windows; a waiting approval also folds an unused composer in a short one, so the card gets
+    /// the room. Anything that needs the field or the pills opens it until the next message.
+    fn fold(&mut self, ctx: &egui::Context, props: &ComposerProps<'_>) -> bool {
+        let unused = !self.focused && self.draft.trim().is_empty();
+        if props.approval_waiting && !self.approval_waiting && unused {
+            self.peek = false;
+        }
+        self.approval_waiting = props.approval_waiting;
+        if self.focus_draft || self.press.is_some() {
+            self.peek = true;
+        }
+        if !crate::layout::is_compact(ctx) {
+            self.peek = false;
+            return false;
+        }
+        let for_approval = props.approval_waiting && unused && crate::layout::is_short(ctx);
+        !self.peek && (props.collapsed || for_approval)
+    }
+
     pub fn is_focused(&self) -> bool {
         self.focused
     }
@@ -751,24 +786,26 @@ impl ComposerState {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
         let usage_view = describe_usage(backend, agent_full_name(backend), props.limits, props.usage, now_ms);
 
-        // .composer-wrap: padding-top 8 (compact in landscape); the menus hang from its top edge
-        let landscape = crate::terminal::is_landscape(&ctx);
-        let pad = if landscape { S1 } else { S2 };
-        let row_gap = if landscape { S1 } else { S2 };
-        let pill_h = if landscape { 24.0 } else { PILL_H };
-        let control_h = if landscape { 34.0 } else { CONTROL_H };
-        let textarea_max_h = if landscape { 84.0 } else { TEXTAREA_MAX_H };
-        let field_pad_v = if landscape { 14.0 } else { 22.0 };
+        // .composer-wrap: padding-top 8 (less when compact); the menus hang from its top edge
+        let compact = crate::layout::is_compact(&ctx);
+        let squeezed = crate::layout::is_squeezed(&ctx);
+        let folded = self.fold(&ctx, props);
+        let pad = if compact { S1 } else { S2 };
+        let row_gap = if compact { S1 } else { S2 };
+        let pill_h = if compact { 24.0 } else { PILL_H };
+        let control_h = if compact { COMPACT_CONTROL_H } else { CONTROL_H };
+        let textarea_max_h = if compact { 84.0 } else { TEXTAREA_MAX_H };
+        let field_pad_v = if compact { 14.0 } else { 22.0 };
         let wrap_top = ui.cursor().top();
         let full = ui.available_rect_before_wrap();
-        ui.add_space(if landscape { 2.0 } else { S2 });
+        ui.add_space(if compact { 2.0 } else { S2 });
 
         // the usage colour follows the quota smoothly (notice and pill share it)
         let usage_tone = usage_view.fraction.map(|f| {
             let f = fx::tween(&ctx, Id::unique("composer-usage-fraction"), f as f32, 0.6, Ease::STANDARD);
             usage_colour(pal, f)
         });
-        let comp_w = (full.width() - if landscape { 16.0 } else { 24.0 }).clamp(120.0, 820.0);
+        let comp_w = (full.width() - if compact { 16.0 } else { 24.0 }).clamp(120.0, 820.0);
 
         // 1. .usage-notice (in the wrap's flow, above the composer)
         let notice_shown = usage_view
@@ -781,7 +818,7 @@ impl ComposerState {
         let np = fx::presence(&ctx, Id::unique("composer-usage-notice"), notice_shown.is_some(), Motion::Float);
         if np.mounted {
             if let Some(notice) = self.last_notice.clone()
-                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, usage_tone.unwrap_or(pal.warning), comp_w + 2.0, np)
+                && let Some(key) = self.usage_notice(ui, pal, &env, &notice, usage_tone.unwrap_or(pal.warning), comp_w + 2.0, compact, np)
             {
                 self.dismissed_notice = key;
             }
@@ -792,6 +829,8 @@ impl ComposerState {
         // 2. .composer (.composer-wrap has 12px horizontal padding)
         let comp_left = full.center().x - comp_w / 2.0;
         let inner_w = comp_w - 2.0 - 2.0 * pad;
+        // The fold toggle leads the input row, in the same spot whether open or folded
+        let toggle_w = if compact { TOGGLE_W + row_gap } else { 0.0 };
         let disabled_model = props.agent_unavailable;
 
         // .composer-meta-row pills
@@ -856,7 +895,7 @@ impl ComposerState {
             });
         }
         let pill_style = TextStyle::web(Family::Sans, Weight::W600, TEXT_XS);
-        let measured: Vec<(f32, Option<Arc<egui::Galley>>)> = pills
+        let mut measured: Vec<(f32, Option<Arc<egui::Galley>>)> = pills
             .iter()
             .map(|p| match &p.content {
                 PillContent::Icon(..) => (pill_h, None),
@@ -867,6 +906,19 @@ impl ComposerState {
                 }
             })
             .collect();
+        // When compact, cut the model name rather than start a second row
+        if compact
+            && let Some(i) = pills.iter().position(|p| p.id == "model")
+            && let PillContent::Text { text, .. } = &pills[i].content
+            && let (w, Some(galley)) = &measured[i]
+        {
+            let over = measured.iter().map(|(w, _)| w + S1).sum::<f32>() - S1 - inner_w;
+            let fitted = *w - over;
+            if over > 0.0 && fitted >= MODEL_PILL_MIN_W {
+                let cut = pill_style.galley_ellipsized(ui, text, Color32::PLACEHOLDER, galley.size().x - over);
+                measured[i] = (fitted, Some(cut));
+            }
+        }
         // flex-wrap with gap 4 (rows and columns)
         let mut slots = Vec::with_capacity(pills.len());
         let (mut x, mut row) = (0.0f32, 0usize);
@@ -884,10 +936,13 @@ impl ComposerState {
         // While a turn runs a draft can be queued: Stop moves left to make room for Send
         let queueing = props.is_streaming && props.can_queue && !self.draft.trim().is_empty();
         let buttons_w = if queueing { 2.0 * control_h + row_gap } else { control_h };
-        // In landscape, place pills + input + send on the same line when the input still gets >= 200 pt.
-        let inline_row = landscape && rows == 1 && (pills_row_w + row_gap + 200.0 + row_gap + buttons_w <= inner_w);
-        let input_h = self.input_h.clamp(control_h, textarea_max_h);
-        let comp_h = if inline_row {
+        // When compact, place pills + input + send on the same line when the input still gets >= 200 pt.
+        let inline_row = compact && rows == 1 && (toggle_w + pills_row_w + row_gap + 200.0 + row_gap + buttons_w <= inner_w);
+        // A docked keyboard in a short window leaves room for the text only
+        let show_pills = !folded && (inline_row || !squeezed);
+        let input_h = if folded { control_h } else { self.input_h.clamp(control_h, textarea_max_h) };
+        let one_row = inline_row || !show_pills;
+        let comp_h = if one_row {
             2.0 + 2.0 * pad + input_h
         } else {
             2.0 + 2.0 * pad + meta_h + row_gap + input_h
@@ -903,13 +958,13 @@ impl ComposerState {
 
         // meta pills
         let inline_pill_y = content.bottom() - (control_h + pill_h) * 0.5;
-        for ((pill, (w, galley)), (px, prow)) in pills.iter().zip(&measured).zip(&slots) {
-            let py = if inline_row {
-                inline_pill_y
+        for ((pill, (w, galley)), (px, prow)) in pills.iter().zip(&measured).zip(&slots).filter(|_| show_pills) {
+            let (left, py) = if inline_row {
+                (content.left() + toggle_w, inline_pill_y)
             } else {
-                content.top() + *prow as f32 * (pill_h + S1)
+                (content.left(), content.top() + *prow as f32 * (pill_h + S1))
             };
-            let rect = Rect::from_min_size(pos2(content.left() + px, py), vec2(*w, pill_h));
+            let rect = Rect::from_min_size(pos2(left + px, py), vec2(*w, pill_h));
             let id = Id::unique(("composer-pill", pill.id));
             let sense = if pill.enabled { Sense::click() } else { Sense::hover() };
             let resp = ui.interact(rect, id, sense);
@@ -965,8 +1020,23 @@ impl ComposerState {
         self.press = None;
 
         // .composer-input-row: textarea + round send / stop
-        let row_top = if inline_row { content.top() } else { content.top() + meta_h + row_gap };
-        let area_left = if inline_row { content.left() + pills_row_w + row_gap } else { content.left() };
+        let row_top = if one_row { content.top() } else { content.top() + meta_h + row_gap };
+        let area_left = content.left() + toggle_w + if inline_row && show_pills { pills_row_w + row_gap } else { 0.0 };
+        if compact {
+            let rect = Rect::from_min_size(pos2(content.left(), row_top + input_h - control_h), vec2(TOGGLE_W, control_h));
+            let resp = ui.interact(rect, Id::unique("composer-fold"), Sense::click());
+            let (label, icon) = if folded { ("Expand composer", Icon::ChevronUp) } else { ("Collapse composer", Icon::ChevronDown) };
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            ghost_icon_button(ui, pal, rect, icon, 16.0, &resp);
+            if resp.on_hover_text(label).clicked() {
+                self.peek = folded;
+                self.close_popups();
+                if props.collapsed == folded {
+                    actions.push(ComposerAction::SetCollapsed(!folded));
+                }
+                ctx.request_repaint();
+            }
+        }
         let send = Rect::from_min_size(pos2(content.right() - control_h, row_top + input_h - control_h), Vec2::splat(control_h));
         let stop = if queueing { send.translate(vec2(-(control_h + row_gap), 0.0)) } else { send };
         let area = Rect::from_min_max(pos2(area_left, row_top), pos2(stop.left() - row_gap, row_top + input_h));
@@ -977,7 +1047,7 @@ impl ComposerState {
         };
         // textarea:disabled while disconnected (but typing stays allowed while streaming)
         let field_enabled = !(props.disabled && !props.is_streaming);
-        let mounted = props.show_native_fields && field_enabled;
+        let mounted = props.show_native_fields && field_enabled && !folded;
         let mut submit_now = false;
         let inner = input_surface(ui, pal, area, self.focused && mounted);
         let field_h_guess = (input_h - field_pad_v).max(0.0);
@@ -988,7 +1058,7 @@ impl ComposerState {
             multiline: true,
             request_focus: mounted && std::mem::take(&mut self.focus_draft),
             min_rows: 1,
-            max_rows: if landscape { 4 } else { 6 },
+            max_rows: if compact { 4 } else { 6 },
             font_size: crate::fonts::web_size(TEXT_SM),
             text_colour: pal.text,
             hint_colour: pal.text_muted,
@@ -998,7 +1068,7 @@ impl ComposerState {
         if mounted {
             // Desktop: Enter without Shift submits
             let desktop_enter = !cfg!(target_os = "android") && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift && !i.modifiers.alt);
-            // The field is centred in the textarea (11 px padding at its tallest in portrait, 7 px in landscape)
+            // The field is centred in the textarea (11 px padding at its tallest, 7 px when compact)
             let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect.with_max_y(area.top() + textarea_max_h)));
             field_ui.set_clip_rect(ui.clip_rect().intersect(area));
             let out = text_field(&mut field_ui, "composer-input", &mut self.draft, &opts);
@@ -1018,9 +1088,21 @@ impl ComposerState {
                 submit_now = true;
             }
         } else {
-            // Overlay open or disabled: no native field, the text is painted in its place
+            // Folded, overlay open or disabled: no native field, the text is painted in its place
             self.focused = false;
-            crate::text_field::paint_hidden_field(ui, field_rect, &self.draft, &opts, field_enabled);
+            if folded {
+                // Its first line only; tapping it opens the composer to write
+                let line = self.draft.trim().lines().next().unwrap_or_default();
+                crate::text_field::paint_hidden_field(ui, field_rect, line, &TextFieldOptions { max_rows: 1, ..opts }, field_enabled);
+                let resp = ui.interact(area, Id::unique("composer-open"), if field_enabled { Sense::click() } else { Sense::hover() });
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, field_enabled, "Write a message"));
+                if resp.clicked() {
+                    self.focus_draft = true;
+                    ctx.request_repaint();
+                }
+            } else {
+                crate::text_field::paint_hidden_field(ui, field_rect, &self.draft, &opts, field_enabled);
+            }
         }
 
         // .btn-send: round primary (send) or danger (stop)
@@ -1042,6 +1124,7 @@ impl ComposerState {
         if submit_now && !props.disabled && (!props.is_streaming || props.can_queue) {
             let trimmed = self.draft.trim().to_owned();
             if !trimmed.is_empty() {
+                self.peek = false;
                 self.draft.clear();
                 self.show_slash = false;
                 self.show_models = false;
@@ -1057,7 +1140,7 @@ impl ComposerState {
         let menu_w = comp_w.min(MENU_MAX_W);
         let menu_left = comp_left + (comp_w - menu_w) / 2.0;
         let menu_bottom = (wrap_top - S1).max(ctx.content_rect().top() + 104.0);
-        let filtered = if self.show_models || self.show_skills { Vec::new() } else { self.filter_commands() };
+        let filtered = if self.show_models || self.show_skills || (folded && !self.show_slash) { Vec::new() } else { self.filter_commands() };
         let requested = if self.show_skills {
             Some(ComposerMenu::Skills)
         } else if self.show_models && !model_options.is_empty() {
@@ -1120,6 +1203,7 @@ impl ComposerState {
                 if cmd.hint.is_some() {
                     self.set_draft(&format!("{} ", cmd.name));
                 } else {
+                    self.peek = false;
                     self.show_slash = false;
                     self.draft.clear();
                     actions.push(ComposerAction::RunCommand(cmd.name.to_owned()));
@@ -1129,15 +1213,20 @@ impl ComposerState {
 
         // Subtle notice below the composer bar: in landscape with a docked soft keyboard,
         // inform the user that a floating keyboard is preferred so the chat stays readable.
-        ui.add_space(if landscape { 2.0 } else { 3.0 });
-        let landscape_docked_kb = landscape && crate::platform::ime_bottom_px() > 0.0;
+        ui.add_space(if compact { 2.0 } else { 3.0 });
+        let landscape_docked_kb = crate::layout::is_landscape(&ctx) && crate::platform::ime_bottom_px() > 0.0;
+        if folded || (squeezed && !landscape_docked_kb) {
+            return actions;
+        }
+        let footer_style = TextStyle::web(Family::Sans, Weight::W400, 10.5);
         let (footer_text, footer_col) = if landscape_docked_kb {
             ("Tip: a floating keyboard is preferred in landscape mode.", pal.info)
+        } else if compact && footer_style.galley(ui, crate::tos::AI_CHAT_DISCLAIMER, pal.text_muted).size().x > comp_w {
+            (crate::tos::AI_CHAT_DISCLAIMER_SHORT, pal.text_muted)
         } else {
             (crate::tos::AI_CHAT_DISCLAIMER, pal.text_muted)
         };
-        let disc_g = TextStyle::web(Family::Sans, Weight::W400, 10.5)
-            .galley_wrapped(ui, footer_text, footer_col, comp_w);
+        let disc_g = footer_style.galley_wrapped(ui, footer_text, footer_col, comp_w);
         let (disc_r, _) = ui.allocate_exact_size(vec2(full.width(), disc_g.size().y + 2.0), Sense::hover());
         ui.painter().galley(
             pos2(disc_r.center().x - disc_g.size().x / 2.0, disc_r.top()),
@@ -1149,21 +1238,38 @@ impl ComposerState {
     }
 
     /// `.usage-notice` (+ `.is-limit`): alert icon, bold tone title, body, dismiss (warn only).
+    /// `one_line` puts the body beside the title and cuts it to fit (hover shows all of it).
     /// Returns the notice key when dismissed.
     #[allow(clippy::too_many_arguments)]
-    fn usage_notice(&mut self, ui: &mut Ui, pal: &Palette, env: &fx::Env<'_>, n: &UsageNotice, tone: Color32, w: f32, p: fx::Presence) -> Option<String> {
+    fn usage_notice(&mut self, ui: &mut Ui, pal: &Palette, env: &fx::Env<'_>, n: &UsageNotice, tone: Color32, w: f32, one_line: bool, p: fx::Presence) -> Option<String> {
         let limit = n.level == UsageLevel::Limit;
         let full = ui.available_rect_before_wrap();
         let left = full.center().x - w / 2.0;
         let close_w = if limit { 0.0 } else { 26.0 + S2 };
         let body_w = w - 2.0 - 2.0 * S3 - 15.0 - S2 - close_w;
         let lh = crate::fonts::web_size(TEXT_XS) * 1.45;
-        let title = TextStyle::web(Family::Sans, Weight::W700, TEXT_XS).line_height(1.45).galley_wrapped(ui, &n.title, tone, body_w);
-        let body = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS).line_height(1.45).galley_wrapped(ui, &n.body, pal.text, body_w);
-        let h = 2.0 + 2.0 * S2 + title.size().y.max(lh) + body.size().y.max(lh);
+        let title_style = TextStyle::web(Family::Sans, Weight::W700, TEXT_XS).line_height(1.45);
+        let body_style = TextStyle::web(Family::Sans, Weight::W400, TEXT_XS).line_height(1.45);
+        let pad_v = if one_line { S1 } else { S2 };
+        let (title, body, body_at, text_h) = if one_line {
+            let title = title_style.galley_ellipsized(ui, &n.title, tone, body_w);
+            let x = title.size().x + S2;
+            let body = body_style.galley_ellipsized(ui, &n.body, pal.text, body_w - x);
+            (title, body, vec2(x, 0.0), lh.max(18.0))
+        } else {
+            let title = title_style.galley_wrapped(ui, &n.title, tone, body_w);
+            let body = body_style.galley_wrapped(ui, &n.body, pal.text, body_w);
+            let title_h = title.size().y.max(lh);
+            let text_h = title_h + body.size().y.max(lh);
+            (title, body, vec2(0.0, title_h), text_h)
+        };
+        let h = 2.0 + 2.0 * pad_v + text_h;
         let rect = Rect::from_min_size(pos2(left, ui.cursor().top()), vec2(w, h));
-        ui.allocate_rect(Rect::from_min_max(pos2(full.left(), rect.top()), pos2(full.right(), rect.bottom())), Sense::hover());
-        ui.add_space(S2); // margin-bottom
+        let hover = ui.allocate_rect(Rect::from_min_max(pos2(full.left(), rect.top()), pos2(full.right(), rect.bottom())), Sense::hover());
+        if one_line {
+            hover.on_hover_text(format!("{}\n{}", n.title, n.body));
+        }
+        ui.add_space(pad_v); // margin-bottom
         let mut dismissed = None;
         let t = p.transform(rect);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1171,13 +1277,14 @@ impl ComposerState {
         child.with_visual_transform(t, |ui| {
             let painter = ui.painter().clone();
             fx::floating(&painter, rect, Floating::UsageNotice { tone }, env);
-            let inner = rect.shrink2(vec2(1.0 + S3, 1.0 + S2));
+            let inner = rect.shrink2(vec2(1.0 + S3, 1.0 + pad_v));
             paint_icon(&painter, Icon::Alert, pos2(inner.left() + 7.5, inner.top() + 1.0 + 7.5 + (lh - 15.0).max(0.0) / 2.0 - 1.0), 15.0, tone);
             let tx = inner.left() + 15.0 + S2;
             painter.galley(pos2(tx, inner.top()), title.clone(), tone);
-            painter.galley(pos2(tx, inner.top() + title.size().y.max(lh)), body.clone(), pal.text);
+            painter.galley(pos2(tx, inner.top()) + body_at, body.clone(), pal.text);
             if !limit {
-                let close = Rect::from_min_size(pos2(inner.right() - 26.0, inner.top()), Vec2::splat(26.0));
+                let close_y = if one_line { rect.center().y - 13.0 } else { inner.top() };
+                let close = Rect::from_min_size(pos2(inner.right() - 26.0, close_y), Vec2::splat(26.0));
                 let resp = ui.interact(close, Id::unique("usage-notice-close"), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss usage warning"));
                 ghost_icon_button(ui, pal, close, Icon::Close, 13.0, &resp);
@@ -1582,8 +1689,8 @@ fn input_surface(ui: &Ui, pal: &Palette, area: Rect, focused: bool) -> Rect {
 pub(crate) const TERMINAL_INPUT_HEIGHT: f32 = CONTROL_H + 2.0 * S2;
 
 pub(crate) fn terminal_input_height(ctx: &egui::Context) -> f32 {
-    if crate::terminal::is_landscape(ctx) {
-        34.0 + 2.0 * S1
+    if crate::layout::is_compact(ctx) {
+        COMPACT_CONTROL_H + 2.0 * S1
     } else {
         TERMINAL_INPUT_HEIGHT
     }
@@ -1837,6 +1944,73 @@ mod tests {
         assert!(names.contains(&"/run"), "matches description containing 'shell'");
     }
 
+    #[cfg(not(target_os = "android"))]
+    fn short_app(hash: &str, height: f32) -> egui_kittest::Harness<'static, crate::NaronApp> {
+        let hash = format!("{hash}&effects=fast");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(412.0, height))
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_eframe(move |cc| crate::NaronApp::with_demo(cc, crate::DemoOptions::from_hash(&hash).unwrap()));
+        harness.run_steps(10);
+        harness
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn composer_folds_in_short_windows_and_opens_for_one_message() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut app = short_app("state=populated", 400.0);
+        let open_h = app.state().composer_only_height;
+        app.get_by_label("Collapse composer").click();
+        app.run_steps(5);
+        assert!(app.state().settings.composer_collapsed);
+        assert!(app.state().composer_only_height + 40.0 < open_h, "{} vs {open_h}", app.state().composer_only_height);
+        assert!(app.query_by_label("Choose model").is_none());
+
+        // Tapping the text opens it to write; sending folds it again
+        app.get_by_label("Write a message").click();
+        app.run_steps(5);
+        assert!(app.state().composer.focused);
+        app.event(egui::Event::Text("hi".into()));
+        app.run_steps(3);
+        assert_eq!(app.state().composer.draft, "hi");
+        app.get_by_label("Choose model");
+        app.get_by_label("Send prompt").click();
+        app.run_steps(5);
+        assert!(app.state().composer.draft.is_empty());
+        app.get_by_label("Expand composer").click();
+        app.run_steps(5);
+        assert!(!app.state().settings.composer_collapsed);
+        app.get_by_label("Choose model");
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn composer_ignores_the_fold_in_tall_windows() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut app = short_app("state=populated", 915.0);
+        app.state_mut().settings.composer_collapsed = true;
+        app.run_steps(5);
+        app.get_by_label("Choose model");
+        assert!(app.query_by_label("Expand composer").is_none());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn approval_folds_an_unused_composer_in_a_short_window() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut app = short_app("state=permission", 400.0);
+        assert!(!app.state().settings.composer_collapsed, "the saved choice is untouched");
+        app.get_by_label("Stop generation");
+        app.get_by_label("Expand composer").click();
+        app.run_steps(5);
+        app.get_by_label("Choose model");
+    }
+
     #[test]
     fn composer_uses_compact_inline_layout_in_landscape() {
         let pal = Palette::of(
@@ -1862,6 +2036,8 @@ mod tests {
                 usage: None,
                 limits: None,
                 show_native_fields: false,
+                collapsed: false,
+                approval_waiting: false,
                 frost: None,
             };
             let mut height = 0.0;

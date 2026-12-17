@@ -1098,7 +1098,7 @@ impl NaronApp {
             |_| false,
         );
 
-        let landscape = terminal::is_landscape(ui.ctx());
+        let compact = crate::layout::is_compact(ui.ctx());
         let gap = terminal::toolbar_gap(ui.ctx());
         ui.add_space(gap);
 
@@ -1203,8 +1203,8 @@ impl NaronApp {
         }
 
         // 4. Main editor surface (.visual-editor-surface with line numbers + focused-line orbital prompt aura)
-        let footer_h = if landscape { 28.0 } else { 38.0 };
-        let footer_gap = if landscape { 4.0 } else { 8.0 };
+        let footer_h = if compact { 28.0 } else { 38.0 };
+        let footer_gap = if compact { 4.0 } else { 8.0 };
         let surface_h = (ui.available_height() - footer_h - footer_gap - 2.0).max(12.0);
         let gutter_bg = pal.surface;
         let text_col = pal.text;
@@ -1265,8 +1265,8 @@ impl NaronApp {
                                 .inner_margin(egui::Margin {
                                     left: (side_pad + 14.0).round() as i8,
                                     right: (side_pad + 14.0).round() as i8,
-                                    top: if landscape { 6 } else { 12 },
-                                    bottom: if landscape { 8 } else { 16 },
+                                    top: if compact { 6 } else { 12 },
+                                    bottom: if compact { 8 } else { 16 },
                                 })
                                 .show(ui, |ui| {
                                     ui.set_width((col_w - 28.0).max(120.0));
@@ -1364,7 +1364,7 @@ impl NaronApp {
         let painter = ui.painter().with_clip_rect(ui.ctx().content_rect());
         fx::composer(&painter, bar_rect, &env, (dirty || saving).then_some(pal.agent_line));
 
-        let inner_bar = bar_rect.shrink2(vec2(10.0, if landscape { 2.0 } else { 4.0 }));
+        let inner_bar = bar_rect.shrink2(vec2(10.0, if compact { 2.0 } else { 4.0 }));
         let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_bar).layout(egui::Layout::left_to_right(egui::Align::Center)));
         egui::ScrollArea::horizontal()
             .id_salt("editor-statusbar-scroll")

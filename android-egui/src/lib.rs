@@ -31,6 +31,7 @@ pub mod fx;
 mod guide;
 pub mod icons;
 mod keep_running;
+mod layout;
 pub mod keyboard;
 pub mod look;
 mod markdown;
@@ -609,14 +610,14 @@ impl eframe::App for NaronApp {
             if docked {
                 self.docked_drawer(ui, drawer_rect, safe, screen, &pal);
             }
-            let landscape = terminal::is_landscape(ui.ctx());
+            let compact = layout::is_compact(ui.ctx());
             let bar = self.top_bar(ui, main_screen, main_safe, &pal, docked);
-            let bottom_pad = if landscape { 4.0 } else { 12.0 };
+            let bottom_pad = if compact { 4.0 } else { 12.0 };
             let bottom = main_safe.bottom().min(main_screen.bottom() - bottom_pad);
             let body = if self.active_tab == ViewTab::Chat {
                 Rect::from_min_max(pos2(main_safe.left(), bar.bottom()), pos2(main_safe.right(), bottom))
             } else {
-                let top_pad = if landscape { 4.0 } else { 8.0 };
+                let top_pad = if compact { 4.0 } else { 8.0 };
                 Rect::from_min_max(pos2(main_safe.left() + 12.0, bar.bottom() + top_pad), pos2(main_safe.right() - 12.0, bottom))
             };
             if body.is_positive() {
@@ -648,9 +649,9 @@ impl NaronApp {
     /// The top bar (`.topbar`): `fx::topbar` glass/ribbons/edge, menu button, Naron mark,
     /// title + pencil inline rename + status/agent chips, and right-aligned `.segmented-compact`.
     fn top_bar(&mut self, ui: &mut egui::Ui, screen: Rect, safe: Rect, pal: &Palette, docked: bool) -> Rect {
-        let landscape = terminal::is_landscape(ui.ctx());
+        let compact = layout::is_compact(ui.ctx());
         let scale = platform::font_scale().max(1.0);
-        let height = if landscape {
+        let height = if compact {
             (42.0 * scale).min(58.0)
         } else {
             (56.0 * scale).min(78.0)
@@ -670,12 +671,14 @@ impl NaronApp {
 
         let inner = Rect::from_min_max(
             pos2(safe.left() + 8.0, safe.top() + 2.0),
-            pos2(safe.right() - 8.0, bar.bottom() - if landscape { 2.0 } else { 4.0 }),
+            pos2(safe.right() - 8.0, bar.bottom() - if compact { 2.0 } else { 4.0 }),
         );
         // Web breakpoints: @media (max-width: 520px) hides tab labels, (max-width: 380px) hides mark, (max-width: 440px) shrinks mark to 24px.
         let wide = safe.width() >= 520.0;
-        let show_mark = safe.width() >= 380.0;
-        let mark_size = if landscape {
+        // A narrow single-row bar gives the mark's and status chip's room to the title.
+        let narrow_row = compact && !wide;
+        let show_mark = safe.width() >= 380.0 && !narrow_row;
+        let mark_size = if compact {
             22.0
         } else if safe.width() <= 440.0 {
             24.0
@@ -690,7 +693,7 @@ impl NaronApp {
             (ViewTab::Editor, Icon::Code, "Editor", "File editor"),
             (ViewTab::Shell, Icon::Shell, "Shell", "Native interactive shell"),
         ];
-        let seg_h = if landscape { 32.0 } else { 38.0 };
+        let seg_h = if compact { 32.0 } else { 38.0 };
         let seg_pad = 2.0;
         let seg_gap = 1.0;
         let btn_h = seg_h - seg_pad * 2.0;
@@ -787,7 +790,7 @@ impl NaronApp {
             ui.set_clip_rect(left_rect);
             ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
             if !docked {
-                let menu_size = if landscape { vec2(32.0, 32.0) } else { vec2(36.0, 40.0) };
+                let menu_size = if compact { vec2(32.0, 32.0) } else { vec2(36.0, 40.0) };
                 let (r, resp) = ui.allocate_exact_size(menu_size, egui::Sense::click());
                 if resp.is_pointer_button_down_on() || resp.hovered() {
                     ui.painter().rect_filled(r, 8.0, pal.surface_raised);
@@ -810,16 +813,16 @@ impl NaronApp {
             }
             let show_native_rename =
                 (docked || !self.drawer_open) && self.sheet.is_none() && !self.workspace.open && !self.changes.open && !self.apps.open && !self.analytics.open && !self.composer.has_popup();
-            let col_layout = if landscape {
+            let col_layout = if compact {
                 egui::Layout::left_to_right(egui::Align::Center)
             } else {
                 egui::Layout::top_down(egui::Align::LEFT)
             };
             ui.allocate_ui_with_layout(vec2(col_w, left_rect.height()), col_layout, |ui| {
                 ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(col_w, left_rect.height())));
-                ui.spacing_mut().item_spacing = if landscape { vec2(6.0, 0.0) } else { vec2(4.0, 3.0) };
+                ui.spacing_mut().item_spacing = if compact { vec2(6.0, 0.0) } else { vec2(4.0, 3.0) };
 
-                // Row 1 (or single inline row in landscape): `.topbar-title-row` or `.topbar-rename-form`
+                // Row 1 (or single inline row when compact): `.topbar-title-row` or `.topbar-rename-form`
                 if self.topbar_renaming
                     && let Some(meta) = &active_meta
                 {
@@ -885,8 +888,8 @@ impl NaronApp {
                         self.topbar_renaming = false;
                         self.topbar_rename_focus = false;
                     }
-                } else if landscape {
-                    // Single-line landscape topbar: title + pencil + status chip + agent chip.
+                } else if compact {
+                    // Single-line compact topbar: title + pencil + status chip + agent chip.
                     let title = active_meta.as_ref().map_or("New session", drawer::session_title);
                     let has_session = active_meta.is_some();
                     let agent_label = agent_short(self.settings.agent);
@@ -896,7 +899,8 @@ impl NaronApp {
                         .x
                         + 28.0;
                     let compact_status = col_w < 380.0;
-                    let status_reserve = if compact_status { 86.0 } else { 148.0 };
+                    let show_status = !narrow_row || self.conn.status() != Status::Connected;
+                    let status_reserve = if !show_status { 0.0 } else if compact_status { 86.0 } else { 148.0 };
                     let pencil_w = if has_session { 26.0 } else { 0.0 };
                     let title_w = (col_w - pencil_w - status_reserve - ag_w - 18.0).clamp(48.0, col_w);
 
@@ -927,7 +931,7 @@ impl NaronApp {
                     }
                     let rem_w = (left_rect.right() - ui.cursor().left()).max(0.0);
                     let status_max = (rem_w - ag_w - 6.0).clamp(48.0, 160.0);
-                    if rem_w > ag_w + 54.0 {
+                    if show_status && rem_w > ag_w + 54.0 {
                         self.status_chip(ui, pal, compact_status, status_max);
                     }
                     let rem_after_status = (left_rect.right() - ui.cursor().left()).max(0.0);
@@ -1074,9 +1078,9 @@ impl NaronApp {
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    let landscape = terminal::is_landscape(ui.ctx());
+                    let compact = layout::is_compact(ui.ctx());
                     let top = ui.cursor().top();
-                    ui.add_space(if landscape { 2.0 } else { 4.0 });
+                    ui.add_space(if compact { 2.0 } else { 4.0 });
                     let pending_perm = if connected { self.chat.active_permission().cloned() } else { None };
                     let avail_w = ui.available_width();
                     let perm_outer = avail_w.min(820.0);
@@ -1091,7 +1095,7 @@ impl NaronApp {
                         perm_action = self.permissions.show(ui, pal, self.settings.theme, self.backdrop.frost(), pending_perm.as_ref(), perm_max_h);
                     });
                     if ui.cursor().top() > perm_before + 1.0 {
-                        ui.add_space(if landscape { 4.0 } else { 6.0 });
+                        ui.add_space(if compact { 4.0 } else { 6.0 });
                     }
                     let active = self.active_session.as_ref().and_then(|id| self.find_session(id));
                     let agent = self.settings.agent;
@@ -1163,6 +1167,8 @@ impl NaronApp {
                         usage: self.chat.usage(),
                         limits: if direct_ready { None } else { self.conn.limits_for(agent) },
                         show_native_fields,
+                        collapsed: self.settings.composer_collapsed,
+                        approval_waiting: pending_perm.is_some(),
                         frost: self.backdrop.frost(),
                     };
                     let composer_top = ui.cursor().top();
@@ -1210,7 +1216,9 @@ impl NaronApp {
                     } else {
                         match self.conn.status() {
                             Status::Connected => {
-                                self.workspace_bar(ui, pal);
+                                if !layout::is_squeezed(ui.ctx()) {
+                                    self.workspace_bar(ui, pal);
+                                }
                                 if self.chat.has_messages() || self.chat.needs_feedback() {
                                     let chat_out = self.chat.show(ui, pal, true, show_native_fields, fold);
                                     open_file = chat_out.open_file;
@@ -1439,6 +1447,10 @@ impl NaronApp {
                 self.usage_auto_refresh.note_manual_refresh(Instant::now());
                 self.conn.send(self.usage_refresh_request());
                 self.toast("Refreshing usage…");
+            }
+            ComposerAction::SetCollapsed(collapsed) => {
+                self.settings.composer_collapsed = collapsed;
+                self.mark_dirty();
             }
         }
     }
@@ -2030,9 +2042,11 @@ impl NaronApp {
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = if compact_h { 6.0 } else { 12.0 };
 
-                // Animated planet scene (.naron-scene, 168px)
-                let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-                planet::paint(ui.painter(), scene.center(), size, size < 130.0, agent, pal, fx_clock);
+                // Animated planet scene (.naron-scene, 168px); the suggestions need the room more
+                if avail_h >= 200.0 {
+                    let (scene, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+                    planet::paint(ui.painter(), scene.center(), size, size < 130.0, agent, pal, fx_clock);
+                }
 
                 // .state-hero-heading (gap 4px)
                 ui.vertical_centered(|ui| {
@@ -2223,7 +2237,7 @@ impl NaronApp {
                     }
                 }
             });
-            ui.add_space(20.0);
+            ui.add_space(if compact_h { 8.0 } else { 20.0 });
         });
 
         if let Some(prompt) = suggest_prompt {
@@ -2240,12 +2254,12 @@ impl NaronApp {
 
     /// `.workspace-bar`: full-width flush glass strip right below `.topbar` with bottom border.
     fn workspace_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let landscape = terminal::is_landscape(ui.ctx());
+        let compact = layout::is_compact(ui.ctx());
         let workspace = self.current_cwd();
         let display = if workspace.is_empty() { "~" } else { workspace.as_str() };
         let avail_w = ui.available_width();
-        let bar_h = if landscape { 26.0 } else { 34.0 };
-        let trigger_h = if landscape { 22.0 } else { 28.0 };
+        let bar_h = if compact { 26.0 } else { 34.0 };
+        let trigger_h = if compact { 22.0 } else { 28.0 };
         let (bar_rect, _) = ui.allocate_exact_size(vec2(avail_w, bar_h), egui::Sense::hover());
         let p = ui.painter();
         p.rect_filled(bar_rect, 0.0, theme::fade(pal.glass, 0.82));
@@ -2266,7 +2280,7 @@ impl NaronApp {
 
         let act_g = fonts::TextStyle::web(fonts::Family::Sans, fonts::Weight::W600, 11.0).galley(ui, "Change", pal.ink);
         let pill_w = act_g.size().x + 16.0;
-        let pill_h = if landscape {
+        let pill_h = if compact {
             (act_g.size().y + 4.0).max(18.0)
         } else {
             (act_g.size().y + 6.0).max(20.0)

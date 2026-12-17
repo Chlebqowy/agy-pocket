@@ -63,6 +63,7 @@ icons! {
     Laptop => "laptop", 16;
     Settings => "settings", 18;
     ChevronDown => "chevron-down", 16;
+    ChevronUp => "chevron-up", 16;
     ChevronRight => "chevron-right", 16;
     Check => "check", 14;
     Alert => "alert", 16;

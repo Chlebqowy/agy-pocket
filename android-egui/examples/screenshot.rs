@@ -1,7 +1,7 @@
 //! Headless screenshot of the app (egui_kittest + offscreen wgpu, no window opens).
 //!
 //! cargo run --example screenshot -- --out shots/main.png [--size 412x915] [--scale 2.625]
-//!     [--click "Codex"]... [--type "text"] [--frames 30]
+//!     [--click "Codex"]... [--type "text"] [--scroll X,Y,DOWN] [--frames 30]
 //!
 //! Demo states (same as the web's `#state=...` hash, see `src/demo.rs`; no bridge needed):
 //!     --hash "state=populated&open=drawer"        one string, parsed like the web
@@ -18,6 +18,8 @@ use std::path::PathBuf;
 enum Step {
     Click(String),
     Type(String),
+    /// Wheel at a point, by this many points down.
+    Scroll(egui::Pos2, f32),
 }
 
 fn main() -> Result<(), String> {
@@ -41,6 +43,12 @@ fn main() -> Result<(), String> {
             "--frames" => frames = value()?.parse().map_err(|_| "bad frame count")?,
             "--click" => steps.push(Step::Click(value()?)),
             "--type" => steps.push(Step::Type(value()?)),
+            "--scroll" => {
+                let v = value()?;
+                let n: Vec<f32> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                let [x, y, down] = n[..] else { return Err("scroll is X,Y,DOWN".into()) };
+                steps.push(Step::Scroll(egui::pos2(x, y), down));
+            }
             "--hash" => hash.push(value()?.trim_start_matches('#').to_owned()),
             "--state" | "--agent" | "--target" | "--open" | "--theme" | "--font" | "--effects" | "--unavailable"
             | "--settings-tab" | "--time" | "--perf" => hash.push(format!("{}={}", &flag[2..], value()?)),
@@ -70,6 +78,16 @@ fn main() -> Result<(), String> {
         match step {
             Step::Click(label) => harness.get_by_label(label).click(),
             Step::Type(text) => harness.event(egui::Event::Text(text.clone())),
+            Step::Scroll(at, down) => {
+                harness.event(egui::Event::PointerMoved(*at));
+                harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -down),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
         }
         harness.run_steps(frames);
     }

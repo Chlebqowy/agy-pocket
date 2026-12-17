@@ -30,7 +30,7 @@ description: Naron's main screen - top bar, session drawer, workspace bar, chat 
 
 **Layout**
 - In portrait, the chips sit on a row under the title.
-- In landscape, everything is one compact row.
+- In landscape or a short window (split screen), everything is one compact row. If that row is also narrow, the connection chip shows only while not connected.
 
 ## Drawer (menu button, or `Ctrl+B`)
 
@@ -50,6 +50,7 @@ From top to bottom:
    - "Sync" pulls, or "Set up" opens Settings → Sync.
    - Location pills appear if there are several locations. Tap a row to load that conversation.
    - A handle between Sessions and Cloud resizes the two sections.
+   - In a short window everything above the footer scrolls as one list, without the handle.
 6. **Footer**: "Theme: <name>" (cycles), "Restart bridge" / "Start bridge", "Run Termux setup" (this phone only), "Apps" (Android, phone icon; same as `/apps`) and "Settings".
 
 ## Workspace bar
@@ -122,6 +123,12 @@ These cards appear above the composer, one request at a time (the oldest first).
 ## Composer
 
 **Placeholder**: "Message <agent>". If the composer is disabled, the placeholder says why ("Connect to a bridge…", "Agent needs setup…").
+
+**Collapsing it**
+- In landscape and short windows (split screen, small desktop windows) a chevron at the left of the input folds the composer to one row: text, send and stop. The choice is remembered. Tall phone screens always show the full composer.
+- Tapping the folded text opens the composer for one message; it folds again after sending. The chevron keeps it open.
+- In a short window an approval or question card folds an unused composer by itself.
+- With a docked keyboard in a short window, the pills and the workspace bar hide until the keyboard closes.
 
 **Pills**
 - **"Mode: …"**: tap to cycle through the modes (see the `commands` skill).

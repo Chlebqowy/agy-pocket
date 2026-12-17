@@ -10,6 +10,9 @@ pub const AI_WARNING_TITLE: &str = "AI accuracy & safety notice";
 pub const AI_WARNING_BODY: &str = "AI models can make mistakes, produce inaccurate or outdated information, generate broken or unsafe code and commands, or favor certain recommendations due to conflicts of interest rather than merit. Always review AI responses before acting on them, and do not rely on them for medical, legal, financial, or safety-critical decisions.";
 pub const AI_CHAT_DISCLAIMER: &str = "AI can make mistakes and may favor options due to conflicts of interest rather than merit. Verify important information and code.";
 
+/// The same notice on one line, for compact windows.
+pub const AI_CHAT_DISCLAIMER_SHORT: &str = "AI can make mistakes and have conflicts of interest. Verify its work.";
+
 pub const AUTO_MODE_TOS_KEY: &str = "mode:auto";
 pub const AUTO_MODE_TITLE: &str = "Enable Auto mode (bypass approvals)?";
 pub const AUTO_MODE_SUBTITLE: &str = "Unattended tool & shell execution warning";

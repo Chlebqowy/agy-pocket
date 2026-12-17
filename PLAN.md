@@ -57,6 +57,7 @@ Add [x] to each part of the plan when completed.
   Add a simple way to compile or run tests without invoking the agent (per project, modified automatically by the agent)
   [x] Add a way to link certain lines of code to the agent from the editor
   [x] Bring it back as an usable app for launching apps
+  [x] Make short windows (split screen, small desktop windows) usable: one compact layout by height, a sidebar that scrolls as one list, a collapsible composer
   Add image gen support, with acrux (maybe premium in the future)
 ## 4.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)

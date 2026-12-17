@@ -130,20 +130,20 @@ impl NaronApp {
             |_| (),
         );
 
-        let landscape = terminal::is_landscape(ui.ctx());
+        let compact = crate::layout::is_compact(ui.ctx());
         ui.add_space(terminal::toolbar_gap(ui.ctx()));
 
         let surface = ui.available_rect_before_wrap();
         let fx = Fx::of(ui.ctx());
         fx::work_surface(ui.painter(), surface, pal, self.backdrop.frost(), fx);
         egui::Frame::new()
-            .inner_margin(if landscape {
+            .inner_margin(if compact {
                 egui::Margin::symmetric(10, 6)
             } else {
                 egui::Margin::same(10)
             })
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = if landscape { vec2(8.0, 4.0) } else { vec2(8.0, 8.0) };
+                ui.spacing_mut().item_spacing = if compact { vec2(8.0, 4.0) } else { vec2(8.0, 8.0) };
                 // Path bar + Go
                 ui.horizontal(|ui| {
                     let avail = (ui.available_width() - 56.0).max(80.0);
