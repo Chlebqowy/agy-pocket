@@ -26,7 +26,7 @@ import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from '.
 import { pushAppConfig, pullAppConfig } from './config-host.mjs';
 import { scanUsageAnalytics } from './telemetry.mjs';
 import {
-  flowHandoffDir, flowLatestHandoff, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
+  flowHandoffDir, flowHandoffTarget, flowHandoffComplete, flowSummarize, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
   flowHandoffPrompt, flowPickupPrompt, flowBeginTurn, flowSeen, flowWaiting, flowEndTurn, flowUndelivered,
   flowContinuePrompt, flowCutOff, flowIsProcessExit, flowResumeDecision,
 } from './session-flow.mjs';
@@ -5311,22 +5311,36 @@ function flowResend(sessionId) {
 }
 
 /**
- * `/rollover`, as Acrux's macro: the session writes a handoff, a fresh session (same agent, folder,
- * model, mode and effort) is made, and picks it up. Runs here so it finishes with the app closed.
- * The reply comes when the fresh session has its pickup prompt.
+ * `/rollover`, as Acrux's macro: the session writes a handoff to one exact, unpredictable file, a fresh
+ * session (same agent, folder, model, mode and effort) is made, and picks that file up. Runs here so it
+ * finishes with the app closed. It goes on only if that turn ended normally, the file is there and sound,
+ * and nothing queued or asked in the meantime; otherwise the old session is left as it was and no new
+ * one is made. The reply comes when the fresh session has its pickup prompt.
  */
 async function flowRollover(sessionId) {
   const old = acp.sessions.get(sessionId);
   if (!old) return { ok: false, message: 'Select a session first' };
-  if (acp.activeTurns.has(old)) return { ok: false, message: 'A turn is running; wait for it or stop it' };
+  const busy = () => acp.activeTurns.has(old) || acp.queuedTexts(old).length > 0
+    || [...acp.pendingPermissions.values()].some((p) => p.sessionId === old.id);
+  if (busy()) return { ok: false, message: 'Rollover needs an idle session with an empty queue and no open approval' };
   const backend = old.backend || 'agy';
-  const since = Date.now() - 1000;
-  const written = await acp.sendPrompt({ sessionId, text: flowHandoffPrompt(), backend });
-  if (written?.stopReason === 'error' || written?.stopReason === 'cancelled') {
-    return { ok: false, message: 'Rollover stopped: the handoff was not written' };
+  const handoff = flowHandoffTarget();
+  if (!handoff) return { ok: false, message: 'Cannot create the handoff destination' };
+  let written;
+  try {
+    written = await acp.sendPrompt({ sessionId, text: flowHandoffPrompt(handoff), backend });
+  } catch (err) {
+    return { ok: false, message: `Rollover stopped: ${err?.message || err}` };
   }
-  const handoff = flowLatestHandoff(flowHandoffDir(), since);
-  const fresh = await acp.createSession({ cwd: old.cwd, backend, mode: old.mode, model: old.model, effort: old.effort });
+  if (busy() || !flowHandoffComplete(handoff, written?.stopReason)) {
+    return { ok: false, message: 'Rollover stopped. Check the handoff and any queued messages.' };
+  }
+  let fresh;
+  try {
+    fresh = await acp.createSession({ cwd: old.cwd, backend, mode: old.mode, model: old.model, effort: old.effort });
+  } catch (err) {
+    return { ok: false, message: `Cannot open the new session (${err?.message || err}). Handoff saved at ${handoff}` };
+  }
   acp.sendPrompt({ sessionId: fresh.id, text: flowPickupPrompt(handoff), backend })
     .catch((err) => acp.broadcast({ type: 'bridge:error', message: err?.message || String(err) }));
   return { ok: true, sessionId, newSessionId: fresh.id, message: 'Rolled over to a fresh session' };

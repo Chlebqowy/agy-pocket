@@ -216,9 +216,13 @@ fields and messages must be ignored. No `P` or `B` change.
   update; the bridge keeps them in `session.flow.undelivered` (saved with the session) until the agent
   produces output, the turn ends otherwise, or the user stops it. `ok:false` "No unseen messages to send"
   or, while a turn runs, "A turn is running...". Reply `flow:result {action:"resend", sessionId, ok, count?, message}`.
-- `flow:rollover {sessionId}`: runs `/handoff Write a complete handoff file to ~/.gemini/handoffs/ ...` in the
-  session, waits for the turn, takes the newest handoff written since, creates a session with the same
-  backend, cwd, model, mode and effort and sends it `/pickup <file>` (`/pickup` when none was written).
+- `flow:rollover {sessionId}`: picks one unique name `~/.gemini/handoffs/naron-<16 hex>.md` (as Acrux does),
+  runs `/handoff Write the complete handoff to this exact Markdown file: <file>` in the session and waits
+  for the turn. Only if the turn ended with `end_turn` (`success`/`stop`), that exact path is a regular,
+  non-empty, UTF-8 file of at most 2 MiB (not a symlink), and the session has no queued prompt or open
+  approval, does it create a session with the same backend, cwd, model, mode and effort and send it
+  `/pickup <file>`. Otherwise nothing is created and the old session is untouched; if only creating the
+  session fails, the message says where the handoff was saved. A busy session (turn, queue or approval) is refused up front.
   The reply comes at the end: `flow:result {action:"rollover", sessionId, newSessionId, ok, message}`;
   `ok:false` if the session is busy or the handoff turn failed or was stopped. A client moves to
   `newSessionId` only if it still shows `sessionId`. The new session also arrives in `sessions:list`.

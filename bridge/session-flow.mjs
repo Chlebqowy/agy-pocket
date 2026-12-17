@@ -5,6 +5,7 @@
 // APK build: server.mjs inlines this file, so keep every top-level name unique (`flow…`).
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 const FLOW_RECENT_EVENTS = 8;
@@ -15,22 +16,41 @@ export function flowHandoffDir(home = os.homedir()) {
   return path.join(home, '.gemini', 'handoffs');
 }
 
-/** The newest `.md` in `dir` not older than `sinceMs`, or null. */
-export function flowLatestHandoff(dir, sinceMs = 0) {
-  let best = null;
-  let bestTime = -1;
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return null; }
-  for (const name of names) {
-    if (!name.endsWith('.md')) continue;
-    const file = path.join(dir, name);
-    let stat;
-    try { stat = fs.statSync(file); } catch { continue; }
-    if (!stat.isFile() || stat.mtimeMs < sinceMs || stat.mtimeMs <= bestTime) continue;
-    best = file;
-    bestTime = stat.mtimeMs;
+/** The most a handoff may weigh; a longer file is not read into the fresh session's prompt. */
+const FLOW_HANDOFF_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * One unique, unpredictable file for a rollover's handoff, so it can never be another conversation's
+ * (Acrux `handoff_target`). Null if the directory can't be made or the name is somehow taken.
+ */
+export function flowHandoffTarget(dir = flowHandoffDir()) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `naron-${crypto.randomBytes(8).toString('hex')}.md`);
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) return null;
+    return file;
+  } catch {
+    return null;
   }
-  return best;
+}
+
+/**
+ * Whether the turn that was to write `file` ended normally and wrote it (Acrux `complete_handoff`):
+ * the stop reason is a normal finish, and the exact path is a regular file (not a symlink), not empty,
+ * within the size limit, readable, UTF-8 and not blank. Anything an agent returns for a normal finish
+ * is `end_turn` (ACP and the Claude, Codex and Local workers alike); `max_tokens`, `refusal`,
+ * `cancelled` and `error` are not.
+ */
+export function flowHandoffComplete(file, stopReason) {
+  if (!['end_turn', 'success', 'stop'].includes(String(stopReason))) return false;
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size === 0 || stat.size > FLOW_HANDOFF_MAX_BYTES) return false;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file));
+    return text.trim().length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** What the transcript says about the session, for the pause handoff. */
@@ -149,14 +169,14 @@ export function flowResumePrompt(handoff) {
 // can be told from a normal end, a prompt the agent never got can be resent, and a cut-off turn can
 // be continued once. `session.flow = { turn?: {...}, undelivered?: [text] }`.
 
-/** What `/rollover` asks the old session to write first (Acrux `start_rollover_macro`). */
-export function flowHandoffPrompt() {
-  return '/handoff Write a complete handoff file to ~/.gemini/handoffs/ so a fresh session can immediately pick up this work.';
+/** What `/rollover` asks the old session to write first, to one exact file (Acrux `start_rollover_macro`). */
+export function flowHandoffPrompt(file) {
+  return `/handoff Write the complete handoff to this exact Markdown file: ${file}`;
 }
 
 /** What the fresh session of a `/rollover` starts with. */
-export function flowPickupPrompt(handoff) {
-  return handoff ? `/pickup ${handoff}` : '/pickup';
+export function flowPickupPrompt(file) {
+  return `/pickup ${file}`;
 }
 
 /** What a continued turn is asked (Acrux: "Continue the interrupted work from where you left off."). */

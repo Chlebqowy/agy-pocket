@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
-  flowLatestHandoff, flowSummarize, flowRenderPause, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
+  flowHandoffTarget, flowHandoffComplete, flowSummarize, flowRenderPause, flowLoadState, flowSaveState, flowWritePause, flowResumePrompt,
   flowBeginTurn, flowSeen, flowWaiting, flowCutOff, flowEndTurn, flowUndelivered, flowIsProcessExit, flowResumeDecision,
   flowHandoffPrompt, flowPickupPrompt, flowContinuePrompt,
 } from '../bridge/session-flow.mjs';
@@ -48,9 +48,6 @@ try {
     assert.equal(new Set(files).size, 3);
     assert.ok(files.every((f) => fs.existsSync(f) && f.endsWith('-naron-paused.md')));
     assert.deepEqual(a.sessions[1].queued, ['q']);
-    assert.equal(flowLatestHandoff(handoffs) !== null, true);
-    assert.equal(flowLatestHandoff(handoffs, Date.now() + 60_000), null);
-    assert.equal(flowLatestHandoff(path.join(dir, 'missing')), null);
   });
 
   step('the state file round-trips and survives garbage', () => {
@@ -130,10 +127,34 @@ try {
     assert.equal(flowUndelivered(s).length, 0);
   });
 
+  step('a rollover handoff is one unique file, and only a finished, sound one counts', () => {
+    const handoffs = path.join(dir, 'rollover');
+    const a = flowHandoffTarget(handoffs);
+    const b = flowHandoffTarget(handoffs);
+    assert.notEqual(a, b);
+    assert.match(path.basename(a), /^naron-[0-9a-f]{16}\.md$/);
+    assert.ok(!fs.existsSync(a));
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false); // never written
+    fs.writeFileSync(path.join(handoffs, 'other.md'), 'another conversation');
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false); // someone else's file doesn't count
+    fs.writeFileSync(a, '  \n');
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false); // blank
+    fs.writeFileSync(a, 'context');
+    for (const reason of ['error', 'cancelled', 'max_tokens', 'refusal', undefined]) assert.equal(flowHandoffComplete(a, reason), false, String(reason));
+    assert.equal(flowHandoffComplete(a, 'end_turn'), true);
+    fs.writeFileSync(a, Buffer.from([0xff, 0xfe, 0x41])); // not UTF-8
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false);
+    fs.writeFileSync(a, Buffer.alloc(2 * 1024 * 1024 + 1, 0x61)); // over the limit
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false);
+    fs.rmSync(a);
+    fs.symlinkSync(path.join(handoffs, 'other.md'), a); // a symlink, even to a good file
+    assert.equal(flowHandoffComplete(a, 'end_turn'), false);
+    assert.equal(flowHandoffTarget(path.join(dir, 'rollover', 'other.md', 'x')), null); // can't make the folder
+  });
+
   step('rollover prompts follow Acrux', () => {
-    assert.ok(flowHandoffPrompt().startsWith('/handoff Write a complete handoff file to ~/.gemini/handoffs/'));
+    assert.equal(flowHandoffPrompt('/h.md'), '/handoff Write the complete handoff to this exact Markdown file: /h.md');
     assert.equal(flowPickupPrompt('/h.md'), '/pickup /h.md');
-    assert.equal(flowPickupPrompt(null), '/pickup');
   });
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
