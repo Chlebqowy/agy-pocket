@@ -62,7 +62,7 @@ try {
   });
 
   step('every client command in the runtime note is documented', () => {
-    const note = naronRuntimeNote([], root);
+    const note = naronRuntimeNote([], root).replace(/!\[.*?\]\(.*?\)/g, ''); // the image example is a path
     const all = Object.values(sources).join('\n');
     for (const [cmd] of note.matchAll(/\/[a-z][a-z-]+/g)) {
       assert.ok(all.includes(`\`${cmd}`), `${cmd} is not in any guide`);

@@ -58,7 +58,8 @@ Add [x] to each part of the plan when completed.
   Add a way to link certain lines of code to the agent from the editor    
   Bring it back as an usable app for launching apps
   [x] Make short windows (split screen, small desktop windows) usable: one compact layout by height, a sidebar that scrolls as one list, a collapsible composer
-  Add image gen support, with acrux (maybe premium in the future)
+  [x] Show images in chat (made by the agent or on the bridge's disk) and send images to agents that can see them
+  Add image gen support, with acrux (maybe premium in the future): Codex's own images already show in Naron, Acrux is not done
 ## 4.0 
   Premium maybe (plans in phone notes, make it a propietary extention for the open-source base)
   Add agent pipelines, gate that behind premium if it's legal (might be a bit weird legally as it doesn't move user -> agent)

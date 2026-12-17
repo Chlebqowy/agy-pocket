@@ -1025,7 +1025,20 @@ pub(crate) fn show_user_bubble_preview(ui: &mut Ui, pal: &Palette, text: &str) {
 // FONT PARITY: conversation text styled in this file is redrawn by the native overlay on
 // selection; see `native_text_overlay.rs` before changing fonts or `TextFormat`s.
 fn show_user_message(ui: &mut Ui, pal: &Palette, message: &ChatMessage, msg_key: MessageKey, sel: &mut ChatSelection) {
-    let (bubble, text_pos, text_color, galley, on_accent_bg) = paint_user_bubble(ui, pal, &message.text);
+    let (text, images) = crate::images::split(&message.text);
+    if !images.is_empty() {
+        let align = if pal.surface_style.bubble_align == BubbleAlign::Right { egui::Align::Max } else { egui::Align::Min };
+        ui.with_layout(egui::Layout::top_down(align), |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for (alt, path) in images {
+                crate::images::show(ui, pal, alt, path);
+            }
+        });
+        if text.is_empty() {
+            return;
+        }
+    }
+    let (bubble, text_pos, text_color, galley, on_accent_bg) = paint_user_bubble(ui, pal, &text);
     let sel_id = ui.make_persistent_id(("user-bubble-text", msg_key));
     sel.show_galley_at(
         ui,

@@ -86,6 +86,13 @@ pub fn take_external_open() -> Option<String> {
     EXTERNAL_OPEN.lock().ok()?.take()
 }
 
+static PICKED_IMAGES: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The images chosen since the last call: name and file content.
+pub fn take_picked_images() -> Vec<(String, Vec<u8>)> {
+    PICKED_IMAGES.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
+}
+
 /// Called once the egui context exists.
 pub fn attach(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
@@ -229,6 +236,9 @@ mod desktop {
         ctx.open_url(egui::OpenUrl::new_tab(url));
     }
     pub fn open_remote_file(_url: &str, _file_name: &str, _token: &str, _fingerprint: &str) -> bool {
+        false
+    }
+    pub fn pick_images() -> bool {
         false
     }
     pub fn hide_keyboard() -> bool {
@@ -486,6 +496,10 @@ mod android {
         .unwrap_or(false)
     }
 
+    pub fn pick_images() -> bool {
+        call_bool("pickImages", "()Z", &[])
+    }
+
     pub fn hide_keyboard() -> bool {
         call_bool("hideSoftKeyboard", "()Z", &[])
     }
@@ -690,6 +704,16 @@ mod android {
     extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeOnInsets(_env: JNIEnv, _class: JClass, left: jint, top: jint, right: jint, bottom: jint, ime_bottom: jint) {
         IME_BOTTOM.store(ime_bottom.max(0), std::sync::atomic::Ordering::Relaxed);
         set_insets([left, top, right, bottom]);
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_io_github_chlebqowy_naron_EguiActivity_nativeImagePicked(mut env: JNIEnv, _class: JClass, name: JString, bytes: jni::objects::JByteArray) {
+        let Ok(name) = env.get_string(&name).map(String::from) else { return };
+        let Ok(bytes) = env.convert_byte_array(&bytes) else { return };
+        if let Ok(mut picked) = super::PICKED_IMAGES.lock() {
+            picked.push((name, bytes));
+        }
+        super::wake();
     }
 
     #[unsafe(no_mangle)]

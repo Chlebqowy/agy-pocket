@@ -379,6 +379,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/deny", description: "Deny the pending tool approval", hint: None },
     SlashCommand { name: "/top", description: "Scroll the conversation to the top", hint: None },
     SlashCommand { name: "/bottom", description: "Scroll the conversation to the latest", hint: None },
+    SlashCommand { name: "/image", description: "Attach images (pick, or a path on the bridge)", hint: Some("/image ~/shot.png") },
     SlashCommand { name: "/hex", description: "Open a file in the hex editor", hint: Some("/hex firmware.bin") },
     SlashCommand { name: "/rc", description: "Join a Claude Remote Control session or manage it on PC", hint: Some("/rc <link>") },
     SlashCommand { name: "/model", description: "Switch model", hint: Some("/model opus") },
@@ -551,6 +552,7 @@ enum ComposerMenu {
 pub struct ComposerState {
     pub draft: String,
     pub focus_draft: bool,
+    pub attachments: crate::attachments::Attachments,
     /// A pill the keyboard pressed ("mode", "effort").
     pub press: Option<&'static str>,
     pub show_slash: bool,
@@ -589,6 +591,7 @@ impl Default for ComposerState {
         Self {
             draft: String::new(),
             focus_draft: false,
+            attachments: Default::default(),
             press: None,
             show_slash: false,
             show_models: false,
@@ -619,6 +622,8 @@ pub struct ComposerProps<'a> {
     pub is_streaming: bool,
     /// The bridge accepts messages while a turn runs.
     pub can_queue: bool,
+    /// The bridge takes images for this agent.
+    pub can_attach: bool,
     pub backend: Backend,
     pub agent_unavailable: bool,
     pub session_mode: Option<&'a str>,
@@ -640,6 +645,7 @@ pub struct ComposerProps<'a> {
 pub enum ComposerAction {
     Send(String),
     RunCommand(String),
+    AttachImage,
     Stop,
     ChangeMode(String),
     ChangeEffort(String),
@@ -653,7 +659,7 @@ impl ComposerState {
     /// windows; a waiting approval also folds an unused composer in a short one, so the card gets
     /// the room. Anything that needs the field or the pills opens it until the next message.
     fn fold(&mut self, ctx: &egui::Context, props: &ComposerProps<'_>) -> bool {
-        let unused = !self.focused && self.draft.trim().is_empty();
+        let unused = !self.focused && self.draft.trim().is_empty() && self.attachments.is_empty();
         if props.approval_waiting && !self.approval_waiting && unused {
             self.peek = false;
         }
@@ -883,6 +889,16 @@ impl ComposerState {
             content: PillContent::Icon(Icon::Slash, 13.0),
             enabled: true,
         });
+        if props.can_attach && props.available_models.iter().all(|m| m.id != current_model_id || m.images != Some(false)) {
+            pills.push(Pill {
+                id: "image",
+                label: "Attach images".into(),
+                tooltip: "Attach images".into(),
+                kind: PillKind::Neutral,
+                content: PillContent::Icon(Icon::Image, 13.0),
+                enabled: !props.disabled,
+            });
+        }
         if let Some(text) = &usage_view.pill {
             pills.push(Pill {
                 id: "usage",
@@ -933,7 +949,8 @@ impl ComposerState {
         let meta_h = rows as f32 * pill_h + (rows - 1) as f32 * S1;
         let pills_row_w = if rows == 1 { (x - S1).max(0.0) } else { inner_w };
         // While a turn runs a draft can be queued: Stop moves left to make room for Send
-        let queueing = props.is_streaming && props.can_queue && !self.draft.trim().is_empty();
+        let has_message = (!self.draft.trim().is_empty() || !self.attachments.is_empty()) && self.attachments.ready();
+        let queueing = props.is_streaming && props.can_queue && has_message;
         let buttons_w = if queueing { 2.0 * control_h + row_gap } else { control_h };
         // When compact, place pills + input + send on the same line when the input still gets >= 200 pt.
         let inline_row = compact && rows == 1 && (toggle_w + pills_row_w + row_gap + 200.0 + row_gap + buttons_w <= inner_w);
@@ -941,11 +958,13 @@ impl ComposerState {
         let show_pills = !folded && (inline_row || !squeezed);
         let input_h = if folded { control_h } else { self.input_h.clamp(control_h, textarea_max_h) };
         let one_row = inline_row || !show_pills;
-        let comp_h = if one_row {
-            2.0 + 2.0 * pad + input_h
-        } else {
-            2.0 + 2.0 * pad + meta_h + row_gap + input_h
-        };
+        let images_h = if folded { 0.0 } else { self.attachments.height(row_gap) };
+        let comp_h = images_h
+            + if one_row {
+                2.0 + 2.0 * pad + input_h
+            } else {
+                2.0 + 2.0 * pad + meta_h + row_gap + input_h
+            };
         let top = ui.cursor().top();
         let comp = Rect::from_min_size(pos2(comp_left, top), vec2(comp_w, comp_h));
         // The edge ring is drawn just outside `comp`: the panel must not end at its edge (it clips)
@@ -953,7 +972,10 @@ impl ComposerState {
         let painter = ui.painter();
         let focus_line = (self.focused || self.show_models || self.show_slash || self.show_skills).then_some(pal.agent_line);
         fx::composer(painter, comp, &env, focus_line);
-        let content = comp.shrink(1.0 + pad);
+        let mut content = comp.shrink(1.0 + pad);
+        if !folded {
+            content = self.attachments.show(ui, pal, content, row_gap);
+        }
 
         // meta pills
         let inline_pill_y = content.bottom() - (control_h + pill_h) * 0.5;
@@ -1012,6 +1034,7 @@ impl ComposerState {
                     self.show_models = false;
                     self.show_skills = false;
                 }
+                "image" => actions.push(ComposerAction::AttachImage),
                 _ => actions.push(ComposerAction::RefreshUsage),
             }
         }
@@ -1090,9 +1113,9 @@ impl ComposerState {
             // Folded, overlay open or disabled: no native field, the text is painted in its place
             self.focused = false;
             if folded {
-                // Its first line only; tapping it opens the composer to write
-                let line = self.draft.trim().lines().next().unwrap_or_default();
-                crate::text_field::paint_hidden_field(ui, field_rect, line, &TextFieldOptions { max_rows: 1, ..opts }, field_enabled);
+                // The image count and first line only; tapping it opens the composer to write
+                let line = self.attachments.summary(self.draft.trim().lines().next().unwrap_or_default());
+                crate::text_field::paint_hidden_field(ui, field_rect, &line, &TextFieldOptions { max_rows: 1, ..opts }, field_enabled);
                 let resp = ui.interact(area, Id::unique("composer-open"), if field_enabled { Sense::click() } else { Sense::hover() });
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, field_enabled, "Write a message"));
                 if resp.clicked() {
@@ -1113,7 +1136,7 @@ impl ComposerState {
                 submit_now = true;
             }
         } else {
-            let can_send = !props.disabled && !self.draft.trim().is_empty();
+            let can_send = !props.disabled && has_message;
             let tip = if props.disabled { props.disabled_reason.unwrap_or("Not connected") } else { "Send prompt (Enter)" };
             if send_button(ui, pal, send, Id::unique("composer-send"), "Send prompt", false, can_send).on_hover_text(tip).clicked() {
                 submit_now = true;
@@ -1122,16 +1145,17 @@ impl ComposerState {
 
         if submit_now && !props.disabled && (!props.is_streaming || props.can_queue) {
             let trimmed = self.draft.trim().to_owned();
-            if !trimmed.is_empty() {
+            let command = trimmed.starts_with(['/', '!']);
+            if command || has_message {
                 self.peek = false;
                 self.draft.clear();
                 self.show_slash = false;
                 self.show_models = false;
                 self.show_skills = false;
-                if trimmed.starts_with('/') || trimmed.starts_with('!') {
+                if command {
                     actions.push(ComposerAction::RunCommand(trimmed));
                 } else {
-                    actions.push(ComposerAction::Send(trimmed));
+                    actions.push(ComposerAction::Send(self.attachments.attach_to(&trimmed)));
                 }
             }
         }
@@ -2026,6 +2050,7 @@ mod tests {
                 disabled_reason: None,
                 is_streaming: false,
                 can_queue: false,
+                can_attach: true,
                 backend: Backend::Claude,
                 agent_unavailable: false,
                 session_mode: Some("auto"),

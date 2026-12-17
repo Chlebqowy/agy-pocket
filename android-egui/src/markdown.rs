@@ -1,6 +1,7 @@
 //! Markdown and fenced code for the chat transcript, matching `web/src/components/Markdown.tsx`
-//! and `.md-*` rules in `web/src/styles.css`. Raw HTML, images and local file links are displayed
-//! as text; only an explicit tap on an HTTP(S) link opens a browser.
+//! and `.md-*` rules in `web/src/styles.css`. Raw HTML and local file links are displayed as text;
+//! only an explicit tap on an HTTP(S) link opens a browser. Images on the bridge's machine are shown
+//! (`images.rs`); images on the web become links.
 
 use crate::chat_select::{ChatSelection, MessageKey, SelectableOptions};
 use crate::fonts::{Family, TextStyle, Weight};
@@ -17,6 +18,7 @@ use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, 
 pub(crate) enum Block {
     Text { job: LayoutJob, links: Vec<Link>, top_gap: f32, quote: bool },
     Code { language: String, raw: String, job: LayoutJob },
+    Image { alt: String, src: String },
     Rule,
 }
 
@@ -72,6 +74,23 @@ impl<'a> Document<'a> {
         }
     }
 
+    /// A picture of its own, or its description where one can't go (a link, a table, inline data).
+    fn image(&mut self, src: String, alt: String, in_table: bool) {
+        if web_link(&src) && self.link.is_none() {
+            let start = self.job.text.chars().count();
+            self.link = Some((start, src));
+            self.text(if alt.is_empty() { "image" } else { &alt }, false);
+            if let Some((start, url)) = self.link.take() {
+                self.links.push(Link { chars: start..self.job.text.chars().count(), url });
+            }
+        } else if src.is_empty() || src.starts_with("data:") || web_link(&src) || self.link.is_some() || in_table {
+            self.text(&alt, false);
+        } else {
+            self.flush();
+            self.blocks.push(Block::Image { alt, src });
+        }
+    }
+
     fn marker(&mut self, text: &str) {
         let style = TextStyle::web(Family::Sans, Weight::W600, TEXT_SM).line_height(1.5);
         self.job.append(text, 0.0, style.format(self.pal.agent[1]));
@@ -122,6 +141,8 @@ impl<'a> Document<'a> {
 pub(crate) fn parse(source: &str, highlight: bool, pal: &Palette) -> Vec<Block> {
     let mut doc = Document::new(pal);
     let mut code: Option<(String, String)> = None;
+    let mut image: Option<(String, String)> = None;
+    let mut in_table = false;
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     for event in Parser::new_ext(source, options) {
         if let Some((_, raw)) = &mut code {
@@ -137,7 +158,23 @@ pub(crate) fn parse(source: &str, highlight: bool, pal: &Palette) -> Vec<Block> 
             }
             continue;
         }
+        if let Some((_, alt)) = &mut image {
+            match event {
+                Event::End(TagEnd::Image) => {
+                    if let Some((src, alt)) = image.take() {
+                        doc.image(src, alt, in_table);
+                    }
+                }
+                Event::Text(text) | Event::Code(text) => alt.push_str(&text),
+                Event::SoftBreak | Event::HardBreak => alt.push(' '),
+                _ => {}
+            }
+            continue;
+        }
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) => image = Some((dest_url.into_string(), String::new())),
+            Event::Start(Tag::Table(_)) => in_table = true,
+            Event::End(TagEnd::Table) => in_table = false,
             Event::Start(Tag::Heading { level, .. }) => {
                 doc.flush();
                 doc.heading_level = Some(level as u8);
@@ -321,6 +358,7 @@ pub(crate) fn show(ui: &mut Ui, pal: &Palette, blocks: &[Block], msg: MessageKey
             Block::Code { language, raw, job } => {
                 show_code_block(ui, pal, language, raw, job, msg, index, sel);
             }
+            Block::Image { alt, src } => crate::images::show(ui, pal, alt, src),
             Block::Rule => {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
                 let y = rect.center().y;
@@ -418,6 +456,22 @@ mod tests {
         assert_eq!(raw, "fn main() { let count = 3; }\n");
         assert_eq!(job.text, *raw);
         assert!(job.sections.windows(2).any(|pair| pair[0].format.color != pair[1].format.color));
+    }
+
+    #[test]
+    fn local_images_are_blocks_and_web_images_are_links() {
+        let pal = Palette::of(ThemeMode::Dark, Agent::Agy, &CustomPalette::default());
+        let blocks = parse("Before ![a *b*](</tmp/a b.png>) after\n\n![web](https://e.com/x.png) ![](data:image/png;base64,AA)", false, &pal);
+        let [Block::Text { .. }, Block::Image { alt, src }, Block::Text { .. }, Block::Text { job, links, .. }] = blocks.as_slice() else {
+            panic!("expected text, image, text, link")
+        };
+        assert_eq!((alt.as_str(), src.as_str()), ("a b", "/tmp/a b.png"));
+        assert_eq!(job.text, "web ");
+        assert_eq!(links[0].url, "https://e.com/x.png");
+        // Where a picture can't go, its description stays
+        for source in ["[![badge](x.png)](https://e.com)", "| a |\n|---|\n| ![badge](x.png) |"] {
+            assert!(parse(source, false, &pal).iter().any(|b| matches!(b, Block::Text { job, .. } if job.text == "badge")), "{source}");
+        }
     }
 
     #[test]

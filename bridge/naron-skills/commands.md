@@ -44,6 +44,7 @@ Naron handles the commands below itself, so they never reach the agent. Any othe
 | `/cloud next` | Switches to the next cloud location (`Alt+L`) |
 | `/cloud repo [url [branch]]` | Shows the active location's repository, or sets its URL (and branch) |
 | `/cloud open <id or title>` | Opens a saved cloud conversation from the list |
+| `/image [path]` | Attaches an image to the message. With a path, one on the bridge's machine; with none, opens Android's photo picker. Shows a toast if the agent or model can't see images. |
 | `/copy` | Copies the last reply |
 | `/allow`, `/always`, `/deny` | Answer the pending tool approval like the card's buttons (`Alt+Y`, `Alt+A`, `Alt+N`). A toast says so when none is pending. |
 | `/top`, `/bottom` | Scroll the conversation to the start or the latest message (`Alt+PageUp`, `Alt+PageDown`) |

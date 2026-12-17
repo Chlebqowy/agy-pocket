@@ -100,6 +100,8 @@ icons! {
     Shell => "shell", 16;
     /// Arrow leaving a box (open in another app). Native only.
     External => "external", 16;
+    /// Picture frame (attach and show images). Native only.
+    Image => "image", 16;
 }
 
 impl Icon {
