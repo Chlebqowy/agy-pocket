@@ -6,6 +6,14 @@ use naron_proto::{
 };
 
 impl EditorState {
+    pub(super) fn load_text(&mut self, text: &str) {
+        self.endings = super::endings::LineEndings::detect(text);
+        let normalized = text.replace("\r\n", "\n");
+        self.reset_history(&normalized);
+        self.draft.clone_from(&normalized);
+        self.saved_content = normalized;
+    }
+
     pub(super) fn read_failed(&mut self, message: String) {
         self.clear_document();
         self.unreadable = true;
@@ -42,9 +50,7 @@ impl EditorState {
             if text.contains('\0') {
                 return Err("Not a text file, so the editor cannot open it.".into());
             }
-            text.clone_into(&mut self.saved_content);
-            text.clone_into(&mut self.draft);
-            self.reset_history(text);
+            self.load_text(text);
         }
         if let Some(path) = value["path"].as_str().filter(|s| !s.is_empty()) {
             self.open_path = Some(path.to_owned());
@@ -85,7 +91,7 @@ mod tests {
             ] {
                 let mut ed = EditorState::default();
                 ed.demo_open("file", mode, "original");
-                ed.record_edit("other");
+                ed.set_draft("other".into());
                 ed.read_req = Some(1);
                 ed.loading_file = true;
                 ed.ingest(&[event]);

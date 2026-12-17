@@ -93,12 +93,13 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Command bar ("> Cmd"):** micro's commands. Tap a suggestion or type, then "Run" (or the keyboard's Done). ↑ recalls earlier lines.
 - `save [path]`, `quit`, `wq`, `discard`, `open [path]` (relative to the file's folder), `reload`, `undo`, `redo`, `hex`/`text`, `help`.
+- Text saves preserve LF or CRLF. Mixed files keep terminators by row, using the first row’s convention for extra lines.
 - Save As changes the path only after the bridge confirms the write. `wq` keeps the file open if you edit during a save. Close, Back and Reload preserve unsaved edits. Use `discard` to restore the last saved content.
 - `goto <line>[:col]`, `find <text>`, `findnext`, `findprevious`, `replace <old> <new>` (every occurrence; replace has no button or key of its own).
 - `link [first[-last]]` links lines to the chat draft (the selected ones without a range).
 - Line actions: `togglecomment`, `cutline`, `deleteline`, `duplicateline`, `movelinesup`, `movelinesdown`, `jumptomatchingbrace`.
 - `set <option> <value>` for `tabsize`, `tabstospaces`, `autoindent`, `softwrap`, `diffgutter`; `toggle softwrap`.
-- `run <command>` or `term` (opens the shell bar). Other micro action names also work.
+- `run <command>` or `term` (opens the shell bar). micro action names such as `togglecomment` also work. Comment toggling preserves indentation and trailing spaces and leaves incomplete block delimiters alone.
 - In Hex mode: `goto`, `find`, `insert`, `fill <byte> [count]`, `delete [count]`, `truncate`. Use a positive fill count. Invalid counts leave the file unchanged.
 - There are no splits or multiple cursors.
 
@@ -108,9 +109,9 @@ With nothing open it shows "No file open". Files can be opened from:
 
 **Find bar:**
 - "Find or :line". Type text, or a number (or `:N`) to jump to that line.
-- ↑ and ↓ (or Enter) step through matches.
+- ↑ and ↓ (or Enter) step through matches. Opening Find focuses the query field. Changing the query selects the first match. Closing Find leaves the position available to the next and previous shortcuts.
 
-**Footer:** file type, "Ln a/b", bracket match, Wrap, zoom, and the save state ("Saved" / "● Modified") with the path.
+**Footer:** file type, "Ln a/b", bracket match for the last bracket on the active line, Wrap, zoom, and the save state ("Saved" / "● Modified") with the path.
 
 **Limits and errors:**
 - Files over 2 MB can't be opened in Vis or Hex.

@@ -117,7 +117,7 @@ impl NaronApp {
         let write = if self.editor.mode == EditorMode::Hex {
             request::file_write_bytes(&path, cwd, &encode_base64(&self.editor.hex.bytes))
         } else {
-            request::file_write(&path, cwd, &self.editor.draft)
+            request::file_write(&path, cwd, &self.editor.endings.encode(&self.editor.draft))
         };
         match self.conn.send(write) {
             Some(id) => self.editor.submitted(id, path, close),
@@ -131,6 +131,26 @@ mod tests {
     use super::*;
     use naron_proto::ClientEvent;
 
+    #[test]
+    fn line_endings_survive_edits_and_save_acknowledgement() {
+        let mut ed = EditorState::default();
+        for (input, expected) in [
+            ("a\r\nb\r\nc", "a\r\nb\r\nc\r\nd"),
+            ("a\r\nb\nc", "a\r\nb\nc\r\nd"),
+            ("a\nb\nc", "a\nb\nc\nd"),
+        ] {
+            ed.load_text(input);
+            assert_eq!(ed.draft, "a\nb\nc");
+            ed.set_draft("a\nb\nc\nd".into());
+            assert_eq!(ed.endings.encode(&ed.draft), expected);
+            ed.submitted(1, "/new".into(), false);
+            ed.open_path = Some("/new".into());
+            ed.ingest(&[saved(1)]);
+            assert!(!ed.saving());
+            assert!(!ed.is_dirty());
+        }
+    }
+
     fn saved(id: u64) -> ClientEvent {
         ClientEvent::Event {
             req_id: Some(id),
@@ -139,6 +159,17 @@ mod tests {
                 value: serde_json::json!({"path": "/new"}),
             },
         }
+    }
+
+    #[test]
+    fn clean_save_as_blocks_launcher_restart_until_confirmation() {
+        let mut app = NaronApp::for_tests();
+        app.editor.demo_open("/old", EditorMode::Visual, "a");
+        app.editor.submitted(1, "/new".into(), false);
+        assert!(!app.editor.is_dirty());
+        assert!(app.launcher_restart_blocker().is_some());
+        app.editor.ingest(&[saved(1)]);
+        assert!(app.launcher_restart_blocker().is_none());
     }
 
     #[test]

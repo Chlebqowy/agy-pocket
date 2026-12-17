@@ -7,6 +7,7 @@ description: How Naron connects - Termux bridge on the phone, PC bridge, pairing
 
 Naron is a client app. The agents (agy, claude, codex, kimi, local models) run on a **bridge**, a Node server (`bridge/server.mjs`) running in one of two places:
 - **This phone, in Termux.**
+  - Naron asks for permission to run Termux commands on a fresh launch when the permission is available and still needed. Without Termux, there is no such prompt.
   - The bridge lives in `~/.naron/bridge`.
   - It listens on `127.0.0.1:8787`.
   - Encrypted peer links use port `8788`.

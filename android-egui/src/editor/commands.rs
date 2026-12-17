@@ -3,10 +3,10 @@
 
 use egui::Context;
 
-use super::lines::{outdent, parse_lines, replace_all, toggle_comment};
+use super::lines::{outdent, parse_lines, replace_all};
 use super::micro::{self, MicroAction};
 use super::tools::{BarKind, HELP_TITLE, Panel};
-use super::{EditorMode, detect_filetype, find_matches, matching_bracket_line};
+use super::{EditorMode, detect_filetype, matching_bracket_line};
 use crate::{NaronApp, ViewTab};
 
 const TEXT_COMMANDS: &[&str] = &[
@@ -138,15 +138,7 @@ impl NaronApp {
             "find" => {
                 self.editor.find_open = true;
                 self.editor.find_query = arg.to_owned();
-                self.editor.match_idx = 0;
-                let found = find_matches(&self.editor.draft, arg).first().map(|hit| (hit.0, hit.1));
-                match found {
-                    Some((line, col)) => {
-                        self.editor.goto_line(line, col);
-                        None
-                    }
-                    None => Some(format!("No match: {arg}")),
-                }
+                (!self.editor.find_first()).then(|| format!("No match: {arg}"))
             }
             "link" if !arg.is_empty() => match parse_lines(arg, self.editor.draft.split('\n').count()) {
                 Some(lines) => self.link_lines_to_chat(Some(lines)),
@@ -252,13 +244,12 @@ impl NaronApp {
                 let width = self.editor.tools.settings.tabsize_for(&filetype);
                 self.editor.change_line(line, |text| outdent(text, width).to_owned());
             }
-            A::ToggleComment => self.editor.change_line(line, |text| toggle_comment(text, &filetype)),
-            A::Find => {
-                self.editor.find_open = !self.editor.find_open;
-                self.editor.focus_find = self.editor.find_open;
-                self.editor.focus_text = !self.editor.find_open;
+            A::ToggleComment => {
+                let text = super::comments::toggle(&self.editor.draft, &[line], &filetype);
+                self.editor.set_draft(text);
             }
-            A::FindNext | A::FindPrevious => self.editor.step_match(if action == A::FindNext { 1 } else { -1 }),
+            A::Find => self.editor.toggle_find(),
+            A::FindNext | A::FindPrevious => self.editor.step_match(action == A::FindNext),
             A::JumpLine => {
                 self.editor.tools.open_bar(BarKind::Command);
                 if let Some(bar) = self.editor.tools.bar.as_mut() {

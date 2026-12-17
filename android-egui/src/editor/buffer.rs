@@ -1,6 +1,6 @@
 //! Changes to the open text made by the toolbar, keys and commands; each is one undo step.
 
-use super::{EditorState, find_matches};
+use super::EditorState;
 
 impl EditorState {
     /// Nothing to edit, and typing then saving would overwrite the file.
@@ -11,8 +11,7 @@ impl EditorState {
     pub(super) fn set_draft(&mut self, text: String) {
         if text != self.draft {
             self.draft = text;
-            let snapshot = self.draft.clone();
-            self.record_edit(&snapshot);
+            self.record_edit();
         }
     }
 
@@ -30,15 +29,24 @@ impl EditorState {
         (first, last.clamp(first, total))
     }
 
-    /// The next (`step` 1) or previous (-1) find match.
-    pub(crate) fn step_match(&mut self, step: i32) {
-        let matches = find_matches(&self.draft, &self.find_query);
-        if matches.is_empty() {
-            return;
-        }
-        self.match_idx = (self.match_idx as i32 + step).rem_euclid(matches.len() as i32) as usize;
-        let (line, col, _) = matches[self.match_idx];
+    pub(super) fn toggle_find(&mut self) {
+        self.find_open = !self.find_open;
+        self.focus_find = self.find_open;
+        self.focus_text = !self.find_open;
+    }
+
+    pub(super) fn find_first(&mut self) -> bool {
+        self.search.refresh(&self.draft, &self.find_query, self.draft.split('\n').count());
+        let Some((line, col)) = self.search.first() else { return false };
         self.goto_line(line, col);
+        true
+    }
+
+    pub(super) fn step_match(&mut self, forward: bool) {
+        self.search.refresh(&self.draft, &self.find_query, self.draft.split('\n').count());
+        if let Some((line, col)) = self.search.step(forward) {
+            self.goto_line(line, col);
+        }
     }
 
     /// Edits the lines, with the index of 1-based `line` among them.
