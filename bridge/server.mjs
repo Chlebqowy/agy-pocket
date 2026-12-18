@@ -3168,7 +3168,9 @@ class AcpManager {
     this.claudeClients = new Map(); // sessionId -> persistent Claude stream-json process state
     this.auxProcs = new Map(); // sessionId -> { kill: () => void } for Codex / Local LLM
     this.localAlways = new Map(); // sessionId -> coder tools allowed for the rest of the chat
-    this.activeTurns = new WeakMap(); // live prompt count for each session, including a migrated ID
+    // Live prompt count for each session, including a migrated ID. A Map, not a WeakMap: the usage
+    // timer counts and walks the running turns, and every turn deletes its entry when it ends.
+    this.activeTurns = new Map();
     this.turnStarts = new Map(); // sessionId -> when the running turn started (ms)
     this.queues = new Map(); // session -> prompts sent while its turn was running
     this._resumingQueues = new WeakSet(); // prevents duplicate resume triggers for restored queues
@@ -9894,7 +9896,7 @@ server.listen(config.port, config.host, () => {
     lastFullScanAt = now;
     // During an active agy turn, stream live per-session token totals from its transcript.
     if (activeTurn) {
-      for (const s of acp.activeTurns) {
+      for (const s of acp.activeTurns.keys()) {
         if ((s.backend || 'agy') !== 'agy') continue;
         const live = agySessionUsage(s.id);
         if (live && (live.turns !== s.usage?.turns || live.totalOutputTokens !== s.usage?.totalOutputTokens)) {
