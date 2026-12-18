@@ -21,15 +21,21 @@ async function instantiate(homeDir) {
   const fakeOs = { ...os, homedir: () => homeDir };
   const fakeAcp = { broadcast: () => {} };
   const bridgeLog = () => {};
+  // The bridge's state paths (`migrateStorage`), kept inside the temp HOME.
+  const storage = { files: { 'usage-limits.json': path.join(homeDir, 'state', 'usage-limits.json') } };
+  // Never run the real `agy usage`: the estimates under test come from the seeded transcripts.
+  const agyAvailable = false;
+  const config = {};
+  const agentEnv = () => ({});
   return new AsyncFunction(
-    'fs', 'path', 'os', 'acp', 'bridgeLog',
+    'fs', 'path', 'os', 'acp', 'bridgeLog', 'storage', 'agyAvailable', 'config', 'agentEnv',
     `${body}\nreturn {
       modelQuotaWeight, weightedTokens, estimateTextTokens, inferContextWindow,
       scanClaudeTranscripts, scanAgyTranscripts, agySessionUsage,
       noteRateWindow, noteClaudeRateLimit, noteLimitError, scanUsageLimits,
       limitsNeedsFastRefresh, rateWindows, limitState, calibratedCaps, USAGE_STATE_PATH
     };`,
-  )(fs, path, fakeOs, fakeAcp, bridgeLog);
+  )(fs, path, fakeOs, fakeAcp, bridgeLog, storage, agyAvailable, config, agentEnv);
 }
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'naron-usage-'));
