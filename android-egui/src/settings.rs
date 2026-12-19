@@ -474,6 +474,8 @@ pub struct AgentDefaults {
     pub default_models: HashMap<String, String>,
     /// Optional Ollama server URL for PC local LLM sessions.
     pub ollama_url: String,
+    pub runtime_note: bool,
+    pub custom_instructions: String,
     /// Ask the model to generate a short title on the first turn of a new conversation.
     pub auto_title: bool,
     /// Custom prompt for model-generated titles (blank uses `naron_core::title::DEFAULT_TITLE_PROMPT`).
@@ -515,6 +517,8 @@ impl Default for AgentDefaults {
             model_efforts: HashMap::new(),
             default_models: HashMap::new(),
             ollama_url: String::new(),
+            runtime_note: true,
+            custom_instructions: String::new(),
             auto_title: true,
             title_prompt: String::new(),
             usage_budgets: Default::default(),

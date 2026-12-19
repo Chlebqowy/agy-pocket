@@ -178,3 +178,9 @@ Ported from Acrux (`acrux/src/ui/commands.rs`); keep chords in step with it. Nar
 Known or unverified differences: emoji and symbol fallback differs (egui bundles Noto Emoji and Nerd symbols, the TextView uses Android's), so widths can differ; rasterisation and italic slant may differ slightly.
 
 Limits: selection covers one text block, not a whole message; dragging on the overlay does not scroll the transcript; links inside it are not tappable while it is shown.
+
+## Prompt overlay
+
+Agents settings default to runtimeNote enabled and customInstructions empty. The phone
+passes both optional fields with session:prompt. The bridge adds custom text to the first
+outgoing turn after any title request. Direct API chats do this on the wire copy only.

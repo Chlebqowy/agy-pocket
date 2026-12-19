@@ -91,6 +91,36 @@ impl NaronApp {
                 pal,
                 Tone::Read,
                 Icon::Chat,
+                "Prompt overlay",
+                Some("Instructions for new chats"),
+            );
+            checkbox_row(ui, pal, &mut s.agents.runtime_note, "Include app runtime instructions", true, true);
+            field(ui, pal, &[("Custom instructions", false)], |ui| {
+                input_multiline(ui, pal, live, "agent-custom-instructions",
+                    &mut s.agents.custom_instructions, "Optional first-turn instructions", 3);
+            });
+            let custom = s.agents.custom_instructions.trim();
+            let runtime = if s.agents.runtime_note { "App instructions where supported" } else { "" };
+            let title = if s.agents.auto_title { naron_core::title::build_instruction(&s.agents.title_prompt) } else { String::new() };
+            let preview = [runtime, &title, custom, "Your message"].into_iter()
+                .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+            hint(ui, pal, &format!("Preview for a new unnamed chat\n{preview}"));
+            if !s.agents.runtime_note || !s.agents.custom_instructions.is_empty() {
+                pills_row(ui, |ui| {
+                    if peer_pill(ui, pal, "Reset overlay", None, false).clicked() {
+                        s.agents.runtime_note = true;
+                        s.agents.custom_instructions.clear();
+                    }
+                });
+            }
+        });
+
+        section(ui, pal, |ui| {
+            section_head(
+                ui,
+                pal,
+                Tone::Read,
+                Icon::Chat,
                 "Conversation titles",
                 Some("Let the model name new chats on the first reply"),
             );

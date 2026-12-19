@@ -22,7 +22,7 @@ import { WebSocketServer } from 'ws';
 import { bridgeTlsIdentity } from './tls-identity.mjs';
 import { migrateStorage } from './storage.mjs';
 import { discoverSkills } from './skills.mjs';
-import { buildTitleInstruction, cleanGeneratedTitle, createTitleFilter } from './title.mjs';
+import { promptInstructions, cleanGeneratedTitle, createTitleFilter } from './title.mjs';
 import { pushAppConfig, pullAppConfig } from './config-host.mjs';
 import { scanUsageAnalytics } from './telemetry.mjs';
 import {
@@ -3888,7 +3888,7 @@ class AcpManager {
       '--output-format', 'stream-json',
       '--include-partial-messages',
       ...detectClaudePermArgs(),
-      ...detectClaudeAppendPromptArgs(),
+      ...(session.runtimeNote === false ? [] : detectClaudeAppendPromptArgs()),
       ...detectClaudePluginArgs(),
       ...replayArgs,
     ];
@@ -4231,7 +4231,7 @@ class AcpManager {
       try {
         const useInlineNote = detectClaudeAppendPromptArgs().length === 0 && !session._naronContextSent && !session.claudeSessionId;
         const prefixes = [];
-        if (useInlineNote) prefixes.push(NARON_RUNTIME_NOTE);
+        if (session.runtimeNote !== false && useInlineNote) prefixes.push(NARON_RUNTIME_NOTE);
         if (titleNote) prefixes.push(titleNote);
         const promptText = prefixes.length ? `${prefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
         session._naronContextSent = true;
@@ -4251,12 +4251,12 @@ class AcpManager {
     });
   }
 
-  async sendPrompt({ sessionId, text, backend = 'agy', autoTitle, titlePrompt, flow }) {
+  async sendPrompt({ sessionId, text, backend = 'agy', autoTitle, titlePrompt, runtimeNote, customInstructions, flow }) {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = await this.createSession({ cwd: config.workspaceRoot, backend });
     }
-    const titleOpts = { autoTitle, titlePrompt, flow };
+    const titleOpts = { autoTitle, titlePrompt, runtimeNote, customInstructions, flow };
     if (this.activeTurns.has(session)) return this._enqueue(session, text);
     if (this.queuedTexts(session).length) {
       const pending = this._enqueue(session, text);
@@ -4431,7 +4431,8 @@ class AcpManager {
     if (isPlaceholder) {
       session.title = imageStripMarkdown(text).slice(0, 48).replace(/\s+/g, ' ').trim() || session.title;
     }
-    const titleNote = wantModelTitle ? buildTitleInstruction(titleOpts.titlePrompt) : '';
+    if (typeof titleOpts.runtimeNote === 'boolean') session.runtimeNote = titleOpts.runtimeNote;
+    const titleNote = promptInstructions(session.events, wantModelTitle, titleOpts);
     if (wantModelTitle) {
       session._modelTitleRequested = true;
       session._titleFilter = createTitleFilter();
@@ -4530,7 +4531,7 @@ ${msg}`);
     this.broadcast({ type: 'acp:prompt_started', sessionId, text });
     if (backend === 'agy') ensureAgySubagentState(session, { seekEnd: true });
     const acpPrefixes = [];
-    if (!session._naronContextSent) acpPrefixes.push(NARON_RUNTIME_NOTE);
+    if (session.runtimeNote !== false && !session._naronContextSent) acpPrefixes.push(NARON_RUNTIME_NOTE);
     if (titleNote) acpPrefixes.push(titleNote);
     const prompt = imagePrompt(text);
     const acpPromptText = acpPrefixes.length ? `${acpPrefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
@@ -4598,7 +4599,7 @@ ${msg}`);
       args.push('-c', 'tools.web_search=true');
     }
     const codexPrefixes = [];
-    if (!session._naronContextSent && !session.codexThreadId) codexPrefixes.push(NARON_RUNTIME_NOTE);
+    if (session.runtimeNote !== false && !session._naronContextSent && !session.codexThreadId) codexPrefixes.push(NARON_RUNTIME_NOTE);
     if (titleNote) codexPrefixes.push(titleNote);
     const prompt = imagePrompt(text);
     const codexPromptText = codexPrefixes.length ? `${codexPrefixes.join('\n\n')}\n\n${prompt.text}` : prompt.text;
@@ -4792,7 +4793,7 @@ ${msg}`);
     }
     const systemParts = [
       "You are a helpful, concise local coding & research assistant running on the user's PC GPU.",
-      NARON_RUNTIME_NOTE,
+      ...(session.runtimeNote === false ? [] : [NARON_RUNTIME_NOTE]),
     ];
     if (titleNote) systemParts.push(titleNote);
     systemParts.push(LOCAL_SAFETY_NOTE);
@@ -8182,6 +8183,8 @@ wssAcp.on('connection', (ws, req) => {
             backend: msg.backend || 'agy',
             autoTitle: msg.autoTitle,
             titlePrompt: msg.titlePrompt,
+            runtimeNote: msg.runtimeNote,
+            customInstructions: msg.customInstructions,
           });
           reply({ type: 'session:prompt_result', result: res });
           break;

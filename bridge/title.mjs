@@ -121,3 +121,10 @@ export function createTitleFilter() {
     },
   };
 }
+
+export function promptInstructions(events, wantTitle, { titlePrompt, customInstructions }) {
+  const custom = typeof customInstructions === 'string' ? customInstructions.trim() : '';
+  const first = custom && !events.some(e => e.update?.sessionUpdate === 'user_message');
+  return [wantTitle ? buildTitleInstruction(titlePrompt) : '', first ? custom : '']
+    .filter(Boolean).join('\n\n');
+}

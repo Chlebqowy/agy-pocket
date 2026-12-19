@@ -235,7 +235,7 @@ impl DirectChatManager {
         backend: Backend,
         entry: &DirectApiEntry,
         text: &str,
-        title_prompt: Option<&str>,
+        (title_prompt, custom): (Option<&str>, &str),
         ctx: &egui::Context,
     ) {
         self.stop();
@@ -261,6 +261,9 @@ impl DirectChatManager {
             text: text.to_owned(),
         });
         let mut wire_messages = session.messages.clone();
+        if is_first_turn && !custom.trim().is_empty() && let Some(first) = wire_messages.last_mut() {
+            first.text = format!("{}\n\n{}", custom.trim(), first.text);
+        }
         if let Some(instruction) = &title_instruction
             && let Some(first) = wire_messages.last_mut()
         {

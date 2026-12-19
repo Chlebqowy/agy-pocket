@@ -1462,13 +1462,15 @@ impl NaronApp {
     }
 
     pub(crate) fn send_prompt_to_session(&mut self, session_id: &str, backend: Backend, text: &str) {
-        let req = request::prompt_with_title(
+        let mut req = request::prompt_with_title(
             session_id,
             text,
             backend,
             self.settings.agents.auto_title,
             Some(self.settings.agents.effective_title_prompt()),
         );
+        req["runtimeNote"] = self.settings.agents.runtime_note.into();
+        req["customInstructions"] = self.settings.agents.custom_instructions.trim().into();
         if self.chat.is_streaming_session(session_id) {
             // The bridge queues it and reports the queue back (`acp:queue`)
             if !self.can_queue() {
@@ -1515,7 +1517,7 @@ impl NaronApp {
                 .auto_title
                 .then(|| self.settings.agents.effective_title_prompt().to_owned());
             self.direct_chat
-                .send(&sid, backend, &entry, &text, title_prompt.as_deref(), ctx);
+                .send(&sid, backend, &entry, &text, (title_prompt.as_deref(), &self.settings.agents.custom_instructions), ctx);
             return;
         }
         if self.conn.status() != Status::Connected {

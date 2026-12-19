@@ -3,6 +3,7 @@ import {
   DEFAULT_TITLE_PROMPT,
   effectiveTitlePrompt,
   buildTitleInstruction,
+  promptInstructions,
   cleanGeneratedTitle,
   createTitleFilter,
 } from '../bridge/title.mjs';
@@ -75,4 +76,13 @@ test('createTitleFilter flushes unclosed tag cleanly', () => {
   const res = f2.push('<conversation-title>Forgot close\n\nBody text');
   assert.equal(res.title, null);
   assert.equal(res.text, '<conversation-title>Forgot close\n\nBody text');
+});
+
+test('custom instructions apply only on the first turn and independently of titles', () => {
+  const opts = { customInstructions: '  Be brief.  ' };
+  assert.equal(promptInstructions([], true, {}), buildTitleInstruction());
+  assert.equal(promptInstructions([], false, { customInstructions: '  ' }), '');
+  assert.equal(promptInstructions([], false, opts), 'Be brief.');
+  assert.equal(promptInstructions([], true, opts), buildTitleInstruction() + '\n\nBe brief.');
+  assert.equal(promptInstructions([{ update: { sessionUpdate: 'user_message' } }], false, opts), '');
 });
